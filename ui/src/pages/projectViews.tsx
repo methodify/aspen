@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type Agent, type Board, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
 import { Meter, presenceOf, relTime } from "../components";
+import { findAgent } from "../agentAddr";
 
 export interface TeamMember {
   agent: string;
@@ -15,10 +16,7 @@ export interface TeamMember {
 const bare = (n: string) => n.split("@")[0];
 
 function lookup(agents: Agent[], name: string): Agent | undefined {
-  const hit = agents.find((a) => a.name === name);
-  if (hit) return hit;
-  const p = name.split("@");
-  return p.length === 3 ? agents.find((a) => a.name === `${p[0]}@${p[1]}` && !a.remote) : undefined;
+  return findAgent(agents, name);
 }
 
 /** The first line of an agent's charter: its role on the team. */
@@ -65,8 +63,8 @@ export function TeamView({
         return (
           <div key={m.agent} className={`project-member${m.benched ? " benched" : ""}`}>
             <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />
-            <Link className="mono project-member-name" to={`/session/${encodeURIComponent(m.agent)}`}>@{bare(m.agent)}</Link>
-            {attention.has(m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
+            <Link className="mono project-member-name" to={`/session/${encodeURIComponent(a?.name ?? m.agent)}`}>@{bare(m.agent)}</Link>
+            {attention.has(a?.name ?? m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
             <span className="project-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? <span className="dim">no charter</span>}</span>
             <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
             <span className="mono-meta project-member-state">{state}</span>

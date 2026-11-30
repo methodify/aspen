@@ -25,7 +25,6 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | X-6 | console + protocol | **Chunked bundle transfer through the relay.** Download and upload an `.aspen-repo` from a console on the relay in small sealed pieces (resumable), so a phone on cellular can export or import; today a relay console works with paths on the node. | BUNDLES.md §5 |
 | I-1 | node + console | **Transcript images by reference.** Inline base64 images are about half a long session's history bytes; serve them as `{media_type, ref}` with a `GET …/image` endpoint (through the tunnel as blob URLs), so a page carries text and images load as they scroll into view. | API.md transcript |
 | I-2 | node + console | **Tool inputs and results on demand.** The session that hit the relay cap (@impl@plank, 2026-10-04) was 79.6 MB: 69 MB tool inputs and results over ~20,000 Bash calls, 0.3 MB images. Send each tool call's input and result trimmed (a few hundred bytes) with a ref, and fetch the full text when a card is opened, so a page holds many more turns. | API.md transcript |
-| A-1 | node | **A node takes its own name as a route.** `bare@repo@<this node>` should resolve to the local agent everywhere (API routes, ops, file reads). The rig node already did (a self-qualified file read answered 200), but the operator's anindor answered "no agent named @main@sqlworks@anindor on record" (2026-10-10, what v0.50.3 worked around in the console): find the difference (name case, the self-name middleware, the route) and make it one rule. | — |
 | N-2 | sessions + console | **A queue per session.** Hand a session the next item when it goes idle, from a list the operator keeps or from the bus; pairs with templates and boards. | — |
 | N-3 | sessions + servicing | **Scheduled sessions.** A template plus a cron: "every morning, run triage in repo X on node Y." | PLUGINS.md §templates |
 | N-4 | console + sessions | **Budgets.** Usage is measured; nothing acts on it. A ceiling per repo or mesh with a notice at 80% and a stop at 100%. | USAGE.md |
@@ -45,6 +44,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 |---|---|---|---|
 | M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
+
+## Shipped — 2026-11-30: one name for an agent, everywhere (v0.57.1, queued)
+
+Proposal 2026-11-E (PROPOSALS-2026-11-E.md); closes A-1.
+- **A node takes its own name**: `name@repo@<this node>` works wherever `name@repo` does (every agent route, Flow's DM query, the tool bridge; the bus already did).
+- **Agents carry `address`**, fully qualified and the same from every node.
+- **Boards record full addresses**: the console qualifies every member it writes; each node qualifies its own agents on stored boards once at startup (no notices); lookups accept the full address, the local name, or an old local name from another node.
+- Verified on a two-node rig: a board written with a's agent by its local name, rewritten to `main@deck@a` on both nodes at startup; a's API taking `main@deck@a` (files, effort); the project from a's console and from b's console both finding both members (2 idle, both session panes live); unit tests for the address helpers.
 
 ## Shipped — 2026-11-27: the operator's mail (v0.57.0)
 

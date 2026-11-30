@@ -337,3 +337,98 @@ fn briefing(inner: &Arc<NodeInner>, b: &Board, agent: &str) -> String {
     out.push_str("\n\nproject_post reaches the whole team; project_get shows all of this again.");
     out
 }
+
+/// Record this node's agents on every board by their full address
+/// (PROPOSALS-2026-11-E): a pane or bench entry written `x@repo` by a console
+/// attached here becomes `x@repo@<this node>`, so it still names the same
+/// agent when the console attaches to another node. Membership is the same
+/// either way, so no one is told anything. Only in a mesh (a solo node's
+/// console names it by a hostname this node does not know). Returns how
+/// many projects changed.
+pub fn qualify_local_members(inner: &Arc<NodeInner>) -> usize {
+    let Some(me) = inner.mesh().map(|m| m.identity.node.clone()) else {
+        return 0;
+    };
+    let local: BTreeSet<String> = inner
+        .store
+        .agents()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| a.name)
+        .collect();
+    let qualify = |a: &str| -> Option<String> {
+        (a.split('@').count() == 2 && local.contains(a)).then(|| format!("{a}@{me}"))
+    };
+    fn walk(n: &mut Value, q: &dyn Fn(&str) -> Option<String>) -> bool {
+        let mut changed = false;
+        match n.get("kind").and_then(|k| k.as_str()) {
+            Some("split") => {
+                if let Some(cs) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
+                    for c in cs {
+                        changed |= walk(c, q);
+                    }
+                }
+            }
+            Some("session") | Some("view") => {
+                if let Some(full) = n.get("agent").and_then(|a| a.as_str()).and_then(q) {
+                    n["agent"] = Value::String(full);
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        changed
+    }
+    let mut changed = 0;
+    for b in inner.store.boards(false).unwrap_or_default() {
+        if b.query.is_some() {
+            continue;
+        }
+        let mut layout = b.layout.clone();
+        let mut patch = serde_json::Map::new();
+        if walk(&mut layout, &qualify) {
+            patch.insert("layout".into(), layout);
+        }
+        if let Some(mut bench) = b.bench.clone() {
+            let mut any = false;
+            for e in bench.as_array_mut().into_iter().flatten() {
+                if let Some(full) = e.get("agent").and_then(|a| a.as_str()).and_then(qualify) {
+                    e["agent"] = Value::String(full);
+                    any = true;
+                }
+            }
+            if any {
+                patch.insert("bench".into(), bench);
+            }
+        }
+        if let Some(order) = b.tab_order.clone() {
+            let mut any = false;
+            let order: Vec<Value> = order
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|v| match v.as_str().and_then(qualify) {
+                    Some(full) => {
+                        any = true;
+                        Value::String(full)
+                    }
+                    None => v.clone(),
+                })
+                .collect();
+            if any {
+                patch.insert("tab_order".into(), Value::Array(order));
+            }
+        }
+        if !patch.is_empty() {
+            patch.insert("id".into(), Value::String(b.id.clone()));
+            if inner
+                .store
+                .upsert_board_from_console(&Value::Object(patch))
+                .unwrap_or(false)
+            {
+                changed += 1;
+            }
+        }
+    }
+    changed
+}

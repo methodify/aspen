@@ -628,6 +628,26 @@ async fn main() -> Result<()> {
             // Project files: fetch, write and watch each member project's
             // folder; keep the repo links (PROPOSALS-2026-11-A §5).
             aspen_node::projfiles::spawn_loop(node.inner.clone());
+            // Boards name this node's agents by their full address
+            // (PROPOSALS-2026-11-E), once the mesh is up.
+            {
+                let inner = node.inner.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                    let n = tokio::task::spawn_blocking(move || {
+                        let n = aspen_node::boards::qualify_local_members(&inner);
+                        if n > 0 {
+                            aspen_node::federation::broadcast_roster(&inner);
+                        }
+                        n
+                    })
+                    .await
+                    .unwrap_or(0);
+                    if n > 0 {
+                        tracing::info!(projects = n, "board members recorded by full address");
+                    }
+                });
+            }
             // daemon.json is written by serve() once the port is bound and
             // removed here only if it is still ours — a failed bind must not
             // clobber a healthy daemon's state file.

@@ -1,3 +1,4 @@
+import { findAgent } from "./agentAddr";
 /* A board's members and their state (BOARDS.md §10): who is on it — the
  * session panes of a laid-out board, or the fleet query of a dynamic one —
  * and, for the rail, the Boards page, the board's header and Now, how
@@ -40,18 +41,10 @@ export function paneAgents(n: BoardNode): string[] {
   return n.kind === "session" && n.agent ? [n.agent] : [];
 }
 
-/** Find a pane's agent in the fleet: by address, or — for a name a board
- *  carries fully qualified with this node (`bare@repo@node`) — without
- *  the node. */
+/** Find a pane's agent in the fleet, however the board wrote it
+ *  (agentAddr.ts). */
 function lookup(byName: Map<string, Agent>, name: string): Agent | undefined {
-  const hit = byName.get(name);
-  if (hit) return hit;
-  const parts = name.split("@");
-  if (parts.length === 3) {
-    const local = byName.get(`${parts[0]}@${parts[1]}`);
-    if (local && !local.remote) return local;
-  }
-  return undefined;
+  return byName.get(name) ?? findAgent([...byName.values()], name);
 }
 
 export interface BoardStatus {

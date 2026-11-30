@@ -15,6 +15,7 @@ import { boardStatus, describeStatus, matchQuery, projectStatus, type DynamicQue
 import { ActivityView, CharterNotesView, FilesView, SearchView, TeamView, type TeamMember } from "./projectViews";
 import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
+import { findAgent } from "../agentAddr";
 import { SessionView } from "./Session";
 import View from "./View";
 import { addMember, benchPane, benchSwap, boardPatch, mapTree, panesOf, placeOnBoardId, removePane, stageBench, unbench } from "../boardOps";
@@ -329,12 +330,7 @@ export default function BoardPage() {
   const sessionPanes = panes.filter((p) => p.kind === "session" && p.agent);
   const bench = useMemo(() => (board && !board.query ? stageBench(board) : []), [board]);
   const byName = useMemo(() => new Map(agents.map((a) => [a.name, a] as const)), [agents]);
-  const agentOf = (n: string): Agent | undefined => {
-    const hit = byName.get(n);
-    if (hit) return hit;
-    const parts = n.split("@");
-    return parts.length === 3 ? byName.get(`${parts[0]}@${parts[1]}`) : undefined;
-  };
+  const agentOf = (n: string): Agent | undefined => byName.get(n) ?? findAgent(agents, n);
   // Unread (§4.1): the member wrote since the operator last had it in view.
   const seenKey = (n: string) => scoped(`aspen.seen.${n}`);
   const seenAt = (n: string): number => {
@@ -463,7 +459,7 @@ export default function BoardPage() {
   }
 
   function nextAttention() {
-    const order = panes.filter((p) => p.kind === "session" && p.agent && attention.has(p.agent));
+    const order = panes.filter((p) => p.kind === "session" && p.agent && attention.has(agentOf(p.agent)?.name ?? p.agent));
     if (order.length === 0) return;
     const i = order.findIndex((p) => p.id === focus);
     setFocus(order[(i + 1) % order.length]!.id);
@@ -598,7 +594,7 @@ export default function BoardPage() {
   // ---- renderers
   const renderPane = (p: BoardPane, index: number) => {
     const focused = p.id === focus;
-    const needs = p.kind === "session" && !!p.agent && attention.has(p.agent);
+    const needs = p.kind === "session" && !!p.agent && attention.has(agentOf(p.agent)?.name ?? p.agent);
     // The bar's pieces (PROPOSALS-2026-09-G.md §2): a session pane hands
     // them to its own bar; a view or empty pane keeps the pane bar.
     const barProps = {
@@ -687,7 +683,7 @@ export default function BoardPage() {
           return p.agent ? (
             <SessionView
               key={p.agent}
-              name={p.agent}
+              name={agentOf(p.agent)?.name ?? p.agent}
               pane={{ id: `${board.id}:${p.id}`, focused, compact: zoom !== p.id, onFocus: () => setFocus(p.id), onSent: (t) => onSent(p.id, t), leading, chips, trailing, menu, barProps, team: dynamic ? undefined : teamVerbs(p.id) }}
             />
           ) : null;
@@ -792,7 +788,7 @@ export default function BoardPage() {
         <div className="pane-body">
           <SessionView
             key={agent}
-            name={agent}
+            name={agentOf(agent)?.name ?? agent}
             pane={{
               id: `${board.id}:${key}`,
               focused,

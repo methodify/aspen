@@ -360,6 +360,14 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
 - Every mesh-wide row's `updated_at` now comes from the store's hybrid logical clock.
 
 
+## One name for an agent (v0.57.1) — PROPOSALS-2026-11-E
+
+- Every route that names an agent accepts its full address on the node it runs on:
+  `name@repo@<this node>` is folded to `name@repo` (also `GET /api/dm`'s `a`/`b` and the bridge).
+- Agent rows carry `address`: `name@repo@node`, the same from every node.
+- Boards record members by full address; each node qualifies its own agents' local names on
+  stored boards at startup.
+
 ## The operator's mail (v0.57) — PROPOSALS-2026-11-D
 
 - `GET /api/operator/mail?limit` — `{mail: [message + node, self], unread, nodes: [{node, self, age,

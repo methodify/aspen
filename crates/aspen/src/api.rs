@@ -1685,6 +1685,46 @@ fn err(status: StatusCode, e: impl std::fmt::Display) -> (StatusCode, Json<Value
 /// A fully qualified `name@repo@node` address targeting a DIFFERENT node
 /// resolves to (local key, node) for mesh proxying; one naming this node
 /// collapses to local. `name@repo` is always local.
+/// This node's own name, as agents' fully qualified addresses carry it: its
+/// mesh name, else the name the console was told.
+fn self_name(s: &AppState) -> String {
+    s.node
+        .inner
+        .mesh()
+        .map(|m| m.identity.node.clone())
+        .unwrap_or_else(|| s.node_name.clone())
+}
+
+/// An agent address with this node's own name folded away
+/// (PROPOSALS-2026-11-E): `x@repo@<this node>` is `x@repo` here, so a fully
+/// qualified address works on the node the agent runs on.
+pub(crate) fn fold_self(s: &AppState, name: &str) -> String {
+    // Node names come from hostnames: `BRYON-MINI` and `bryon-mini` are one
+    // node (the A-1 report: a node refusing its own full address).
+    match aspen_node::addr::node_of(name) {
+        Some(node) if node.eq_ignore_ascii_case(&self_name(s)) => {
+            aspen_node::addr::strip_node(name, node).to_owned()
+        }
+        _ => name.to_owned(),
+    }
+}
+
+/// An agent's name from the path, with this node's own name folded away.
+struct AgentName(String);
+
+impl axum::extract::FromRequestParts<Arc<AppState>> for AgentName {
+    type Rejection = axum::response::Response;
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &Arc<AppState>,
+    ) -> Result<Self, Self::Rejection> {
+        let Path(name) = Path::<String>::from_request_parts(parts, state)
+            .await
+            .map_err(|e| e.into_response())?;
+        Ok(AgentName(fold_self(state, &name)))
+    }
+}
+
 fn remote_parts(s: &AppState, name: &str) -> Option<(String, String)> {
     let node = aspen_node::addr::node_of(name)?;
     // This node's own name — its mesh name, or the hostname the console
@@ -1696,7 +1736,7 @@ fn remote_parts(s: &AppState, name: &str) -> Option<(String, String)> {
         .mesh()
         .map(|m| m.identity.node.clone())
         .unwrap_or_else(|| s.node_name.clone());
-    if node == me {
+    if node.eq_ignore_ascii_case(&me) {
         return None;
     }
     s.node.inner.mesh()?;
@@ -2113,6 +2153,8 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
         .unwrap_or((None, None));
     json!({
         "name": a.name,
+        // Fully qualified, the same from every node (PROPOSALS-2026-11-E).
+        "address": format!("{}@{}", a.name, self_name(s)),
         "bare": aspen_node::addr::bare(&a.name),
         "title": a.title,
         "busy_since": busy_since,
@@ -2168,6 +2210,7 @@ async fn get_agents(State(s): S) -> impl IntoResponse {
                     for a in agents {
                         out.push(json!({
                             "name": format!("{}@{}", a.name, node),
+                            "address": format!("{}@{}", a.name, node),
                             "bare": aspen_node::addr::bare(&a.name),
                             "title": a.title,
                             "summary": if reachable { a.summary.clone() } else { None },
@@ -2403,7 +2446,7 @@ const MESSAGE_BODY_MAX: usize = 34 * 1024 * 1024;
 
 async fn post_message(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(body): Json<MessageBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -2478,7 +2521,7 @@ async fn post_message(
     }
 }
 
-async fn post_interrupt(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn post_interrupt(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "interrupt", &bare, json!({})).await;
     }
@@ -2505,6 +2548,7 @@ async fn post_permission(
     Path((name, request_id)): Path<(String, String)>,
     Json(body): Json<PermissionBody>,
 ) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(
             &s,
@@ -2781,7 +2825,7 @@ struct MarketLibraryBody {
 
 async fn post_marketplace_library(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<MarketLibraryBody>,
 ) -> impl IntoResponse {
     if b.library
@@ -2823,7 +2867,7 @@ struct MarketBody {
 
 async fn put_marketplace(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<MarketBody>,
 ) -> impl IntoResponse {
     let now = s.node.inner.store.hlc_now();
@@ -2868,7 +2912,7 @@ async fn put_marketplace(
     }
 }
 
-async fn delete_marketplace(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn delete_marketplace(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     let cur = s
         .node
         .inner
@@ -3503,7 +3547,7 @@ struct ExportBody {
 
 async fn post_export(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(body): Json<ExportBody>,
 ) -> impl IntoResponse {
     if remote_parts(&s, &name).is_some() {
@@ -3572,7 +3616,7 @@ struct MoveBody {
 /// handler routes the request there.
 async fn post_move(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(body): Json<MoveBody>,
 ) -> impl IntoResponse {
     let Some(mesh) = s.node.inner.mesh() else {
@@ -3645,7 +3689,7 @@ async fn post_move(
 }
 
 /// The session's activity ledger (PROPOSALS §8), newest first.
-async fn get_activities(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_activities(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "activities", &bare, json!({})).await;
     }
@@ -3658,6 +3702,7 @@ async fn get_activities(State(s): S, Path(name): Path<String>) -> impl IntoRespo
 /// GET /api/agents/{name}/workflows/{run} — one workflow run: phases,
 /// agents, results, logs (PROPOSALS-2026-09-O §2.3).
 async fn get_workflow(State(s): S, Path((name, run)): Path<(String, String)>) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "workflow", &bare, json!({ "run": run })).await;
     }
@@ -3713,7 +3758,7 @@ async fn get_replicas(State(s): S) -> impl IntoResponse {
 }
 
 /// Is there a replica of this (remote) agent here, and is its home up?
-async fn get_agent_replica(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_agent_replica(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     let Some((bare, node)) = remote_parts(&s, &name) else {
         return Json(json!({ "replica": null, "home_up": true })).into_response();
     };
@@ -3787,7 +3832,7 @@ async fn get_usage(State(s): S, Query(q): Query<UsageQuery>) -> impl IntoRespons
 
 async fn get_agent_usage(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Query(q): Query<UsageQuery>,
 ) -> impl IntoResponse {
     let from = q.from.unwrap_or(0.0);
@@ -4018,6 +4063,7 @@ async fn get_notices(State(s): S, Query(q): Query<NoticesQuery>) -> impl IntoRes
 
 /// A subagent's own transcript, rehydrated like the session's.
 async fn get_subagent(State(s): S, Path((name, id)): Path<(String, String)>) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "subagent", &bare, json!({ "id": id })).await;
     }
@@ -4042,7 +4088,7 @@ async fn get_subagent(State(s): S, Path((name, id)): Path<(String, String)>) -> 
     }
 }
 
-async fn get_artifacts(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_artifacts(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "artifacts", &bare, json!({})).await;
     }
@@ -4077,7 +4123,7 @@ struct FilesQuery {
 /// the `file_list` op.
 async fn get_agent_files(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     axum::extract::Query(q): axum::extract::Query<FilesQuery>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4103,7 +4149,7 @@ struct RootBody {
 /// agent or every agent of its repo (PROPOSALS-2026-11-C §C-3).
 async fn post_agent_root(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<RootBody>,
 ) -> impl IntoResponse {
     agent_root(&s, &name, b, true).await
@@ -4112,7 +4158,7 @@ async fn post_agent_root(
 /// DELETE /api/agents/{name}/roots `{path, scope}` — stop serving it.
 async fn delete_agent_root(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<RootBody>,
 ) -> impl IntoResponse {
     agent_root(&s, &name, b, false).await
@@ -4139,7 +4185,7 @@ async fn agent_root(s: &AppState, name: &str, b: RootBody, add: bool) -> axum::r
 /// The newest files in the agent's repo (R-1 "recent").
 async fn get_agent_files_recent(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     axum::extract::Query(q): axum::extract::Query<FilesQuery>,
 ) -> impl IntoResponse {
     let limit = q.limit.unwrap_or(50);
@@ -4156,7 +4202,7 @@ async fn get_agent_files_recent(
 
 async fn get_agent_file(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     axum::extract::Query(q): axum::extract::Query<FileQuery>,
 ) -> axum::response::Response {
     use axum::http::header;
@@ -4316,7 +4362,7 @@ struct ReviveBody {
 
 async fn post_revive(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     body: Option<Json<ReviveBody>>,
 ) -> impl IntoResponse {
     let body = body.map(|Json(b)| b).unwrap_or_default();
@@ -4370,7 +4416,7 @@ struct BranchBody {
 /// Branch here: bookmark the current tip, fork, move the head.
 async fn post_branch(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     body: Option<Json<BranchBody>>,
 ) -> impl IntoResponse {
     let b = body.map(|j| j.0).unwrap_or_default();
@@ -4412,7 +4458,7 @@ struct MoveToBody {
 /// transcript it was on is kept as an earlier point.
 async fn post_move_to(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<MoveToBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4441,7 +4487,7 @@ struct KeepTranscriptBody {
 /// a fresh start. Answers `{ others }`.
 async fn post_keep_transcript(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<KeepTranscriptBody>,
 ) -> impl IntoResponse {
     let others_get = b.others_get.unwrap_or_else(|| "copy".into());
@@ -4470,7 +4516,7 @@ struct EffortBody {
 /// POST /api/agents/{name}/effort — the effort the agent runs at (A-10).
 async fn post_effort(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<EffortBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4498,7 +4544,7 @@ struct RenameBody {
 /// qualified on a peer).
 async fn post_rename(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<RenameBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4514,7 +4560,7 @@ async fn post_rename(
 
 /// Undo a branch before its first turn: the name goes back onto its
 /// transcript in place and the bookmark the branch left is removed.
-async fn post_branch_undo(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn post_branch_undo(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy_agent(&s, &node, "branch_undo", &bare, json!({})).await;
     }
@@ -4526,7 +4572,7 @@ async fn post_branch_undo(State(s): S, Path(name): Path<String>) -> impl IntoRes
 
 /// The agent's bookmarks (tips left behind by branch/swap, plus manual
 /// ones) and the lineage of its current head.
-async fn get_bookmarks(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_bookmarks(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "bookmarks", &bare, json!({})).await;
     }
@@ -4544,6 +4590,7 @@ async fn post_bookmark_resume(
     Path((name, id)): Path<(String, i64)>,
     body: Option<Json<ResumeBookmarkBody>>,
 ) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     let b = body.map(|j| j.0).unwrap_or_default();
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy_agent(
@@ -4562,6 +4609,7 @@ async fn post_bookmark_resume(
 }
 
 async fn delete_bookmark(State(s): S, Path((name, id)): Path<(String, i64)>) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "delete_bookmark", &bare, json!({ "id": id })).await;
     }
@@ -4600,7 +4648,7 @@ pub fn bookmarks_json(node: &Node, name: &str) -> Value {
     })
 }
 
-async fn delete_agent(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn delete_agent(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "shutdown", &bare, json!({})).await;
     }
@@ -4614,7 +4662,7 @@ async fn delete_agent(State(s): S, Path(name): Path<String>) -> impl IntoRespons
 
 async fn ws_events(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4779,7 +4827,7 @@ fn transcript_answer(items: Vec<Value>, found: bool, q: &TranscriptQuery) -> Val
 
 async fn get_transcript(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     axum::extract::Query(q): axum::extract::Query<TranscriptQuery>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -4961,7 +5009,7 @@ struct RepoQuery {
 /// The runtime's own view: handshake (commands/models/output style) plus the
 /// system/init inventory. This is the source for slash autocomplete and the
 /// loaded-skill/MCP panel — never parsed from disk.
-async fn get_runtime(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_runtime(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "runtime", &bare, json!({})).await;
     }
@@ -4971,7 +5019,7 @@ async fn get_runtime(State(s): S, Path(name): Path<String>) -> impl IntoResponse
     }
 }
 
-async fn get_context(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_context(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "context", &bare, json!({})).await;
     }
@@ -4988,7 +5036,7 @@ struct ModelBody {
 
 async fn post_model(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<ModelBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -5007,7 +5055,7 @@ struct ModeBody {
 
 async fn post_mode(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<ModeBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -5026,7 +5074,7 @@ struct TitleBody {
 
 async fn post_title(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<TitleBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -5045,7 +5093,7 @@ struct CharterBody {
 
 async fn post_charter(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<CharterBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -5719,7 +5767,7 @@ struct PreflightQuery {
 /// target, and whether a replica is held on the target.
 async fn get_move_preflight(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Query(q): Query<PreflightQuery>,
 ) -> impl IntoResponse {
     let source: Value = match remote_parts(&s, &name) {
@@ -5943,7 +5991,8 @@ struct BridgeCallBody {
 }
 
 async fn bridge_call(State(s): S, Json(b): Json<BridgeCallBody>) -> impl IntoResponse {
-    let tools = aspen_node::tools::build_tools(s.node.inner.clone(), b.agent);
+    let agent = fold_self(&s, &b.agent);
+    let tools = aspen_node::tools::build_tools(s.node.inner.clone(), agent);
     let args = if b.args.is_null() { json!({}) } else { b.args };
     match tools.call(&b.tool, args) {
         Ok(text) => Json(json!({ "text": text, "is_error": false })),
@@ -6094,7 +6143,9 @@ struct DmQuery {
 
 /// GET /api/dm?a&b — one conversation, whole: this node's rows and, for an
 /// agent on another node, that node's (merged by uuid, oldest first).
-async fn get_dm(State(s): S, Query(q): Query<DmQuery>) -> impl IntoResponse {
+async fn get_dm(State(s): S, Query(mut q): Query<DmQuery>) -> impl IntoResponse {
+    q.a = fold_self(&s, &q.a);
+    q.b = fold_self(&s, &q.b);
     let n = q.n.unwrap_or(200);
     let mut out: Vec<Value> = s
         .node
@@ -6599,7 +6650,7 @@ async fn post_channel(State(s): S, Json(b): Json<ChannelCreate>) -> impl IntoRes
     Json(json!({ "ok": true, "name": name })).into_response()
 }
 
-async fn delete_channel_route(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn delete_channel_route(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     match s
         .node
         .inner
@@ -6618,7 +6669,7 @@ struct MemberBody {
 
 async fn post_channel_member(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<MemberBody>,
 ) -> impl IntoResponse {
     let name = name.trim_start_matches('#');
@@ -6632,7 +6683,7 @@ async fn post_channel_member(
 
 async fn remove_channel_member_route(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<MemberBody>,
 ) -> impl IntoResponse {
     match s.node.inner.store.remove_channel_member(
@@ -6646,7 +6697,7 @@ async fn remove_channel_member_route(
 
 async fn get_channel_log(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Query(q): Query<LogQuery>,
 ) -> impl IntoResponse {
     let display = format!("#{}", name.trim_start_matches('#'));
@@ -7512,7 +7563,7 @@ async fn delete_skill(Query(q): Query<SkillQuery>) -> impl IntoResponse {
 // ------------------------------------------------------------ processes
 // (PROPOSALS-MCP.md §6.4): the session's child processes, and a stop.
 
-async fn get_processes(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn get_processes(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "processes", &bare, json!({})).await;
     }
@@ -7530,7 +7581,7 @@ struct ProcessStopBody {
 
 async fn post_process_stop(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<ProcessStopBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -7565,7 +7616,7 @@ struct McpQuery {
 
 async fn get_mcp(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Query(q): Query<McpQuery>,
 ) -> impl IntoResponse {
     let refresh = matches!(q.refresh.as_deref(), Some("1") | Some("true") | Some("yes"));
@@ -7581,7 +7632,7 @@ async fn get_mcp(
 /// `POST /api/agents/{name}/recap` (PROPOSALS-2026-09-C.md §1): the
 /// harness's own one-line recap. 409 while the session is busy or a
 /// recap is already in flight; 501 for a harness without one.
-async fn post_recap(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn post_recap(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "recap", &bare, json!({})).await;
     }
@@ -7598,6 +7649,7 @@ async fn post_mcp_reconnect(
     State(s): S,
     Path((name, server)): Path<(String, String)>,
 ) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(
             &s,
@@ -7624,6 +7676,7 @@ async fn post_mcp_toggle(
     Path((name, server)): Path<(String, String)>,
     Json(b): Json<McpToggleBody>,
 ) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(
             &s,
@@ -7644,6 +7697,7 @@ async fn post_mcp_auth(
     State(s): S,
     Path((name, server)): Path<(String, String)>,
 ) -> impl IntoResponse {
+    let name = fold_self(&s, &name);
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "mcp_auth", &bare, json!({ "server": server })).await;
     }
@@ -7663,7 +7717,7 @@ struct McpAddBody {
 
 async fn post_mcp_add(
     State(s): S,
-    Path(name): Path<String>,
+    AgentName(name): AgentName,
     Json(b): Json<McpAddBody>,
 ) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
@@ -7686,7 +7740,7 @@ async fn post_mcp_add(
     }
 }
 
-async fn post_reload(State(s): S, Path(name): Path<String>) -> impl IntoResponse {
+async fn post_reload(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy(&s, &node, "reload", &bare, json!({})).await;
     }

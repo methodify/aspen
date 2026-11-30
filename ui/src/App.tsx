@@ -22,6 +22,7 @@ import Preview from "./pages/Preview";
 import Search from "./pages/Search";
 import Palette from "./Palette";
 import { NewSessionHost, openNewSession } from "./sessionStart";
+import { setSelfNode } from "./agentAddr";
 import { NoticesBell, NoticesProvider } from "./notices";
 import { GlobalHotkeys, HotkeysProvider } from "./hotkeys";
 import { evictStaleTranscripts } from "./transcript";
@@ -661,6 +662,8 @@ export default function App() {
   const unreadMail = useMemo(() => (mailPoll.data?.mail ?? []).filter((m) => m.delivered_at == null), [mailPoll.data]);
   const needsCount = unreadMail.length;
   useEffect(() => setBadge(needsCount), [needsCount]);
+  // Which node this console talks to: a local name's full address.
+  useEffect(() => setSelfNode(nodePoll.data?.node), [nodePoll.data?.node]);
   // Hosted with nothing to talk to: the front door is the connect page.
   const loc = useLocation();
   const navTo = useNavigate();

@@ -3,6 +3,7 @@
 // first empty pane, or by splitting the board right or down.
 
 import { api, type BenchEntry, type Board, type BoardNode, type BoardPane } from "./api";
+import { qualify, sameAgent } from "./agentAddr";
 
 export type PlaceMode = "fill" | "right" | "down";
 
@@ -36,7 +37,7 @@ export function placeInLayout(layout: BoardNode, agent: string, how: PlaceMode):
  *  where it sat instead (PROPOSALS-2026-10-T §3). */
 export async function placeOnBoard(b: Board, agent: string, how: PlaceMode): Promise<void> {
   if (b.query) return; // dynamic boards compute their own panes
-  const next = (b.bench ?? []).some((e) => e.agent === agent) ? unbench(b, agent) : { ...b, layout: placeInLayout(b.layout, agent, how) };
+  const next = (b.bench ?? []).some((e) => sameAgent(e.agent, agent)) ? unbench(b, (b.bench ?? []).find((e) => sameAgent(e.agent, agent))!.agent) : { ...b, layout: placeInLayout(b.layout, agent, how) };
   await api.patchBoard(b.id, boardPatch(b, next));
 }
 
@@ -45,7 +46,13 @@ const PATCH_FIELDS = ["name", "layout", "query", "pairs", "bench", "tab_order", 
 
 /** What changed from `base` to `next`, as a patch (A-9): a field gone is
  *  `null`, so the node clears it. */
-export function boardPatch(base: Board | null, next: Board): Partial<Board> {
+export function boardPatch(base: Board | null, nextIn: Board): Partial<Board> {
+  // Members are recorded by full address (PROPOSALS-2026-11-E): a pane
+  // written `x@repo` here is `x@repo@<this node>`, so the project still
+  // finds it from a console attached to another node.
+  const next = qualifyMembers(nextIn);
+  // The base the same way, so a board that only changed spelling is no edit.
+  base = base ? qualifyMembers(base) : base;
   const out: Record<string, unknown> = {};
   for (const k of PATCH_FIELDS) {
     const a = base ? (base as unknown as Record<string, unknown>)[k] : undefined;
@@ -53,6 +60,16 @@ export function boardPatch(base: Board | null, next: Board): Partial<Board> {
     if (JSON.stringify(a ?? null) !== JSON.stringify(b ?? null)) out[k] = b ?? null;
   }
   return out as Partial<Board>;
+}
+
+/** A board with every member named by its full address. */
+export function qualifyMembers(b: Board): Board {
+  return {
+    ...b,
+    layout: mapTree(b.layout, (p) => (p.agent ? { ...p, agent: qualify(p.agent) } : p)),
+    bench: b.bench ? b.bench.map((e) => ({ ...e, agent: qualify(e.agent) })) : b.bench,
+    tab_order: b.tab_order ? b.tab_order.map((t) => (t.startsWith("pane:") ? t : qualify(t))) : b.tab_order,
+  };
 }
 
 /** Put `agent` on the board with this id, if it exists; returns whether it did. */

@@ -312,6 +312,9 @@ export interface Agent {
   last_tool?: string | null;
   /** When it last worked: its transcript's modification time (epoch s). */
   last_active?: number | null;
+  /** Its full address, `name@repo@node`, the same from every node
+   *  (PROPOSALS-2026-11-E); absent from a node before v0.57.1. */
+  address?: string;
   /** A remote agent's role: its charter's first line (its charter stays on its node). */
   role?: string | null;
   /** The effort the operator chose (low … max); absent is the model's default. */
