@@ -45,6 +45,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 
+## Shipped — 2026-11-30: plain words on the project page; stop all (v0.57.2, queued)
+
+- **Hover text in plain words**: the project page's controls (pause, archive, in rail, layout, tabs, broadcast, the status chip, ⋯ and its menu, the pane, bench and pair buttons, and the Team view's desk checkbox and remove) say what happens and who is affected, in the house writing style (pause and archive keep the agents running; the bench keeps them on the team).
+- **Start all, stop all**: *start the stopped* is now *start all (N)*: it starts the stopped agents on the desk, not the bench. *Stop all (N)* is new: it stops every running agent on the project, desk and bench, after you confirm (an agent mid-turn is interrupted). Both are in ⋯ on a phone.
+- Verified in the browser: stop all stopped a desk agent and a benched one; start all then started only the desk agent. A hooks-order crash in the first build (React #310) was found and fixed there.
+
 ## Shipped — 2026-11-30: one name for an agent, everywhere (v0.57.1)
 
 Proposal 2026-11-E (PROPOSALS-2026-11-E.md); closes A-1.

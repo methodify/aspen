@@ -53,7 +53,7 @@ export function TeamView({
         <div className="project-team-head mono-meta">
           <span>{members.length} on the team · {onDesk} on the desk</span>
           <span style={{ flex: 1 }} />
-          <span title="on the desk: shown as a pane; off: benched, still on the team (it keeps its briefings and the team thread)">desk</span>
+          <span title="Checked: on the desk, shown as a pane. Unchecked: on the bench, still on the team and still told project updates, but not shown and not started by &quot;start all&quot;.">desk</span>
         </div>
       )}
       {members.length === 0 && <div className="empty">no one on this project yet</div>}
@@ -69,7 +69,7 @@ export function TeamView({
             <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
             <span className="mono-meta project-member-state">{state}</span>
             <span className="mono-meta project-member-when">{a?.last_active ? relTime(a.last_active) : ""}</span>
-            <label className="project-member-desk" title={m.benched ? "benched: on the team, not on the desk — check to put it back" : "on the desk — uncheck to bench it (still on the team)"}>
+            <label className="project-member-desk" title={m.benched ? "On the bench: still on the team, but not shown on the desk and not started by \"start all\". To put it back on the desk, check this." : "On the desk: shown as a pane. To move it to the bench, uncheck this. It stays on the team and keeps running; it isn't shown."}>
               <input
                 type="checkbox"
                 checked={!m.benched}
@@ -86,7 +86,7 @@ export function TeamView({
                     <button type="button" className="btn ghost sm" onClick={() => setConfirm(null)}>keep</button>
                   </>
                 ) : (
-                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(m.agent)} title="no longer on this project's team (told on its next turn)">remove…</button>
+                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(m.agent)} title="Take this agent off the project (it is told on its next turn). The agent keeps running.">remove…</button>
                 )}
               </span>
             )}
