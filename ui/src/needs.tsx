@@ -62,7 +62,7 @@ export function PermCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAnswere
   const canAlways = hasSuggestions(prompt.suggestions);
   // What "always allow" grants, in words (the pane's card said it; now
   // this one, the only one, does).
-  const grantScope = canAlways ? (summarizeSuggestions(prompt.suggestions) ?? "the harness's suggested rule") : null;
+  const grantScope = canAlways ? (summarizeSuggestions(prompt.suggestions) ?? "the runtime's suggested rule") : null;
   const summary = summarizeInput(prompt.input);
   // The harness's own decision set (HARNESSES.md §1); when present it is
   // the buttons, and the chosen id goes back verbatim.
@@ -102,7 +102,7 @@ export function PermCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAnswere
       </div>
       <div className="needs-body">
         {summary.length === 0 && !expanded ? (
-          <div className="mono-meta">no summarizable input</div>
+          <div className="mono-meta">no input to summarize</div>
         ) : (
           !expanded &&
           summary.map(({ k, v }) => (
@@ -123,7 +123,7 @@ export function PermCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAnswere
               <input
                 autoFocus
                 className="deny-input"
-                placeholder="why not — shown to the model"
+                placeholder="why not — the agent sees this"
                 value={denyMsg}
                 onChange={(e) => setDenyMsg(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void answer({ allow: false, message: denyMsg.trim() || undefined, decision_id: denyId })}
@@ -331,7 +331,7 @@ export function MemoryConflictCard({ c, onDone }: { c: MemoryConflict; onDone: (
     <div className="need-card need-cue" style={{ flexWrap: "wrap" }}>
       <span className="chip mono" style={{ color: "var(--sig-normal)" }}>memory conflict</span>
       <span>
-        <span className="mono">#{c.handle}</span> memory <span className="mono">{c.rel}</span> was edited here and on {c.from} since the two last agreed; {c.from}'s copy is beside it as <span className="mono">{c.copy}</span>
+        <span className="mono">#{c.handle}</span> memory <span className="mono">{c.rel}</span> was changed here and on {c.from} since the two last matched; {c.from}'s copy is next to it as <span className="mono">{c.copy}</span>
       </span>
       <span className="mono-meta">{relTime(c.at)} ago</span>
       {c.node && <NodeChip node={c.node} />}
@@ -372,15 +372,15 @@ export function AdoptionCard({ a, onDone }: { a: Adoption; onDone: () => void })
   }
   return (
     <div className="need-card need-cue" style={{ flexWrap: "wrap" }}>
-      <span className="chip mono" style={{ color: "var(--sig-normal)" }}>{a.kind === "fork" ? "forked" : "driven elsewhere"}</span>
+      <span className="chip mono" style={{ color: "var(--sig-normal)" }}>{a.kind === "fork" ? "forked" : "in use elsewhere"}</span>
       {a.kind === "fork" ? (
         <span>
-          a branch of <span className="mono">@{bare}</span>’s session appeared from {who}
+          a branch of <span className="mono">@{bare}</span>’s session was started from {who}
           {a.title ? <span className="dim"> — “{a.title}”</span> : null}
         </span>
       ) : (
         <span>
-          <span className="mono">@{bare}</span>’s session is being driven from {who} while the agent is down
+          <span className="mono">@{bare}</span>’s session is in use from {who} while the agent is stopped
           {a.title ? <span className="dim"> — “{a.title}”</span> : null}
         </span>
       )}
@@ -389,7 +389,7 @@ export function AdoptionCard({ a, onDone }: { a: Adoption; onDone: () => void })
       <span style={{ flex: 1 }} />
       {a.kind === "fork" && splitName === null && (
         <>
-          <button className="btn sm" disabled={busy} onClick={() => void act("carry")} title={`@${bare} moves onto the branch; the transcript it is on is kept as an earlier point`}>
+          <button className="btn sm" disabled={busy} onClick={() => void act("carry")} title={`@${bare} continues on the branch; its current transcript is kept as an earlier point`}>
             move @{bare} here
           </button>
           <button className="btn sm" disabled={busy} onClick={() => setSplitName(`${bare}-2`)} title="the branch becomes a new agent; the original keeps its session">
@@ -418,8 +418,8 @@ export function AdoptionCard({ a, onDone }: { a: Adoption; onDone: () => void })
         </>
       )}
       {a.kind === "resumed" && (
-        <button className="btn sm" disabled={busy} onClick={() => void act("revive")} title="bring the agent back on this session (once the other side is done with it)">
-          revive @{bare}
+        <button className="btn sm" disabled={busy} onClick={() => void act("revive")} title="start the agent again on this session (after the other program is done with it)">
+          start @{bare} again
         </button>
       )}
       <button className="btn ghost sm" disabled={busy} onClick={() => void act("ignore")}>ignore</button>

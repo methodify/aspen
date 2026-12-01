@@ -205,15 +205,15 @@ function ConfirmNow({
     <Modal title={`Update ${row.node} now`} onClose={onClose}>
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <span>
-          This restarts the node without waiting for sessions to go idle. Every session is revived afterwards, but a
-          turn in flight is lost — its last tool call does not complete.
+          This restarts the node without waiting for its agents to go idle. Every agent starts again afterward. An agent
+          in the middle of a turn loses that turn, and its last tool call does not finish.
         </span>
         {busy.length > 0 ? (
           <span className="mono" style={{ color: "var(--sig-gate)" }}>
             busy right now: {busy.map((a) => `@${a.bare ?? a.name}`).join(", ")}
           </span>
         ) : (
-          <span className="mono-meta">no session on {row.node} is mid-turn right now.</span>
+          <span className="mono-meta">no agent on {row.node} is in the middle of a turn.</span>
         )}
         <div className="mesh-row">
           <span style={{ flex: 1 }} />
@@ -326,8 +326,8 @@ function PolicyEditor({
         </div>
         <span className="micro" style={{ color: "var(--text-dim)" }}>
           {mode === "auto"
-            ? "apply a newer release once every session has been idle 5 min, nothing is pending, and nothing just spawned"
-            : "check and show; never apply on its own"}
+            ? "install a newer release when every agent has been idle for 5 min, nothing is pending, and no agent started recently"
+            : "check for releases and show them; never install without you"}
         </span>
       </div>
       <div className="mesh-row">
@@ -340,7 +340,7 @@ function PolicyEditor({
         </label>
       </div>
       <div className="mesh-row">
-        {initial.skip && <span className="mono-meta">snoozed: v{initial.skip}</span>}
+        {initial.skip && <span className="mono-meta">skipped: v{initial.skip}</span>}
         <span style={{ flex: 1 }} />
         {msg && <span className="mono-meta" style={{ color: "var(--live)" }}>{msg}</span>}
         <button className="btn sm" disabled={busy} onClick={() => void save(false)}>save</button>
@@ -395,7 +395,7 @@ function NodeRowView({
           </span>
         )}
         {row.inventory?.claude_version && (
-          <span className="mono-meta" title="harness version on this node">claude {row.inventory.claude_version.split(" ")[0]}</span>
+          <span className="mono-meta" title="Claude version on this node">claude {row.inventory.claude_version.split(" ")[0]}</span>
         )}
         {row.inventory && (
           <span className="mono-meta" title={`${row.inventory.os}/${row.inventory.arch} · pid ${row.inventory.pid}`}>
@@ -409,17 +409,17 @@ function NodeRowView({
         <span style={{ flex: 1 }} />
         {canAct && !draining && !updating && row.available && (
           <>
-            <button className="btn sm" onClick={() => void onAct("update", () => api.requestUpdate("quiet", target))} title="drain: refuse new sessions, wait until every session is idle, then update and revive">
+            <button className="btn sm" onClick={() => void onAct("update", () => api.requestUpdate("quiet", target))} title="refuse new agents, wait until every agent is idle, then update and start the agents again">
               update
             </button>
-            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="interrupts turns in flight">
+            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="update without waiting; interrupts agents in the middle of a turn">
               update now
             </button>
           </>
         )}
         {canAct && draining && (
           <>
-            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop waiting; restart through whatever is running">
+            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop waiting and update; interrupts agents in the middle of a turn">
               now
             </button>
             <button className="btn ghost sm" onClick={() => void onAct("cancel", () => api.cancelUpdate(target))}>cancel</button>
@@ -521,7 +521,7 @@ export function ServicingPanel() {
     ? self.available && !self.skipped
       ? `v${self.available.version} available · ${fs.behind.length} of ${fs.rows.length} node${fs.rows.length === 1 ? "" : "s"} behind`
       : self.withdrawn
-        ? `running v${self.current}, newer than the latest published (v${self.latest}) — withdrawn?`
+        ? `running v${self.current}, newer than the latest published v${self.latest}; that release may have been withdrawn`
         : self.last_check?.ok === false
           ? `last check failed: ${self.last_check.error}`
           : self.last_check
@@ -544,16 +544,16 @@ export function ServicingPanel() {
               notes {showNotes ? "▴" : "▾"}
             </button>
             {meshed && !(fs.rollout && !fs.rollout.finished) && (
-              <button className="btn primary sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title="one node at a time, each when quiet, this node last">
+              <button className="btn primary sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title="update one node at a time, each when its agents are idle, this node last">
                 update fleet
               </button>
             )}
             <button
               className="btn ghost sm"
-              onClick={() => void act("snooze", () => api.setUpdatePolicy({ ...self.policy, skip: self.available!.version }, meshed ? "*" : undefined))}
-              title="ignore this version (every node)"
+              onClick={() => void act("skip", () => api.setUpdatePolicy({ ...self.policy, skip: self.available!.version }, meshed ? "*" : undefined))}
+              title="skip this version on every node"
             >
-              snooze v{self.available.version}
+              skip v{self.available.version}
             </button>
           </>
         )}
@@ -627,7 +627,7 @@ export function UpdateCard() {
       ) : self.withdrawn ? (
         <span className="mono">
           this node runs v{self.current}, newer than the latest published v{self.latest}
-          <span className="mono-meta"> · aspen update --version v{self.latest} to go back</span>
+          <span className="mono-meta"> · to go back, run aspen update --version v{self.latest}</span>
         </span>
       ) : null}
       {busyNodes.map((r) => (
@@ -655,11 +655,11 @@ export function UpdateCard() {
       )}
       {available && self.state.state === "ready" && !(rollout && !rollout.finished) && (
         meshed ? (
-          <button className="btn sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title="one node at a time, each when quiet, this node last">
+          <button className="btn sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title="update one node at a time, each when its agents are idle, this node last">
             update fleet
           </button>
         ) : (
-          <button className="btn sm" onClick={() => void act("update", () => api.requestUpdate("quiet"))} title="wait until every session is idle, then update and revive">
+          <button className="btn sm" onClick={() => void act("update", () => api.requestUpdate("quiet"))} title="wait until every agent is idle, then update and start the agents again">
             update
           </button>
         )
@@ -670,10 +670,10 @@ export function UpdateCard() {
       {available && (
         <button
           className="btn ghost sm"
-          onClick={() => void act("snooze", () => api.setUpdatePolicy({ ...self.policy, skip: available.version }, meshed ? "*" : undefined))}
-          title="ignore this version"
+          onClick={() => void act("skip", () => api.setUpdatePolicy({ ...self.policy, skip: available.version }, meshed ? "*" : undefined))}
+          title="skip this version"
         >
-          snooze
+          skip
         </button>
       )}
       <button className="btn ghost sm" onClick={() => nav("/mesh?view=list#nodes")}>nodes</button>

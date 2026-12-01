@@ -59,10 +59,10 @@ export default function Preview() {
         {harness && harness !== "claude" && <span className="chip mono">{harness}</span>}
         <span className="mono-meta" title={session}>{session.slice(0, 8)}</span>
         {items && <span className="mono-meta">{items.filter((i) => i.role === "user" && !i.bus).length} msgs</span>}
-        <span className="chip mono" title="reading the transcript only; nothing is running">preview</span>
+        <span className="chip mono" title="a read-only view of the transcript; no agent is running">preview</span>
         <span style={{ flex: 1 }} />
         <input className="mono" value={name} onChange={(e) => setName(e.target.value)} placeholder={slugify(title) || "name"} style={{ width: 160 }} spellCheck={false} onKeyDown={(e) => e.key === "Enter" && void resume()} />
-        <button className="btn primary sm" disabled={starting} onClick={() => void resume()} title="start a session under this name on this transcript">{starting ? "…" : "resume as"}</button>
+        <button className="btn primary sm" disabled={starting} onClick={() => void resume()} title="start an agent with this name that continues this session">{starting ? "…" : "resume as"}</button>
       </div>
       {title && <h2 className="preview-title">{title}</h2>}
       <ErrorBar error={err} />

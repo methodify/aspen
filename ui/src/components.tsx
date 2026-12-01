@@ -64,7 +64,7 @@ export function BoardMeter({ bars, label }: { bars: Presence[]; label?: string }
     shown = [...Array<Presence>(b).fill("busy"), ...Array<Presence>(i).fill("idle"), ...Array<Presence>(o).fill("off")];
   }
   return (
-    <span className="board-meter" role="img" aria-label={label ?? `${bars.length} sessions`}>
+    <span className="board-meter" role="img" aria-label={label ?? `${bars.length} agents`}>
       {shown.map((p, k) => (
         <i key={k} className={p} />
       ))}
@@ -96,10 +96,10 @@ export function ClassSelect({
           onClick={() => onChange(o.u)}
           title={
             o.u === "gating"
-              ? "gating — interrupt the recipient's turn now"
+              ? "gating — interrupts the recipient's turn now"
               : o.u === "notice"
-                ? "notice — ambient, never interrupts or wakes"
-                : "normal — arrives at a turn boundary, or wakes an idle agent"
+                ? "notice — the recipient sees it later; it never interrupts or wakes an agent"
+                : "normal — arrives when the current turn ends, or wakes an idle agent"
           }
         >
           {o.label}

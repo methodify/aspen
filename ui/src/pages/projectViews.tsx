@@ -69,7 +69,7 @@ export function TeamView({
             <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
             <span className="mono-meta project-member-state">{state}</span>
             <span className="mono-meta project-member-when">{a?.last_active ? relTime(a.last_active) : ""}</span>
-            <label className="project-member-desk" title={m.benched ? "On the bench: still on the team, but not shown on the desk and not started by \"start all\". To put it back on the desk, check this." : "On the desk: shown as a pane. To move it to the bench, uncheck this. It stays on the team and keeps running; it isn't shown."}>
+            <label className="project-member-desk" title={m.benched ? "On the bench: still on the team, but not shown on the desk and not started by \"start all\". To put it back on the desk, check this." : "On the desk: shown as a pane. To move it to the bench, uncheck this. It stays on the team and keeps running, but is not shown."}>
               <input
                 type="checkbox"
                 checked={!m.benched}
@@ -95,7 +95,7 @@ export function TeamView({
       })}
       {!readOnly && (
         <div className="project-team-add">
-          <button type="button" className="btn sm" onClick={onAdd}>+ add a member</button>
+          <button type="button" className="btn sm" onClick={onAdd}>+ add an agent</button>
           <span className="mono-meta">an agent from anywhere on the mesh, or a new one</span>
         </div>
       )}
@@ -145,7 +145,7 @@ export function CharterNotesView({ board, readOnly, onSave }: { board: Board; re
   };
   return (
     <div className="project-texts">
-      {field("charter", charter, setCharter, "charter", "every member reads this at spawn; a change reaches them on their next turn (it never wakes them)", "What this project is for, how the team works, what done means. Each agent's own charter (its role) comes after it.")}
+      {field("charter", charter, setCharter, "charter", "each agent reads this when it starts. Agents see a change on their next turn; saving does not prompt them.", "What this project is for, how the team works, what done means. Each agent's own charter (its role) comes after it.")}
       {field("notes", notes, setNotes, "your notes", "only you: never sent to an agent", "Anything for your own reference: links, decisions, what to check next.")}
     </div>
   );
@@ -174,13 +174,13 @@ function Decisions({ board, readOnly, onChanged }: { board: Board; readOnly: boo
     <div className="project-decisions">
       <div className="project-text-head">
         <span className="label">decisions</span>
-        <span className="mono-meta">pinned here and in every new member's briefing</span>
+        <span className="mono-meta">pinned here and given to each agent that joins</span>
       </div>
       {pinned.map((d) => (
         <div key={d.id} className="project-decision">
           <span className="project-decision-text">{d.text}</span>
           <span className="mono-meta">{who(d.by)} · {relTime(d.at)}</span>
-          {!readOnly && <button type="button" className="btn ghost sm" onClick={() => pin(d, false)} title="no longer pinned (kept below)">unpin</button>}
+          {!readOnly && <button type="button" className="btn ghost sm" onClick={() => pin(d, false)} title="Unpin it. It moves to the unpinned list below.">unpin</button>}
         </div>
       ))}
       {old.length > 0 && (
@@ -249,7 +249,7 @@ export function ActivityView({ board, readOnly, onChanged }: { board: Board; rea
             className="project-textarea"
             rows={3}
             value={draft}
-            placeholder="To the whole team, on the project's thread (an idle member wakes to it)."
+            placeholder="A message to every agent on the team, on the project's thread. An idle agent starts a turn when it arrives."
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -272,7 +272,7 @@ export function ActivityView({ board, readOnly, onChanged }: { board: Board; rea
       )}
       {err && <div className="error-text mono-meta">{err}</div>}
       {!items && !err && <div className="dim">loading…</div>}
-      {items && list.length === 0 && <div className="empty">nothing yet: joins, the charter, status changes and the team's messages show here</div>}
+      {items && list.length === 0 && <div className="empty">nothing yet. Agents joining and leaving, charter changes, status changes, and team messages show here.</div>}
       {list.map((it, i) => (
         <div key={i} className={`project-act ${it.kind}`}>
           <span className="mono-meta project-act-when" title={new Date(it.ts * 1000).toLocaleString()}>{relTime(it.ts)}</span>
@@ -335,7 +335,7 @@ function FilePreview({ board, file, version, readOnly, onSaved }: { board: Board
           setImg(url);
         } else if (b.type.startsWith("text/") || b.type.startsWith("application/json")) {
           setText(await b.text());
-        } else setErr(`binary (${size(b.size)}): download it to open`);
+        } else setErr(`binary file (${size(b.size)}): to open it, download it`);
       })
       .catch((e) => !stop && setErr(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -453,7 +453,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
         )}
       </div>
       <div className="mono-meta project-files-hint">
-        Every member's node keeps these; each member finds them in its repo at <span className="mono">.aspen/projects/…</span> (kept out of git), and what anyone changes there is shared within seconds.
+        Each agent's node keeps a copy. Each agent finds them in its repo at <span className="mono">.aspen/projects/…</span> (ignored by git), and a change there reaches the others within seconds.
       </div>
       {newPath !== null && (
         <form
@@ -478,7 +478,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
         </form>
       )}
       {err && <div className="error-text mono-meta">{err}</div>}
-      {data && files.length === 0 && <div className="empty">no files yet: upload or drop some here, or a member writes one</div>}
+      {data && files.length === 0 && <div className="empty">no files yet. Upload files or drop them here, or an agent writes one.</div>}
       {files.map((f) => {
         const isOpen = open?.path === f.path;
         return (
@@ -487,8 +487,8 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
               <button type="button" className="link mono project-file-path" onClick={() => setOpen(isOpen ? null : { path: f.path, version: null, history: false })}>
                 {f.path}
               </button>
-              {f.conflict && <span className="chip mono" title="written apart from the version at its own name; both kept, nothing lost">both kept</span>}
-              {f.here === false && <span className="mono-meta" title={`on ${f.node}; fetched when opened`}>not here yet</span>}
+              {f.conflict && <span className="chip mono" title="Conflict copy: this file and the original were changed at the same time, so this version was saved under a new name. Both versions are kept.">conflict copy</span>}
+              {f.here === false && <span className="mono-meta" title={`The file is on ${f.node}. It is copied here when you open it.`}>not here yet</span>}
               <span className="mono-meta">{size(f.size)}</span>
               <span className="mono-meta">{who(f.by)}</span>
               <span className="mono-meta" title={new Date(f.at * 1000).toLocaleString()}>{relTime(f.at)}</span>
@@ -506,7 +506,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
                     <button type="button" className="btn ghost sm" onClick={() => setConfirm(null)}>keep</button>
                   </>
                 ) : (
-                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(f.path)} title="every member's copy goes; its history stays for restore">delete…</button>
+                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(f.path)} title="Delete it from every agent's copy. Its history is kept, so you can restore it.">delete…</button>
                 ))}
             </div>
             {isOpen && open?.history && (
@@ -563,7 +563,7 @@ export function SearchView({ board, members }: { board: Board; members: string[]
   return (
     <div className="project-search">
       <form className="project-compose-row" onSubmit={run}>
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="search the members' transcripts, the files and the team thread" autoFocus />
+        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="search the agents' transcripts, the files, and the team thread" autoFocus />
         <button type="submit" className="btn primary sm" disabled={busy || q.trim().length < 2}>{busy ? "searching…" : "search"}</button>
       </form>
       {err && <div className="error-text mono-meta">{err}</div>}

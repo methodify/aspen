@@ -73,7 +73,7 @@ export function PathPicker({
       <div className="trust-panel picker path-picker" role="dialog" aria-label={title ?? "choose a path"} onClick={(e) => e.stopPropagation()}>
         <div className="trust-head">
           <span className="label">{title ?? (mode === "dir" ? "Choose a folder" : "Choose a file")}</span>
-          <span className="mono-meta">{node ? `on ${node}` : "on this node"} · names only, nothing is opened</span>
+          <span className="mono-meta">{node ? `on ${node}` : "on this node"} · shows names only and opens no file</span>
           <span style={{ flex: 1 }} />
           <button className="btn ghost sm" onClick={onClose}>esc</button>
         </div>
@@ -108,7 +108,7 @@ export function PathPicker({
             }}
           >
             <input className="picker-search mono" placeholder="folder name" value={naming} onChange={(e) => setNaming(e.target.value)} autoFocus aria-label="new folder name" />
-            <button type="submit" className="btn primary sm" disabled={!naming.trim()}>make it</button>
+            <button type="submit" className="btn primary sm" disabled={!naming.trim()}>make folder</button>
             <button type="button" className="btn ghost sm" onClick={() => setNaming(null)}>cancel</button>
           </form>
         )}
@@ -144,7 +144,7 @@ export function PathPicker({
               );
             })}
           {list?.dir && entries.length === 0 && <div className="dim" style={{ padding: 8 }}>{q ? "nothing matches" : "empty"}</div>}
-          {list?.truncated && <div className="mono-meta" style={{ padding: 8 }}>the first 2,000 entries; filter to narrow</div>}
+          {list?.truncated && <div className="mono-meta" style={{ padding: 8 }}>showing the first 2,000 entries. To see others, type a filter.</div>}
         </div>
       </div>
     </div>

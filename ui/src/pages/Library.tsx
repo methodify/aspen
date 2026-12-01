@@ -239,7 +239,7 @@ function ImportRow({ onDone }: { onDone: () => void }) {
   if (!open) {
     return (
       <div style={{ display: "flex", justifyContent: "flex-end", marginTop: -8 }}>
-        <button type="button" className="btn ghost sm" onClick={() => setOpen(true)} title="a repo with its sessions from an .aspen-repo file: a new repo, or on top of one that is here">
+        <button type="button" className="btn ghost sm" onClick={() => setOpen(true)} title="import a repo and its sessions from an .aspen-repo file, as a new repo or into an existing one">
           import a repo…
         </button>
       </div>
@@ -313,7 +313,7 @@ function HarnessDefaults() {
     >
       <span className="label">Runtime defaults</span>
       <span className="micro" style={{ color: "var(--text-mid)" }}>
-        extra CLI args every session of a runtime starts with — mesh-wide, or overridden for one node; synced to every node like templates. Per-session args come after these.
+        extra CLI args that every agent of a runtime starts with, for all nodes or overridden for one node. They sync to every node, like templates. An agent's own args come after these.
       </span>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="all nodes, or one node's override">
@@ -333,7 +333,7 @@ function HarnessDefaults() {
             setArgs(e.target.value);
             setSaved(false);
           }}
-          placeholder={harness === "claude" ? "e.g. --chrome" : "e.g. -c model=\"gpt-5.6-sol\""}
+          placeholder={harness === "claude" ? "for example, --chrome" : "for example, -c model=\"gpt-5.6-sol\""}
           className="mono"
           style={{ flex: 1, minWidth: 240 }}
           spellCheck={false}
@@ -586,7 +586,7 @@ function RepoStrip({
               setHandleDraft(repo.handle ?? "");
               setRenaming(true);
             }}
-            title="repo handle: agents here are addressed as name@handle, and #handle is its channel — click to rename (stop its sessions first)"
+            title="repo handle: agents here are addressed as name@handle, and #handle is the repo's channel. To rename it, stop its agents first, then click."
           >
             #{repo.handle ?? "?"}
           </button>
@@ -622,9 +622,9 @@ function RepoStrip({
           skip permissions
         </label>
         <span className="micro" style={{ color: "var(--text-dim)" }}>
-          runs sessions without permission prompts
+          agents here run without permission prompts
         </span>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="the runtime new sessions here use unless the session says otherwise">
+        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="the runtime new agents in this repo use, unless you choose another when you start one">
           runtime
           <select
             value={repo.default_harness ?? ""}
@@ -641,7 +641,7 @@ function RepoStrip({
         <span style={{ flex: 1 }} />
         {!namingNew && (
           <button type="button" className="btn sm" onClick={() => setNamingNew(true)}>
-            new session
+            new agent
           </button>
         )}
         {!node && (
@@ -650,7 +650,7 @@ function RepoStrip({
             className="btn ghost sm"
             aria-expanded={skillsOpen}
             onClick={() => setSkillsOpen((v) => !v)}
-            title="this repo's skills and commands (.claude/*.md); saves reload live sessions"
+            title="this repo's skills and commands (.claude/*.md); saving reloads its running agents"
           >
             skills {skillsOpen ? "▴" : "▾"}
           </button>
@@ -981,9 +981,9 @@ function RepositoriesSection({
       <LinksSection />
 
       <div className="mesh-start-row" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="after starting, resuming or reviving a session from this page: open it, or stay here to start several">
+        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="when on, you stay on this page after you start or resume an agent, so you can start several. When off, the agent opens.">
           <input type="checkbox" checked={stayHere} onChange={(e) => setStayHere(e.target.checked)} />
-          stay here after starting a session
+          stay here after starting an agent
         </label>
         {started.length > 0 && (
           <span className="mono-meta" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -1020,8 +1020,8 @@ function RepositoriesSection({
             {visible.length === 0 ? (
               <Empty mark="◦">
                 {n.reachable
-                  ? "No repositories here yet — discover, or start a session."
-                  : "Node unreachable; its repositories are hidden until the link is back."}
+                  ? "No repositories on this node yet. To find some, use discover, or add one above."
+                  : "This node is unreachable. Its repositories show again when the connection returns."}
               </Empty>
             ) : (
               visible.map((r) => {
@@ -1146,7 +1146,7 @@ function RepositoriesSection({
                   title={
                     n.self
                       ? "find repos from this machine's Claude Code sessions"
-                      : `run discovery on ${n.node} — its repos register there`
+                      : `find repos from ${n.node}'s Claude Code sessions; they register on ${n.node}`
                   }
                 >
                   {discovering === n.node ? "discovering…" : "discover"}
@@ -1343,7 +1343,7 @@ function SkillsSection({ repos }: { repos: Repo[] }) {
       const res = await api.writeSkill(repo, selected.rel, content, true);
       setSavedContent(content);
       setSaveNote(
-        `saved · reloaded ${res.reloaded_sessions} live session${res.reloaded_sessions === 1 ? "" : "s"}`,
+        `saved · reloaded ${res.reloaded_sessions} running agent${res.reloaded_sessions === 1 ? "" : "s"}`,
       );
       // Descriptions may have changed; refresh the listing quietly.
       void refreshList(repo).catch(() => {});
@@ -1395,7 +1395,7 @@ function SkillsSection({ repos }: { repos: Repo[] }) {
       setLoadError(null);
       setConfirmDelete(false);
       setSaveNote(
-        `created · reloaded ${res.reloaded_sessions} live session${res.reloaded_sessions === 1 ? "" : "s"}`,
+        `created · reloaded ${res.reloaded_sessions} running agent${res.reloaded_sessions === 1 ? "" : "s"}`,
       );
     } catch (e) {
       setSaveError(`create: ${errText(e)}`);
@@ -1509,7 +1509,7 @@ function SkillsSection({ repos }: { repos: Repo[] }) {
             {entries === null && !listError && <span className="mono-meta">loading…</span>}
             {entries !== null && entries.length === 0 && !listError && (
               <Empty mark="—">
-                No skills yet — create one with <span className="mono">+ skill</span>.
+                No skills or commands yet. To make one, use <span className="mono">+ skill</span> or <span className="mono">+ command</span>.
               </Empty>
             )}
             {entries !== null && entries.length > 0 && (
@@ -1636,7 +1636,7 @@ function ReplicasSection() {
     <div className="strip flat" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 14 }}>
       <span className="label">Replicas held here · {rows.length}</span>
       <span className="micro" style={{ color: "var(--text-dim)" }}>
-        transcripts streamed from peers that replicate to this node; readable when their node is down, and a move can start from one.
+        transcripts that peers copy to this node as they change. You can read them while their node is down, and you can start a copy of the agent here from one.
       </span>
       {[...byNode.entries()].map(([node, rs]) => (
         <div key={node} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1666,7 +1666,7 @@ function LinksSection() {
     <div className="strip flat" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 14 }}>
       <span className="label">Links · {links.length}</span>
       <span className="micro" style={{ color: "var(--text-dim)" }}>
-        declared pathways; the purpose is what the agents on the from-side are told. Draw new ones on the map.
+        links you declared. The agents on the from side are told each link's purpose. To add a link, draw it on the map.
       </span>
       <ErrorBar error={err} />
       {links.map((l) => (

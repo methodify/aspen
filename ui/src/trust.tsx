@@ -194,8 +194,8 @@ export function useTrustedStart(): {
         </div>
         <div className="mono trust-path">{pending.req.repo}</div>
         <p className="trust-lede">
-          Sessions here run without the terminal's trust prompt. This is
-          everything the repository will execute automatically, before it runs:
+          Agents here start without the terminal's trust prompt. Before you
+          start one, here is everything this repository runs automatically:
         </p>
         {pending.autorun ? (
           <div className="trust-lists">
@@ -206,18 +206,18 @@ export function useTrustedStart(): {
             />
             <AutorunSection
               title="MCP servers"
-              note="processes/connections started for the session"
+              note="processes or connections started for the agent"
               items={pending.autorun.mcp_servers}
             />
             <AutorunSection
               title="Skills"
-              note="loaded into the session's context"
+              note="loaded into the agent's context"
               items={pending.autorun.skills}
             />
             <AutorunSection title="Plugins" items={pending.autorun.plugins} />
           </div>
         ) : (
-          <div className="mono-meta">could not read the repository's autorun surface</div>
+          <div className="mono-meta">could not read what this repository runs automatically</div>
         )}
         {err && <div className="error-bar">{err}</div>}
         <div className="trust-actions">
@@ -229,7 +229,7 @@ export function useTrustedStart(): {
           </button>
         </div>
         <div className="mono-meta trust-foot">
-          Trust is remembered for this repository on this node (revoke from Library).
+          This node remembers that you trust this repository.
         </div>
       </div>
     </div>
@@ -293,15 +293,15 @@ export function LiveDialog({
         </div>
         <div className="mono trust-path">session {session.slice(0, 8)} · written {writtenAgo}s ago</div>
         <p className="trust-lede">
-          Another process — a terminal, the desktop app, or another node — wrote to this transcript moments ago. Resuming it
-          here would put two processes on one transcript, which corrupts the history over time. Nothing has been started.
+          Another process (a terminal, the desktop app, or another node) wrote to this transcript recently. If you resume it
+          here too, two processes write to one transcript and corrupt its history. Nothing has started.
         </p>
         <div className="trust-lists">
           <div>
-            <b>Fork</b> <span className="mono-meta">— keep the whole history, continue under a new session id here; the other process keeps the original. Lineage is recorded.</span>
+            <b>Fork</b> <span className="mono-meta">— copies the whole history to a new session id and continues here. The other process keeps the original. Aspen records which session the copy came from.</span>
           </div>
           <div style={{ marginTop: 6 }}>
-            <b>Resume anyway</b> <span className="mono-meta">— use the same session id; only if you know the other process is gone.</span>
+            <b>Resume anyway</b> <span className="mono-meta">— uses the same session id. Choose this only if you know the other process has stopped.</span>
           </div>
         </div>
         {err && <div className="error-bar">{err}</div>}

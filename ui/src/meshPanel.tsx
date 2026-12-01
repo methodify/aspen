@@ -83,10 +83,10 @@ function Orientation() {
       </button>
       {open && (
         <div className="mesh-inspect" style={{ gap: 8 }}>
-          <div><b>A mesh</b> is the set of machines one console can see and drive. One machine is fine on its own — a mesh is for when you have two.</div>
-          <div><b>The root key</b> is the mesh: one file (<code>root.key</code>) on the machine where you created it. It signs every node in. Back it up; never copy it to machines that don't certify.</div>
+          <div><b>A mesh</b> is the set of machines one console can see and drive. One machine works on its own; you need a mesh only when you have two or more.</div>
+          <div><b>The root key</b> is one file (<code>root.key</code>) on the machine where you created the mesh. It signs every node into the mesh. Back it up, and never copy it to a machine that does not certify nodes.</div>
           <div><b>A node identity</b> is a keypair each machine makes for itself. Its <b>enroll blob</b> is the public half — safe to paste anywhere.</div>
-          <div><b>Certify</b> happens where the root key lives: an enroll blob goes in, a <b>join bundle</b> comes out (the new node's cert, plus how to reach the certifier). Paste the bundle on the new node and it's in.</div>
+          <div><b>Certify</b> happens where the root key lives: an enroll blob goes in, a <b>join bundle</b> comes out (the new node's cert, plus how to reach the certifier). To finish, paste the bundle on the new node.</div>
           <div><b>The shell rule:</b> every step that touches keys runs from a shell on that machine (<code>aspen mesh apply</code>). The console queues the step, shows you what it will do, and hands blobs between consoles as links.</div>
         </div>
       )}
@@ -128,7 +128,7 @@ function EvacuateButton({ node, targets, agents }: { node: string; targets: stri
     return (
       <>
         {note && <span className="mono-meta">{note}</span>}
-        <button className="btn ghost sm" onClick={() => setAsk(true)} title="move every live session off this node to a peer, then it is free to service; spawns are refused meanwhile" disabled={agents === 0}>
+        <button className="btn ghost sm" onClick={() => setAsk(true)} title="move every running agent on this node to another node so you can service it; this node refuses new agents until then" disabled={agents === 0}>
           evacuate…
         </button>
       </>
@@ -136,7 +136,7 @@ function EvacuateButton({ node, targets, agents }: { node: string; targets: stri
   }
   return (
     <>
-      <span className="mono-meta">move {node}'s sessions to</span>
+      <span className="mono-meta">move {node}'s agents to</span>
       <select value={to} onChange={(e) => setTo(e.target.value)}>
         {targets.map((t) => (
           <option key={t} value={t}>{t}</option>
@@ -194,13 +194,13 @@ export function AutostartChip({ node, self }: { node: string; self: boolean }) {
         style={info.enabled ? { color: "var(--sig-normal)", borderColor: "var(--sig-normal)" } : undefined}
         title={
           info.enabled
-            ? `starts at login as the user — ${how}${info.unit ? ` ${info.unit}` : ""}${info.path ? ` (${info.path})` : ""}${info.supervised ? "; the running daemon is under it" : supervised ? "; the running daemon was started by hand (aspen restart brings it under)" : ""}`
-            : `not started at login; enable installs a ${how} for the user (never a system service)${supervised ? " and restarts the daemon under it — sessions are revived" : ""}`
+            ? `starts at login as the user — ${how}${info.unit ? ` ${info.unit}` : ""}${info.path ? ` (${info.path})` : ""}${info.supervised ? "; the running daemon is under it" : supervised ? "; the running daemon was started by hand (to run it under the unit, run aspen restart)" : ""}`
+            : `not started at login; enable installs a ${how} for the user (never a system service)${supervised ? " and restarts the daemon under it; its agents start again" : ""}`
         }
       >
         autostart {info.enabled ? "on" : "off"}
       </span>
-      <button className="btn ghost sm" disabled={busy} onClick={() => void toggle()} title={info.enabled ? "remove the unit; stops nothing running" : supervised ? "install and restart the daemon under the supervisor" : "install the logon task"}>
+      <button className="btn ghost sm" disabled={busy} onClick={() => void toggle()} title={info.enabled ? "remove the unit; nothing running stops" : supervised ? "install the unit and restart the daemon under it; agents start again" : "install the logon task"}>
         {busy ? "…" : info.enabled ? "disable" : "enable"}
       </button>
       {note && <span className="mono-meta">{note}</span>}
@@ -405,7 +405,7 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
     <div className="mesh-peer">
       <span className={`dot ${p.link_up ? "dot-idle" : "dot-down"}`} aria-hidden />
       <span className="mono" style={{ color: "var(--text-hi)", minWidth: 120 }}>{p.node}</span>
-      {p.has_root && <span className="chip mono" title="the mesh's root key lives there — certify on that node">root key</span>}
+      {p.has_root && <span className="chip mono" title="this node holds the mesh's root key; certify new nodes there">root key</span>}
       <span className="mono-meta">
         {p.link_up
           ? `linked${h?.last_up ? ` ${relTime(h.last_up)}` : ""}`
@@ -426,7 +426,7 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
       </span>
       {(p.candidates?.length ?? 0) > 1 && (
         <span className="mono-meta" title={pathsTitle(p)}>
-          {p.candidates!.length} paths{p.candidates!.some((c) => c.retry_in_secs > 0) ? ` · ${p.candidates!.filter((c) => c.retry_in_secs > 0).length} backing off` : ""}
+          {p.candidates!.length} paths{p.candidates!.some((c) => c.retry_in_secs > 0) ? ` · ${p.candidates!.filter((c) => c.retry_in_secs > 0).length} waiting to retry` : ""}
         </span>
       )}
       <span className="mono-meta">{p.agents} agent{p.agents === 1 ? "" : "s"}</span>
@@ -463,12 +463,12 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
       {onRemove &&
         (confirm ? (
           <>
-            <span className="mono-meta">forget {p.node} here?</span>
+            <span className="mono-meta">remove {p.node} from this node's peers?</span>
             <button className="btn danger sm" onClick={() => { setConfirm(false); onRemove(); }}>queue remove</button>
             <button className="btn ghost sm" onClick={() => setConfirm(false)}>cancel</button>
           </>
         ) : (
-          <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop dialing/accepting this node here (its cert is not revoked — remove it on every node that lists it)">
+          <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop connecting to this node from here. Its cert stays valid; to cut it off everywhere, remove it on every node that lists it.">
             remove…
           </button>
         ))}
@@ -520,7 +520,7 @@ function MemorySyncToggle() {
   }, []);
   if (on === null) return null;
   return (
-    <label className="mono-meta" title="converge this node's project memory (per repo) with peers that hold a counterpart repo and also have this on; conflicts surface in Now" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+    <label className="mono-meta" title="keep this node's project memory (per repo) in sync with peers that have the same repo and also have this on; conflicts show in Now" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
       <input
         type="checkbox"
         checked={on}
@@ -651,7 +651,7 @@ export function MeshPanel() {
       <div className="mesh-head">
         <span className="label">Mesh</span>
         <span className="mono">{summary}</span>
-        {stage && <span className="chip mono" title="where this node is in its mesh life">{stage === "solo" ? "solo" : stage === "enrolled" ? "enrolled" : stage === "root" ? "root node" : "member"}</span>}
+        {stage && <span className="chip mono" title="this node's role in the mesh">{stage === "solo" ? "solo" : stage === "enrolled" ? "enrolled" : stage === "root" ? "root node" : "member"}</span>}
         {proposals.length > 0 && (
           <span className="chip mono" style={{ color: "var(--sig-normal)" }}>
             {proposals.length} queued — run <code>aspen mesh apply</code>
@@ -672,9 +672,9 @@ export function MeshPanel() {
           {stage === "solo" && (
             <div className="mesh-choices">
               <div className="mesh-choice">
-                <span className="label">Just this machine</span>
+                <span className="label">Only this machine</span>
                 <span className="micro" style={{ color: "var(--text-mid)" }}>
-                  Nothing to do. Every feature works on one machine — sessions, repos, the bus, history. Come back here when you add a second one.
+                  Nothing to set up. Every feature works on one machine, including agents, repos, messages, and history. To add a second machine, come back here.
                 </span>
               </div>
               <div className="mesh-choice">
@@ -697,7 +697,7 @@ export function MeshPanel() {
                   Another machine already holds a root key. This one enrolls: it makes its identity and hands you an enroll blob to take to that machine's console.
                 </span>
                 <input className="mono" value={nodeName} onChange={(e) => setNodeName(e.target.value)} placeholder={`this node's name, e.g. ${mesh.node}`} spellCheck={false} aria-label="node name" />
-                <span className="micro" style={{ color: "var(--text-dim)" }}>names must be distinct per machine — a Windows box and its WSL share a hostname.</span>
+                <span className="micro" style={{ color: "var(--text-dim)" }}>give each machine a different name. A Windows machine and its WSL share a hostname.</span>
                 <div className="mesh-row">
                   <button className="btn primary sm" disabled={!nodeName.trim() || queued("enroll")} onClick={() => void propose("enroll", { node: nodeName.trim() })}>
                     {queued("enroll") ? "queued" : "queue: enroll"}
@@ -734,7 +734,7 @@ export function MeshPanel() {
                   <div className="mesh-row">
                     <span className="mono-meta">
                       bundle for <span className="mono">{info.node}</span> · mesh {info.mesh} · certified by {info.certifier}
-                      {info.certifier_url ? ` · will dial ${info.certifier_url}` : " · no dial URL (that node must dial us)"}
+                      {info.certifier_url ? ` · will dial ${info.certifier_url}` : " · no dial URL (that node must dial this one)"}
                     </span>
                     {info.warnings.map((w) => (
                       <span key={w} className="mono-meta" style={{ color: "var(--sig-gate)" }}>⚠ {w}</span>
@@ -750,7 +750,7 @@ export function MeshPanel() {
                 )}
               </Step>
               <div className="mesh-row" style={{ marginTop: 6 }}>
-                <span className="micro" style={{ color: "var(--text-dim)" }}>Changed your mind — this should be the root instead?</span>
+                <span className="micro" style={{ color: "var(--text-dim)" }}>To make this machine the root instead, name the mesh:</span>
                 <input className="mono" value={meshName} onChange={(e) => setMeshName(e.target.value)} placeholder="mesh name" style={{ width: 160 }} spellCheck={false} />
                 <button className="btn ghost sm" disabled={!meshName.trim() || queued("init")} onClick={() => void propose("init", { mesh: meshName.trim(), node: me.node })}>
                   {queued("init") ? "queued" : `start mesh here as ${me.node}`}
@@ -773,7 +773,7 @@ export function MeshPanel() {
                   </span>
                 ) : (
                   <span className="mono-meta" title="this node listens on loopback only: peers reach it through a relay or when it dials them. aspen config listen 0.0.0.0:<port> to be dialable; aspen config advertise <url> for a tailnet name">
-                    spoke (loopback only)
+                    not dialable (loopback only)
                   </span>
                 )}
                 {(me.advertised?.https_urls?.length ?? 0) > 0 && (
@@ -819,7 +819,7 @@ export function MeshPanel() {
               {peers.length === 0 && <span className="mono-meta">no other nodes yet — add one below.</span>}
               {stage === "root" && me.root_key_path && (
                 <span className="micro" style={{ color: "var(--text-dim)" }}>
-                  root key: <code>{me.root_key_path}</code> — it <b>is</b> the mesh. Back it up somewhere safe; if this disk dies, no new node can ever be certified.
+                  root key: <code>{me.root_key_path}</code>. Back it up. If this file is lost, no new node can be certified in this mesh.
                 </span>
               )}
             </div>
@@ -899,15 +899,15 @@ export function MeshPanel() {
           {(stage === "root" || stage === "member") && (
             <div className="mesh-section">
               <div className="mesh-row">
-                <span className="label" title="rendezvous relays: nodes with no direct path meet through one; mail for offline nodes waits in one. Every node hosts one at /api/federation/relay">Relays</span>
+                <span className="label" title="nodes with no direct connection reach each other through a relay, and messages for an offline node wait in one. Every node hosts one at /api/federation/relay">Relays</span>
                 <span className="mono-meta">
                   {mesh.relay?.hosted_present?.length
                     ? `this node relays for ${mesh.relay.hosted_present.join(", ")}`
                     : "this node hosts a relay at /api/federation/relay"}
                   {mesh.relay?.hosted_waiting && Object.keys(mesh.relay.hosted_waiting).length > 0
-                    ? ` · mail waiting for ${Object.entries(mesh.relay.hosted_waiting).map(([n, c]) => `${n} (${c})`).join(", ")}`
+                    ? ` · messages waiting for ${Object.entries(mesh.relay.hosted_waiting).map(([n, c]) => `${n} (${c})`).join(", ")}`
                     : ""}
-                  {mesh.relay?.mailed ? ` · ${mesh.relay.mailed} row${mesh.relay.mailed === 1 ? "" : "s"} handed to a mailbox, awaiting ack` : ""}
+                  {mesh.relay?.mailed ? ` · ${mesh.relay.mailed} message${mesh.relay.mailed === 1 ? "" : "s"} left at a relay for an offline node, not yet confirmed` : ""}
                 </span>
                 <span style={{ flex: 1 }} />
                 <button className="btn ghost sm" onClick={() => setAdvanced((v) => !v)} aria-expanded={advanced}>advanced {advanced ? "▴" : "▾"}</button>
@@ -917,12 +917,12 @@ export function MeshPanel() {
                   <span className={`dot ${r.connected_at ? "dot-idle" : "dot-down"}`} aria-hidden />
                   <span className="mono" style={{ color: "var(--text-hi)" }}>{r.url}</span>
                   {i === 0 && (mesh.relay?.relays ?? []).length > 1 && (
-                    <span className="chip mono" title="first in the list: a peer present on several relays is linked through this one, and mail for an offline node goes here (aspen mesh relay <url> --first)">preferred</span>
+                    <span className="chip mono" title="first in the list: a peer present on several relays is linked through this one, and messages for an offline node wait here (aspen mesh relay <url> --first)">preferred</span>
                   )}
                   <span className="mono-meta">{r.connected_at ? `connected ${relTime(r.connected_at)}` : "not connected"}</span>
                   {r.connected_at && (
                     <span className="mono-meta" title="other nodes registered at this relay right now">
-                      {r.present && r.present.length > 0 ? `also here: ${r.present.join(", ")}` : "nobody else here"}
+                      {r.present && r.present.length > 0 ? `also here: ${r.present.join(", ")}` : "no other nodes here"}
                       {r.host ? ` · hosted by ${r.host}` : ""}
                     </span>
                   )}
@@ -948,7 +948,7 @@ export function MeshPanel() {
               ))}
               {(mesh.relay?.relays ?? []).length === 0 && stage === "member" && rootPeer?.url && (
                 <span className="mono-meta" style={{ color: "var(--sig-normal)" }}>
-                  no relay set — nodes that only dial out can't see each other, and nothing waits for this node while it is off. Add the root's: {rootPeer.url.replace("/api/federation/ws", "/api/federation/relay")}
+                  no relay set. Nodes that only dial out can't reach each other, and no relay holds messages for this node while it is off. To fix it, add the root's relay: {rootPeer.url.replace("/api/federation/ws", "/api/federation/relay")}
                 </span>
               )}
               <div className="mesh-row">
@@ -980,7 +980,7 @@ export function MeshPanel() {
                   <div className="mesh-row">
                     <span className="mono-meta">
                       {stage === "root"
-                        ? "leave the mesh: this node holds the root key, so leaving ENDS the mesh — every node it certified is orphaned."
+                        ? "leave the mesh: this node holds the root key, so leaving ends the mesh and discards the key. No node can be certified into it again."
                         : "leave the mesh: drops membership and this node's cert; the keypair stays for a future enroll."}
                     </span>
                     <span style={{ flex: 1 }} />
@@ -1059,7 +1059,7 @@ function describeProposal(kind: string, args: Record<string, unknown>): string {
     case "enroll":
       return `enroll this node as '${s("node")}'`;
     case "certify":
-      return `certify ${s("blob").slice(0, 28)}…${args["url"] ? ` · it will dial ${s("url")}` : " · it must dial us"}`;
+      return `certify ${s("blob").slice(0, 28)}…${args["url"] ? ` · it will dial ${s("url")}` : " · it must dial this node"}`;
     case "join":
       return `join with bundle ${s("blob").slice(0, 28)}…`;
     case "peers_add":
@@ -1129,7 +1129,7 @@ function InspectResult({
         )}
         {info.kind === "cert" && (
           <>
-            <input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} style={{ width: 300 }} title="dial URL for this peer (empty = it dials us)" spellCheck={false} />
+            <input className="mono" value={url} onChange={(e) => setUrl(e.target.value)} style={{ width: 300 }} title="dial URL for this peer (leave empty if it dials this node)" spellCheck={false} />
             <button className="btn primary sm" disabled={info.warnings.length > 0 || queued("peers_add")} onClick={() => void propose("peers_add", { blob: blob.trim(), url: url.trim() || null })}>
               {queued("peers_add") ? "queued" : "queue: register peer"}
             </button>

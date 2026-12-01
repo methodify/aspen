@@ -87,7 +87,7 @@ export default function Search() {
       </div>
       <div className="stage-body">
         <ErrorBar error={err} />
-        {!res && !busy && <Empty mark="?">Type what you remember — a name, a decision, an error — and search every transcript the mesh holds.</Empty>}
+        {!res && !busy && <Empty mark="?">Type a word or phrase you remember, such as a name, a decision, or an error. Aspen searches every transcript on the mesh.</Empty>}
         {res && res.sessions.length === 0 && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}
         {res?.sessions.map((s) => {
           const open = target(s, self, null);
@@ -97,7 +97,7 @@ export default function Search() {
                 {open ? (
                   <Link to={open} className="mono search-agent">@{s.agent}{s.node !== self ? `@${s.node}` : ""}</Link>
                 ) : (
-                  <span className="mono search-agent dim" title="no agent owns this session; attach to it from its repo to open it">{s.title ?? s.session_id.slice(0, 8)}</span>
+                  <span className="mono search-agent dim" title="no agent owns this session. To open it, find it under its repo and choose resume…">{s.title ?? s.session_id.slice(0, 8)}</span>
                 )}
                 {harnessChip(s.harness)}
                 <span className="mono-meta">{s.repo_handle}</span>

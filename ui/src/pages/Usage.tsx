@@ -144,7 +144,7 @@ export default function Usage() {
       <div className="stage-body usage-page">
         <ErrorBar error={poll.error} />
         <p className="dim usage-note">
-          Lifetime figures are the harness's own: tokens from each transcript (subagents folded in) and the session total it prices itself. The window column is the spend Aspen observed turn by turn in the chosen range, on every node that was up.
+          Lifetime figures come from the runtime: tokens from each transcript (subagents included) and the session cost the runtime reports. The last column is the cost Aspen recorded turn by turn in the chosen range, on every node that was running.
         </p>
         <div className="usage-table-wrap">
           <table className="usage-table">

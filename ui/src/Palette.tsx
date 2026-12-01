@@ -291,7 +291,7 @@ export default function Palette() {
               <Dot presence="busy" />
               <span>interrupt</span>
               <span className="pal-mono">@{a.name}</span>
-              <span className="pal-sub">abort the in-flight turn</span>
+              <span className="pal-sub">stop the current turn</span>
             </>
           ),
           run: () => doInterrupt(a.name),
@@ -339,7 +339,7 @@ export default function Palette() {
           out.push({
             key: "start-none",
             section: "Start",
-            node: <span className="pal-sub">no remembered repo matches “{frag}”</span>,
+            node: <span className="pal-sub">no known repo matches “{frag}”</span>,
             run: () => {},
           });
         }
@@ -350,7 +350,7 @@ export default function Palette() {
           node: (
             <>
               <span className="pal-mono">start &lt;name&gt; in &lt;repo-substring&gt;</span>
-              <span className="pal-sub">spawn a session in a remembered repo</span>
+              <span className="pal-sub">start an agent in a known repo</span>
             </>
           ),
           run: () => fill("start "),
@@ -373,7 +373,7 @@ export default function Palette() {
           order: order++,
           item: {
             key: `session:${sessionCmds.agent}:${c.id}`,
-            section: `Session @${sessionCmds.agent}`,
+            section: `Agent @${sessionCmds.agent}`,
             node: (
               <>
                 <span>{c.label}</span>
@@ -389,7 +389,7 @@ export default function Palette() {
     }
 
     for (const tp of templates) {
-      const label = `new session from template ${tp.name}`;
+      const label = `new agent from template ${tp.name}`;
       const s = score(t, label);
       if (s < 0) continue;
       ranked.push({
@@ -400,7 +400,7 @@ export default function Palette() {
           section: "Start",
           node: (
             <>
-              <span>new session from template</span>
+              <span>new agent from template</span>
               <span className="pal-mono">{tp.name}</span>
               {tp.spec.repo && <span className="pal-sub">#{tp.spec.repo}</span>}
             </>
@@ -465,7 +465,7 @@ export default function Palette() {
             node: (
               <>
                 <span>Check for updates</span>
-                <span className="pal-sub">every node asks the release channel now</span>
+                <span className="pal-sub">each node checks for a new release now</span>
               </>
             ),
             run: async () => {
@@ -489,7 +489,7 @@ export default function Palette() {
             node: (
               <>
                 <span>Check for a newer console</span>
-                <span className="pal-sub">this is v{__ASPEN_UI_VERSION__} — ask the service worker, then reload</span>
+                <span className="pal-sub">this is v{__ASPEN_UI_VERSION__}; check for a newer build, then reload</span>
               </>
             ),
             run: () => pwa.checkAndReload(),
@@ -556,9 +556,9 @@ export default function Palette() {
     // Hint rows for the argument verbs — shown when the input is empty.
     if (!t) {
       const hints: { prefix: string; usage: string; sub: string }[] = [
-        { prefix: "msg ", usage: "msg @agent | #channel <text>", sub: "send on the bus (normal class)" },
-        { prefix: "interrupt ", usage: "interrupt @agent", sub: "abort a busy agent's turn" },
-        { prefix: "start ", usage: "start <name> in <repo-substring>", sub: "spawn a session" },
+        { prefix: "msg ", usage: "msg @agent | #channel <text>", sub: "send a message (normal class)" },
+        { prefix: "interrupt ", usage: "interrupt @agent", sub: "stop a busy agent's current turn" },
+        { prefix: "start ", usage: "start <name> in <repo-substring>", sub: "start an agent" },
       ];
       for (const h of hints) {
         out.push({

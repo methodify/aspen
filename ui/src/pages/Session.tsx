@@ -362,9 +362,9 @@ const UserBubble = memo(function UserBubble({ item }: { item: UserBubbleItem }) 
       )}
       {item.pending && !item.failed && <div className="bubble-note dim">sending…</div>}
       {item.failed && <div className="bubble-note error-text">send failed — not delivered</div>}
-      {item.busQueued && <div className="bubble-note dim" title="this node could not reach the session's node; the bus delivers it when the link returns">queued — delivers when the node's link returns</div>}
-      {!item.pending && item.via === "mid-turn" && <div className="bubble-note dim" title="the harness took this while a turn was running, between two of its own steps; it kept no transcript line, so this comes from the node's record">delivered mid-turn</div>}
-      {!item.pending && item.via === "queued" && <div className="bubble-note dim" title="written while a turn was running; the harness had not taken it when the transcript was read">queued in the harness</div>}
+      {item.busQueued && <div className="bubble-note dim" title="this node cannot reach the agent's node; the message goes out when the connection returns">queued — sent when the node is reachable again</div>}
+      {!item.pending && item.via === "mid-turn" && <div className="bubble-note dim" title="the agent received this during a running turn, between two of its steps; the runtime wrote no transcript line for it, so this line comes from the node's record">delivered mid-turn</div>}
+      {!item.pending && item.via === "queued" && <div className="bubble-note dim" title="sent during a running turn; the agent had not picked it up when the transcript was read">queued for the agent</div>}
     </div>
   );
 });
@@ -431,7 +431,7 @@ function UsagePopover({ agent, liveCost }: { agent: string; liveCost: number | n
     <span className="artifacts-wrap">
       <button
         className="status-right mono usage-btn"
-        title="session cost (the harness's figure) — click for tokens by model"
+        title="session cost as the runtime reports it; click for tokens by model"
         onClick={(e) => {
           const r = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
           setAt({ top: r.top - 8, left: Math.max(8, r.right - 420) });
@@ -479,7 +479,7 @@ function UsagePopover({ agent, liveCost }: { agent: string; liveCost: number | n
                   </tbody>
                 </table>
                 <div className="row mono-meta">
-                  {observedOnly ? `observed $${row.window.cost_usd.toFixed(2)} over ${row.window.turns} turns (the harness has not priced this session)` : `session total $${(row.usage.cost_usd ?? 0).toFixed(2)}`}
+                  {observedOnly ? `observed $${row.window.cost_usd.toFixed(2)} over ${row.window.turns} turns (the runtime reported no cost for this session)` : `session total $${(row.usage.cost_usd ?? 0).toFixed(2)}`}
                   {row.usage.lines_added !== null ? ` · +${row.usage.lines_added}/−${row.usage.lines_removed ?? 0} lines` : ""}
                   {" · "}
                   <Link to="/usage" onClick={() => setOpen(false)}>
@@ -733,7 +733,7 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
             {acts === null ? (
               <div className="row dim">loading…</div>
             ) : sorted.length === 0 ? (
-              <div className="row dim">nothing beside the main turn — no background tasks, subagents, workflows or monitors yet</div>
+              <div className="row dim">no background tasks, subagents, workflows, or monitors yet</div>
             ) : (
               sorted.map((a) => {
                 const key = `${a.kind}:${a.id}:${a.tool_use_id}`;
@@ -902,8 +902,8 @@ function McpMenu({ agent, summary, openSignal }: { agent: string; summary: { tot
             <div className="row">
               <span className="label">MCP servers</span>
               <span style={{ flex: 1 }} />
-              {list && list.refreshed_at > 0 && <span className="mono-meta" title="when the harness was last asked">as of {relTime(list.refreshed_at)} ago</span>}
-              <button className="btn ghost sm" disabled={busy === "refresh"} onClick={() => load(true)} title="ask the harness for the current state now">
+              {list && list.refreshed_at > 0 && <span className="mono-meta" title="when the runtime last reported">as of {relTime(list.refreshed_at)} ago</span>}
+              <button className="btn ghost sm" disabled={busy === "refresh"} onClick={() => load(true)} title="ask the runtime for the current state now">
                 {busy === "refresh" ? "asking…" : "refresh"}
               </button>
             </div>
@@ -929,7 +929,7 @@ function McpMenu({ agent, summary, openSignal }: { agent: string; summary: { tot
                   </span>
                   <span className="act-actions">
                     {list.can.reconnect && m.status !== "disabled" && (
-                      <button className="btn ghost sm" disabled={busy === `reconnect:${m.name}`} onClick={() => void act(m.name, "reconnect")} title={list.can.toggle ? "reconnect this server" : "reload every server (this harness has no per-server reconnect)"}>
+                      <button className="btn ghost sm" disabled={busy === `reconnect:${m.name}`} onClick={() => void act(m.name, "reconnect")} title={list.can.toggle ? "reconnect this server" : "reload every server (this runtime cannot reconnect a single server)"}>
                         {busy === `reconnect:${m.name}` ? "…" : "reconnect"}
                       </button>
                     )}
@@ -1044,7 +1044,7 @@ function PluginsMenu({
         pin: r?.pin ?? null,
         updated_at: 0,
       });
-      setNote(on ? `${c.name} on for this session — starts with it next time (restart to pick it up now)` : `${c.name} off for this session from the next start`);
+      setNote(on ? `${c.name} on for this agent from its next start; to use it now, restart` : `${c.name} off for this agent from its next start`);
       window.setTimeout(load, 1500);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "could not save");
@@ -1058,7 +1058,7 @@ function PluginsMenu({
     setNote(`syncing ${c.marketplace}…`);
     try {
       await api.pluginsSync(c.marketplace);
-      setNote("restarting the session on the new version…");
+      setNote("restarting the agent on the new version…");
       await onRestart();
       setNote(null);
       setOpen(false);
@@ -1083,7 +1083,7 @@ function PluginsMenu({
     const newer = run && run.version !== latest && c.cached.includes(latest);
     return (
       <div className="row plug-row" key={k}>
-        <label className="plug-toggle" title={via ? `decided by the ${via} rule; this toggle writes a session rule, which wins` : "off for this session; turning it on writes a session rule"}>
+        <label className="plug-toggle" title={via ? `set by the ${via} rule; changing it here adds a rule for this agent, which overrides that` : "off for this agent; turning it on adds a rule for this agent"}>
           <input type="checkbox" checked={on} disabled={busy === k} onChange={(e) => void toggle(c, e.target.checked)} />
         </label>
         <span className="plug-body">
@@ -1096,12 +1096,12 @@ function PluginsMenu({
           {on && c.provides && <ProvidesChips p={c.provides} />}
         </span>
         {newer && (
-          <button className="btn sm primary" disabled={busy === k || restarting} onClick={() => void update(c)} title="sync this marketplace and restart the session in place on the latest version">
+          <button className="btn sm primary" disabled={busy === k || restarting} onClick={() => void update(c)} title="sync this marketplace, then restart the agent on the latest version in the same conversation">
             {busy === k ? "…" : "update"}
           </button>
         )}
         {!run && next && (
-          <button className="btn ghost sm" disabled={restarting} onClick={() => void onRestart()} title="restart in place so the process starts with it">
+          <button className="btn ghost sm" disabled={restarting} onClick={() => void onRestart()} title="restart the agent in the same conversation to load this plugin">
             restart
           </button>
         )}
@@ -1118,14 +1118,14 @@ function PluginsMenu({
           setOpen((o) => !o);
           if (!open) load();
         }}
-        title="plugins: what this session runs with, on/off for this session, versions and updates"
+        title="plugins: which ones this agent runs, on or off for this agent, versions, and updates"
       >
         plugins{running.length ? ` ${running.length}` : ""}{updates.length ? " ↑" : ""} ▾
       </button>
       {open && (
         <PanelFrame at={at} width={580} className="plugins-menu" onClose={() => setOpen(false)}>
             <div className="row">
-              <span className="label">on for this session</span>
+              <span className="label">on for this agent</span>
               <span className="mono-meta" title="what the plugins that are on bring into the session, where known">{onRows.length ? `${onRows.length}${weight.length ? ` · ${weight.join(" · ")}` : ""}` : ""}</span>
               <span style={{ flex: 1 }} />
               <Link to="/plugins" className="mono-meta" onClick={() => setOpen(false)}>manage plugins…</Link>
@@ -1137,7 +1137,7 @@ function PluginsMenu({
             {shelfRows.length > 0 && (
               <div className="row" style={{ marginTop: 4 }}>
                 <span className="label">in your library</span>
-                <span className="mono-meta">off here · turn one on for this session</span>
+                <span className="mono-meta">off for this agent · turn one on here</span>
               </div>
             )}
             {shelfRows.map((c) => renderRow(c))}
@@ -1157,7 +1157,7 @@ function PluginsMenu({
             )}
             {eff && eff.missing.length > 0 && <div className="row error-text mono-meta">would start without: {eff.missing.join("; ")}</div>}
             <div className="row" style={{ marginTop: 6 }}>
-              <span className="label">from the harness's own configuration</span>
+              <span className="label">from the runtime's own configuration</span>
               <span className="mono-meta" title="what the runtime loaded from its own plugin tree; Aspen shows these but does not manage them (PLUGINS.md §1)">read-only</span>
             </div>
             {harnessPlugins.length === 0 ? (
@@ -1252,7 +1252,7 @@ function AddToBoard({ agent, openSignal }: { agent: string; openSignal?: number 
           setOpen((o) => !o);
           if (!open) api.boards().then(setBoards).catch(() => setBoards([]));
         }}
-        title="put this session on a project's desk"
+        title="put this agent on a project's desk"
       >
         project ▾
       </button>
@@ -1265,9 +1265,9 @@ function AddToBoard({ agent, openSignal }: { agent: string; openSignal?: number 
                 {boards.filter((b) => !b.query).map((b) => (
                   <div className="row" key={b.id}>
                     <span className="mono" style={{ flex: 1 }}>{b.name}</span>
-                    <button className="btn sm" onClick={() => void add(b, "fill")} title="into the first empty pane, else split right">add</button>
-                    <button className="btn sm" onClick={() => void add(b, "right")} title="split the board right">⫿</button>
-                    <button className="btn sm" onClick={() => void add(b, "down")} title="split the board down">⫽</button>
+                    <button className="btn sm" onClick={() => void add(b, "fill")} title="put it in the first empty pane, or in a new pane on the right when none is empty">add</button>
+                    <button className="btn sm" onClick={() => void add(b, "right")} title="put it in a new pane on the right">⫿</button>
+                    <button className="btn sm" onClick={() => void add(b, "down")} title="put it in a new pane at the bottom">⫽</button>
                   </div>
                 ))}
                 <div className="row">
@@ -2298,7 +2298,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         dispatch({ type: "send_queued", localKey });
         setBusy(false);
         busyLocalStartRef.current = null;
-        setCtlNote(res.note ?? "queued — delivers when the node's link returns");
+        setCtlNote(res.note ?? "queued — sent when the node is reachable again");
         return;
       }
       dispatch({ type: "sent", localKey, uuid: res.uuid ?? localKey });
@@ -2393,7 +2393,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     },
     {
       key: "x",
-      description: "stop this session (asks to confirm)",
+      description: "stop this agent (asks to confirm)",
       when: () => exited === null,
       handler: () => setConfirmStop(true),
     },
@@ -2677,9 +2677,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         const notes = [
           item.pending && !item.failed ? "sending…" : "",
           item.failed ? "send failed — not delivered" : "",
-          item.busQueued ? "queued — delivers when the node's link returns" : "",
+          item.busQueued ? "queued — sent when the node is reachable again" : "",
           !item.pending && item.via === "mid-turn" ? "delivered mid-turn" : "",
-          !item.pending && item.via === "queued" ? "queued in the harness" : "",
+          !item.pending && item.via === "queued" ? "queued for the agent" : "",
           item.images && item.images.length ? `[${item.images.length} image${item.images.length === 1 ? "" : "s"}]` : "",
         ].filter(Boolean);
         return (
@@ -2949,7 +2949,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   // reading of the last request, else why there is none.
   const menuCtx = (() => {
     if (ctxPct !== null) {
-      return { pct: ctxPct, used: ctx?.usedTokens ?? null, max: ctx?.maxTokens ?? null, source: "the harness's account" };
+      return { pct: ctxPct, used: ctx?.usedTokens ?? null, max: ctx?.maxTokens ?? null, source: "the runtime's own count" };
     }
     const sm = agent?.summary;
     if (sm?.context_tokens) {
@@ -2980,17 +2980,17 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   useEffect(() => {
     if (pane && !pane.focused) return;
     const cmds: SessionCommand[] = [
-      { id: "stop", group: "verb", label: "stop session", hint: "asks to confirm", run: () => setConfirmStop(true) },
+      { id: "stop", group: "verb", label: "stop agent", hint: "asks to confirm", run: () => setConfirmStop(true) },
       { id: "branch", group: "verb", label: "branch here", hint: "move @name or start a new agent on a branch", run: () => openBranchCard({ choice: "move" }) },
       { id: "reload", group: "setup", label: "reload plugins & skills", run: () => void reload() },
-      { id: "rename", group: "setup", label: "rename this name…", hint: agent?.live ? "stop the session first" : "the address, rail entry, boards and history follow", run: () => setRenaming(bareName) },
+      { id: "rename", group: "setup", label: "rename this name…", hint: agent?.live ? "to rename it, stop the agent first" : "its address, sidebar entry, projects, and history move to the new name", run: () => setRenaming(bareName) },
       { id: "charter", group: "inspect", label: "charter", run: () => setCharterOpen((o) => !o) },
       ...(subagent ? [] : [{ id: "reload-transcript", group: "inspect" as const, label: "reload transcript", hint: "full refetch from the node", run: () => void reloadTranscript() }]),
-      ...(canRecap ? [{ id: "recap", group: "inspect" as const, label: "recap now", hint: "a one-line recap from the harness", run: () => recapNow() }] : []),
+      ...(canRecap ? [{ id: "recap", group: "inspect" as const, label: "recap now", hint: "a one-line recap from the runtime", run: () => recapNow() }] : []),
       { id: "history", group: "inspect", label: "history", hint: "lineage and bookmarks", run: () => { setHistoryOpen(true); void loadHistory(); } },
       { id: "move", group: "move", label: "move or copy to another node…", run: () => { setMoveOpen(true); setMoveErr(null); void loadNodes(); } },
-      { id: "menu", group: "setup", label: "session menu", hint: "model, mode, render, plugins, MCP, artifacts, activity, boards", run: () => openMenu() },
-      { id: "plugins", group: "setup", label: "plugins", hint: "this session's plugins: on/off, versions, updates", run: () => setPluginsSignal((n) => n + 1) },
+      { id: "menu", group: "setup", label: "session menu", hint: "model, mode, render, plugins, MCP, artifacts, activity, projects", run: () => openMenu() },
+      { id: "plugins", group: "setup", label: "plugins", hint: "this agent's plugins: on or off, versions, and updates", run: () => setPluginsSignal((n) => n + 1) },
       { id: "mcp", group: "setup", label: "mcp servers", hint: "status, tools, reconnect, authenticate", run: () => setMcpSignal((n) => n + 1) },
       { id: "artifacts", group: "inspect", label: "artifacts", hint: "files this session wrote, edited or read", run: () => setArtifactsSignal((n) => n + 1) },
       { id: "files", group: "inspect", label: "files", hint: "browse the agent's repo and folders; newest files first under recent", run: () => nav(`/session/${encodeURIComponent(name)}/files`) },
@@ -3024,7 +3024,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         <PresenceGlyph presence={barPresence(agent, wsState, exited !== null, !!subagent)} />
         <span className="mono session-name" title={`@${name}${agent ? ` · ${agent.repo ?? `node ${agent.node}`} · #${agent.channel}` : ""}${title ? ` · ${title}` : ""}`}>@{pane ? name.split("@")[0] : name}</span>
         {agent?.harness && (
-          <span className="chip mono harness-chip" title={`this session runs on ${agent.harness}${modelInUse ? ` · latest reply from ${modelInUse}` : ""}`}>
+          <span className="chip mono harness-chip" title={`this agent runs on ${agent.harness}${modelInUse ? ` · latest reply from ${modelInUse}` : ""}`}>
             {agent.harness}
           </span>
         )}
@@ -3088,12 +3088,12 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </span>
         )}
         {agent?.fork_pending && exited === null && (
-          <span className="mono-meta ctl-fork-pending" title="this is a branch that has not taken a turn yet — nothing of its own is on disk until you send something; stopping it loses nothing">
+          <span className="mono-meta ctl-fork-pending" title="this branch has not run a turn yet; nothing of its own is saved until you send a message, so stopping it loses nothing">
             no turn yet
           </span>
         )}
         {agent?.fork_pending && exited === null && (
-          <button type="button" className="btn ghost sm ctl-undo" onClick={() => void undoBranch()} title={undoable ? "the branch has not taken a turn; put @name back on its transcript in place" : "this name is a branch that never took a turn; undo puts it back on the transcript it was branched from (a moved name goes back in place; a new name would then share the parent's transcript — stop it instead)"}>
+          <button type="button" className="btn ghost sm ctl-undo" onClick={() => void undoBranch()} title={undoable ? "the branch has not run a turn; this puts @name back on its earlier transcript" : "this branch never ran a turn; undo puts the name back on the transcript it branched from. For a new agent, that means sharing its parent's transcript, so stop it instead"}>
             undo branch
           </button>
         )}
@@ -3200,7 +3200,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               </button>
             </span>
           ) : (
-            <BarVerb glyph="■" title="stop session (x) — the process exits cleanly; the conversation stays on disk and can be resumed" onClick={() => setConfirmStop(true)} danger className="verb-stop" />
+            <BarVerb glyph="■" title="stop this agent (x); its process exits, and the conversation stays on disk so you can resume it" onClick={() => setConfirmStop(true)} danger className="verb-stop" />
           ))}
         <button
           type="button"
@@ -3238,7 +3238,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               <span className="mono-meta">{exited !== null ? "not running" : "not known until a turn has run"}</span>
             )}
             {!busy && exited === null && (
-              <button className="btn ghost sm" onClick={() => void fetchContext()} title="ask the harness for its context account now">refresh</button>
+              <button className="btn ghost sm" onClick={() => void fetchContext()} title="ask the runtime for its context usage now">refresh</button>
             )}
           </span>
         </div>
@@ -3246,15 +3246,15 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           <MenuGroup label="session">
             {busy && exited === null && !subagent && <MenuRow label="interrupt the running turn" onClick={() => { closeMenu(); void interrupt(); }} disabled={interrupting} />}
             {exited === null && <MenuRow label="branch here" hint="move @name or start a new agent on a branch" onClick={() => { closeMenu(); openBranchCard({ choice: "move" }); }} disabled={branching} />}
-            {exited === null && <MenuRow label="stop session" hint="asks to confirm" onClick={() => { closeMenu(); setConfirmStop(true); }} />}
+            {exited === null && <MenuRow label="stop agent" hint="asks to confirm" onClick={() => { closeMenu(); setConfirmStop(true); }} />}
           </MenuGroup>
         </div>
         <MenuGroup label="setup">
-          <MenuRow label="rename this name…" hint={agent?.live ? "stop the session first — a running name cannot move" : "the address, rail entry, boards and history follow"} onClick={() => { closeMenu(); setRenaming(bareName); }} disabled={!!agent?.live} />
+          <MenuRow label="rename this name…" hint={agent?.live ? "to rename it, stop the agent first" : "its address, sidebar entry, projects, and history move to the new name"} onClick={() => { closeMenu(); setRenaming(bareName); }} disabled={!!agent?.live} />
           {agent && !subagent && (
             <MenuRow
               label="save as template…"
-              hint="its runtime, model, effort, charter and plugins, for this node; then add a starter prompt (PROPOSALS-2026-11-B §B-4)"
+              hint="saves its runtime, model, effort, charter, and plugins as a template on this node; you add a starter prompt next"
               onClick={() => {
                 closeMenu();
                 const id = `t-${Date.now().toString(36)}`;
@@ -3294,7 +3294,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </select>
           </MenuField>
           {(agent?.harness ?? "claude") === "claude" && (
-            <MenuField label="effort" hint={agent?.live ? "how hard the model thinks: set now (the harness's /effort, no turn) and kept for its next start" : "how hard the model thinks: used from its next start"}>
+            <MenuField label="effort" hint={agent?.live ? "how hard the model thinks; applies now without running a turn, and on later starts" : "how hard the model thinks; applies from the agent's next start"}>
               <select
                 className="ctl-select"
                 value={agent?.effort ?? ""}
@@ -3363,7 +3363,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           ))}
         </div>
           </MenuField>
-          <MenuRow label={reloading ? "reloading…" : "reload plugins & skills"} hint="reload this session's plugins/skills/commands" onClick={() => { closeMenu(); void reload(); }} disabled={reloading || exited !== null} />
+          <MenuRow label={reloading ? "reloading…" : "reload plugins & skills"} hint="reload this agent's plugins, skills, and commands" onClick={() => { closeMenu(); void reload(); }} disabled={reloading || exited !== null} />
           <PluginsMenu
             agent={name}
             bare={name.split("@").length >= 3 ? name.replace(/@[^@]+$/, "") : name}
@@ -3380,10 +3380,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           {!subagent && (
             <MenuRow label="files" hint="browse the agent's repo and folders; the newest files, however they were written" onClick={() => { closeMenu(); nav(`/session/${encodeURIComponent(name)}/files`); }} />
           )}
-          {!subagent && agent && <MenuRow label="agents in this repo" hint={`#${agent.channel}: open, revive, or start one (alt+r)`} onClick={() => { closeMenu(); setRepoMenu(true); }} />}
-          <MenuRow label={`charter${charterOpen ? " ▴" : ""}`} hint="the session's charter, below the bar" onClick={() => { closeMenu(); setCharterOpen((o) => !o); }} />
+          {!subagent && agent && <MenuRow label="agents in this repo" hint={`#${agent.channel}: open an agent, start a stopped one again, or start a new one (alt+r)`} onClick={() => { closeMenu(); setRepoMenu(true); }} />}
+          <MenuRow label={`charter${charterOpen ? " ▴" : ""}`} hint="show the agent's charter below the bar" onClick={() => { closeMenu(); setCharterOpen((o) => !o); }} />
           {canRecap && (
-            <MenuRow label="recap now" hint="open the since-you-last-looked bar and ask the harness for a one-line recap of the whole session (nothing enters the conversation)" onClick={() => { closeMenu(); recapNow(); }} disabled={agent?.turn_state === "busy"} />
+            <MenuRow label="recap now" hint="open the since-you-last-looked bar and ask the runtime for a one-line recap of the whole session; the recap is not added to the conversation" onClick={() => { closeMenu(); recapNow(); }} disabled={agent?.turn_state === "busy"} />
           )}
           {!subagent && (
             <MenuRow label={reloadingTranscript ? "reloading transcript…" : "reload transcript"} hint="fetch the whole transcript from the node again, dropping this browser's cached copy" onClick={() => { closeMenu(); void reloadTranscript(); }} disabled={reloadingTranscript} />
@@ -3435,10 +3435,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         {pane?.menu}
         <MenuGroup label="move">
           {!agent?.moved_to && (
-            <MenuRow label="move or copy to another node…" hint="move this session to another node (it resumes there with its context), or copy it there as a fork" onClick={() => { closeMenu(); setMoveOpen(true); setMoveErr(null); void loadNodes(); }} />
+            <MenuRow label="move or copy to another node…" hint="move this agent to another node, where it continues with its context, or copy it there as a fork" onClick={() => { closeMenu(); setMoveOpen(true); setMoveErr(null); void loadNodes(); }} />
           )}
           {!agent?.moved_to && name.split("@").length >= 3 && (
-            <MenuRow label="bring here" hint="move this session to this console's node, with the counterpart repo" onClick={() => { closeMenu(); setMoveMode("move"); setMoveErr(null); setMoveOpen(true); void loadNodes(true); }} />
+            <MenuRow label="bring here" hint="move this agent to this console's node, into the matching repo here" onClick={() => { closeMenu(); setMoveMode("move"); setMoveErr(null); setMoveOpen(true); void loadNodes(true); }} />
           )}
           {!pane && <AddToBoard agent={name} openSignal={boardSignal} />}
         </MenuGroup>
@@ -3454,9 +3454,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                   <button className="btn ghost sm" onClick={() => setMoveOpen(false)} disabled={moveBusy}>esc</button>
                 </div>
                 <p className="trust-lede">
-                  <b>Move</b>: the session stops here and resumes there with its whole context; this address becomes a
-                  pointer to the new one. <b>Copy</b>: a fork starts there (new session id, history kept, lineage
-                  recorded) and this one keeps running.
+                  <b>Move</b>: the agent stops here and continues there with its whole context; this address then
+                  points to the new one. <b>Copy</b>: a fork starts there (new session id, same history, lineage
+                  recorded), and this agent keeps running.
                 </p>
                 <div className="move-form">
                   <label>
@@ -3477,7 +3477,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                     </span>
                   </label>
                   <label>
-                    <span className="mono-meta">repo path there (blank = the counterpart by git origin, else by name)</span>
+                    <span className="mono-meta">repo path on that node (if blank: the repo with the same git origin, else the same name)</span>
                     <input className="mono" value={moveRepo} onChange={(e) => setMoveRepo(e.target.value)} placeholder="/path/on/that/node" disabled={moveBusy} />
                   </label>
                 </div>
@@ -3509,7 +3509,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                 )}
                 {replicaShown && (
                   <p className="trust-lede">
-                    The home node is down: the copy will start from the replica held on {replica?.replica?.held_on} (as of {relTime(replica?.replica?.as_of ?? 0)} ago). The original may still be running there; when it returns, keep one.
+                    The home node is down: the copy will start from the replica held on {replica?.replica?.held_on} (as of {relTime(replica?.replica?.as_of ?? 0)} ago). The original may still be running there. When that node returns, stop one of the two.
                   </p>
                 )}
                 {moveErr && <div className="error-bar">{moveErr}</div>}
@@ -3526,7 +3526,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       {historyOpen && (
         <div className="charter-drawer">
           <div className="charter-caption" style={{ marginBottom: 6 }}>
-            this name's transcripts — the current one, the ones it left, and branches of them nobody named
+            this agent's transcripts: the current one, earlier ones, and unnamed branches of them
           </div>
           <TranscriptsPanel name={name} repo={agent?.repo ?? null} node={agent?.node ?? nodeInfo?.node ?? ""} selfNode={nodeInfo?.node ?? ""} onError={(e) => setActionError(e)} />
         </div>
@@ -3547,7 +3547,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                   edit
                 </button>
                 <span className="charter-caption">
-                  applies at next revive — a charter rides the system prompt
+                  takes effect the next time the agent starts; the charter is added to its system prompt
                 </span>
               </div>
             </>
@@ -3571,7 +3571,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                   cancel
                 </button>
                 <span className="charter-caption">
-                  applies at next revive — a charter rides the system prompt
+                  takes effect the next time the agent starts; the charter is added to its system prompt
                 </span>
               </div>
             </>
@@ -3580,7 +3580,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       )}
 
       {historyError && (
-        <div className="error-inline">history: {historyError} (live stream only)</div>
+        <div className="error-inline">history: {historyError} (showing new events only)</div>
       )}
 
       {pendingPerms.length > 0 && (
@@ -3617,25 +3617,25 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             </Link>
           )}
           <span>
-            subagent <span className="mono">{subagent}</span> of <Link to={`/session/${encodeURIComponent(name)}`}>@{name}</Link>: read-only, re-read every 3s while it runs
+            subagent <span className="mono">{subagent}</span> of <Link to={`/session/${encodeURIComponent(name)}`}>@{name}</Link>: read-only, refreshed every 3 s while it runs
           </span>
         </div>
       )}
       {(agent?.plugin_updates?.length ?? 0) > 0 && !exited && !subagent && (
         <div className="plugin-nag">
           <span>
-            newer plugin version{agent!.plugin_updates!.length === 1 ? "" : "s"} cached:{" "}
-            {agent!.plugin_updates!.map((u) => `${u.plugin} ${u.running} → ${u.available}`).join(", ")} — this session keeps what it started with until it restarts.
+            newer plugin version{agent!.plugin_updates!.length === 1 ? "" : "s"} on this node:{" "}
+            {agent!.plugin_updates!.map((u) => `${u.plugin} ${u.running} → ${u.available}`).join(", ")} — this agent keeps the versions it started with until it restarts.
           </span>
           <button className="btn sm primary" disabled={busy || restarting} onClick={() => void restartForPlugins()}>
-            {restarting ? "restarting…" : "restart to pick them up"}
+            {restarting ? "restarting…" : "restart to use them"}
           </button>
         </div>
       )}
       {agent?.moved_to && (
         <div className="exited-banner">
           <span>
-            moved — this session now lives at <Link to={`/session/${encodeURIComponent(agent.moved_to)}`}>@{agent.moved_to}</Link>; messages to this address are refused with that pointer.
+            moved — this agent is now <Link to={`/session/${encodeURIComponent(agent.moved_to)}`}>@{agent.moved_to}</Link>; messages sent to this address are refused with a note naming the new one.
           </span>
         </div>
       )}
@@ -3652,7 +3652,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               setMoveTo(nodes.find((n) => n.me)?.node ?? "");
               setMoveOpen(true);
             }}
-            title="start a session here from this replica (a fork; the original may still run when its node returns)"
+            title="start a fork of this agent here from the replica; the original may still be running when its node returns"
           >
             start from the replica here
           </button>
@@ -3661,8 +3661,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       {exited && !agent?.moved_to && !replicaShown && (
         <div className="exited-banner">
           <span>
-            {agent?.remote ? `not running on ${agent.node}` : "session exited"}
-            {exited.code !== null ? ` (code ${exited.code})` : ""} — the conversation is on disk and can continue.
+            {agent?.remote ? `not running on ${agent.node}` : "agent stopped"}
+            {exited.code !== null ? ` (code ${exited.code})` : ""}; the conversation is saved, so you can resume it.
           </span>
           <button
             className="btn primary sm"
@@ -3708,7 +3708,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         }}
       >
         {transcript.items.length === 0 && !historyError && (
-          <div className="empty">no transcript yet — say something below.</div>
+          <div className="empty">no transcript yet. To start, send a message below.</div>
         )}
         {hiddenEarlier === 0 && transcript.earlier && (
           <div className="earlier-bar">
@@ -3826,7 +3826,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                 <button className="attach-x" onClick={() => removeAttachment(a.n)} title="remove">×</button>
               </span>
             ))}
-            {attachOver && <span className="error-text mono-meta">over the cap (8 MB each, 24 MB total)</span>}
+            {attachOver && <span className="error-text mono-meta">too large: the limit is 8 MB per file and 24 MB in total</span>}
           </div>
         )}
         <textarea
@@ -3839,7 +3839,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           onDragOver={(e) => e.preventDefault()}
           placeholder={
             exited
-              ? "session exited"
+              ? "agent stopped"
               : busy
                 ? agent?.harness === "codex"
                   ? "working… Enter steers this turn, Shift+Enter for a newline"

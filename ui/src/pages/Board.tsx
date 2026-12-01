@@ -243,7 +243,7 @@ export default function BoardPage() {
             setBoard(b);
           }
           setErr(null);
-        } else if (first) setErr("no such project (it may live on a node that hasn't synced yet)");
+        } else if (first) setErr("no such project (it may be on a node that has not synced yet)");
       } catch (e) {
         if (!cancelled && first) setErr(e instanceof Error ? e.message : "failed to load projects");
       }
@@ -620,8 +620,8 @@ export default function BoardPage() {
     );
     const menu = (
       <MenuGroup label="pane">
-        {p.kind === "session" && p.agent && <MenuRow label="open as a page" hint="this session on its own, outside the board" onClick={() => nav(`/session/${encodeURIComponent(p.agent!)}`)} />}
-        {!locked && <MenuRow label="change what this pane shows" hint="pick another session or a file to view" onClick={() => setPicker(p.id)} />}
+        {p.kind === "session" && p.agent && <MenuRow label="open as a page" hint="this agent on its own page, outside the project" onClick={() => nav(`/session/${encodeURIComponent(p.agent!)}`)} />}
+        {!locked && <MenuRow label="change what this pane shows" hint="pick another agent or a file to view" onClick={() => setPicker(p.id)} />}
         <MenuRow label={zoom === p.id ? "unzoom" : "zoom this pane"} hint="alt+z" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} />
       </MenuGroup>
     );
@@ -671,7 +671,7 @@ export default function BoardPage() {
               <button
                 className="pane-btn"
                 onClick={() => (p.kind === "session" && p.agent ? setCloseAsk(p.id) : update((b) => ({ ...b, layout: removePane(b.layout, p.id) ?? emptyPane() })))}
-                title={p.kind === "session" ? "close: bench it, or remove it from the team" : "close pane"}
+                title={p.kind === "session" ? "close: move it to the bench, or remove it from the team" : "close pane"}
               >
                 ×
               </button>
@@ -695,7 +695,7 @@ export default function BoardPage() {
         default:
           return (
             <div className="pane-empty">
-              <button className="btn primary sm" onClick={() => setPicker(p.id)}>choose a session…</button>
+              <button className="btn primary sm" onClick={() => setPicker(p.id)}>choose what to show…</button>
               <span className="mono-meta">or drop one here</span>
               {bench.length > 0 && (
                 <span className="pane-empty-bench">
@@ -803,8 +803,8 @@ export default function BoardPage() {
               trailing,
               menu: (
                 <MenuGroup label="bench">
-                  <MenuRow label="bring back onto the board" hint="its old place, if it is still there" onClick={() => { setPeek(null); update((b) => unbench(b, agent)); }} />
-                  <MenuRow label="open as a page" hint="this session on its own, outside the board" onClick={() => nav(`/session/${encodeURIComponent(agent)}`)} />
+                  <MenuRow label="put back on the desk" hint="in its old place, if that pane is still there" onClick={() => { setPeek(null); update((b) => unbench(b, agent)); }} />
+                  <MenuRow label="open as a page" hint="this agent on its own page, outside the project" onClick={() => nav(`/session/${encodeURIComponent(agent)}`)} />
                 </MenuGroup>
               ),
               barProps: {},
@@ -827,7 +827,7 @@ export default function BoardPage() {
         type="button"
         className="bench-label"
         aria-expanded={!benchFolded}
-        title={benchFolded ? "show the bench" : "fold the bench"}
+        title={benchFolded ? "show the bench" : "hide the bench"}
         onClick={() => {
           const v = !benchFolded;
           setBenchFolded(v);
@@ -865,7 +865,7 @@ export default function BoardPage() {
             </span>
           );
         })}
-      {!benchFolded && <span className="mono-meta bench-hint">click to peek · drag onto a pane to swap</span>}
+      {!benchFolded && <span className="mono-meta bench-hint">click to view · drag onto a pane to swap</span>}
     </div>
   );
 
@@ -948,7 +948,7 @@ export default function BoardPage() {
       }
       await refreshAgents();
       setReviving(false);
-      setReviveNote(skipped.length ? `started ${ok}; ${skipped.join(", ")} need a choice — open ${skipped.length === 1 ? "it" : "them"}` : `started ${ok}`);
+      setReviveNote(skipped.length ? `started ${ok}; ${skipped.join(", ")} could not start; open ${skipped.length === 1 ? "it" : "them"} to see why` : `started ${ok}`);
     })();
   };
   const viewLabel = (k: string): string =>
@@ -956,7 +956,7 @@ export default function BoardPage() {
 
   return (
     <div className="board-page">
-      <div className="phone-note">One pane at a time here: pick a session from the strip. Layout editing (splits, pairs) is a desktop verb.</div>
+      <div className="phone-note">On a phone you see one pane at a time: pick an agent from the tabs. To split panes or pair agents, use a larger screen.</div>
       <div className="board-head">
         <Link className="mono-meta" to="/projects">projects</Link>
         <span className="mono-meta">/</span>
@@ -981,7 +981,7 @@ export default function BoardPage() {
           </button>
         )}
         {dynamic && <span className="chip mono" title={JSON.stringify(board.query)}>dynamic · {panes.length}</span>}
-        {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the side menu, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
+        {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the sidebar, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
         <span className="seg project-views" role="tablist" aria-label="project view">
           {(
             [
@@ -1009,7 +1009,7 @@ export default function BoardPage() {
           return (
             <>
               <BoardMeter bars={st.bars} label={describeStatus(st)} />
-              <span className="mono-meta" title={st.unknown ? `${st.unknown} agent${st.unknown === 1 ? "" : "s"} on this project can't be seen from this console (stopped for good, or on a node that isn't connected).` : undefined}>{describeStatus(st)}</span>
+              <span className="mono-meta" title={st.unknown ? `${st.unknown} agent${st.unknown === 1 ? "" : "s"} on this project can't be seen from this console (removed, or on a node that isn't connected).` : undefined}>{describeStatus(st)}</span>
               {down.length > 0 && !locked && !phone && (
                 <button
                   className="btn ghost sm"
@@ -1024,7 +1024,7 @@ export default function BoardPage() {
                 <span className="inline-confirm">
                   <span className="mono-meta">
                     stop {runningMembers.length} running agent{runningMembers.length === 1 ? "" : "s"}
-                    {runningMembers.some((a) => a.turn_state === "busy") ? ` (${runningMembers.filter((a) => a.turn_state === "busy").length} mid-turn, interrupted)` : ""}?
+                    {runningMembers.some((a) => a.turn_state === "busy") ? ` (${runningMembers.filter((a) => a.turn_state === "busy").length} in a turn will be interrupted)` : ""}?
                   </span>
                   <button className="btn sm" onClick={stopAll} disabled={stopping}>{stopping ? "stopping…" : "stop them"}</button>
                   <button className="btn ghost sm" onClick={() => setStopAsk(false)}>keep running</button>
@@ -1046,12 +1046,12 @@ export default function BoardPage() {
         <span style={{ flex: 1 }} />
         {!dynamic && !phone && (
           <span className="project-life">
-            <label className="mono-meta" title="Show this project in the side menu, on every console.">
-              <input type="checkbox" checked={board.rail?.shown !== false} disabled={pstatus !== "active"} onChange={(e) => update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: e.target.checked } }))} /> in rail
+            <label className="mono-meta" title="Show this project in the sidebar, on every console.">
+              <input type="checkbox" checked={board.rail?.shown !== false} disabled={pstatus !== "active"} onChange={(e) => update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: e.target.checked } }))} /> in sidebar
             </label>
             {pstatus === "active" ? (
               <>
-                <button type="button" className="btn ghost sm" onClick={() => update((b) => ({ ...b, status: "paused" }))} title="Hide this project from the side menu and stop sending its agents project updates (new members, charter changes). The agents keep running and stay on the team. To undo it, resume the project.">pause</button>
+                <button type="button" className="btn ghost sm" onClick={() => update((b) => ({ ...b, status: "paused" }))} title="Hide this project from the sidebar and stop sending its agents project updates (new members, charter changes). The agents keep running and stay on the team. To undo it, resume the project.">pause</button>
                 <button type="button" className="btn ghost sm" onClick={() => update((b) => ({ ...b, status: "archived" }))} title="Close this project: it becomes read-only and its agents are no longer a team. Each agent is told on its next turn. The agents keep running. To reopen it, resume the project.">archive</button>
               </>
             ) : (
@@ -1060,7 +1060,7 @@ export default function BoardPage() {
           </span>
         )}
         {!narrow && view === "desk" && (
-          <span className="seg view-toggle" role="group" aria-label="board view">
+          <span className="seg view-toggle" role="group" aria-label="desk view">
             <button type="button" className={viewPref === "layout" ? "on" : ""} aria-pressed={viewPref === "layout"} onClick={() => chooseView("layout")} title="Show the desk's agents side by side.">layout</button>
             <button type="button" className={viewPref === "tabs" ? "on" : ""} aria-pressed={viewPref === "tabs"} onClick={() => chooseView("tabs")} title="Show one agent at a time, full size, with tabs to switch (Alt+1…9, Alt+[ and Alt+]).">tabs</button>
           </span>
@@ -1081,7 +1081,7 @@ export default function BoardPage() {
         </label>}
         {bcastAsk && (
           <span className="inline-confirm">
-            <span className="mono-meta">every message you send in any pane goes to all {sessionPanes.length} session panes —</span>
+            <span className="mono-meta">every message you send in any pane goes to all {sessionPanes.length} agents on the desk:</span>
             <button className="btn sm primary" onClick={() => { setBcastArmed(true); setBroadcast(true); setBcastAsk(false); }}>turn on</button>
             <button className="btn sm" onClick={() => setBcastAsk(false)}>cancel</button>
           </span>
@@ -1090,7 +1090,7 @@ export default function BoardPage() {
           <button
             className="btn sm"
             onClick={() => update((b) => ({ ...b, query: undefined, layout: tree }))}
-            title="Turn this auto-filled board into a normal project with the agents it shows now."
+            title="Make this a normal project that keeps the agents it shows now. It stops adding and removing agents on its own."
           >
             pin
           </button>
@@ -1112,14 +1112,14 @@ export default function BoardPage() {
         {phone && !dynamic && (
           <MenuGroup label="project">
             <MenuRow
-              label={board.rail?.shown !== false ? "take it out of the rail" : "put it in the rail"}
-              hint="Show or hide this project in the side menu, on every console."
+              label={board.rail?.shown !== false ? "hide from the sidebar" : "show in the sidebar"}
+              hint="Show or hide this project in the sidebar, on every console."
               disabled={pstatus !== "active"}
               onClick={() => { setProjMenu(false); update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: b.rail?.shown === false } })); }}
             />
             {pstatus === "active" ? (
               <>
-                <MenuRow label="pause" hint="Hide it from the side menu and stop sending its agents project updates. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
+                <MenuRow label="pause" hint="Hide it from the sidebar and stop sending its agents project updates. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
                 <MenuRow label="archive" hint="Close it: read-only, no longer a team. Each agent is told. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "archived" })); }} />
               </>
             ) : (
@@ -1154,7 +1154,7 @@ export default function BoardPage() {
         </MenuGroup>
       </SessionMenu>
       <ErrorBar error={err} />
-      {archived && <div className="project-banner mono-meta">archived: read-only, and no one's team. <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button> to work on it again.</div>}
+      {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team. To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</div>}
       {view === "team" ? (
         <div className="project-view">
           <TeamView
@@ -1240,7 +1240,7 @@ export default function BoardPage() {
               );
             })}
             {!locked && (
-              <button type="button" className="board-tab-add" onClick={() => setPicker(ADD)} title="Add an agent to this project: one that exists, or start a new one. It gets a pane next to the largest one." aria-label="add a member">
+              <button type="button" className="board-tab-add" onClick={() => setPicker(ADD)} title="Add an agent to this project: one that exists, or start a new one. It gets a pane next to the largest one." aria-label="add an agent">
                 +
               </button>
             )}
@@ -1262,7 +1262,7 @@ export default function BoardPage() {
       )}
       {view === "desk" && benchStrip}
       {view === "desk" && peek && !tabsMode && bench.some((e) => e.agent === peek) && (
-        <div className="bench-peek panel-in" role="dialog" aria-label={`peek at @${peek.split("@")[0]}`}>
+        <div className="bench-peek panel-in" role="dialog" aria-label={`@${peek.split("@")[0]} on the bench`}>
           {renderBenched(peek, `peek:${peek}`)}
         </div>
       )}
@@ -1291,7 +1291,7 @@ export default function BoardPage() {
         <Picker
           agents={agents}
           attention={attention}
-          title={picker === ADD ? "Add to the board" : undefined}
+          title={picker === ADD ? "Add to the project" : undefined}
           project={dynamic ? undefined : { id: board.id, name: board.name }}
           members={new Set([...sessionPanes.map((p) => p.agent!), ...bench.map((e) => e.agent)])}
           onPick={(pane) => {
@@ -1363,7 +1363,7 @@ function SplitBox({
               className={`divider${locked ? " locked" : ""}`}
               onPointerDown={(e) => startDrag(i, e)}
               onDoubleClick={() => !locked && onSizes(children.map(() => 100 / children.length))}
-              title={locked ? undefined : "drag to resize · double-click to equalize"}
+              title={locked ? undefined : "drag to resize · double-click for equal sizes"}
             />
           )}
         </div>
@@ -1438,13 +1438,13 @@ function Picker({
     .sort((x, y) => Number(y.live) - Number(x.live) || x.name.localeCompare(y.name));
   return (
     <div className="trust-backdrop" onClick={onClose} role="presentation">
-      <div className="trust-panel picker" role="dialog" aria-label="choose a session" onClick={(e) => e.stopPropagation()}>
+      <div className="trust-panel picker" role="dialog" aria-label="choose what this pane shows" onClick={(e) => e.stopPropagation()}>
         <div className="trust-head">
           <span className="label">{title}</span>
           <span style={{ flex: 1 }} />
           <button className="btn ghost sm" onClick={onClose}>esc</button>
         </div>
-        <input autoFocus className="picker-search" placeholder="filter sessions by name or title" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input autoFocus className="picker-search" placeholder="filter agents by name or title" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="picker-list">
           {list.map((a) => (
             <button key={a.name} className="picker-row" onClick={() => onPick({ kind: "session", id: "", agent: a.name })}>
@@ -1454,10 +1454,10 @@ function Picker({
               <span style={{ flex: 1 }} />
               <span className="mono-meta">{a.node}</span>
               {attention.has(a.name) && <span className="chip chip-error">needs you</span>}
-              {members?.has(a.name) && <span className="chip mono" title="already on this board; picking it shows it">on the board</span>}
+              {members?.has(a.name) && <span className="chip mono" title="already on this project; picking it shows it">on the project</span>}
             </button>
           ))}
-          {list.length === 0 && <div className="dim" style={{ padding: 8 }}>no sessions match</div>}
+          {list.length === 0 && <div className="dim" style={{ padding: 8 }}>no agents match</div>}
         </div>
         <div className="picker-view">
           <span className="mono-meta">or a new agent in:</span>
@@ -1486,7 +1486,7 @@ function Picker({
         })()}
         {trust.dialog}
         <div className="picker-view">
-          <span className="mono-meta">or an artifact viewer:</span>
+          <span className="mono-meta">or a file on an agent's node:</span>
           <select value={viewAgent} onChange={(e) => setViewAgent(e.target.value)}>
             <option value="">agent…</option>
             {agents.map((a) => (
@@ -1495,7 +1495,7 @@ function Picker({
           </select>
           <input className="mono" placeholder="/path/on/its/node/report.md" value={viewPath} onChange={(e) => setViewPath(e.target.value)} />
           <button className="btn sm" disabled={!viewAgent || !viewPath.trim()} onClick={() => onPick({ kind: "view", id: "", agent: viewAgent, path: viewPath.trim() })}>
-            add viewer
+            show file
           </button>
         </div>
       </div>
@@ -1558,7 +1558,7 @@ export function BoardsPage() {
       }
       if (failed === 0) nav(`/project/${id}`);
       else {
-        say("the rest went ahead");
+        say("the project was made; the other roles are listed above");
         setPtMade(id);
       }
     } catch (e) {
@@ -1622,9 +1622,9 @@ export function BoardsPage() {
         const order = (b: Board) => b.rail?.order ?? Number.MAX_SAFE_INTEGER;
         const inRail = active.filter((b) => b.rail?.shown !== false).sort((x, y) => order(x) - order(y) || x.name.localeCompare(y.name));
         const groups: [string, string, Board[]][] = [
-          ["in the rail", "drag to order the rail (synced)", inRail],
-          ["not in the rail", "", active.filter((b) => b.rail?.shown === false)],
-          ["paused", "members stay; no notices until resumed", boards.filter((b) => projectStatus(b) === "paused")],
+          ["in the sidebar", "drag to reorder; every console shows this order", inRail],
+          ["not in the sidebar", "", active.filter((b) => b.rail?.shown === false)],
+          ["paused", "agents stay on the team but get no project updates until you resume it", boards.filter((b) => projectStatus(b) === "paused")],
           ["archived", "closed: read-only", boards.filter((b) => projectStatus(b) === "archived")],
         ];
         const reorder = (fromId: string, toId: string) => {
@@ -1670,7 +1670,7 @@ export function BoardsPage() {
               </span>
             </Link>
             {projectStatus(b) === "active" && (
-              <label className="mono-meta project-card-rail" title="in the rail on every console (synced)">
+              <label className="mono-meta project-card-rail" title="Show this project in the sidebar, on every console.">
                 <input
                   type="checkbox"
                   checked={b.rail?.shown !== false}
@@ -1680,7 +1680,7 @@ export function BoardsPage() {
                     void api.patchBoard(b.id, { rail });
                   }}
                 />{" "}
-                in rail
+                in sidebar
               </label>
             )}
           </div>
@@ -1694,7 +1694,7 @@ export function BoardsPage() {
               </div>
               <div className="boards-grid">
                 {list.map((b) => card(b, gi === 0))}
-                {gi === 0 && list.length === 0 && <div className="dim">{boards.length === 0 ? "no projects yet" : "none in the rail"}</div>}
+                {gi === 0 && list.length === 0 && <div className="dim">{boards.length === 0 ? "no projects yet" : "none in the sidebar"}</div>}
               </div>
             </div>
           ),
@@ -1715,14 +1715,14 @@ export function BoardsPage() {
       </div>
       {importOpen && (
         <div className="boards-new" style={{ marginTop: 8 }}>
-          <textarea className="mono" rows={6} style={{ width: "100%", maxWidth: 720 }} placeholder="paste a board's JSON (from export)" value={importText} onChange={(e) => setImportText(e.target.value)} />
+          <textarea className="mono" rows={6} style={{ width: "100%", maxWidth: 720 }} placeholder="paste a project's JSON (from export)" value={importText} onChange={(e) => setImportText(e.target.value)} />
           <button className="btn primary sm" onClick={() => void importJson()} disabled={!importText.trim()}>import</button>
         </div>
       )}
       {ptemplates.length > 0 && (
         <>
           <h2>New project from a template</h2>
-          <p className="dim">A saved team: the charter, then each role started in its repo on its node and put on the desk. A role that cannot start is reported; the rest go ahead.</p>
+          <p className="dim">A saved team: the charter, then each role started in its repo on its node and put on the desk. If a role cannot start, you see why, and the other roles still start.</p>
           <div className="boards-new">
             <select value={ptid} onChange={(e) => setPtid(e.target.value)} aria-label="project template">
               <option value="">choose a template…</option>
@@ -1747,8 +1747,8 @@ export function BoardsPage() {
           )}
         </>
       )}
-      <h2>New dynamic board</h2>
-      <p className="dim">Panes are whatever matches, laid out automatically; they come and go with the fleet.</p>
+      <h2>New dynamic project</h2>
+      <p className="dim">It shows every agent that matches these filters, laid out automatically. Agents appear and leave as they change state.</p>
       <div className="boards-new">
         <input placeholder="name" value={dynName} onChange={(e) => setDynName(e.target.value)} />
         <select value={dyn.state ?? "live"} onChange={(e) => setDyn({ ...dyn, state: e.target.value as DynamicQuery["state"] })}>
@@ -1756,7 +1756,7 @@ export function BoardsPage() {
           <option value="live">live</option>
           <option value="attention">needs attention</option>
           <option value="activity">has background activity</option>
-          <option value="any">any (incl. stopped)</option>
+          <option value="any">any, including stopped</option>
         </select>
         <select value={dyn.node ?? ""} onChange={(e) => setDyn({ ...dyn, node: e.target.value || undefined })}>
           <option value="">any node</option>
@@ -1848,7 +1848,7 @@ function PairStrip({ a, b, thread, mirror, onMirror, onUnpair }: { a: string; b:
       {open && (
         <>
           <div className="pair-log">
-            {rows.length === 0 && <span className="dim">nothing yet — the agents were told to use this thread</span>}
+            {rows.length === 0 && <span className="dim">no messages yet; both agents were told to use this thread</span>}
             {rows.map((m) => (
               <div className="pair-row" key={m.id}>
                 <span className="mono pair-who">{short(m.sender)} → {short(m.recipient)}</span>

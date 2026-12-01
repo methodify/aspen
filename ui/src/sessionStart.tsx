@@ -104,9 +104,9 @@ function NewSessionDialog({ init, onClose }: { init: NewSessionInit; onClose: ()
   };
   return (
     <div className="trust-backdrop" onClick={onClose} role="presentation">
-      <div className="trust-panel new-session" role="dialog" aria-label="new session" onClick={(e) => e.stopPropagation()}>
+      <div className="trust-panel new-session" role="dialog" aria-label="new agent" onClick={(e) => e.stopPropagation()}>
         <div className="trust-head">
-          <span className="label">New session</span>
+          <span className="label">New agent</span>
           {tpl && <span className="mono-meta" style={{ marginLeft: 8 }}>from {tpl.name}</span>}
           <span style={{ flex: 1 }} />
           <button className="btn ghost sm" onClick={onClose}>esc</button>
@@ -151,7 +151,7 @@ function NewSessionDialog({ init, onClose }: { init: NewSessionInit; onClose: ()
               void addFolder();
             }}
           >
-            <input className="mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={`a folder on ${here.node} (made if it is not there)`} autoFocus spellCheck={false} />
+            <input className="mono" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={`a folder on ${here.node} (created if it does not exist)`} autoFocus spellCheck={false} />
             <button type="button" className="btn ghost sm" onClick={() => setBrowse(true)}>browse…</button>
             <button type="submit" className="btn sm" disabled={!folder.trim() || !!busy}>use it</button>
           </form>
@@ -193,7 +193,7 @@ function NewSessionDialog({ init, onClose }: { init: NewSessionInit; onClose: ()
             node={here.self ? undefined : here.node}
             mode="dir"
             start={folder}
-            title="A folder for the new session"
+            title="A folder for the new agent"
             onPick={(p) => {
               setFolder(p);
               setBrowse(false);

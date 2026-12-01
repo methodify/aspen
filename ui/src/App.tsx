@@ -107,14 +107,14 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
         {NAV.filter((n) => !n.phone).map((n) => (
           <MenuRow key={n.to} label={`${n.key}  ${n.label}`} onClick={() => go(n.to)} />
         ))}
-        <MenuRow label="⌘  command palette" hint="every session control and surface, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
+        <MenuRow label="⌘  command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
       </MenuGroup>
       <MenuGroup label="this console">
         {hosted && <MenuRow label="meshes · connect" hint="the meshes this console is connected to, and how" onClick={() => go("/attach")} />}
         <MenuRow label="notifications & push" hint="notices, push to this device, outbound hooks" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:notices")); }} />
         {pwa.canInstall && <MenuRow label="install as app" hint="its own window, a dock icon with the needs-you count" onClick={() => { onClose(); void pwa.install(); }} />}
         {pwa.needRefresh ? (
-          <MenuRow label={`new console ready — reload (this is v${__ASPEN_UI_VERSION__})`} hint="a newer build was published; take it now" onClick={() => pwa.reload()} />
+          <MenuRow label={`new console ready — reload (this is v${__ASPEN_UI_VERSION__})`} hint="a newer build is available; reload to use it" onClick={() => pwa.reload()} />
         ) : (
           <MenuRow label={`console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
         )}
@@ -234,7 +234,7 @@ function MeshColumn() {
         key={a.name}
         to={`/session/${encodeURIComponent(a.name)}`}
         className={({ isActive }) => `nav-item rail-session${isActive ? " active" : ""}`}
-        title={`${a.repo ?? `remote · ${a.node}`} · ${a.live ? (a.turn_state ?? "live") : "down"}`}
+        title={`${a.repo ?? `remote · ${a.node}`} · ${a.live ? (a.turn_state ?? "running") : "not running"}`}
       >
         <Meter presence={presenceOf(a.live, a.turn_state)} />
         <span className={`rail-glyph ${presenceOf(a.live, a.turn_state)}`} aria-hidden>
@@ -260,7 +260,7 @@ function MeshColumn() {
         <button
           type="button"
           className="rail-pin"
-          title={pinned ? "unpin" : "pin to the rail"}
+          title={pinned ? "unpin" : "pin to the sidebar"}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -278,7 +278,7 @@ function MeshColumn() {
       <button
         className="rail-toggle"
         onClick={() => setNarrow((n) => !n)}
-        title={narrow ? "expand the rail" : "collapse the rail to icons"}
+        title={narrow ? "expand the sidebar" : "collapse the sidebar to icons"}
         aria-label={narrow ? "expand navigation" : "collapse navigation"}
       >
         {narrow ? "»" : "«"}
@@ -297,8 +297,8 @@ function MeshColumn() {
         {pwaTick.needRefresh && <span className="rail-wait-pip" title="a new console is ready — reload from More" />}
       </button>
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
-      <div className="nav-section label" style={{ marginTop: 12 }} title="busy / live / registered">
-        Fleet · {busy} busy · {live}/{agents.length} live
+      <div className="nav-section label" style={{ marginTop: 12 }} title="agents in a turn · agents running out of all agents">
+        Agents · {busy} busy · {live}/{agents.length} on
       </div>
       <div className="rail-scroll">
       {(rail.shown.length > 0 || rail.hiddenWaiting.length > 0) && (
@@ -316,16 +316,16 @@ function MeshColumn() {
                 </span>
                 <span className={`rail-board-name ${st.presence}`}>{b.name}</span>
                 {st.waiting > 0 && (
-                  <span className="rail-wait-pip" title={`${st.waiting} session${st.waiting === 1 ? "" : "s"} on this board waiting on you`} aria-label="a session on this board is waiting on you" />
+                  <span className="rail-wait-pip" title={`${st.waiting} agent${st.waiting === 1 ? "" : "s"} in this project waiting on you`} aria-label="an agent in this project is waiting on you" />
                 )}
                 {st.activity > 0 && (
-                  <span className="rail-activity-pip" title={`${st.activity} session${st.activity === 1 ? "" : "s"} on this board running background work — subagents, tasks, workflows`} aria-label="background activity on this board" />
+                  <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project running background work: subagents, tasks, or workflows`} aria-label="background activity in this project" />
                 )}
               </NavLink>
             );
           })}
           {rail.hiddenWaiting.length > 0 && (
-            <NavLink to="/projects" className="nav-item rail-hidden-waiting" title={`hidden from the rail, waiting on you: ${rail.hiddenWaiting.map((b) => b.name).join(", ")}`}>
+            <NavLink to="/projects" className="nav-item rail-hidden-waiting" title={`hidden from the sidebar, waiting on you: ${rail.hiddenWaiting.map((b) => b.name).join(", ")}`}>
               <span className="nav-key" />
               <span className="mono-meta">hidden · {rail.hiddenWaiting.length} waiting</span>
               <span className="rail-wait-pip" aria-label="waiting on you" />
@@ -342,7 +342,7 @@ function MeshColumn() {
       <div className="nav-section label" style={{ marginTop: 6 }}>Recent</div>
       {recentRows.length === 0 && (
         <div style={{ padding: "4px 16px", color: "var(--text-dim)", fontSize: 12 }}>
-          sessions you open show up here — pin the ones you live in
+          agents you open appear here. To keep one in the sidebar, pin it.
         </div>
       )}
       {recentRows.map((a) => row(a, false))}
@@ -394,7 +394,7 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
       const r = await api.checkUpdatesAll();
       await refreshNode();
       const n = Object.keys(r.results).length;
-      setChecking(r.behind > 0 ? `v available on ${r.behind} of ${n}` : `up to date (${n} node${n === 1 ? "" : "s"})`);
+      setChecking(r.behind > 0 ? `update available on ${r.behind} of ${n} nodes` : `up to date (${n} node${n === 1 ? "" : "s"})`);
       if (r.behind > 0) nav("/mesh?view=list#nodes");
     } catch (e) {
       setChecking(e instanceof Error ? e.message : "check failed");
@@ -403,7 +403,7 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
   }
   const stale = node.version !== ui || (node.sha && uiSha !== "unknown" && node.sha !== uiSha);
   const title = `api ${node.version}${node.sha ? ` (${node.sha})` : ""} · ui ${ui} (${uiSha})${
-    stale ? " — reload to pick up the new console" : ""
+    stale ? " — reload to use the new console" : ""
   }`;
   const available = node.update_available && !node.update_skipped ? node.update_available : null;
   const servicing = node.service_state && node.service_state !== "ready" ? node.service_state : null;
@@ -478,7 +478,7 @@ function TunnelPill() {
   const color = tunnel.state === "up" ? "var(--live)" : tunnel.state === "down" ? "var(--sig-gate)" : "var(--sig-normal)";
   return (
     <button className="btn ghost sm mono" style={{ color: tunnel.error ? "var(--sig-gate)" : color }} onClick={() => nav("/attach")} title={tunnel.error ?? `console attached through ${tunnel.config.relay}`}>
-      {tunnel.directNode ? `direct → ${tunnel.directNode} · relay standing by` : `via relay → ${tunnel.config.node} · ${tunnel.state}`}{tunnel.error ? " · trouble" : ""}{!tunnel.directNode && tunnel.directNodes.length > 0 ? ` · direct to ${tunnel.directNodes.join(", ")}` : ""}
+      {tunnel.directNode ? `direct → ${tunnel.directNode} · relay on standby` : `via relay → ${tunnel.config.node} · ${tunnel.state}`}{tunnel.error ? " · error" : ""}{!tunnel.directNode && tunnel.directNodes.length > 0 ? ` · direct to ${tunnel.directNodes.join(", ")}` : ""}
     </button>
   );
 }
@@ -585,7 +585,7 @@ function StatusBar() {
         <span className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="18" height="18" />ASP<b>E</b>N</span>
         <button type="button" className="btn ghost sm palette-btn" onClick={() => window.dispatchEvent(new Event("aspen:palette"))} title="command palette (⌘K / ctrl+K)" aria-label="open the command palette">⌘</button>
         <MeshSwitcher node={node} />
-        <button type="button" className="sb-new" onClick={() => openNewSession()} title="new session (n on Now)" aria-label="start a new session">+</button>
+        <button type="button" className="sb-new" onClick={() => openNewSession()} title="start an agent (n on Now)" aria-label="start an agent">+</button>
       </span>
       <span className="spacer" />
       <span className="presence-strip" title={`${busy} in a turn · ${idle} live and idle · ${off} not running`} aria-label="fleet presence">
@@ -610,7 +610,7 @@ function PwaPill() {
   useEffect(() => pwa.onChange(() => setTick((n) => n + 1)), []);
   if (pwa.needRefresh) {
     return (
-      <button className="btn sm" onClick={() => pwa.reload()} title="a newer console build is ready; reload to take it">
+      <button className="btn sm" onClick={() => pwa.reload()} title="a newer console build is ready; to use it, reload">
         new console — reload
       </button>
     );

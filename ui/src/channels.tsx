@@ -54,7 +54,7 @@ export function NewChannelDialog({
       <input style={{ width: "100%", marginBottom: 12 }} placeholder="release-train" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       <div className="label" style={{ marginBottom: 4 }}>Topic (optional)</div>
       <input style={{ width: "100%", marginBottom: 12 }} placeholder="what this channel coordinates" value={topic} onChange={(e) => setTopic(e.target.value)} />
-      <div className="label" style={{ marginBottom: 8 }}>Members — mix agents, nodes, and the operator</div>
+      <div className="label" style={{ marginBottom: 8 }}>Members: agents, nodes, and you (@operator)</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
         <button className={`chip${members.has("@operator") ? " op" : ""}`} onClick={() => toggle("@operator")}>@operator</button>
         {agents.map((a) => (

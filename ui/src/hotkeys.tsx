@@ -61,7 +61,7 @@ const SCOPE_LABELS: Record<string, string> = {
   session: "Session",
   mesh: "Mesh",
   history: "History",
-  board: "Board",
+  board: "Project",
   plugins: "Plugins",
   usage: "Usage",
 };
@@ -230,10 +230,10 @@ export function GlobalHotkeys() {
     { key: "f", description: "go to Flow", handler: () => nav("/flow") },
     { key: "m", description: "go to Mesh", handler: () => nav("/mesh") },
     { key: "h", description: "go to History", handler: () => nav("/history") },
-    { key: "b", description: "go to Boards", handler: () => nav("/boards") },
+    { key: "b", description: "go to Projects", handler: () => nav("/boards") },
     { key: "p", description: "go to Plugins", handler: () => nav("/plugins") },
     { key: "u", description: "go to Usage", handler: () => nav("/usage") },
-    { key: "[", description: "collapse / expand the rail", handler: () => window.dispatchEvent(new Event("aspen:rail")) },
+    { key: "[", description: "collapse or expand the sidebar", handler: () => window.dispatchEvent(new Event("aspen:rail")) },
     { key: "⌘K", description: "command palette" },
     { key: "?", description: "this help" },
   ]);

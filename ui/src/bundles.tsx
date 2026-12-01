@@ -33,7 +33,7 @@ const MODES: { key: BundleRepoMode; label: string; hint: string }[] = [
   { key: "tracked", label: "tracked + history", hint: "the files git tracks, and .git (history, branches)" },
   { key: "untracked", label: "+ untracked", hint: "also new files not yet committed, honoring .gitignore" },
   { key: "all", label: "everything", hint: "the whole directory: dotfiles, ignored files, build output, .env files" },
-  { key: "none", label: "no files", hint: "context only — for a repo the other side gets through git" },
+  { key: "none", label: "no files", hint: "sessions and memory only; use this when the other node gets the code through git" },
 ];
 
 export function ExportPanel({ path, node, onClose }: { path: string; node?: string; onClose: () => void }) {
@@ -163,7 +163,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
           </div>
           {mode === "all" && (
             <div className="bundle-warn micro">
-              everything includes ignored files — secrets in <code>.env</code>-style files come along.
+              everything includes ignored files, so secrets in <code>.env</code>-style files go into the bundle too.
               {pf.largest_dirs.length > 0 && (
                 <> Largest: {pf.largest_dirs.slice(0, 4).map((d) => `${d.name} ${fmtBytes(d.bytes)}`).join(" · ")}.</>
               )}
@@ -211,7 +211,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
               <>
                 <input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="passphrase" style={{ width: 170 }} />
                 <input type="password" autoComplete="new-password" value={pass2} onChange={(e) => setPass2(e.target.value)} placeholder="again" style={{ width: 170 }} />
-                {pass2 && pass !== pass2 && <span className="mono-meta" style={{ color: "var(--sig-gate)" }}>they differ</span>}
+                {pass2 && pass !== pass2 && <span className="mono-meta" style={{ color: "var(--sig-gate)" }}>the passphrases differ</span>}
               </>
             )}
           </div>
@@ -219,7 +219,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
             <div className="bundle-row">
               <span className="bundle-k">to</span>
               <label className={`bundle-choice${dest === "file" ? " on" : ""}`}><input type="radio" checked={dest === "file"} onChange={() => setDest("file")} /> a file on {source || "this node"}</label>
-              <label className={`bundle-choice${dest === "transfer" ? " on" : ""}`} title="export, bring it to the node you choose (this one too: another repo here), show the import plan, install on your confirm"><input type="radio" checked={dest === "transfer"} onChange={() => setDest("transfer")} /> a repo, here or on another node (transfer)</label>
+              <label className={`bundle-choice${dest === "transfer" ? " on" : ""}`} title="exports the repo, copies it to the node you choose (this node works too), shows the import plan, and installs it when you confirm"><input type="radio" checked={dest === "transfer"} onChange={() => setDest("transfer")} /> a repo, here or on another node (transfer)</label>
             </div>
           )}
           {dest === "file" && (
@@ -243,7 +243,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
               <div className="bundle-row">
                 <span className="bundle-k">into</span>
                 <label className={`bundle-choice${tMode === "new" ? " on" : ""}`}><input type="radio" checked={tMode === "new"} onChange={() => setTMode("new")} /> a new repo</label>
-                <label className={`bundle-choice${tMode === "top_up" ? " on" : ""}`}><input type="radio" checked={tMode === "top_up"} onChange={() => setTMode("top_up")} /> top up a repo there</label>
+                <label className={`bundle-choice${tMode === "top_up" ? " on" : ""}`}><input type="radio" checked={tMode === "top_up"} onChange={() => setTMode("top_up")} /> add to an existing repo there</label>
                 <input className="mono" value={tTarget} onChange={(e) => setTTarget(e.target.value)} placeholder={tMode === "new" ? "~/src/project (absent or empty)" : "~/src/project"} style={{ flex: 1, minWidth: 200 }} spellCheck={false} />
                 <button type="button" className="btn ghost sm" disabled={!tNode} onClick={() => setBrowse("into")}>browse…</button>
               </div>
@@ -280,7 +280,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
           node={meshNodes.find((n) => n.node === tNode)?.self ? undefined : tNode}
           mode="dir"
           start={tTarget}
-          title={tMode === "new" ? `A folder on ${tNode} (the new repo goes in a new, empty one)` : `The repo on ${tNode} to top up`}
+          title={tMode === "new" ? `A folder on ${tNode} (the new repo goes in a new, empty one)` : `The repo on ${tNode} to add to`}
           onPick={(p) => { setTTarget(p); setBrowse(null); }}
           onClose={() => setBrowse(null)}
         />
@@ -418,14 +418,14 @@ export function ImportPanel({ nodes, onDone, onClose }: { nodes: { node: string;
           <div className="bundle-row">
             <span className="bundle-k">into</span>
             <label className={`bundle-choice${mode === "new" ? " on" : ""}`}><input type="radio" checked={mode === "new"} onChange={() => { setMode("new"); setPlan(null); }} /> a new repo</label>
-            <label className={`bundle-choice${mode === "top_up" ? " on" : ""}`} title="merge into a repo that is here: new sessions installed, longer copies replace shorter ones, diverged ones land as forks"><input type="radio" checked={mode === "top_up"} onChange={() => { setMode("top_up"); setPlan(null); }} /> top up a repo that is here</label>
+            <label className={`bundle-choice${mode === "top_up" ? " on" : ""}`} title="merge into an existing repo on the node: new sessions are added, a longer copy of a session replaces a shorter one, and a session that has changed on both sides is added as a fork"><input type="radio" checked={mode === "top_up"} onChange={() => { setMode("top_up"); setPlan(null); }} /> add to an existing repo on the node</label>
             <input className="mono" value={target} onChange={(e) => { setTarget(e.target.value); setPlan(null); }} placeholder={mode === "new" ? "~/src/project (absent or empty)" : "~/src/project"} style={{ flex: 1, minWidth: 200 }} spellCheck={false} />
             <button type="button" className="btn ghost sm" onClick={() => setBrowse("into")}>browse…</button>
           </div>
           <div className="bundle-row">
             <span className="bundle-k">with</span>
             {mode === "top_up" && (
-              <label className="bundle-flag" title="off: git carries the code and the repo's files are left alone"><input type="checkbox" checked={missing} onChange={(e) => { setMissing(e.target.checked); setPlan(null); }} /> write files this repo lacks</label>
+              <label className="bundle-flag" title="when off, the repo's files are left alone and git brings the code"><input type="checkbox" checked={missing} onChange={(e) => { setMissing(e.target.checked); setPlan(null); }} /> write files this repo lacks</label>
             )}
             <label className="bundle-flag"><input type="checkbox" checked={names} onChange={(e) => { setNames(e.target.checked); setPlan(null); }} /> register the names (not started)</label>
             <span style={{ flex: 1 }} />
@@ -449,7 +449,7 @@ export function ImportPanel({ nodes, onDone, onClose }: { nodes: { node: string;
         <PathPicker node={me ? undefined : onNode} mode="file" ext=".aspen-repo" start={file.includes("/") || file.includes("\\") ? file.replace(/[\\/][^\\/]*$/, "") : ""} title="The bundle on the node" onPick={(p) => { setFile(p); setUpload(null); setPlan(null); setBrowse(null); }} onClose={() => setBrowse(null)} />
       )}
       {browse === "into" && (
-        <PathPicker node={me ? undefined : onNode} mode="dir" start={target} title={mode === "new" ? "A folder for the new repo (absent or empty)" : "The repo to top up"} onPick={(p) => { setTarget(p); setPlan(null); setBrowse(null); }} onClose={() => setBrowse(null)} />
+        <PathPicker node={me ? undefined : onNode} mode="dir" start={target} title={mode === "new" ? "A folder for the new repo (absent or empty)" : "The repo to add to"} onPick={(p) => { setTarget(p); setPlan(null); setBrowse(null); }} onClose={() => setBrowse(null)} />
       )}
     </div>
   );
@@ -462,9 +462,9 @@ function ReportView({ report }: { report: BundleImportReport }) {
       <div className="mono-meta">
         repo files {report.repo_files_written} · sessions installed {report.sessions_installed.length} · replaced {report.sessions_replaced.length} · forked {report.sessions_forked.length} · kept {report.sessions_kept.length} · memory {report.memory_written} · names {report.names.length}
       </div>
-      {report.names.length > 0 && <div className="micro">names registered, not started: {report.names.map((n) => `@${n.split("@")[0]}`).join(", ")} — resume them from the repo's row.</div>}
-      {report.memory_conflicts.map((c) => <div key={c} className="micro dim">memory kept beside: {c}</div>)}
-      {report.residue > 0 && <div className="micro dim">{report.residue} path(s) from the source machine could not be rewritten (advisory)</div>}
+      {report.names.length > 0 && <div className="micro">names registered but not started: {report.names.map((n) => `@${n.split("@")[0]}`).join(", ")}. To start them, resume them from the repo's row.</div>}
+      {report.memory_conflicts.map((c) => <div key={c} className="micro dim">memory file saved next to the existing one: {c}</div>)}
+      {report.residue > 0 && <div className="micro dim">{report.residue} path(s) from the source machine could not be rewritten; this is a warning only</div>}
       {report.notes.map((n, i) => <div key={i} className="micro dim">{n}</div>)}
     </div>
   );
@@ -472,8 +472,8 @@ function ReportView({ report }: { report: BundleImportReport }) {
 
 const STEPS: Record<TransferJob["step"], string> = {
   exporting: "exporting on the source",
-  pulling: "pulling the bundle across",
-  planning: "reading the bundle there",
+  pulling: "copying the bundle to the target node",
+  planning: "reading the bundle on the target node",
   ready: "ready: the plan is below",
   installing: "installing",
   done: "done",
@@ -499,7 +499,7 @@ function TransferView({ job, node, onInstalled, onError }: { job: TransferJob; n
         <>
           <PlanView plan={job.plan} />
           <div className="bundle-row">
-            <span className="mono-meta">nothing is installed until you confirm; the source's bundle is deleted after</span>
+            <span className="mono-meta">nothing is installed until you confirm. After that, the bundle file on the source node is deleted.</span>
             <span style={{ flex: 1 }} />
             <button
               type="button"
@@ -532,7 +532,7 @@ function PlanView({ plan }: { plan: BundleImportPlan }) {
         from {m.source_node} · {m.repo.basename}{m.repo.branch ? ` (${m.repo.branch})` : ""} · {new Date(m.created_at * 1000).toLocaleString()} · aspen v{m.aspen_version}{m.sealed ? " · sealed" : ""}
       </div>
       <div className="mono-meta">
-        {plan.mode === "new" ? `repo files: ${plan.repo.files}` : `repo files in the bundle: ${plan.repo.files} (${plan.repo.missing_here} missing here)`} · memory: {plan.memory.new} new{plan.memory.conflicts ? `, ${plan.memory.conflicts} conflicting (kept beside)` : ""}
+        {plan.mode === "new" ? `repo files: ${plan.repo.files}` : `repo files in the bundle: ${plan.repo.files} (${plan.repo.missing_here} missing here)`} · memory: {plan.memory.new} new{plan.memory.conflicts ? `, ${plan.memory.conflicts} conflicting (saved next to the existing files)` : ""}
       </div>
       {plan.sessions.map((s) => (
         <div key={s.id} className={`bundle-plan-row st-${s.status}`}>

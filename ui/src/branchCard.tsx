@@ -57,7 +57,7 @@ export function BranchCard({
   const trimmed = name.trim();
   const valid = /^[A-Za-z0-9_-]+$/.test(trimmed);
   const isTaken = taken.some((t) => t.toLowerCase() === trimmed.toLowerCase()) || trimmed.toLowerCase() === bare.toLowerCase();
-  const nameProblem = choice !== "new" ? null : !trimmed ? "a name is needed" : !valid ? "letters, digits, - and _" : isTaken ? `@${trimmed} already exists in this repo` : null;
+  const nameProblem = choice !== "new" ? null : !trimmed ? "a name is needed" : !valid ? "use only letters, digits, - and _" : isTaken ? `@${trimmed} already exists in this repo` : null;
   const canGo = !busy && nameProblem === null;
   function go() {
     if (!canGo) return;
@@ -77,7 +77,7 @@ export function BranchCard({
         <input type="radio" name="branch-choice" checked={choice === "move"} onChange={() => setChoice("move")} />
         <span className="branch-choice-body">
           <span className="branch-choice-head">Move @{bare} onto the branch</span>
-          <span className="branch-choice-hint">This transcript stays as an earlier point of @{bare}. Restarts @{bare}; a running turn is interrupted.</span>
+          <span className="branch-choice-hint">@{bare} restarts, and a running turn is interrupted. This transcript stays in the history of @{bare} as an earlier point.</span>
           <span className="branch-choice-field">
             <span className="mono-meta">label</span>
             <input ref={labelRef} className="mono" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="optional" onFocus={() => setChoice("move")} aria-label="label for the earlier point" />

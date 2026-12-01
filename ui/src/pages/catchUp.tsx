@@ -223,11 +223,11 @@ export function CatchUpBar({
           </button>
         )}
         {canRecap ? (
-          <button className="btn ghost sm" disabled={busy || !idle} onClick={() => void ask()} title={idle ? "ask the harness for a one-line recap of the whole session (nothing enters the conversation)" : "the session is mid-turn; a recap waits for idle"}>
+          <button className="btn ghost sm" disabled={busy || !idle} onClick={() => void ask()} title={idle ? "ask the runtime for a one-line recap of the whole session; the recap is not added to the conversation" : "a turn is running; to get a recap, wait until it ends"}>
             {busy ? "asking…" : recap !== null ? "recap again" : "recap"}
           </button>
         ) : (
-          <span className="mono-meta" title="this harness has no recap of its own; the digest is what there is">no recap on this harness</span>
+          <span className="mono-meta" title="this runtime has no recap command; this bar shows the counts only">no recap on this runtime</span>
         )}
         <button className="status-note-x" onClick={onDismiss} title="mark everything as seen" aria-label="dismiss">×</button>
       </div>
@@ -243,7 +243,7 @@ export function CatchUpBar({
           {err ? (
             <span className="error-text mono-meta">{err}</span>
           ) : (
-            <span className={`catchup-recap${recapOpen ? " open" : ""}`} onClick={() => setRecapOpen((o) => !o)} title={recapOpen ? "fold" : "show it all"}>
+            <span className={`catchup-recap${recapOpen ? " open" : ""}`} onClick={() => setRecapOpen((o) => !o)} title={recapOpen ? "show less" : "show it all"}>
               {recap}
             </span>
           )}

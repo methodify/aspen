@@ -144,7 +144,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         const k = kindOf(st.media_type ?? "", st.name ?? "");
         if (k === "markdown" || k === "text" || k === "json") {
           if ((st.size ?? 0) > 4 * 1024 * 1024) {
-            setErr("too large to render as text; download instead");
+            setErr("over 4 MB, too large to show as text. To see it, download it.");
             return;
           }
           const t = await api.fileText(name, path);
@@ -258,13 +258,13 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         )}
         {stat?.exists && (
           <>
-            <a className="btn sm" href={rawLink} target="_blank" rel="noreferrer" title={viaTunnel ? "the bytes came through the relay; this opens a local copy" : undefined}>
+            <a className="btn sm" href={rawLink} target="_blank" rel="noreferrer" title={viaTunnel ? "opens the copy this console fetched through the relay" : undefined}>
               raw ↗
             </a>
             <a className="btn sm" href={downloadUrl} download={viaTunnel ? (stat.name ?? undefined) : undefined}>
               download
             </a>
-            <button className="btn sm" onClick={() => void copyThis()} title="copy: the image, or the text, or the path; and the file itself for an Aspen composer">
+            <button className="btn sm" onClick={() => void copyThis()} title="copy the image, text, or path; paste into an Aspen composer to attach the file">
               copy
             </button>
             {shareable && (

@@ -193,7 +193,7 @@ export default function Workflow() {
         <span className="mono-meta">{all.length || wf?.agent_count || 0} agents</span>
         {tokens != null && <span className="mono-meta">{fmtTokens(tokens)} tok</span>}
         {tools != null && <span className="mono-meta">{tools.toLocaleString()} tools</span>}
-        {wf && <span className="mono-meta" title={wf.source === "live" ? "live: the harness's streamed progress" : wf.source === "state" ? "the run's state file (written when it ended)" : "the run's journal and agent files"}>· {wf.source}</span>}
+        {wf && <span className="mono-meta" title={wf.source === "live" ? "live: progress the runtime streams while the run works" : wf.source === "state" ? "the run's state file (written when it ended)" : "the run's journal and agent files"}>· {wf.source}</span>}
       </div>
       {wf?.description && <p className="wf-desc">{wf.description}</p>}
       <ErrorBar error={err} />
@@ -259,7 +259,7 @@ export default function Workflow() {
                     <span className="mono-meta wf-last" title={a.last_tool_summary ?? undefined}>{a.last_tool ? `${a.last_tool}${a.last_tool_summary ? ` · ${a.last_tool_summary}` : ""}` : ""}</span>
                   </div>
                   {!isOpen && a.prompt_preview && (
-                    <div className="wf-agent-task mono-meta" onClick={() => setOpen(a.agent_id)} title="its task (click for all of it, and the report)">
+                    <div className="wf-agent-task mono-meta" onClick={() => setOpen(a.agent_id)} title="the agent's task. Click to see all of it and the report.">
                       {a.prompt_preview.replace(/\s+/g, " ").slice(0, 240)}
                     </div>
                   )}

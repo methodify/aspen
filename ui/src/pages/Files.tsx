@@ -27,7 +27,7 @@ function rootWhy(label: string): string {
   if (label === "repo") return "the agent's repo";
   if (label === "worktree of the repo") return "a git worktree of the agent's repo";
   if (label === "worked in") return "a git checkout this session (or a subagent of it) wrote in or ran commands in";
-  if (label.startsWith("added")) return `a folder you serve: ${label}`;
+  if (label.startsWith("added")) return `a folder you added: ${label}`;
   return `the session's ${label}`;
 }
 
@@ -190,7 +190,7 @@ export default function Files() {
       <a className="btn ghost sm" href={api.filesViaTunnel() ? undefined : api.fileUrl(name, r.path, { download: true })} onClick={api.filesViaTunnel() ? (e) => { e.preventDefault(); void downloadViaBlob(name, r); } : undefined} title="download">
         download
       </a>
-      <button className="btn ghost sm" onClick={() => void doCopy(r, size)} title="copy: the image, or the text, or the path; and the file itself for an Aspen composer">
+      <button className="btn ghost sm" onClick={() => void doCopy(r, size)} title="copy the image, text, or path; paste into an Aspen composer to attach the file">
         copy
       </button>
       {shareable && (
@@ -216,7 +216,7 @@ export default function Files() {
         <span className="seg" role="tablist">
           {(["browse", "recent", "named"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "on" : ""} onClick={() => set({ tab: t === "browse" ? null : t })}>
-              {t === "named" ? "named elsewhere" : t}
+              {t === "named" ? "used elsewhere" : t}
             </button>
           ))}
         </span>
@@ -239,7 +239,7 @@ export default function Files() {
                 )}
               </span>
             ))}
-            <button type="button" className="btn ghost sm" onClick={() => setAdding(adding === null ? "" : null)} title="serve another folder for this agent, its repo, or a project of it">
+            <button type="button" className="btn ghost sm" onClick={() => setAdding(adding === null ? "" : null)} title="show another folder here, for this agent, every agent in its repo, or a project it is on">
               + add a folder
             </button>
             {listing?.root_label === "temp" && roots?.since && (
@@ -313,14 +313,14 @@ export default function Files() {
                           {e.name}/
                         </button>
                       ) : (
-                        <span className="fl-name dim" title="a link out of the agent's file space">{e.name}/ ↗</span>
+                        <span className="fl-name dim" title="a link to a folder outside this agent's files; Aspen does not show it">{e.name}/ ↗</span>
                       )
                     ) : e.served ? (
                       <Link className="fl-name" to={viewHref(name, full)}>
                         {e.name}
                       </Link>
                     ) : (
-                      <span className="fl-name dim" title="a link out of the agent's file space">{e.name} ↗</span>
+                      <span className="fl-name dim" title="a link to a file outside this agent's files; Aspen does not show it">{e.name} ↗</span>
                     )}
                     <span className="mono-meta fl-size">{e.is_dir ? "" : fmtBytes(e.size ?? 0)}</span>
                     <span className="mono-meta fl-time" title={e.mtime ? new Date(e.mtime * 1000).toLocaleString() : ""}>{e.mtime ? `${relTime(e.mtime)} ago` : ""}</span>
@@ -329,7 +329,7 @@ export default function Files() {
                 );
               })}
               {entries.length === 0 && <div className="dim fl-empty">{q ? "nothing here matches" : "empty"}</div>}
-              {listing.truncated && <div className="mono-meta dim fl-empty">showing the first 2,000 entries; filter to narrow</div>}
+              {listing.truncated && <div className="mono-meta dim fl-empty">showing the first 2,000 entries. To see others, filter by name.</div>}
             </div>
           )}
         </>
@@ -359,7 +359,7 @@ export default function Files() {
 
       {tab === "named" && (
         <div className="fl-list" role="table">
-          <p className="dim" style={{ margin: "4px 0 8px" }}>Files this session's tool calls named outside its repo and the other roots.</p>
+          <p className="dim" style={{ margin: "4px 0 8px" }}>Files the agent's tool calls used outside its repo and the folders on the browse tab.</p>
           {(roots?.named ?? []).map((f) => {
             const fname = f.path.split(/[\\/]/).pop() ?? f.path;
             const r = ref(f.path, fname);

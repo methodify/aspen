@@ -45,6 +45,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 
+## Shipped — 2026-11-30: the console in plain words (v0.58.0, queued)
+
+- **A copy pass over the whole console** (about 400 strings in 36 files): labels, hover text, menu hints, placeholders, empty states and errors follow the house writing style. Conditions come before instructions, and the console no longer uses euphemisms or words like *just*.
+- **One set of terms**: the worker is an **agent** (a *session* is its conversation); **project**, not board; **sidebar**, not rail; **runtime**, not harness; **start again**, not revive; **skip** a version, not snooze; **New agent** for the start dialog; the sidebar heading is *Agents · N busy · N/M on*. History's ticks read *started*, *started again*, *branched*.
+- Only display text changed (a reviewer read the whole diff and reverted one logic edit); tsc, tests and build pass; checked in the browser in both themes and at phone width.
+
 ## Shipped — 2026-11-30: skills from Aspen (v0.58.0, queued)
 
 Proposal 2026-11-F (PROPOSALS-2026-11-F.md).

@@ -161,7 +161,7 @@ export function StartDialog({
     >
       <div className="start-row">
         <input className="mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="agent name" aria-label="agent name" autoFocus spellCheck={false} />
-        <select value={tid} onChange={(e) => pick(e.target.value)} aria-label="template" title="templates made for this node or anywhere, and for this repo or any">
+        <select value={tid} onChange={(e) => pick(e.target.value)} aria-label="template" title="templates for this node or any node, and for this repo or any repo">
           <option value="">no template</option>
           {fits.map((t) => (
             <option key={t.id} value={t.id}>
@@ -187,9 +187,9 @@ export function StartDialog({
           rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="optional: its first message, e.g. “We're joining {{project}}. Read the skills you have, then wait for me.”"
+          placeholder="optional: the agent's first message, for example “We're joining {{project}}. Read the skills you have, then wait for me.”"
         />
-        <span className="mono-meta">sent once it is up · {"{{name}} {{node}} {{repo}} {{project}} {{charter}}"} are filled in</span>
+        <span className="mono-meta">sent when the agent starts · {"{{name}} {{node}} {{repo}} {{project}} {{charter}}"} are filled in</span>
       </label>
       <div className="start-row">
         {fixedProject ? (
@@ -219,7 +219,7 @@ export function StartDialog({
       {!fixedProject && project === NEW && (
         <label className="start-field">
           <span className="label">the project's charter (optional)</span>
-          <textarea rows={2} value={newCharter} onChange={(e) => setNewCharter(e.target.value)} placeholder="what the project is for; every member reads it, this agent first" />
+          <textarea rows={2} value={newCharter} onChange={(e) => setNewCharter(e.target.value)} placeholder="what the project is for; every agent in it reads this, this agent first" />
         </label>
       )}
       {more && (
@@ -254,13 +254,13 @@ export function StartDialog({
       {more && (
         <label className="start-field">
           <span className="label">charter</span>
-          <textarea rows={3} value={charter} onChange={(e) => setCharter(e.target.value)} placeholder="what this agent is here to do (its own part; a project's charter comes before it)" />
+          <textarea rows={3} value={charter} onChange={(e) => setCharter(e.target.value)} placeholder="what this agent is here to do (its own part; it reads the project's charter first)" />
         </label>
       )}
       {more && (
         <label className="start-field">
           <span className="label">runtime args</span>
-          <input className="mono" value={args} onChange={(e) => setArgs(e.target.value)} placeholder="e.g. --chrome (after the harness defaults)" spellCheck={false} />
+          <input className="mono" value={args} onChange={(e) => setArgs(e.target.value)} placeholder="for example --chrome (added after the runtime's defaults)" spellCheck={false} />
         </label>
       )}
       <div className="mono-meta">

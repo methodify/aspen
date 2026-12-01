@@ -495,7 +495,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
         {toggle}
         <span className="mono-meta">
           {nodeCount} {nodeCount === 1 ? "node" : "nodes"} · {sessions.length}{" "}
-          {sessions.length === 1 ? "session" : "sessions"} · {customCount} custom{" "}
+          {sessions.length === 1 ? "agent" : "agents"} · {customCount} custom{" "}
           {customCount === 1 ? "channel" : "channels"}
         </span>
         <span style={{ flex: 1 }} />
@@ -514,7 +514,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
               {selected.length} selected · {selected.map(humanEp).join(" ")}
             </span>
             {selected.length === 2 && (
-              <button className="btn primary sm" onClick={() => setLinkDialog(true)} title="declare a directed pathway from the first selected to the second">
+              <button className="btn primary sm" onClick={() => setLinkDialog(true)} title="create a one-way link from the first selection to the second">
                 link {humanEp(selected[0])} → {humanEp(selected[1])}
               </button>
             )}
@@ -532,7 +532,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
           <button
             className={`btn sm${connectMode ? " primary" : " ghost"}`}
             onClick={() => setConnectMode((v) => !v)}
-            title="pick two endpoints (agents, repos, nodes, the operator) for a link, or agents for a channel — shift-click also selects"
+            title="pick two endpoints (agents, repos, nodes, or you) for a link, or agents for a channel. Shift-click also selects."
           >
             {connectMode ? "connecting: click endpoints…" : "connect"}
           </button>
@@ -596,7 +596,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
           {linkErr && <div className="error-bar">{linkErr}</div>}
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button className="btn ghost" onClick={() => setLinkDialog(false)}>cancel</button>
-            <button className="btn primary" onClick={() => void createLink()}>declare link</button>
+            <button className="btn primary" onClick={() => void createLink()}>create link</button>
           </div>
         </Modal>
       )}
@@ -604,7 +604,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
       <div className="stage-body">
         <MeshPanel />
         {sessions.length === 0 ? (
-          <Empty mark="◈">No sessions in the mesh yet.</Empty>
+          <Empty mark="◈">No agents in the mesh yet.</Empty>
         ) : (
           <div
             ref={wrapRef}
@@ -745,7 +745,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
                     style={{ cursor: "pointer" }}
                     onClick={() => nav(`/flow/${encodeURIComponent(e.channel)}`)}
                   >
-                    <title>{`#${e.channel} — open in Conversations`}</title>
+                    <title>{`#${e.channel} — open in Flow`}</title>
                     {e.spokes.map((sp, j) => (
                       <path
                         key={j}
@@ -840,7 +840,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
                     style={{ cursor: "pointer" }}
                   >
                     <title>{`@${name} · #${m.s.channel} · ${m.s.node} · ${presenceState[m.presence]}${
-                      m.s.pending > 0 ? ` · ${m.s.pending} pending` : ""
+                      m.s.pending > 0 ? ` · ${m.s.pending} undelivered` : ""
                     }`}</title>
 
                     {/* the pill: the session meter and the name, the rail's row in
@@ -892,7 +892,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
 
               {/* Operator marker (distinct, --sig-normal) */}
               <g style={{ cursor: "pointer" }} onClick={() => toggleEndpoint("operator")}>
-                <title>@operator · the console — click to select as a link endpoint</title>
+                <title>@operator · you, in this console. Click to select as a link endpoint.</title>
                 {selected.includes("operator") && (
                   <path
                     d={`M ${layout.operator.x} ${layout.operator.y - OPERATOR_R - 6} L ${
@@ -1008,7 +1008,7 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
                 <div className="mono-meta">{hover.state}</div>
                 {hover.pending > 0 && (
                   <div className="mono-meta" style={{ color: "var(--sig-gate)" }}>
-                    {hover.pending} pending
+                    {hover.pending} undelivered
                   </div>
                 )}
               </div>

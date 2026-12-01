@@ -166,7 +166,7 @@ function WorkCard({
             <span className="wc-k">asked</span> {s.last_ask}
           </div>
         ) : (
-          <div className="wc-ask dim">no ask this process yet</div>
+          <div className="wc-ask dim">nothing asked since it started</div>
         )}
         {s?.last_reply && a.turn_state !== "busy" && (
           <div className="wc-reply">
@@ -175,7 +175,7 @@ function WorkCard({
         )}
       </div>
       <div className="wc-stats">
-        <span title="turns this process">{s?.turns ?? 0} turns</span>
+        <span title="turns since it started">{s?.turns ?? 0} turns</span>
         {pct !== null && (
           <span title={`~${s?.context_tokens?.toLocaleString()} tokens in last request`}>
             <span className="ctx-bar" aria-hidden>
@@ -209,7 +209,7 @@ function WorkCard({
               e.stopPropagation();
               onBring();
             }}
-            title="move this session to this console's node (MIGRATION.md)"
+            title="move this agent to this console's node"
           >
             bring here
           </button>
@@ -280,8 +280,8 @@ export default function Now() {
   const now = serverNow();
 
   useHotkeys("now", [
-    { key: "n", description: "new session", handler: () => openNewSession() },
-    { key: "/", description: "filter the fleet", handler: () => document.getElementById("now-filter")?.focus() },
+    { key: "n", description: "start an agent", handler: () => openNewSession() },
+    { key: "/", description: "filter agents", handler: () => document.getElementById("now-filter")?.focus() },
   ]);
 
   const prompts = needsPoll.data?.prompts ?? [];
@@ -390,10 +390,10 @@ export default function Now() {
           placeholder="filter @name, #repo, title"
           className="mono"
           style={{ width: 240 }}
-          aria-label="filter fleet"
+          aria-label="filter agents"
         />
         <button className="btn primary sm" onClick={() => openNewSession()}>
-          + new session
+          + new agent
         </button>
       </div>
 
@@ -406,9 +406,9 @@ export default function Now() {
         <section className="now-band">
           <div className="now-band-head">
             <span className="label">Needs you</span>
-            <span className="mono-meta">{needsCount === 0 ? "nothing — the fleet is running itself" : `${needsCount}`}</span>
+            <span className="mono-meta">{needsCount === 0 ? "nothing" : `${needsCount}`}</span>
             <span style={{ flex: 1 }} />
-            {meshLine && <span className="mono-meta" title="your mail and prompts are gathered from every node at once">{meshLine}</span>}
+            {meshLine && <span className="mono-meta" title="messages to you and prompts, collected from every node">{meshLine}</span>}
             <Link className="mono-meta" to="/flow?view=inbox" title="every message to you, read ones too">all mail →</Link>
           </div>
           <UpdateCard />
@@ -454,7 +454,7 @@ export default function Now() {
                   <span style={{ flex: 1 }} />
                   <button className="btn sm" onClick={() => setReplyTo(m.sender, `${m.node ?? ""}:${m.id}`)}>reply</button>
                   <button className="btn ghost sm" onClick={() => nav(`/session/${encodeURIComponent(m.sender)}`)}>open</button>
-                  <button className="btn ghost sm" title="mark read: the card leaves this page (the message stays in the session and the bus log)" onClick={() => markRead(m)}>dismiss</button>
+                  <button className="btn ghost sm" title="mark as read and remove the card from this page; the message stays in the session and the message log" onClick={() => markRead(m)}>dismiss</button>
                 </div>
               )}
             </div>
@@ -477,7 +477,7 @@ export default function Now() {
               <span className="dim">done with</span>
               <span className="wc-ask" style={{ flex: 1, minWidth: 0 }}>{a.summary?.last_ask}</span>
               <span className="mono-meta">{relTime(a.summary!.idle_since!)} ago</span>
-              <button className="btn sm" onClick={() => nav(`/session/${encodeURIComponent(a.name)}`)}>direct</button>
+              <button className="btn sm" onClick={() => nav(`/session/${encodeURIComponent(a.name)}`)}>open</button>
             </div>
           ))}
           {exited.map((a) => (
@@ -489,7 +489,7 @@ export default function Now() {
                 {relTime(a.last_exit_at!)} ago
               </span>
               <span style={{ flex: 1 }} />
-              <button className="btn sm" onClick={() => void act("revive", () => liveGate.guard((c) => api.revive(a.name, c)))}>revive</button>
+              <button className="btn sm" onClick={() => void act("start", () => liveGate.guard((c) => api.revive(a.name, c)))}>start again</button>
             </div>
           ))}
         </section>
@@ -503,13 +503,13 @@ export default function Now() {
         {/* ─────────────────────────── THE FLEET ─────────────────────────── */}
         <section className="now-band">
           <div className="now-band-head">
-            <span className="label">The fleet</span>
+            <span className="label">Agents</span>
             <span className="mono-meta">{active.length} active</span>
           </div>
           {agents.length === 0 ? (
             <Empty mark="◦">
-              No sessions in the mesh yet.{" "}
-              <button className="btn ghost sm" onClick={() => openNewSession()}>+ new session</button>
+              No agents in the mesh yet.{" "}
+              <button className="btn ghost sm" onClick={() => openNewSession()}>+ new agent</button>
             </Empty>
           ) : active.length === 0 ? (
             <Empty mark="—">{q ? `Nothing active matches “${query}”.` : "Nothing active right now."}</Empty>
@@ -531,7 +531,7 @@ export default function Now() {
           {folded.length > 0 && (
             <div className="now-folded">
               <button className="btn ghost sm" onClick={() => setShowFolded((v) => !v)}>
-                {showFolded ? "▾" : "▸"} {folded.length} quiet or down
+                {showFolded ? "▾" : "▸"} {folded.length} idle or stopped
               </button>
               {showFolded &&
                 folded.map((a) => {
@@ -551,7 +551,7 @@ export default function Now() {
                       <span style={{ flex: 1 }} />
                       <button className="btn ghost sm" onClick={() => nav(`/session/${encodeURIComponent(a.name)}`)}>open</button>
                       {!a.live && (
-                        <button className="btn sm" onClick={() => void act("revive", () => liveGate.guard((c) => api.revive(a.name, c)))}>revive</button>
+                        <button className="btn sm" onClick={() => void act("start", () => liveGate.guard((c) => api.revive(a.name, c)))}>start again</button>
                       )}
                     </div>
                   );

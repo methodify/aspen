@@ -67,7 +67,7 @@ export default function Attach() {
         {hosted && <div className="stage-head" style={{ padding: 0 }}><span className="label">Setting up: {activeProfile() ? profileName(activeProfile()!) : "this mesh"}</span></div>}
         <Connections relay={cfg.relay} node={cfg.node} certified={!!id?.cert} />
         <p className="dim" style={{ maxWidth: "80ch" }}>
-          Reach a node you cannot dial directly. This browser keeps its own keypair; the mesh root certifies it once; then every console request rides the relay to the node you attach to, sealed end to end (the relay reads nothing). A console peer may read and control sessions, never spawn or trust.
+          Use this page to reach a node you cannot dial directly. This browser keeps its own keypair, and the mesh root certifies it once. After that, every console request goes through the relay to the node you attach to, encrypted end to end so the relay cannot read it. A console peer can read and control agents, but it cannot start agents or change mesh trust.
         </p>
         <ErrorBar error={err ?? tunnel.error} />
 
@@ -109,7 +109,7 @@ export default function Attach() {
         {id && !id.cert && (
           <section className="strip attach-step">
             <span className="label">2 · Certify (on the node that holds the root key)</span>
-            <p className="dim">Copy this enroll blob and run it where the mesh's root key lives; paste the bundle it prints below.</p>
+            <p className="dim">On the node that holds the mesh's root key, run the command below. Then paste the bundle it prints here.</p>
             <pre className="attach-blob mono">aspen mesh certify {enrollBlob(id)} --url ws://&lt;that node&gt;:&lt;port&gt;/api/federation/ws</pre>
             <div className="attach-row">
               <button
@@ -167,7 +167,7 @@ export default function Attach() {
             <div className="attach-row">
               <span className={`chip mono attach-state s-${tunnel.state}`}>{tunnel.state}</span>
               {tunnel.state === "down" && (
-                <button type="button" className="btn sm" onClick={() => tunnel.reconnect()} title="dial the relay again now — if another tab or device holds this console's connection, this one takes it over">
+                <button type="button" className="btn sm" onClick={() => tunnel.reconnect()} title="connect to the relay again. If another tab or device holds this console's connection, this tab takes it over.">
                   reconnect
                 </button>
               )}
@@ -182,7 +182,7 @@ export default function Attach() {
               )}
             </div>
             <p className="dim">
-              While attached, this console is the attached node's: its sessions, its peers' sessions through it, boards and everything else, over the relay. Files served as bytes (the artifact viewer's images) may not load through the tunnel.
+              While attached, this console shows the attached node over the relay: its agents, its peers' agents, its projects, and everything else. Some files, such as images in the artifact viewer, may not load through the relay.
             </p>
           </section>
         )}
@@ -205,7 +205,7 @@ function PreferRelay() {
   const direct = tunnel.directNodes;
   return (
     <div className="attach-row">
-      <label className="mono-meta" style={{ display: "flex", alignItems: "center", gap: 6 }} title="when off, the console probes each node's https address and goes direct when this browser trusts the mesh certificate; the relay stays registered for presence, mail and fallback">
+      <label className="mono-meta" style={{ display: "flex", alignItems: "center", gap: 6 }} title="when off, the console probes each node's https address and goes direct when this browser trusts the mesh certificate; the relay stays connected for presence, messages, and fallback">
         <input type="checkbox" checked={v} onChange={(e) => { setV(e.target.checked); Tunnel.setPreferRelay(e.target.checked); }} />
         stay on the relay
       </label>
@@ -432,7 +432,7 @@ function MeshCards() {
         </div>
       ))}
       <div className="attach-row">
-        <button className="btn sm" onClick={() => addProfile()} title="a new identity, certified by that mesh's root, or a node on this machine that is in it">
+        <button className="btn sm" onClick={() => addProfile()} title="connect with a new identity certified by that mesh's root, or through a node on this machine that is in that mesh">
           connect to another mesh
         </button>
         <span className="mono-meta">each mesh gets its own identity here; a node is in one mesh, this console may look at several</span>

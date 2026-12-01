@@ -16,11 +16,11 @@ import { loadIdentity } from "./tunnel";
 import { PanelFrame } from "./sessionBar";
 
 export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] = [
-  { kind: "question", label: "questions", hint: "a session asked you something" },
-  { kind: "permission", label: "permissions", hint: "a session needs a tool approved" },
-  { kind: "turn_ended", label: "turn ended", hint: "a session finished a turn" },
-  { kind: "activity_settled", label: "activity settled", hint: "a background task, subagent or workflow finished" },
-  { kind: "exited", label: "exits", hint: "a session died or was killed" },
+  { kind: "question", label: "questions", hint: "an agent asked you a question" },
+  { kind: "permission", label: "permissions", hint: "an agent needs you to approve a tool" },
+  { kind: "turn_ended", label: "turn ended", hint: "an agent finished a turn" },
+  { kind: "activity_settled", label: "background done", hint: "a background task, subagent or workflow finished" },
+  { kind: "exited", label: "exits", hint: "an agent stopped or crashed" },
   { kind: "inbox", label: "operator mail", hint: "an agent wrote to @operator on the bus" },
 ];
 
@@ -325,7 +325,7 @@ export function NoticesBell() {
           className="notices-menu"
           title="Notifications"
           extra={
-            <button type="button" className={`btn ghost sm${settings ? " on" : ""}`} onClick={() => setSettings((v) => !v)} title="what raises a notice, push to this device, outbound hooks" aria-pressed={settings}>
+            <button type="button" className={`btn ghost sm${settings ? " on" : ""}`} onClick={() => setSettings((v) => !v)} title="which events notify you, push to this device, and outbound hooks" aria-pressed={settings}>
               settings
             </button>
           }
@@ -335,7 +335,7 @@ export function NoticesBell() {
               {recent.length === 0 ? (
                 <div className="empty" style={{ padding: "18px 12px" }}>
                   <span className="empty-mark">◌</span>
-                  nothing yet — notices arrive as sessions finish turns, ask, or exit
+                  no notices yet. A notice appears when an agent finishes a turn, asks you something, or stops.
                 </div>
               ) : (
                 recent.slice(0, 40).map((n) => (
@@ -360,12 +360,12 @@ export function NoticesBell() {
           {settings && (
           <div className="notices-settings">
             <div className="row notices-head">
-              <span className="label">Raise</span>
+              <span className="label">Show as</span>
               <span className="spacer" />
               <label className="mono-meta">
                 <input type="checkbox" checked={prefs.toasts} onChange={(e) => setPrefs({ ...prefs, toasts: e.target.checked })} /> toasts
               </label>
-              <label className="mono-meta" title="raise a browser notification while this tab is hidden">
+              <label className="mono-meta" title="show a browser notification while this tab is hidden">
                 <input
                   type="checkbox"
                   checked={prefs.browser}
@@ -409,7 +409,7 @@ export function NoticesBell() {
               >
                 <span className="label">Outbound hook (this node)</span>
                 <input className="mono" placeholder="webhook URL — receives each notice as JSON by POST" value={hook.webhook} onChange={(e) => setHook({ ...hook, webhook: e.target.value })} spellCheck={false} />
-                <input className="mono" placeholder="command — given the notice JSON on stdin (e.g. an ntfy curl)" value={hook.command} onChange={(e) => setHook({ ...hook, command: e.target.value })} spellCheck={false} />
+                <input className="mono" placeholder="command — given the notice JSON on stdin (for example, a curl command to ntfy)" value={hook.command} onChange={(e) => setHook({ ...hook, command: e.target.value })} spellCheck={false} />
                 <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <input className="mono" style={{ flex: 1 }} placeholder="kinds (default: question, permission, exited; * for all)" value={hook.kinds} onChange={(e) => setHook({ ...hook, kinds: e.target.value })} spellCheck={false} />
                   <button className="btn sm" type="submit">
@@ -508,7 +508,7 @@ function PushRow() {
         await pushUnsubscribe();
         setOnHere(false);
         setSub(await pushCurrent());
-        setNote(pushOnElsewhere().length > 0 ? `off here; still on in ${pushOnElsewhere().join(", ")}` : "this device will not be pushed");
+        setNote(pushOnElsewhere().length > 0 ? `off here; still on in ${pushOnElsewhere().join(", ")}` : "push is off for this device");
       } else {
         const s = await pushSubscribe(consoleName(), kinds);
         setSub(s);
@@ -536,10 +536,10 @@ function PushRow() {
   };
   return (
     <div className="row notices-kinds" style={{ alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-      <label className="mono-meta" title="OS notifications with the console closed, sent by the node this console talks to; blocked sites need the browser's site settings">
+      <label className="mono-meta" title="OS notifications that arrive while the console is closed, sent by this console's node. If the browser blocks them, allow them in its site settings.">
         <input type="checkbox" checked={!!sub && onHere} disabled={busy} onChange={() => void toggle()} /> push to this device
       </label>
-      {!(sub && onHere) && elsewhere.length > 0 && <span className="mono-meta">on in {elsewhere.join(", ")} — turn it on here too to hear this mesh</span>}
+      {!(sub && onHere) && elsewhere.length > 0 && <span className="mono-meta">on in {elsewhere.join(", ")} — to get pushes from this mesh, turn it on here too</span>}
       {sub && onHere && (
         <>
           {NOTICE_KINDS.map((k) => (

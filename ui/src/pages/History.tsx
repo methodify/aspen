@@ -81,12 +81,12 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
         ticks.push({ agent: e.agent, ts: e.ts, kind: "prompt", label: `permission: ${d["tool"]}`, node: e.node });
         break;
       case "exit":
-        ticks.push({ agent: e.agent, ts: e.ts, kind: "exit", label: `exited${d["code"] != null ? ` (${d["code"]})` : ""}${d["daemon_shutdown"] ? " — daemon stop" : ""}`, node: e.node });
+        ticks.push({ agent: e.agent, ts: e.ts, kind: "exit", label: `exited${d["code"] != null ? ` (${d["code"]})` : ""}${d["daemon_shutdown"] ? " — the node stopped" : ""}`, node: e.node });
         break;
       case "spawn":
       case "revive":
       case "branch":
-        ticks.push({ agent: e.agent, ts: e.ts, kind: e.kind, label: e.kind, node: e.node });
+        ticks.push({ agent: e.agent, ts: e.ts, kind: e.kind, label: TICK_LABEL[e.kind] ?? e.kind, node: e.node });
         break;
       default:
         break;
@@ -95,6 +95,9 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
   for (const sp of open.values()) spans.push(sp); // still running
   return { spans, ticks };
 }
+
+/** How a lifecycle tick reads to you (the kind stays the node's word). */
+const TICK_LABEL: Record<string, string> = { spawn: "started", revive: "started again", branch: "branched" };
 
 export default function History() {
   const nav = useNavigate();
@@ -322,10 +325,10 @@ export default function History() {
 
             <div className="hist-legend micro">
               <span><span className="sw" style={{ background: "var(--live)" }} /> turn</span>
-              <span><span className="sw" style={{ background: "var(--sig-notice)" }} /> running / spawn</span>
+              <span><span className="sw" style={{ background: "var(--sig-notice)" }} /> running turn / start or branch</span>
               <span><span className="sw tick" /> tool call</span>
               <span><span className="sw diamond" /> permission prompt</span>
-              <span><span className="sw dot" /> bus message</span>
+              <span><span className="sw dot" /> message</span>
               <span><span className="sw" style={{ background: "var(--sig-gate)" }} /> exit</span>
               <span className="dim">drag the strip above to zoom · [ ] days · 0 reset</span>
             </div>

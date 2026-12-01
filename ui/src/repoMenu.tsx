@@ -142,17 +142,17 @@ export function RepoMenu({ agent, team, onClose }: { agent: Agent; team?: TeamVe
         <span className="repo-menu-verbs">
           {!self && team && (
             <>
-              <button type="button" className="btn sm" onClick={() => { team.showHere(a.name); onClose(); }} title="show it in this pane; the one here goes to the bench">show here</button>
-              <button type="button" className="btn ghost sm" onClick={() => { team.addBeside(a.name); onClose(); }} title="split this pane and put it beside">add to board</button>
+              <button type="button" className="btn sm" onClick={() => { team.showHere(a.name); onClose(); }} title="show this agent in this pane and move the agent shown here to the bench">show here</button>
+              <button type="button" className="btn ghost sm" onClick={() => { team.addBeside(a.name); onClose(); }} title="split this pane and show this agent beside it">add to project</button>
             </>
           )}
           {!self && !team && (a.live ? (
             <button type="button" className="btn sm" onClick={() => open(a.name)}>open</button>
           ) : (
-            <button type="button" className="btn sm" onClick={() => void revive(a.name)} title="start it again on its transcript">revive</button>
+            <button type="button" className="btn sm" onClick={() => void revive(a.name)} title="start this agent again and continue its session">start again</button>
           ))}
           {!self && team && !a.live && (
-            <button type="button" className="btn ghost sm" onClick={() => void revive(a.name)} title="start it again on its transcript">revive</button>
+            <button type="button" className="btn ghost sm" onClick={() => void revive(a.name)} title="start this agent again and continue its session">start again</button>
           )}
         </span>
       </div>
@@ -184,7 +184,7 @@ export function RepoMenu({ agent, team, onClose }: { agent: Agent; team?: TeamVe
                   <span className="repo-menu-title dim">{a.title ?? ""}</span>
                   <span className="repo-menu-verbs">
                     {team ? (
-                      <button type="button" className="btn ghost sm" onClick={() => { team.addBeside(a.name); onClose(); }}>add to board</button>
+                      <button type="button" className="btn ghost sm" onClick={() => { team.addBeside(a.name); onClose(); }}>add to project</button>
                     ) : (
                       <button type="button" className="btn sm" onClick={() => open(a.name)}>open</button>
                     )}

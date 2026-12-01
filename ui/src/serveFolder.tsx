@@ -44,17 +44,17 @@ export function ServeFolder({ name, agent, folder, onDone }: { name: string; age
       <span className="mono-meta">
         serve <span className="mono">{folder}</span> for
       </span>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => api.addRoot(name, folder, "agent"))} title="this agent only">
+      <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => api.addRoot(name, folder, "agent"))} title="only this agent can open files here">
         @{bare}
       </button>
       {agent?.channel && (
-        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => api.addRoot(name, folder, "repo"))} title={`every agent of #${agent.channel} on ${agent.node}`}>
+        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => api.addRoot(name, folder, "repo"))} title={`every agent in #${agent.channel} on ${agent.node} can open files here`}>
           #{agent.channel}
         </button>
       )}
       {agent &&
         projects.map((b) => (
-          <button key={b.id} type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => addProjectRoot(b, agent.node, folder))} title={`every member of ${b.name}, on ${agent.node}`}>
+          <button key={b.id} type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => addProjectRoot(b, agent.node, folder))} title={`every agent in the project ${b.name} on ${agent.node} can open files here`}>
             {b.name}
           </button>
         ))}

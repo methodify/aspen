@@ -74,7 +74,7 @@ export function SkillsSection() {
             <button className="btn sm" onClick={() => setEditing(s)}>edit</button>
             {removeAsk === s.id ? (
               <span className="inline-confirm">
-                <span className="mono-meta">delete {s.name}? Agents lose it on their next reload.</span>
+                <span className="mono-meta">delete {s.name}? Running agents that have it reload without it right away.</span>
                 <button className="btn sm" onClick={() => void api.deleteLibrarySkill(s.id).then(() => (setRemoveAsk(null), load())).catch((e) => setErr(String(e)))}>delete</button>
                 <button className="btn sm" onClick={() => setRemoveAsk(null)}>keep</button>
               </span>

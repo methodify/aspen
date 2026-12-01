@@ -34,7 +34,7 @@ export function sessionLead(s: SessionInfo): ReactNode {
       <>
         <span className="mono sess-name">@{bare(s.agent)}{more.map((m) => `, @${bare(m)}`).join("")}</span>
         <span className="sess-state">current{s.agent_live ? " · running" : ""}{s.branch_of && bare(s.branch_of) !== bare(s.agent) ? <> · branched from <span className="mono">@{bare(s.branch_of)}</span></> : null}</span>
-        {more.length > 0 && <span className="chip mono" title="more than one name is on this transcript, so neither can be revived; use “which name keeps it…” to settle it" style={{ color: "var(--sig-gate)" }}>{more.length === 1 ? "two names" : `${more.length + 1} names`}</span>}
+        {more.length > 0 && <span className="chip mono" title="more than one agent name is on this transcript, so none of them can start again. To fix it, use “which name keeps it…”." style={{ color: "var(--sig-gate)" }}>{more.length === 1 ? "two names" : `${more.length + 1} names`}</span>}
       </>
     );
   }
@@ -124,7 +124,7 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
         {!chooser && !tangled && isCurrent && addr && (s.agent_live ? (
           <button type="button" className="btn sm" onClick={() => v.onOpen(addr)}>open</button>
         ) : (
-          <button type="button" className="btn sm" onClick={() => v.onRevive(addr)} title="start the name again on this transcript">revive</button>
+          <button type="button" className="btn sm" onClick={() => v.onRevive(addr)} title="start this agent again on this transcript">start again</button>
         ))}
         {!chooser && !isCurrent && (
           <button type="button" className="btn sm" onClick={openChooser}>resume…</button>
@@ -134,8 +134,8 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
         )}
       </div>
       {(s.pending?.length ?? 0) > 0 && (
-        <div className="sess-pending mono-meta" title="branches of this transcript that have not taken a turn — open one and send something to start its transcript; stopping one loses nothing">
-          waiting for a first turn: {s.pending!.map((p, i) => (
+        <div className="sess-pending mono-meta" title="agents branched from this transcript that have no messages yet. To give one its own transcript, open it and send a message. Stopping one loses nothing.">
+          waiting for a first message: {s.pending!.map((p, i) => (
             <span key={p}>{i > 0 ? ", " : ""}<button type="button" className="link mono" onClick={() => v.onOpen(agentAddr(p, v.node, v.isSelf))}>@{bare(p)}</button></span>
           ))}
         </div>
@@ -160,13 +160,13 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
           <span className="sess-choice-head">and {s.agents!.length > 2 ? "the others get" : `@${bare(s.agents!.find((k) => k !== keeper) ?? "")} gets`}</span>
           <span className="sess-choice-field" role="radiogroup" aria-label="what the other names get" style={{ flexDirection: "column", alignItems: "flex-start" }}>
             <label>
-              <input type="radio" name={`get-${s.session_id}`} checked={othersGet === "copy"} onChange={() => setOthersGet("copy")} /> its own copy <span className="dim">(a branch of this history; it starts and waits for a first turn)</span>
+              <input type="radio" name={`get-${s.session_id}`} checked={othersGet === "copy"} onChange={() => setOthersGet("copy")} /> its own copy <span className="dim">(a branch of this history; it starts and waits for a first message)</span>
             </label>
             <label>
               <input type="radio" name={`get-${s.session_id}`} checked={othersGet === "fresh"} onChange={() => setOthersGet("fresh")} /> a fresh start <span className="dim">(its next start is a new session; this history stays with @{bare(keeper)})</span>
             </label>
             <label>
-              <input type="radio" name={`get-${s.session_id}`} checked={othersGet === "merge"} onChange={() => setOthersGet("merge")} /> folded into @{bare(keeper)} <span className="dim">({s.agents!.length > 2 ? "they go" : "it goes"} away; {s.agents!.length > 2 ? "their" : "its"} earlier points, links, channel seats, board panes and bus history become @{bare(keeper)}'s)</span>
+              <input type="radio" name={`get-${s.session_id}`} checked={othersGet === "merge"} onChange={() => setOthersGet("merge")} /> merged into @{bare(keeper)} <span className="dim">({s.agents!.length > 2 ? "those names are" : "that name is"} removed; {s.agents!.length > 2 ? "their" : "its"} earlier points, links, repo memberships, project panes, and message history move to @{bare(keeper)})</span>
             </label>
           </span>
           <span className="sess-choice-field">
@@ -196,7 +196,7 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
           </label>
           {moveCandidates.length > 0 && (
             <label className="sess-choice">
-              <span className="sess-choice-head">move a name here <span className="dim">(restarts it on a branch of this transcript; where it was is kept as an earlier point)</span></span>
+              <span className="sess-choice-head">move a name here <span className="dim">(restarts that agent on a branch of this transcript; its old transcript is kept as an earlier point)</span></span>
               <span className="sess-choice-field">
                 <select value={moveName} onChange={(e) => setMoveName(e.target.value)} aria-label="which name to move here">
                   {moveCandidates.map((n) => <option key={n} value={n}>@{n}</option>)}
@@ -293,7 +293,7 @@ export function TranscriptsPanel({ name, repo, node, selfNode, onError }: { name
   const fail = (e: unknown) => onError(e instanceof Error ? e.message : String(e));
   const addrOf = (k: string) => agentAddr(k, node, isSelf);
   if (rows === null) return <div className="dim">loading…</div>;
-  if (rows.length === 0) return <div className="empty" style={{ padding: "12px 0" }}>only this transcript so far — branch to leave an earlier point</div>;
+  if (rows.length === 0) return <div className="empty" style={{ padding: "12px 0" }}>this agent has no other transcripts. To keep an earlier point, branch the session.</div>;
   return (
     <SessionList
       sessions={rows}

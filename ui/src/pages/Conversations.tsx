@@ -166,7 +166,7 @@ export default function Conversations() {
         ) : selected ? (
           <Thread key={selected} name={selected} allChannels={channels} />
         ) : (
-          <Empty mark="#">No channels yet. Every repo with a running session forms one automatically, or create a custom channel.</Empty>
+          <Empty mark="#">No channels yet. A repo gets a channel when an agent runs in it. To add your own, create a custom channel.</Empty>
         )}
 
         {/* Context */}
@@ -279,7 +279,7 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
               meta={
                 <span
                   className="ticks clickable"
-                  title="click for per-recipient receipts"
+                  title="show which recipients received and read this message"
                   role="button"
                   tabIndex={0}
                   onClick={() => toggleReceipts(p.post)}
@@ -290,7 +290,7 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
                   <span className="mono-meta">· {relTime(p.created_at)}</span>
                 </span>
               }
-              actions={<button className="btn ghost sm" onClick={() => setRoutePost(p)}>route…</button>}
+              actions={<button className="btn ghost sm" onClick={() => setRoutePost(p)}>forward…</button>}
             >
               {p.body}
               {openReceipts.has(p.post) && <ReceiptPanel post={p.post} />}
@@ -311,7 +311,7 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
           <textarea
             style={{ flex: 1 }}
             rows={2}
-            placeholder={`message #${name} — the body is the message`}
+            placeholder={`message #${name}`}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             onKeyDown={(e) => {
@@ -432,7 +432,7 @@ function InboxView() {
       <div style={{ flex: 1, overflow: "auto", padding: "8px 20px 16px" }}>
         <ErrorBar error={err ?? poll.error} />
         {poll.data && shown.length === 0 && (
-          <Empty mark="✉">{state === "unread" ? "Nothing unread. Read mail is kept: switch to all." : "No messages to you yet."}</Empty>
+          <Empty mark="✉">{state === "unread" ? "Nothing unread. To see messages you have read, switch to all." : "No messages to you yet."}</Empty>
         )}
         {shown.map((m) => {
           const read = isRead(m);
@@ -551,7 +551,7 @@ function DmThread({ a, b }: { a: string; b: string }) {
           {err && <div className="error-bar" style={{ marginTop: 8 }}>{err}</div>}
         </div>
       ) : (
-        <div className="dm-observer">observer view — message either agent directly to join</div>
+        <div className="dm-observer">You are not in this conversation. To join, message either agent directly.</div>
       )}
     </div>
   );
@@ -618,7 +618,7 @@ function FlowState() {
           <span className="mono-meta">{g.why} · oldest {relTime(g.oldest)} ago</span>
           <span style={{ flex: 1 }} />
           {byName.get(to) && !byName.get(to)!.live && !byName.get(to)!.remote && (
-            <button className="btn sm" onClick={() => void api.revive(to)}>revive</button>
+            <button className="btn sm" onClick={() => void api.revive(to)} title={`start @${to} so it receives its messages`}>start again</button>
           )}
         </div>
       ))}
@@ -729,7 +729,7 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
     onChanged();
   }
   async function del() {
-    if (!confirm(`Delete channel #${channel.name}? Members and topic are removed; the message trail is kept.`)) return;
+    if (!confirm(`Delete channel #${channel.name}? Its members and topic are removed. Its past messages stay in the trail.`)) return;
     await api.deleteChannel(channel.name);
     onChanged();
   }
@@ -777,7 +777,7 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
         </>
       )}
       {!isCustom && (
-        <div className="mono-meta">Repo channels self-maintain from the sessions running in the repo.</div>
+        <div className="mono-meta">Aspen sets a repo channel's members to the agents running in that repo.</div>
       )}
     </div>
   );
@@ -811,12 +811,12 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
       setResult(notes);
       setRoutedChannels([...targets].filter((t) => t.startsWith("#")).map((t) => t.slice(1)));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "route failed");
+      setErr(e instanceof Error ? e.message : "forward failed");
     }
   }
 
   return (
-    <Modal onClose={onClose} title="Route message">
+    <Modal onClose={onClose} title="Forward message">
       <div className="mono-meta" style={{ marginBottom: 12, whiteSpace: "pre-wrap", background: "var(--bg-well)", padding: 10, border: "1px solid var(--line)" }}>
         <ClassBadge urgency={post.urgency} /> @{post.sender}: {post.body.slice(0, 200)}
       </div>
@@ -840,7 +840,7 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
           <div className="mono-meta" style={{ marginBottom: 12 }}>{result.map((n, i) => <div key={i}>{n}</div>)}</div>
           {routedChannels.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12, alignItems: "center" }}>
-              <span className="mono-meta">watch it land:</span>
+              <span className="mono-meta">open:</span>
               {routedChannels.map((c) => (
                 <button
                   key={c}
@@ -850,7 +850,7 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
                     nav(`/flow/${encodeURIComponent(c)}`);
                   }}
                 >
-                  watch in #{c}
+                  #{c}
                 </button>
               ))}
             </div>
@@ -860,7 +860,7 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
       ) : (
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button className="btn ghost" onClick={onClose}>cancel</button>
-          <button className="btn primary" onClick={route} disabled={targets.size === 0}>route to {targets.size}</button>
+          <button className="btn primary" onClick={route} disabled={targets.size === 0}>forward to {targets.size}</button>
         </div>
       )}
     </Modal>
