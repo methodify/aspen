@@ -172,6 +172,13 @@ CREATE TABLE IF NOT EXISTS templates(
   updated_at REAL NOT NULL,
   deleted INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS skills(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  spec TEXT NOT NULL,
+  updated_at REAL NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS harness_defaults(
   scope TEXT NOT NULL,
   harness TEXT NOT NULL,
@@ -1428,6 +1435,78 @@ impl BusStore {
             }) {
                 for (sc, hn, t) in rows.flatten() {
                     for b in format!("{sc}/{hn}{t:.3}").bytes() {
+                        h ^= b as u64;
+                        h = h.wrapping_mul(0x100000001b3);
+                    }
+                }
+            }
+        }
+        format!("{h:016x}")
+    }
+
+    // ---------------------------------------------------------------- skills
+    // (PROPOSALS-2026-11-F): the mesh's skill library, rows shaped like
+    // templates (`spec` = {description, body, scopes}), synced the same way.
+
+    pub fn skills(&self, with_deleted: bool) -> Result<Vec<Template>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT id, name, spec, updated_at, deleted FROM skills ORDER BY name")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(Template {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    spec: serde_json::from_str(&r.get::<_, String>(2)?)
+                        .unwrap_or(serde_json::Value::Null),
+                    updated_at: r.get(3)?,
+                    deleted: r.get::<_, i64>(4)? != 0,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .filter(|t| with_deleted || !t.deleted)
+            .collect())
+    }
+
+    /// Write a skill if newer than what this node holds (last writer wins).
+    pub fn upsert_skill(&self, t: &Template) -> Result<bool> {
+        self.hlc_observe(t.updated_at);
+        let conn = self.conn.lock().unwrap();
+        let cur: Option<f64> = conn
+            .query_row(
+                "SELECT updated_at FROM skills WHERE id=?1",
+                params![t.id],
+                |r| r.get(0),
+            )
+            .ok();
+        if cur.is_some_and(|c| c >= t.updated_at) {
+            return Ok(false);
+        }
+        conn.execute(
+            "INSERT INTO skills(id, name, spec, updated_at, deleted) VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET name=?2, spec=?3, updated_at=?4, deleted=?5",
+            params![
+                t.id,
+                t.name,
+                t.spec.to_string(),
+                t.updated_at,
+                t.deleted as i64
+            ],
+        )?;
+        Ok(true)
+    }
+
+    pub fn skills_digest(&self) -> String {
+        let conn = self.conn.lock().unwrap();
+        let mut h: u64 = 0xcbf29ce484222325;
+        if let Ok(mut stmt) = conn.prepare("SELECT id, updated_at FROM skills ORDER BY id") {
+            if let Ok(rows) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
+            {
+                for (id, t) in rows.flatten() {
+                    for b in format!("{id}{t:.3}").bytes() {
                         h ^= b as u64;
                         h = h.wrapping_mul(0x100000001b3);
                     }

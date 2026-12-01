@@ -360,6 +360,14 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
 - Every mesh-wide row's `updated_at` now comes from the store's hybrid logical clock.
 
 
+## Skills from Aspen (v0.58) — PROPOSALS-2026-11-F
+
+- `GET /api/library/skills` — the mesh's skill library: `[{id, name, description, body, scopes:
+  [{kind: everywhere|node|repo|project|agent, value}], updated_at}]`.
+- `PUT /api/library/skills/{id} {name, description, body, scopes}` — add or change one (a name
+  is lowercase letters, digits and hyphens, unique); `DELETE` removes it. Running agents' skill
+  folders follow, on every node.
+
 ## One name for an agent (v0.57.1) — PROPOSALS-2026-11-E
 
 - Every route that names an agent accepts its full address on the node it runs on:

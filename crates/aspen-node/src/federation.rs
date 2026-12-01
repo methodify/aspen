@@ -156,6 +156,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "plugins_registry_view"
         | "plugins_status"
         | "templates"
+        | "skills"
         | "needs"
         | "operator_mail"
         | "dm_pairs"
@@ -1182,6 +1183,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "project_files_digest": if for_primary { Some(inner.store.project_files_digest()) } else { None },
         "plugins_digest": if for_primary { Some(inner.store.plugin_registry_digest()) } else { None },
         "templates_digest": if for_primary { Some(inner.store.templates_digest()) } else { None },
+        "skills_digest": if for_primary { Some(inner.store.skills_digest()) } else { None },
         "harness_defaults_digest": if for_primary { Some(inner.store.harness_defaults_digest()) } else { None },
         "memory": if for_primary { crate::memory::roster_digests(inner) } else { None },
         "meshes": inner.mesh().map(|m| m.mesh_names()),
@@ -1736,6 +1738,15 @@ async fn link_loop(
                             });
                         }
                     }
+                    if let Some(d) = payload.get("skills_digest").and_then(|d| d.as_str()) {
+                        if d != inner.store.skills_digest() {
+                            let inner2 = inner.clone();
+                            let peer2 = peer.to_owned();
+                            tokio::spawn(async move {
+                                sync_skills_from(&inner2, &peer2).await;
+                            });
+                        }
+                    }
                     if let Some(d) = payload.get("templates_digest").and_then(|d| d.as_str()) {
                         if d != inner.store.templates_digest() {
                             let inner2 = inner.clone();
@@ -2050,6 +2061,7 @@ fn exposure_precheck(
                 | "plugins_status"
                 | "tls_csr"
                 | "templates"
+                | "skills"
                 | "template_spawn"
                 | "memory_files"
                 | "memory_conflicts"
@@ -2393,6 +2405,7 @@ async fn serve_api_req(
             Ok(gw(method, path, b, headers).await)
         }
         "templates" => Ok(json!(node.inner.store.templates(true)?)),
+        "skills" => Ok(json!(node.inner.store.skills(true)?)),
         "harness_defaults" => Ok(json!(node.inner.store.harness_defaults(true)?)),
         "template_spawn" => {
             let id = body
@@ -3548,6 +3561,23 @@ async fn sync_project_files_from(inner: &Arc<NodeInner>, peer: &str) {
         |e: &crate::projfiles::FileEntry| crate::projfiles::merge_incoming(inner, e),
     )
     .await;
+}
+
+/// Pull a peer's skill library (PROPOSALS-2026-11-F); if anything changed,
+/// the running agents' skill folders follow.
+async fn sync_skills_from(inner: &Arc<NodeInner>, peer: &str) {
+    let before = inner.store.skills_digest();
+    pull_table(
+        inner,
+        peer,
+        "skills",
+        "skills",
+        |t: &crate::store::Template| inner.store.upsert_skill(t).unwrap_or(false),
+    )
+    .await;
+    if inner.store.skills_digest() != before {
+        crate::skilllib::refresh_live(inner);
+    }
 }
 
 /// Pull a peer's templates and merge (newer wins per id).

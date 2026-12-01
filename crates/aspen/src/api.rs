@@ -126,6 +126,11 @@ pub async fn serve(
                 .delete(delete_harness_default),
         )
         .route("/templates", get(get_templates))
+        .route("/library/skills", get(get_library_skills))
+        .route(
+            "/library/skills/{id}",
+            put(put_library_skill).delete(delete_library_skill),
+        )
         .route("/templates/{id}", put(put_template).delete(delete_template))
         .route("/templates/{id}/spawn", post(post_template_spawn))
         .route("/agents/{name}/move/preflight", get(get_move_preflight))
@@ -5590,6 +5595,110 @@ async fn put_template(
         Ok(changed) => {
             aspen_node::federation::broadcast_roster(&s.node.inner);
             Json(json!({ "ok": true, "changed": changed, "template": t })).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+// ------------------------------------------------- skills (PROPOSALS-2026-11-F)
+
+async fn get_library_skills(State(s): S) -> impl IntoResponse {
+    match s.node.inner.store.skills(false) {
+        Ok(rows) => Json(
+            rows.iter()
+                .map(aspen_node::skilllib::row_json)
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SkillBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    scopes: Vec<Value>,
+}
+
+/// PUT /api/skills/{id} `{name, description, body, scopes}` — add or
+/// change a skill in the mesh's library; running agents' folders follow.
+async fn put_library_skill(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<SkillBody>,
+) -> impl IntoResponse {
+    let name = b.name.trim().to_owned();
+    if !aspen_node::skilllib::valid_name(&name) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "a skill name uses lowercase letters, digits and hyphens (for example house-writing-style)",
+        )
+        .into_response();
+    }
+    if b.body.trim().is_empty() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "a skill needs its text (the SKILL.md)",
+        )
+        .into_response();
+    }
+    let taken = s
+        .node
+        .inner
+        .store
+        .skills(false)
+        .unwrap_or_default()
+        .into_iter()
+        .any(|t| t.name == name && t.id != id);
+    if taken {
+        return err(
+            StatusCode::CONFLICT,
+            format!("a skill named {name} already exists"),
+        )
+        .into_response();
+    }
+    let t = aspen_node::store::Template {
+        id,
+        name,
+        spec: json!({ "description": b.description.trim(), "body": b.body, "scopes": b.scopes }),
+        updated_at: s.node.inner.store.hlc_now(),
+        deleted: false,
+    };
+    match s.node.inner.store.upsert_skill(&t) {
+        Ok(changed) => {
+            aspen_node::federation::broadcast_roster(&s.node.inner);
+            aspen_node::skilllib::refresh_live(&s.node.inner);
+            Json(json!({ "ok": true, "changed": changed, "skill": aspen_node::skilllib::row_json(&t) }))
+                .into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+async fn delete_library_skill(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(mut t) = s
+        .node
+        .inner
+        .store
+        .skills(false)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|t| t.id == id)
+    else {
+        return err(StatusCode::NOT_FOUND, "no such skill").into_response();
+    };
+    t.deleted = true;
+    t.updated_at = s.node.inner.store.hlc_now();
+    match s.node.inner.store.upsert_skill(&t) {
+        Ok(_) => {
+            aspen_node::federation::broadcast_roster(&s.node.inner);
+            aspen_node::skilllib::refresh_live(&s.node.inner);
+            Json(json!({ "ok": true })).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }

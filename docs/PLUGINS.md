@@ -216,6 +216,19 @@ as for any spawn. Templates are edited on the Plugins page.
 - **Save as template…** in a session's ⋯ menu captures its runtime, model, effort, charter and
   plugins, scoped to its node, and opens the editor (`/plugins?tab=templates&edit=<id>`).
 
+## 7c. Skills from Aspen (v0.58, PROPOSALS-2026-11-F)
+
+- **Plugins → Skills** is the mesh's skill library: each skill is a name (lowercase letters, digits
+  and hyphens), a description, its `SKILL.md`, and where it applies (every agent, a node, a repo, a
+  project's members, or one agent). Rows sync across the mesh like templates (`skills_digest`,
+  the `skills` op).
+- Each Claude agent starts with a `--plugin-dir` for a plugin named `aspen` under
+  `<data>/skills/agents/<agent>/`, holding the skills that apply to it; the agent sees them as
+  `aspen:<name>`. The folder exists even when empty, so a skill added later reaches a running
+  agent: on any change, the node rewrites its running agents' folders and reloads their plugins.
+- A `SKILL.md` without frontmatter gets one from the name and description.
+- Codex agents don't take plugin folders, so skills are Claude-only for now.
+
 ## 8. Not built
 
 Per-plugin usage from transcripts; marketplace auth (private git over

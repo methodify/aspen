@@ -1435,6 +1435,20 @@ export interface MeshAnswer {
   /** Linked now; when not, its mail is its last known. */
   linked?: boolean;
 }
+/** Where a library skill applies (PROPOSALS-2026-11-F). */
+export interface SkillScope {
+  kind: "everywhere" | "node" | "repo" | "project" | "agent";
+  value?: string;
+}
+/** A skill in the mesh's library: every Claude agent it applies to sees it as `aspen:<name>`. */
+export interface LibrarySkill {
+  id: string;
+  name: string;
+  description: string | null;
+  body: string | null;
+  scopes: SkillScope[];
+  updated_at: number;
+}
 /** A message to the operator (PROPOSALS-2026-11-D): kept, read or unread. */
 export type MailItem = BusMessage & { node: string; self: boolean; uuid?: string };
 export interface OperatorMail {
@@ -2187,6 +2201,11 @@ export const api = {
   /** Read, or unread again, each on its own node. */
   markMail: (items: { node: string | null; id: number }[], read = true) =>
     post<{ changed: number }>("/api/operator/mail/read", { items, read }),
+  /** The mesh's skill library (PROPOSALS-2026-11-F). */
+  librarySkills: () => request<LibrarySkill[]>("/api/library/skills"),
+  putLibrarySkill: (id: string, skill: { name: string; description: string; body: string; scopes: SkillScope[] }) =>
+    request<{ ok: boolean; skill: LibrarySkill }>(`/api/library/skills/${enc(id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(skill) }),
+  deleteLibrarySkill: (id: string) => request<{ ok: boolean }>(`/api/library/skills/${enc(id)}`, { method: "DELETE" }),
   dmLog: (a: string, b: string, n = 200) =>
     request<BusMessage[]>(`/api/dm?a=${enc(a)}&b=${enc(b)}&n=${n}`),
 

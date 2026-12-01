@@ -33,6 +33,7 @@ pub mod repobundle;
 pub mod search;
 pub mod servicing;
 pub mod settings;
+pub mod skilllib;
 pub mod skills;
 pub mod store;
 pub mod tls;

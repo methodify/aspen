@@ -1772,7 +1772,14 @@ impl Node {
             }
             _ => (Vec::new(), Vec::new()),
         };
-        let plugin_dirs: Vec<String> = active_plugins.iter().map(|a| a.path.clone()).collect();
+        let mut plugin_dirs: Vec<String> = active_plugins.iter().map(|a| a.path.clone()).collect();
+        // Skills from Aspen's library (PROPOSALS-2026-11-F): one plugin
+        // folder per agent, always there, so a skill added later reaches it.
+        if harness == Harness::Claude && caps.plugin_dirs {
+            if let Some(dir) = crate::skilllib::prepare(&self.inner, name, &repo) {
+                plugin_dirs.push(dir);
+            }
+        }
         if !missing_plugins.is_empty() {
             let note = format!("started without plugins: {}", missing_plugins.join(", "));
             spawn_note = Some(match spawn_note {

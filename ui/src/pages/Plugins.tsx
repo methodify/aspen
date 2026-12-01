@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { SkillsSection } from "./skillsSection";
 import { useNavigate } from "react-router-dom";
 import { api, isProjectTemplate, type ProjectTemplateSpec, type MarketSource, type PluginRegistry, type PluginRule, type CatalogPlugin, type MeshInfo, type Template, type TemplateSpec, type Board, type NodePluginStatus } from "../api";
 import { useAppData } from "../App";
@@ -16,11 +17,12 @@ function ruleId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 }
 
-type Tab = "library" | "browse" | "marketplaces" | "templates";
+type Tab = "library" | "browse" | "marketplaces" | "skills" | "templates";
 const TABS: { id: Tab; label: string }[] = [
   { id: "library", label: "Library" },
   { id: "browse", label: "Browse" },
   { id: "marketplaces", label: "Marketplaces" },
+  { id: "skills", label: "Skills" },
   { id: "templates", label: "Templates" },
 ];
 const WHY: Record<string, string> = {
@@ -113,6 +115,7 @@ export default function Plugins() {
     library: `${lib.size}`,
     browse: `${catalog.length}`,
     marketplaces: `${reg?.marketplaces.length ?? 0}`,
+    skills: "",
     templates: "",
   };
 
@@ -175,6 +178,7 @@ export default function Plugins() {
         />
       )}
       {tab === "marketplaces" && <MarketplacesTab reg={reg} lib={lib} reload={load} setErr={setErr} setNote={setNote} />}
+      {tab === "skills" && <SkillsSection />}
       {tab === "templates" && <TemplatesSection catalog={catalog} lib={lib} editId={params.get("edit")} />}
     </div>
   );

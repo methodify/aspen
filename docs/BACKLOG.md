@@ -45,7 +45,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 
-## Shipped — 2026-11-30: plain words on the project page; stop all (v0.57.2, queued)
+## Shipped — 2026-11-30: skills from Aspen (v0.58.0, queued)
+
+Proposal 2026-11-F (PROPOSALS-2026-11-F.md).
+- **A skill library on the mesh**: Plugins → Skills keeps skills (a name, a description, the `SKILL.md`, and where each applies: every agent, a node, a repo, a project's members, or one agent), synced like templates. **Import SKILL.md** reads a file's frontmatter.
+- **How agents get them**: every Claude agent starts with one more plugin folder, `aspen`, that its node writes with the skills that apply to it; the agent sees them as `aspen:<name>`. When a skill changes anywhere, each node rewrites its running agents' folders and reloads their plugins (no restart). Codex agents don't take skills yet.
+- Verified on a two-node rig: an agent on b started with its skills folder; a skill added on a synced to b in seconds, was written into the running agent's folder (frontmatter added), and after a reload Claude listed it as `(aspen) …`; module tests for scopes and the folder.
+
+## Shipped — 2026-11-30: plain words on the project page; stop all (v0.58.0, queued)
 
 - **Hover text in plain words**: the project page's controls (pause, archive, in rail, layout, tabs, broadcast, the status chip, ⋯ and its menu, the pane, bench and pair buttons, and the Team view's desk checkbox and remove) say what happens and who is affected, in the house writing style (pause and archive keep the agents running; the bench keeps them on the team).
 - **Start all, stop all**: *start the stopped* is now *start all (N)*: it starts the stopped agents on the desk, not the bench. *Stop all (N)* is new: it stops every running agent on the project, desk and bench, after you confirm (an agent mid-turn is interrupted). Both are in ⋯ on a phone.
