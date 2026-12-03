@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-03: dismissed mail stays dismissed (v0.59.1, queued)
+
+- **Dismissed messages came back**: a card dismissed on Now was marked read with `mail_read` (v0.57), which a node older than v0.57 does not know. The old node kept the message unread and listed it again on the next poll. The node now falls back to the older `inbox_read` for such a node. (Mark unread still needs v0.57 or later on the message's node.) Found 2026-12-03 with mail from agents on a node still on v0.56.2.
+
 ## Shipped — 2026-12-03: agents that outlive their node (v0.59.0)
 
 Proposal 2026-12-A (PROPOSALS-2026-12-A.md).

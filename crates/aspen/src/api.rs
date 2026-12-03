@@ -5332,7 +5332,7 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
             None => changed += s.node.inner.store.set_mail_read(&ids, b.read).unwrap_or(0),
             Some(n) => {
                 if let Some(mesh) = s.node.inner.mesh() {
-                    if let Ok(v) = mesh
+                    match mesh
                         .api_call(
                             &n,
                             "mail_read",
@@ -5342,7 +5342,28 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
                         )
                         .await
                     {
-                        changed += v["changed"].as_u64().unwrap_or(0) as usize;
+                        Ok(v) => changed += v["changed"].as_u64().unwrap_or(0) as usize,
+                        // A node older than v0.57 has no `mail_read`: it
+                        // marks read with `inbox_read` (no unread). Without
+                        // this, a card dismissed here came back on the next
+                        // poll from that node, again and again.
+                        Err(_) if b.read => {
+                            if let Ok(v) = mesh
+                                .api_call(
+                                    &n,
+                                    "inbox_read",
+                                    "",
+                                    json!({ "ids": ids }),
+                                    std::time::Duration::from_secs(8),
+                                )
+                                .await
+                            {
+                                changed += v["read"].as_u64().unwrap_or(0) as usize;
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(node = %n, err = %e, "mail not marked read on its node")
+                        }
                     }
                 }
             }
