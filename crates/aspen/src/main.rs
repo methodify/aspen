@@ -81,8 +81,13 @@ enum Command {
         #[arg(long, conflicts_with = "headless")]
         no_headless: bool,
     },
-    /// Stop a detached node started with `up -d`.
-    Down,
+    /// Stop a detached node started with `up -d`. Agents under an agent
+    /// host keep running, and the next `up` takes them back.
+    Down {
+        /// Stop the node's agents too (they resume at the next `up`).
+        #[arg(long)]
+        stop_agents: bool,
+    },
     /// Restart the daemon in the same mode and port it's running in.
     Restart,
     /// Show node status: daemon, sessions, mesh.
@@ -142,6 +147,10 @@ enum Command {
     /// each call to the node named by ASPEN_NODE_API (HARNESSES.md).
     #[command(hide = true)]
     Mcp,
+    /// The agent host (PROPOSALS-2026-12-A): holds one agent's pipes so the
+    /// agent outlives its node. Started by the node, never by hand.
+    #[command(hide = true)]
+    Host,
     /// Claude Code hooks that let Aspen notice sessions started, resumed, or
     /// forked outside it (SessionStart/SessionEnd → the local daemon).
     Hooks {
@@ -521,6 +530,10 @@ enum DevCommand {
         #[arg(long, default_value_t = 240)]
         timeout: u64,
     },
+    /// A stand-in runtime for the agent host's tests: echoes lines, asks
+    /// Claude-style control requests, writes later, exits on request.
+    #[command(hide = true)]
+    FakeRuntime,
 }
 
 #[derive(Subcommand)]
@@ -532,8 +545,27 @@ enum BusCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    // The agent host (PROPOSALS-2026-12-A) runs on its own small runtime,
+    // and a closed pipe or socket must never kill it: the agent it holds
+    // would go with it.
+    if std::env::args().nth(1).as_deref() == Some("host") {
+        #[cfg(unix)]
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+        }
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(aspen_core::host::serve());
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(cli_main())
+}
+
+async fn cli_main() -> Result<()> {
     // Die quietly when a pipe closes (`aspen status | head`), like other
     // unix CLIs, instead of panicking on the failed println.
     #[cfg(unix)]
@@ -610,6 +642,12 @@ async fn main() -> Result<()> {
             if let Some(d) = &ui {
                 eprintln!("[aspen] serving console from {}", d.display());
             }
+            // Agents that kept running under their hosts while no node
+            // was here: take them back before resuming anything
+            // (PROPOSALS-2026-12-A §H-2).
+            for name in node.attach_hosts().await {
+                eprintln!("[aspen] took back @{name} from its host");
+            }
             if !no_resume {
                 auto_revive(&cli.data_dir, node.clone());
                 aspen_node::plugins::spawn_sync_timer(node.inner.clone());
@@ -660,7 +698,22 @@ async fn main() -> Result<()> {
             }
             result
         }
-        Command::Down => stop_detached(&cli.data_dir),
+        Command::Down { stop_agents } => {
+            if stop_agents {
+                let _ = std::fs::write(aspen_node::node::stop_agents_flag(&cli.data_dir), b"1");
+            }
+            stop_detached(&cli.data_dir)?;
+            let kept = hosted_agents(&cli.data_dir);
+            if !stop_agents && !kept.is_empty() {
+                println!(
+                    "{} agent{} keep running without a node: {}. The next `aspen up` takes them back. To stop them too, run `aspen down --stop-agents`.",
+                    kept.len(),
+                    if kept.len() == 1 { "" } else { "s" },
+                    kept.join(", ")
+                );
+            }
+            Ok(())
+        }
         Command::Restart => restart_daemon(&cli.data_dir),
         Command::Config { key, value } => config_command(&cli.data_dir, key, value),
         Command::Status => status::run(&cli.data_dir),
@@ -875,6 +928,7 @@ async fn main() -> Result<()> {
         ),
         Command::Hook => hook_relay(&cli.data_dir),
         Command::Mcp => mcp_bridge(),
+        Command::Host => aspen_core::host::serve().await,
         Command::Hooks { command, harness } => hooks_command(&cli.data_dir, command, &harness),
         Command::Logs { lines } => {
             for l in aspen_node::servicing::tail_log(&cli.data_dir, lines) {
@@ -883,6 +937,7 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Command::Dev { command } => match command {
+            DevCommand::FakeRuntime => fake_runtime(),
             DevCommand::Oneshot {
                 repo,
                 prompt,
@@ -1083,6 +1138,9 @@ fn auto_revive(data_dir: &std::path::Path, node: Node) {
         // A beat for the listener to come up before sessions start talking.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         for name in names {
+            if node.inner.live(&name).is_some() {
+                continue; // taken back from its host
+            }
             match node.revive_agent(&name, true, None).await {
                 Ok(_) => eprintln!("[aspen] revived @{name}"),
                 Err(e) => eprintln!("[aspen] could not revive @{name}: {e:#}"),
@@ -1505,10 +1563,24 @@ impl aspen_core::ToolProvider for BridgeProvider {
             .collect()
     }
     fn call(&self, name: &str, args: serde_json::Value) -> std::result::Result<String, String> {
-        let resp = self
-            .request("POST", "/api/bridge/call")
-            .send_json(serde_json::json!({ "agent": self.agent, "tool": name, "args": args }))
-            .map_err(|e| format!("bridge: the node did not answer: {e}"))?;
+        // While the node restarts (an update), the agent keeps running
+        // under its host and its call waits here (PROPOSALS-2026-12-A §H-2):
+        // retry a node that does not answer, for up to 50 minutes.
+        let body = serde_json::json!({ "agent": self.agent, "tool": name, "args": args });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(50 * 60);
+        let resp = loop {
+            match self
+                .request("POST", "/api/bridge/call")
+                .send_json(body.clone())
+            {
+                Ok(r) => break r,
+                Err(ureq::Error::Transport(e)) if std::time::Instant::now() < deadline => {
+                    let _ = e;
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+                Err(e) => return Err(format!("bridge: the node did not answer: {e}")),
+            }
+        };
         let v: serde_json::Value = resp
             .into_json()
             .map_err(|e| format!("bridge: bad reply: {e}"))?;
@@ -1921,6 +1993,16 @@ fn windows_children(pid: u32) -> Vec<u32> {
         .unwrap_or_default()
 }
 
+/// The agents whose hosts run now without a node or beside one
+/// (PROPOSALS-2026-12-A), for `aspen down` and `aspen status`.
+pub(crate) fn hosted_agents(data_dir: &std::path::Path) -> Vec<String> {
+    aspen_core::host::registries(&data_dir.join("hosts"))
+        .into_iter()
+        .filter(|(_, r)| r.exited.is_none() && process_alive(r.host_pid))
+        .map(|(_, r)| format!("@{}", r.agent))
+        .collect()
+}
+
 /// Is a process with this pid alive? Unix: kill(0). Windows: tasklist.
 pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(unix)]
@@ -2002,8 +2084,13 @@ pub(crate) fn stop_detached(data_dir: &std::path::Path) -> Result<()> {
             // a tree kill takes the updater with it, mid-update. So: each
             // child subtree except our own, then the daemon alone.
             let me = std::process::id();
+            // Agent hosts outlive the node (PROPOSALS-2026-12-A): never theirs.
+            let hosts: Vec<u32> = aspen_core::host::registries(&data_dir.join("hosts"))
+                .into_iter()
+                .map(|(_, r)| r.host_pid)
+                .collect();
             for child in windows_children(pid) {
-                if child == me {
+                if child == me || hosts.contains(&child) {
                     continue;
                 }
                 let _ = aspen_node::gitstate::quiet_command("taskkill")
@@ -3132,4 +3219,50 @@ fn render_event(name: &str, ev: &SessionEvent, prefix: bool) -> bool {
         _ => {}
     }
     false
+}
+
+/// `aspen dev fake-runtime` (tests only): one JSON line in, behavior out.
+/// `{"say":x}` → `{"type":"echo","say":x}`; `{"ask":id}` → a
+/// `control_request` with that id; `{"later":x,"ms":n}` → the echo after n
+/// ms; `{"exit":code,"ms":n}` → exits after n ms.
+fn fake_runtime() -> Result<()> {
+    use std::io::{BufRead, Write};
+    let out = std::sync::Arc::new(std::sync::Mutex::new(std::io::stdout()));
+    let say = |out: &std::sync::Arc<std::sync::Mutex<std::io::Stdout>>, v: serde_json::Value| {
+        let mut o = out.lock().unwrap();
+        let _ = writeln!(o, "{v}");
+        let _ = o.flush();
+    };
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        let ms = v.get("ms").and_then(|m| m.as_u64()).unwrap_or(0);
+        if let Some(x) = v.get("say") {
+            say(&out, serde_json::json!({ "type": "echo", "say": x }));
+        } else if let Some(id) = v.get("ask") {
+            say(
+                &out,
+                serde_json::json!({ "type": "control_request", "request_id": id, "request": { "subtype": "can_use_tool" } }),
+            );
+        } else if let Some(x) = v.get("later").cloned() {
+            let out = out.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                say(&out, serde_json::json!({ "type": "echo", "say": x }));
+            });
+        } else if let Some(code) = v.get("exit").and_then(|c| c.as_i64()) {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                std::process::exit(code as i32);
+            });
+        } else if v.get("type").and_then(|t| t.as_str()) == Some("control_response") {
+            say(
+                &out,
+                serde_json::json!({ "type": "echo", "answered": v.pointer("/response/request_id") }),
+            );
+        }
+    }
+    Ok(())
 }

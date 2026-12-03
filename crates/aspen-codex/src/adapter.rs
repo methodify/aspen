@@ -328,17 +328,35 @@ impl AgentAdapter for CodexAdapter {
             bridge: spec.node_api.clone().map(|api| crate::session::Bridge {
                 node_api: api,
                 token: spec.bridge_token.clone(),
-                aspen_bin: std::env::current_exe()
-                    .ok()
+                // Under a host, the bridge runs from the host's own copy:
+                // the updater renames the node's binary (§H-1).
+                aspen_bin: spec
+                    .host
+                    .as_ref()
+                    .map(|h| h.exe.clone())
+                    .or_else(|| std::env::current_exe().ok())
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "aspen".into()),
             }),
+            host: spec.host.clone(),
         };
         let broker: Arc<dyn aspen_core::PermissionBroker> = match spec.broker.clone() {
             Some(b) => b,
             None => Arc::new(aspen_core::PolicyBroker(spec.policy)),
         };
         let (session, rx) = CodexSession::start(cfg, broker).await?;
+        Ok((session, rx))
+    }
+    async fn attach(
+        &self,
+        conn: aspen_core::host::HostConn,
+        spec: SpawnSpec,
+    ) -> Result<(Arc<dyn SessionHandle>, mpsc::Receiver<SessionEvent>)> {
+        let broker: Arc<dyn aspen_core::PermissionBroker> = match spec.broker.clone() {
+            Some(b) => b,
+            None => Arc::new(aspen_core::PolicyBroker(spec.policy)),
+        };
+        let (session, rx) = CodexSession::attach(spec.session_id, conn, broker)?;
         Ok((session, rx))
     }
     fn store(&self) -> Arc<dyn SessionStore> {

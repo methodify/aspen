@@ -576,12 +576,35 @@ pub async fn serve(
             .keys()
             .cloned()
             .collect();
+        // Agents under a host keep running (PROPOSALS-2026-12-A §H-3)
+        // unless `aspen down --stop-agents` asked otherwise.
+        let stop_all = shutdown_node
+            .inner
+            .data_dir
+            .as_deref()
+            .map(aspen_node::node::stop_agents_flag)
+            .is_some_and(|f| std::fs::remove_file(f).is_ok());
+        let mut kept = 0;
         for name in names {
+            if !stop_all {
+                if let Some(sess) = shutdown_node.inner.live(&name) {
+                    if sess.handle.hosted() {
+                        sess.handle.detach();
+                        kept += 1;
+                        continue;
+                    }
+                }
+            }
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(8),
                 shutdown_node.shutdown_for_restart(&name),
             )
             .await;
+        }
+        if kept > 0 {
+            // Let the last acknowledgements reach the hosts.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            eprintln!("[aspen] {kept} agent(s) keep running under their hosts");
         }
         eprintln!("[aspen] bye");
         let _ = done_tx.send(());
@@ -2175,6 +2198,9 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
         "charter": a.charter,
         "moved_to": a.moved_to,
         "live": live.is_some(),
+        // An agent host holds the process: it outlives a node restart
+        // (PROPOSALS-2026-12-A).
+        "hosted": live.as_ref().is_some_and(|m| m.handle.hosted()),
         "turn_state": live.as_ref().map(|m| match m.turn_state() {
             TurnState::Idle => "idle",
             TurnState::Busy => "busy",

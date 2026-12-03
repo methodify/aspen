@@ -352,6 +352,11 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
     let sessions: Vec<Arc<crate::node::ManagedSession>> =
         inner.sessions.lock().unwrap().values().cloned().collect();
     for s in &sessions {
+        // Under an agent host, a session outlives the restart, prompts
+        // and background work included (PROPOSALS-2026-12-A §H-4).
+        if s.handle.hosted() {
+            continue;
+        }
         if s.turn_state() == TurnState::Busy {
             out.push(format!("{} busy", s.name));
             continue;

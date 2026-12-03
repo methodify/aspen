@@ -13,7 +13,7 @@ import { Empty, ErrorBar, relTime } from "../components";
 import "./history.css";
 
 type Span = { agent: string; start: number; end: number | null; ask: string; reply?: string; cost?: number | null; node: string };
-type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch"; label: string; node: string };
+type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch" | "reattach"; label: string; node: string };
 type Dot = { agent: string; ts: number; label: string; urgency: string; node: string };
 
 const H_LANE = 26;
@@ -81,11 +81,12 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
         ticks.push({ agent: e.agent, ts: e.ts, kind: "prompt", label: `permission: ${d["tool"]}`, node: e.node });
         break;
       case "exit":
-        ticks.push({ agent: e.agent, ts: e.ts, kind: "exit", label: `exited${d["code"] != null ? ` (${d["code"]})` : ""}${d["daemon_shutdown"] ? " — the node stopped" : ""}`, node: e.node });
+        ticks.push({ agent: e.agent, ts: e.ts, kind: "exit", label: `exited${d["code"] != null ? ` (${d["code"]})` : ""}${d["daemon_shutdown"] ? " — the node stopped" : ""}${d["while_away"] ? " while the node was stopped" : ""}`, node: e.node });
         break;
       case "spawn":
       case "revive":
       case "branch":
+      case "reattach":
         ticks.push({ agent: e.agent, ts: e.ts, kind: e.kind, label: TICK_LABEL[e.kind] ?? e.kind, node: e.node });
         break;
       default:
@@ -97,7 +98,7 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
 }
 
 /** How a lifecycle tick reads to you (the kind stays the node's word). */
-const TICK_LABEL: Record<string, string> = { spawn: "started", revive: "started again", branch: "branched" };
+const TICK_LABEL: Record<string, string> = { spawn: "started", revive: "started again", branch: "branched", reattach: "kept running while the node restarted" };
 
 export default function History() {
   const nav = useNavigate();

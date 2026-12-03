@@ -112,6 +112,16 @@ question, interrupt, revive, transcript delta, activities, usage,
 notices, boards, move — the console reading the same shapes plus the new
 fields.
 
+## 5b. Agent hosts (v0.59.0)
+
+Each runtime process (Claude, or Codex's app server) runs under `aspen host`, a small process that
+holds its pipes so it outlives a node restart, update, or crash (PROPOSALS-2026-12-A). The adapters
+keep one seam: `process.rs` (Claude) and `rpc.rs` (Codex) give the session either a piped child or a
+host connection, with the same line channels. `AgentAdapter::attach` takes a running agent back
+from its host without a new process or handshake; what that needs (Claude's handshake, Codex's
+thread and settings, the running turn) the session keeps in the host's notes. `ASPEN_NO_HOST=1`
+starts agents as children of the node, as before.
+
 ## 6. The Codex adapter (v0.21)
 
 `crates/aspen-codex` (CODEX_HEADLESS_GUIDE.md is the standalone guide for

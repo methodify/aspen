@@ -44,6 +44,18 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 |---|---|---|---|
 | M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
+| H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
+| H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
+
+## Shipped — 2026-12-03: agents that outlive their node (v0.59.0, queued)
+
+Proposal 2026-12-A (PROPOSALS-2026-12-A.md).
+- **Agent hosts**: every agent (Claude and Codex) runs under `aspen host`, a small process that holds its pipes, keeps what the agent writes while no node is connected, and keeps the requests it waits on. A node update, restart, or crash no longer stops agents: the new node takes each one back where it is, with no new process and no new handshake. Permission prompts and `aspen` tool calls that were waiting are answered by the new node. A newer node makes Claude list the `aspen` tools again, between turns.
+- **Updating without a drain**: the quiet gate skips hosted agents, so a node updates once the release has soaked, busy or not.
+- **Stopping**: `aspen down` leaves hosted agents running and says which; `aspen down --stop-agents` stops them too. **Stop** on an agent still stops it. `aspen status` lists agents running without a node; History shows when an agent kept running through a restart, or exited while the node was stopped.
+- **Fixed on the way**: agents no longer inherit `ASPEN_SUPERVISOR` from their node (an `aspen up -d` run by an agent thought systemd ran it).
+- **The last restart**: agents started before v0.59.0 have no host, so installing v0.59.0 restarts them one more time. After that, updates don't.
+- Verified on a rig: a Claude agent kept running through `aspen down` and a `kill -9` of its node in the middle of a turn; a tool call and a permission prompt made while the node was down were answered by the next node; a Codex agent's command and tool call finished across a restart; `--stop-agents`, **Stop**, and an exit while the node was down; host tests (real `aspen host` processes) run on Linux and Windows in CI.
 
 ## Shipped — 2026-11-30: the console in plain words (v0.58.0)
 

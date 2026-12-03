@@ -68,6 +68,9 @@ pub struct SpawnSpec {
     pub bridge_token: Option<String>,
     /// The node's local API address, for the tool bridge.
     pub node_api: Option<String>,
+    /// Run the runtime under an agent host so it outlives this node
+    /// (PROPOSALS-2026-12-A); None: a child of the node, as before.
+    pub host: Option<crate::host::HostLaunch>,
 }
 
 /// One harness: how to spawn its sessions and read its store.
@@ -85,6 +88,24 @@ pub trait AgentAdapter: Send + Sync {
         Arc<dyn SessionHandle>,
         tokio::sync::mpsc::Receiver<SessionEvent>,
     )>;
+    /// Take back a session an agent host kept running (PROPOSALS-2026-12-A
+    /// §H-2). `spec` carries what the node serves the session (tools, the
+    /// broker, the agent); nothing is started.
+    async fn attach(
+        &self,
+        conn: crate::host::HostConn,
+        spec: SpawnSpec,
+    ) -> Result<(
+        Arc<dyn SessionHandle>,
+        tokio::sync::mpsc::Receiver<SessionEvent>,
+    )> {
+        let _ = (conn, spec);
+        Err(Unsupported {
+            harness: self.harness(),
+            what: "running under an agent host",
+        }
+        .into())
+    }
     fn store(&self) -> Arc<dyn SessionStore>;
     /// The installed binary's version, if it can be found.
     fn version(&self) -> Option<String>;
@@ -167,6 +188,18 @@ pub trait SessionHandle: Send + Sync {
             what: "reloading plugins",
         }
         .into())
+    }
+
+    /// Whether an agent host holds this process (PROPOSALS-2026-12-A).
+    fn hosted(&self) -> bool {
+        false
+    }
+    /// Let go of a hosted process: it keeps running, and the next node
+    /// takes it back. A no-op for a child of the node.
+    fn detach(&self) {}
+    /// Keep a note in the agent host for the next node (merged by key).
+    fn host_memo(&self, key: &str, value: Value) {
+        let _ = (key, value);
     }
 
     /// The harness process id, for the process-tree view (PROPOSALS-MCP.md §6).

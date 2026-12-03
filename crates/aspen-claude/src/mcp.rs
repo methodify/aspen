@@ -72,6 +72,7 @@ impl McpServer {
         let method = message.get("method").and_then(|m| m.as_str()).unwrap_or("");
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let is_notification = message.get("id").is_none();
+        tracing::debug!(method, "aspen mcp");
 
         if is_notification {
             // notifications/initialized and friends: benign value.

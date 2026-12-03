@@ -47,7 +47,7 @@ impl SpawnSpec {
         }
     }
 
-    fn argv(&self) -> Vec<String> {
+    pub fn argv(&self) -> Vec<String> {
         let mut a: Vec<String> = [
             "--print",
             "--verbose", // mandatory with stream-json output; CLI hard-exits without it
@@ -115,6 +115,9 @@ pub fn spawn(spec: &SpawnSpec) -> Result<ClaudeProcess> {
         // `aspen up -d` run from inside the session thinks it already is
         // the child and runs the node in the foreground.
         .env_remove("ASPEN_DETACHED")
+        // Nor the node's supervisor: an `aspen up -d` run from inside the
+        // session would think systemd or launchd runs it.
+        .env_remove("ASPEN_SUPERVISOR")
         .kill_on_drop(true);
     for (k, v) in &spec.extra_env {
         if aspen_core::process::env_entry_ok(k, v) {

@@ -166,6 +166,7 @@ agents on any node through this node.
   "charter": "…" | null,
   "live": true,
   "turn_state": "idle" | "busy" | null,  // null when not live
+  "hosted": bool,                        // an agent host holds it: it outlives a node restart (v0.59.0)
   "pending": 0                  // undelivered bus messages held for it
 }
 ```

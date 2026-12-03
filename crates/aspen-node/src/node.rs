@@ -114,6 +114,47 @@ pub struct ManagedSession {
     pub spawned_at: f64,
 }
 
+/// A session ready to go live: what `install` needs.
+struct Installed {
+    name: String,
+    repo: PathBuf,
+    channel: String,
+    harness: Harness,
+    handle: Arc<dyn SessionHandle>,
+    adapter_rx: tokio::sync::mpsc::Receiver<SessionEvent>,
+    broker: Option<Arc<crate::permit::OperatorBroker>>,
+    plugins: Vec<crate::plugins::ActivePlugin>,
+    fork_from: Option<(String, Option<String>)>,
+    spawn_note: Option<String>,
+    spawned_at: f64,
+}
+
+/// The file `aspen down --stop-agents` leaves for the node's shutdown.
+pub fn stop_agents_flag(data_dir: &std::path::Path) -> std::path::PathBuf {
+    data_dir.join("stop-agents-on-exit")
+}
+
+/// Remove host binaries no running host uses, except this binary's copy.
+fn prune_host_bins(data_dir: &std::path::Path) {
+    let bin = data_dir.join("hosts").join("bin");
+    let mut keep: std::collections::HashSet<std::path::PathBuf> =
+        aspen_core::host::registries(&data_dir.join("hosts"))
+            .into_iter()
+            .map(|(_, r)| std::path::PathBuf::from(r.exe))
+            .collect();
+    if let Ok(mine) = aspen_core::host::host_exe(data_dir, env!("CARGO_PKG_VERSION")) {
+        keep.insert(mine);
+    }
+    if let Ok(rd) = std::fs::read_dir(&bin) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !keep.contains(&p) {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+    }
+}
+
 /// A transcript written this recently, by a process this node doesn't
 /// manage, counts as live elsewhere.
 const LIVE_ELSEWHERE_SECS: f64 = 120.0;
@@ -127,7 +168,11 @@ impl ManagedSession {
         *self.turn_state.lock().unwrap() = TurnState::Busy;
         let mut since = self.busy_since.lock().unwrap();
         if since.is_none() {
-            *since = Some(crate::store::now_epoch());
+            let t = crate::store::now_epoch();
+            *since = Some(t);
+            // The next node needs to know a turn is running (PROPOSALS-2026-12-A §H-2).
+            self.handle
+                .host_memo("turn", serde_json::json!({ "busy_since": t }));
         }
     }
 
@@ -1801,7 +1846,9 @@ impl Node {
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty());
         let node_api = self.inner.data_dir.as_deref().and_then(local_api_addr);
+        let host = self.host_launch(name);
         let spec = aspen_core::SpawnSpec {
+            host,
             repo: repo.clone(),
             session_id,
             resume: opts.resume.clone(),
@@ -1844,7 +1891,18 @@ impl Node {
                 env
             },
         };
-        let (handle, adapter_rx) = adapter.spawn(spec).await?;
+        let (handle, adapter_rx) = match adapter.spawn(spec.clone()).await {
+            Ok(x) => x,
+            Err(e) if spec.host.is_some() => {
+                // The host could not start: run the agent as a child of
+                // this node, as before, and say so in the log.
+                tracing::warn!(agent = name, err = %e, "no agent host; starting the agent as a child of the node");
+                let mut spec = spec;
+                spec.host = None;
+                adapter.spawn(spec).await?
+            }
+            Err(e) => return Err(e),
+        };
 
         // On resume the runtime keeps the resumed session's id — register
         // that, not the fresh id Aspen generated and never used.
@@ -1884,13 +1942,74 @@ impl Node {
         // adopt that as the repo's default going forward).
         let _ = self.inner.store.add_repo(&repo, opts.skip_permissions);
 
+        let fork_from = if opts.fork {
+            opts.resume.clone().map(|p| (p, opts.resume_at.clone()))
+        } else {
+            None
+        };
+        let spawned_at = crate::store::now_epoch();
+        if handle.hosted() {
+            // What the next node needs to take this agent back (§H-2).
+            handle.host_memo(
+                "node",
+                serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "session": session_id.to_string(),
+                    "interactive": opts.interactive,
+                    "allow_all": opts.allow_all,
+                    "spawned_at": spawned_at,
+                    "plugins": active_plugins,
+                    "fork_from": fork_from,
+                    "spawn_note": spawn_note,
+                }),
+            );
+        }
+        self.install(Installed {
+            name: name.to_owned(),
+            repo,
+            channel,
+            harness,
+            handle,
+            adapter_rx,
+            broker: op_broker,
+            plugins: active_plugins,
+            fork_from,
+            spawn_note,
+            spawned_at,
+        })
+    }
+
+    /// Where an agent's host goes when this node runs it under one
+    /// (PROPOSALS-2026-12-A); `ASPEN_NO_HOST` turns it off.
+    fn host_launch(&self, name: &str) -> Option<aspen_core::host::HostLaunch> {
+        if std::env::var_os("ASPEN_NO_HOST").is_some() {
+            return None;
+        }
+        let dd = self.inner.data_dir.as_deref()?;
+        match aspen_core::host::host_exe(dd, env!("CARGO_PKG_VERSION")) {
+            Ok(exe) => Some(aspen_core::host::HostLaunch {
+                exe,
+                registry: dd.join("hosts").join(aspen_core::host::registry_name(name)),
+                agent: name.to_owned(),
+            }),
+            Err(e) => {
+                tracing::warn!(err = %e, "no agent host binary; agents run as children of the node");
+                None
+            }
+        }
+    }
+
+    /// Put a running session in the live map and start its pump: the end
+    /// of a start, and of taking an agent back from its host.
+    fn install(&self, i: Installed) -> Result<Arc<ManagedSession>> {
+        let name = i.name.as_str();
         let (events_tx, _) = broadcast::channel(4096);
-        if let Some(b) = &op_broker {
+        if let Some(b) = &i.broker {
             b.attach_events(events_tx.clone());
         }
         let managed = Arc::new(ManagedSession {
-            plugins: active_plugins,
-            harness,
+            plugins: i.plugins,
+            harness: i.harness,
             running_acts: Mutex::new(HashMap::new()),
             activity_counts: Mutex::new(
                 serde_json::json!({ "running": 0, "agents": 0, "tasks": 0, "workflows": 0, "monitors": 0 }),
@@ -1901,23 +2020,19 @@ impl Node {
             stopped_acts: Mutex::new(HashMap::new()),
             task_progress: Mutex::new(HashMap::new()),
             recap: Mutex::new(None),
-            spawned_at: crate::store::now_epoch(),
+            spawned_at: i.spawned_at,
             name: name.to_owned(),
-            repo,
-            channel,
-            handle,
+            repo: i.repo,
+            channel: i.channel,
+            handle: i.handle,
             turn_state: Mutex::new(TurnState::Idle),
             events: events_tx,
-            broker: op_broker,
+            broker: i.broker,
             inventory: Mutex::new(None),
             busy_since: Mutex::new(None),
             last_tool: Mutex::new(None),
-            fork_from: if opts.fork {
-                opts.resume.clone().map(|p| (p, opts.resume_at.clone()))
-            } else {
-                None
-            },
-            spawn_note: Mutex::new(spawn_note.clone()),
+            fork_from: i.fork_from,
+            spawn_note: Mutex::new(i.spawn_note),
             summary: Mutex::new(WorkSummary {
                 idle_since: Some(crate::store::now_epoch()),
                 ..Default::default()
@@ -1937,7 +2052,7 @@ impl Node {
         {
             let inner = self.inner.clone();
             let managed = managed.clone();
-            let handle = tokio::spawn(pump(inner.clone(), managed.clone(), adapter_rx));
+            let handle = tokio::spawn(pump(inner.clone(), managed.clone(), i.adapter_rx));
             tokio::spawn(async move {
                 if let Err(e) = handle.await {
                     if e.is_panic() {
@@ -1960,6 +2075,240 @@ impl Node {
         self.inner.tick_delivery(name);
         crate::federation::broadcast_roster(&self.inner);
         Ok(managed)
+    }
+
+    /// Take back the agents this node's hosts kept running while no node
+    /// was connected (PROPOSALS-2026-12-A §H-2). Runs at start, before any
+    /// resume; returns the names taken back.
+    pub async fn attach_hosts(&self) -> Vec<String> {
+        let Some(dd) = self.inner.data_dir.clone() else {
+            return Vec::new();
+        };
+        let dir = dd.join("hosts");
+        let mut back = Vec::new();
+        for (path, reg) in aspen_core::host::registries(&dir) {
+            let name = reg.agent.clone();
+            if self.inner.live(&name).is_some() {
+                continue;
+            }
+            let mut conn = aspen_core::host::connect(reg.clone(), None).await;
+            let running = reg.exited.is_none() && aspen_core::host::alive(reg.host_pid);
+            if conn.is_err() && running {
+                // Alive but slow to answer: a few more tries.
+                for _ in 0..3 {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    conn = aspen_core::host::connect(reg.clone(), None).await;
+                    if conn.is_ok() {
+                        break;
+                    }
+                }
+            }
+            match conn {
+                Ok(conn) => match self.attach_one(&name, conn, &reg).await {
+                    Ok(()) => back.push(name),
+                    Err(e) => {
+                        tracing::warn!(agent = %name, err = %e, "could not take the agent back from its host")
+                    }
+                },
+                Err(e) if running => {
+                    // The host runs its agent, but this node cannot reach
+                    // it (a host protocol it does not speak). Leave the
+                    // agent running and do not start a second process on
+                    // its transcript; say so.
+                    let _ = self.inner.store.set_agent_live(&name, false);
+                    let why = format!(
+                        "@{name} keeps running, but this node cannot connect to its agent host ({e:#}). To stop the agent, end process {}.",
+                        reg.host_pid
+                    );
+                    tracing::warn!(agent = %name, "{why}");
+                    crate::notify::raise(
+                        &self.inner,
+                        &name,
+                        "host_unreachable",
+                        &format!("@{name} runs, but this node cannot reach it"),
+                        Some(&why),
+                        None,
+                    );
+                }
+                Err(_) => {
+                    // The host is gone. If its agent ended while no node
+                    // was connected, the file says how; then it stays
+                    // stopped, as an exit seen live would leave it.
+                    if let Some(x) = &reg.exited {
+                        let _ = self.inner.store.set_agent_live(&name, false);
+                        let _ = self.inner.store.set_agent_exit(&name, x.code);
+                        let _ = self.inner.store.record_event(
+                            &name,
+                            "exit",
+                            serde_json::json!({ "code": x.code, "at": x.at, "while_away": true }),
+                        );
+                    }
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        prune_host_bins(&dd);
+        back
+    }
+
+    async fn attach_one(
+        &self,
+        name: &str,
+        conn: aspen_core::host::HostConn,
+        reg: &aspen_core::host::Registry,
+    ) -> Result<()> {
+        let control = conn.control.clone();
+        let res = self.attach_inner(name, conn, reg).await;
+        if res.is_err() {
+            // Not taken back: stop it, or a resume would put a second
+            // process on the same transcript.
+            control.kill();
+        }
+        res
+    }
+
+    async fn attach_inner(
+        &self,
+        name: &str,
+        conn: aspen_core::host::HostConn,
+        reg: &aspen_core::host::Registry,
+    ) -> Result<()> {
+        let row = self
+            .inner
+            .store
+            .agents()?
+            .into_iter()
+            .find(|a| a.name == name)
+            .ok_or_else(|| anyhow!("no agent named @{name} on record"))?;
+        let harness = row.harness;
+        let adapter = self
+            .inner
+            .adapter(harness)
+            .ok_or_else(|| anyhow!("harness {harness} is not available on this node"))?;
+        let memo = conn.welcome.get("memo").cloned().unwrap_or_default();
+        let gap = conn
+            .welcome
+            .get("gap")
+            .and_then(|g| g.as_bool())
+            .unwrap_or(false);
+        let nm = memo.get("node").cloned().unwrap_or_default();
+        let policy = if nm
+            .get("allow_all")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false)
+        {
+            PermissionPolicy::AllowAll
+        } else {
+            PermissionPolicy::ReadOnlyAuto
+        };
+        let interactive = nm
+            .get("interactive")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(true);
+        let op_broker = interactive.then(|| Arc::new(crate::permit::OperatorBroker::new(policy)));
+        let session_id = nm
+            .get("session")
+            .and_then(|s| s.as_str())
+            .and_then(|s| s.parse::<uuid::Uuid>().ok())
+            .map(aspen_core::SessionId)
+            .unwrap_or_default();
+        let spec = aspen_core::SpawnSpec {
+            repo: row.repo.clone(),
+            session_id,
+            resume: None,
+            fork: false,
+            resume_at: None,
+            model: None,
+            mode: None,
+            posture: None,
+            policy,
+            charter: None,
+            extra_args: Vec::new(),
+            plugin_dirs: Vec::new(),
+            tools: Some(crate::tools::build_tools(
+                self.inner.clone(),
+                name.to_owned(),
+            )),
+            broker: op_broker
+                .clone()
+                .map(|b| b as Arc<dyn aspen_core::PermissionBroker>),
+            agent: name.to_owned(),
+            bridge_token: None,
+            node_api: None,
+            env: Vec::new(),
+            host: None,
+        };
+        let (handle, adapter_rx) = adapter.attach(conn, spec).await?;
+        let from_version = nm
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
+        let plugins: Vec<crate::plugins::ActivePlugin> = nm
+            .get("plugins")
+            .cloned()
+            .and_then(|p| serde_json::from_value(p).ok())
+            .unwrap_or_default();
+        let fork_from: Option<(String, Option<String>)> = nm
+            .get("fork_from")
+            .cloned()
+            .and_then(|p| serde_json::from_value(p).ok());
+        let spawned_at = nm
+            .get("spawned_at")
+            .and_then(|t| t.as_f64())
+            .unwrap_or(reg.started_at);
+        let busy_since = memo.pointer("/turn/busy_since").and_then(|t| t.as_f64());
+        // The note the next node reads says this version now.
+        let mut nm2 = nm.clone();
+        if nm2.is_object() {
+            nm2["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+            handle.host_memo("node", nm2);
+        }
+        let managed = self.install(Installed {
+            name: name.to_owned(),
+            repo: row.repo.clone(),
+            channel: row.channel.clone(),
+            harness,
+            handle,
+            adapter_rx,
+            broker: op_broker,
+            plugins,
+            fork_from,
+            spawn_note: None,
+            spawned_at,
+        })?;
+        if let Some(t) = busy_since {
+            *managed.turn_state.lock().unwrap() = TurnState::Busy;
+            *managed.busy_since.lock().unwrap() = Some(t);
+        }
+        let _ = self.inner.store.set_agent_live(name, true);
+        let _ = self.inner.store.record_event(
+            name,
+            "reattach",
+            serde_json::json!({ "from_version": from_version, "gap": gap }),
+        );
+        // A newer node may serve new aspen tools: the agent lists them
+        // again. Claude refuses `mcp_reconnect` for an in-process server,
+        // but turning it off and on runs `initialize` and `tools/list`
+        // again (checked on a rig, 2026-12-03). Between turns only, so a
+        // call in flight is never cut off.
+        if from_version != env!("CARGO_PKG_VERSION") {
+            let sess = managed.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if sess.turn_state() == TurnState::Idle {
+                        break;
+                    }
+                }
+                if sess.handle.mcp_toggle("aspen", false).await.is_ok() {
+                    if let Err(e) = sess.handle.mcp_toggle("aspen", true).await {
+                        tracing::warn!(agent = %sess.name, err = %e, "aspen tools not turned back on after taking the agent back");
+                    }
+                }
+            });
+        }
+        Ok(())
     }
 
     /// After a start (PROPOSALS-2026-11-B §B-2, §B-3): put the agent on a
@@ -4238,6 +4587,7 @@ async fn pump(
                 ..
             } => {
                 *sess.turn_state.lock().unwrap() = TurnState::Idle;
+                sess.handle.host_memo("turn", serde_json::Value::Null);
                 let turn_started = sess.busy_since.lock().unwrap().take();
                 *sess.last_tool.lock().unwrap() = None;
                 // The boundary guard (PROPOSALS-2026-09-H.md §4): input

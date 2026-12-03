@@ -343,6 +343,7 @@ impl AgentAdapter for ClaudeAdapter {
         cfg.charter = spec.charter.clone();
         cfg.extra_args = spec.extra_args.clone();
         cfg.env = spec.env.clone();
+        cfg.host = spec.host.clone();
         for d in &spec.plugin_dirs {
             cfg.extra_args.push("--plugin-dir".into());
             cfg.extra_args.push(d.clone());
@@ -355,6 +356,25 @@ impl AgentAdapter for ClaudeAdapter {
             Some(b) => ClaudeSession::spawn_with_broker(cfg, mcp, b.clone()).await?,
             None => ClaudeSession::spawn(cfg, mcp).await?,
         };
+        Ok((handle as Arc<dyn SessionHandle>, rx))
+    }
+    async fn attach(
+        &self,
+        conn: aspen_core::host::HostConn,
+        spec: SpawnSpec,
+    ) -> Result<(
+        Arc<dyn SessionHandle>,
+        tokio::sync::mpsc::Receiver<SessionEvent>,
+    )> {
+        let mcp = match &spec.tools {
+            Some(t) => crate::mcp::McpServer::from_provider(t.clone()),
+            None => crate::mcp::McpServer::new(),
+        };
+        let broker: Arc<dyn crate::broker::PermissionBroker> = match &spec.broker {
+            Some(b) => b.clone(),
+            None => Arc::new(aspen_core::permission::PolicyBroker(spec.policy)),
+        };
+        let (handle, rx) = ClaudeSession::attach(spec.session_id, conn, mcp, broker);
         Ok((handle as Arc<dyn SessionHandle>, rx))
     }
     fn store(&self) -> Arc<dyn SessionStore> {

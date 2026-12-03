@@ -147,11 +147,28 @@ pub fn run(data_dir: &Path) -> Result<()> {
                     } else {
                         "stopped".into()
                     };
-                    println!("  @{name}{node}  #{channel}  {state}");
+                    let hosted = if a["hosted"].as_bool() == Some(true) {
+                        "  (hosted: survives a node restart)"
+                    } else {
+                        ""
+                    };
+                    println!("  @{name}{node}  #{channel}  {state}{hosted}");
                 }
             }
             Ok(_) => {}
             Err(e) => println!("sessions: could not read roster: {e}"),
+        }
+    }
+    // No node answering, but agents still running under their hosts
+    // (PROPOSALS-2026-12-A §H-3).
+    if api.is_none() {
+        let kept = crate::hosted_agents(data_dir);
+        if !kept.is_empty() {
+            println!(
+                "agents: {} running without a node: {}. The next `aspen up` takes them back.",
+                kept.len(),
+                kept.join(" ")
+            );
         }
     }
     let ledger = data_dir.join("resume.json");

@@ -48,6 +48,8 @@ pub struct CodexConfig {
     pub codex_bin: String,
     pub agent: String,
     pub bridge: Option<Bridge>,
+    /// Run under an agent host (PROPOSALS-2026-12-A).
+    pub host: Option<aspen_core::host::HostLaunch>,
 }
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -132,6 +134,9 @@ impl CodexSession {
             }
             // The bridge is a tiny process; do not wait long on it.
             overrides.push(("mcp_servers.aspen.startup_timeout_sec".into(), "20".into()));
+            // A call waits while the node restarts (the bridge retries,
+            // PROPOSALS-2026-12-A §H-2); Codex's own limit is a minute.
+            overrides.push(("mcp_servers.aspen.tool_timeout_sec".into(), "3600".into()));
         }
         let spec = ProcessSpec {
             codex_bin: cfg.codex_bin.clone(),
@@ -140,7 +145,10 @@ impl CodexSession {
             extra_env: env,
             extra_args: cfg.extra_args.clone(),
         };
-        let (rpc, mut inbound) = RpcClient::spawn(&spec)?;
+        let (rpc, inbound) = match &cfg.host {
+            Some(h) => RpcClient::spawn_hosted(&spec, h).await?,
+            None => RpcClient::spawn(&spec)?,
+        };
         let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
 
         // Handshake.
@@ -289,40 +297,117 @@ impl CodexSession {
             })
             .await;
 
-        // The router: notifications normalized, requests brokered.
-        {
-            let session = session.clone();
-            let events_tx = events_tx.clone();
-            tokio::spawn(async move {
-                while let Some(msg) = inbound.recv().await {
-                    match msg {
-                        Inbound::Notification { method, params } => {
-                            session.on_notification(&method, params, &events_tx).await
-                        }
-                        Inbound::Request { id, method, params } => {
-                            let session = session.clone();
-                            let events_tx = events_tx.clone();
-                            let broker = broker.clone();
-                            // Decisions can take minutes; never block the router.
-                            tokio::spawn(async move {
-                                session
-                                    .on_request(id, &method, params, &events_tx, &broker)
-                                    .await
-                            });
-                        }
-                        Inbound::Stderr(line) => {
-                            let _ = events_tx.send(SessionEvent::Stderr { line }).await;
-                        }
-                        Inbound::Exited(code) => {
-                            let _ = events_tx.send(SessionEvent::Exited { code }).await;
-                            break;
-                        }
+        if let Some(h) = &session.rpc.host {
+            // The next node takes the thread back without starting it again.
+            let rt = session.runtime.lock().unwrap().clone();
+            h.memo(
+                "codex",
+                json!({ "thread": thread_id, "model": cfg.model, "mode": mode_now.id, "runtime": rt }),
+            );
+        }
+        Self::route(session.clone(), inbound, events_tx, broker);
+        Ok((session, events_rx))
+    }
+
+    /// Take back a session an agent host kept running (PROPOSALS-2026-12-A
+    /// §H-2): no handshake, no `thread/start`; the thread and its settings
+    /// come from the host's note.
+    pub fn attach(
+        session_id: SessionId,
+        conn: aspen_core::host::HostConn,
+        broker: Arc<dyn PermissionBroker>,
+    ) -> Result<(Arc<Self>, mpsc::Receiver<SessionEvent>)> {
+        let memo = conn
+            .welcome
+            .pointer("/memo/codex")
+            .cloned()
+            .unwrap_or_default();
+        let thread_id = memo
+            .get("thread")
+            .and_then(|t| t.as_str())
+            .ok_or_else(|| anyhow!("the agent host has no Codex thread on record"))?
+            .to_owned();
+        let mode_now = memo
+            .get("mode")
+            .and_then(|m| m.as_str())
+            .and_then(mode)
+            .or_else(|| mode("on-request"))
+            .ok_or_else(|| anyhow!("no Codex mode"))?;
+        let runtime: RuntimeInfo = memo
+            .get("runtime")
+            .cloned()
+            .and_then(|r| serde_json::from_value(r).ok())
+            .unwrap_or_default();
+        let turn = conn
+            .welcome
+            .pointer("/memo/codex_turn")
+            .and_then(|t| t.as_str())
+            .map(str::to_owned);
+        let (rpc, inbound) = RpcClient::from_host(conn);
+        let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
+        let session = Arc::new(Self {
+            id: session_id,
+            rpc,
+            thread_id: Mutex::new(thread_id),
+            current_turn: Mutex::new(turn),
+            model: Mutex::new(
+                memo.get("model")
+                    .and_then(|m| m.as_str())
+                    .map(str::to_owned),
+            ),
+            mode: Mutex::new(mode_now),
+            last_usage: Mutex::new(Value::Null),
+            runtime: Mutex::new(runtime),
+            items: Mutex::new(HashMap::new()),
+            last_text: Mutex::new(None),
+            broker: broker.clone(),
+            events: events_tx.clone(),
+        });
+        Self::route(session.clone(), inbound, events_tx, broker);
+        Ok((session, events_rx))
+    }
+
+    /// The router: notifications normalized, requests brokered.
+    fn route(
+        session: Arc<Self>,
+        mut inbound: mpsc::Receiver<Inbound>,
+        events_tx: mpsc::Sender<SessionEvent>,
+        broker: Arc<dyn PermissionBroker>,
+    ) {
+        tokio::spawn(async move {
+            while let Some(msg) = inbound.recv().await {
+                match msg {
+                    Inbound::Notification { method, params } => {
+                        session.on_notification(&method, params, &events_tx).await
+                    }
+                    Inbound::Request { id, method, params } => {
+                        let session = session.clone();
+                        let events_tx = events_tx.clone();
+                        let broker = broker.clone();
+                        // Decisions can take minutes; never block the router.
+                        tokio::spawn(async move {
+                            session
+                                .on_request(id, &method, params, &events_tx, &broker)
+                                .await
+                        });
+                    }
+                    Inbound::Stderr(line) => {
+                        let _ = events_tx.send(SessionEvent::Stderr { line }).await;
+                    }
+                    Inbound::Exited(code) => {
+                        let _ = events_tx.send(SessionEvent::Exited { code }).await;
+                        break;
                     }
                 }
-            });
-        }
+            }
+        });
+    }
 
-        Ok((session, events_rx))
+    /// Note the running turn in the host, for the next node's interrupt.
+    fn note_turn(&self, turn: Option<&str>) {
+        if let Some(h) = &self.rpc.host {
+            h.memo("codex_turn", json!(turn));
+        }
     }
 
     fn thread(&self) -> String {
@@ -443,12 +528,14 @@ impl CodexSession {
                     .and_then(|i| i.as_str())
                 {
                     *self.current_turn.lock().unwrap() = Some(id.to_owned());
+                    self.note_turn(Some(id));
                 }
                 *self.last_text.lock().unwrap() = None;
                 send(SessionEvent::Status { raw: json!({ "type": "turn_started", "turn": params.get("turn").and_then(|t| t.get("id")) }) }).await;
             }
             "turn/completed" => {
                 *self.current_turn.lock().unwrap() = None;
+                self.note_turn(None);
                 let turn = params.get("turn").cloned().unwrap_or(Value::Null);
                 let status = turn
                     .get("status")
@@ -1304,6 +1391,22 @@ impl SessionHandle for CodexSession {
 
     fn pid(&self) -> Option<u32> {
         self.rpc.pid
+    }
+
+    fn hosted(&self) -> bool {
+        self.rpc.host.is_some()
+    }
+
+    fn detach(&self) {
+        if let Some(h) = &self.rpc.host {
+            h.detach();
+        }
+    }
+
+    fn host_memo(&self, key: &str, value: Value) {
+        if let Some(h) = &self.rpc.host {
+            h.memo(key, value);
+        }
     }
 
     async fn mcp_servers(&self) -> Result<Vec<aspen_core::McpServerState>> {

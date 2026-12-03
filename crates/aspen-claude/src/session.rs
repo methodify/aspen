@@ -43,6 +43,8 @@ pub struct ClaudeConfig {
     /// Extra environment for the process (the session's identity, the
     /// node's API); see `aspen_core::SpawnSpec::env`.
     pub env: Vec<(String, String)>,
+    /// Run under an agent host (PROPOSALS-2026-12-A) instead of as a child.
+    pub host: Option<aspen_core::host::HostLaunch>,
 }
 
 impl ClaudeConfig {
@@ -60,6 +62,7 @@ impl ClaudeConfig {
             charter: None,
             extra_args: Vec::new(),
             env: Vec::new(),
+            host: None,
         }
     }
 }
@@ -84,6 +87,17 @@ pub struct ClaudeSession {
     kill_tx: Mutex<Option<oneshot::Sender<()>>>,
     pub handshake: Arc<HandshakeInfo>,
     pid: Option<u32>,
+    /// Present when an agent host holds the process (PROPOSALS-2026-12-A).
+    host: Option<aspen_core::host::HostControl>,
+}
+
+/// How the process ends: a child of this node, or one an agent host holds.
+enum Ending {
+    Child(tokio::process::Child),
+    Host(
+        oneshot::Receiver<Option<i32>>,
+        aspen_core::host::HostControl,
+    ),
 }
 
 impl ClaudeSession {
@@ -117,33 +131,148 @@ impl ClaudeSession {
             spec.session_id = Some(cfg.session_id.to_string());
         }
 
-        let proc = process::spawn(&spec)?;
+        let (session, events_rx) = if let Some(h) = &cfg.host {
+            let mut env = vec![("CLAUDE_CODE_ENTRYPOINT".to_owned(), spec.entrypoint.clone())];
+            env.extend(spec.extra_env.iter().cloned());
+            let hs = aspen_core::host::HostSpec {
+                program: spec.claude_bin.clone(),
+                args: spec.argv(),
+                cwd: spec.cwd.clone(),
+                env,
+                env_remove: vec!["ASPEN_DETACHED".into(), "ASPEN_SUPERVISOR".into()],
+                rule: aspen_core::host::RequestRule::Claude,
+                transient: vec!["stream_event".into()],
+                registry: h.registry.clone(),
+                agent: h.agent.clone(),
+                harness: "claude".into(),
+            };
+            let conn = aspen_core::host::launch(&h.exe, &hs).await?;
+            let control = conn.control.clone();
+            Self::wire(
+                cfg.session_id,
+                conn.stdin_tx,
+                conn.stdout_rx,
+                conn.stderr_rx,
+                conn.child_pid,
+                Ending::Host(conn.exit_rx, control.clone()),
+                Some(control),
+                mcp,
+                broker,
+            )
+        } else {
+            let proc = process::spawn(&spec)?;
+            let pid = proc.child.id();
+            Self::wire(
+                cfg.session_id,
+                proc.stdin_tx,
+                proc.stdout_rx,
+                proc.stderr_rx,
+                pid,
+                Ending::Child(proc.child),
+                None,
+                mcp,
+                broker,
+            )
+        };
+
+        // Handshake. `system/init` will NOT arrive until the first turn
+        // (reference §4.1) — nothing here blocks on it.
+        let mut init_req = json!({
+            "subtype": "initialize",
+            "sdkMcpServers": [crate::mcp::SERVER_NAME],
+        });
+        if let Some(charter) = &cfg.charter {
+            init_req["appendSystemPrompt"] = json!(charter);
+        }
+        let resp = session
+            .request(init_req, Duration::from_secs(60))
+            .await
+            .context("initialize handshake")?;
+        if let Some(h) = &session.host {
+            // The next node takes the agent back without a new handshake.
+            h.memo("claude", json!({ "handshake": resp }));
+        }
+        *session.handshake.0.lock().unwrap() = Some(resp);
+
+        Ok((session, events_rx))
+    }
+
+    /// Take back an agent an agent host kept running (PROPOSALS-2026-12-A
+    /// §H-2): no new process and no handshake. Requests the agent is still
+    /// waiting on arrive first, through the same router.
+    pub fn attach(
+        session_id: SessionId,
+        conn: aspen_core::host::HostConn,
+        mcp: McpServer,
+        broker: Arc<dyn crate::broker::PermissionBroker>,
+    ) -> (Arc<Self>, mpsc::Receiver<SessionEvent>) {
+        let handshake = conn.welcome.pointer("/memo/claude/handshake").cloned();
+        let control = conn.control.clone();
+        let (session, rx) = Self::wire(
+            session_id,
+            conn.stdin_tx,
+            conn.stdout_rx,
+            conn.stderr_rx,
+            conn.child_pid,
+            Ending::Host(conn.exit_rx, control.clone()),
+            Some(control),
+            mcp,
+            broker,
+        );
+        *session.handshake.0.lock().unwrap() = handshake;
+        (session, rx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wire(
+        id: SessionId,
+        stdin_tx: mpsc::Sender<String>,
+        stdout_rx: mpsc::Receiver<String>,
+        stderr_rx: mpsc::Receiver<String>,
+        pid: Option<u32>,
+        ending: Ending,
+        host: Option<aspen_core::host::HostControl>,
+        mcp: McpServer,
+        broker: Arc<dyn crate::broker::PermissionBroker>,
+    ) -> (Arc<Self>, mpsc::Receiver<SessionEvent>) {
         let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let (kill_tx, kill_rx) = oneshot::channel::<()>();
 
-        let pid = proc.child.id();
         let session = Arc::new(Self {
-            id: cfg.session_id,
-            stdin_tx: proc.stdin_tx.clone(),
+            id,
+            stdin_tx,
             pending: pending.clone(),
             kill_tx: Mutex::new(Some(kill_tx)),
             handshake: Arc::new(HandshakeInfo::default()),
             pid,
+            host,
         });
 
-        // Child supervisor: waits for exit or a kill order.
+        // Process supervisor: waits for the exit or a kill order.
         {
             let events_tx = events_tx.clone();
             let pending = pending.clone();
-            let mut child = proc.child;
             tokio::spawn(async move {
-                let code = tokio::select! {
-                    status = child.wait() => status.ok().and_then(|s| s.code()),
-                    _ = kill_rx => {
-                        let _ = child.kill().await;
-                        None
-                    }
+                let code = match ending {
+                    Ending::Child(mut child) => tokio::select! {
+                        status = child.wait() => status.ok().and_then(|s| s.code()),
+                        _ = kill_rx => {
+                            let _ = child.kill().await;
+                            None
+                        }
+                    },
+                    Ending::Host(mut exit_rx, control) => tokio::select! {
+                        code = &mut exit_rx => code.ok().flatten(),
+                        _ = kill_rx => {
+                            control.kill();
+                            tokio::time::timeout(Duration::from_secs(10), exit_rx)
+                                .await
+                                .ok()
+                                .and_then(|c| c.ok())
+                                .flatten()
+                        }
+                    },
                 };
                 // Reject everything in flight — the pre-attached-catch
                 // lesson: awaiting callers see the error; nobody hangs.
@@ -158,7 +287,7 @@ impl ClaudeSession {
         // Stderr: the debug channel, surfaced not swallowed.
         {
             let events_tx = events_tx.clone();
-            let mut stderr_rx = proc.stderr_rx;
+            let mut stderr_rx = stderr_rx;
             tokio::spawn(async move {
                 while let Some(line) = stderr_rx.recv().await {
                     tracing::debug!(target: "claude_stderr", "{line}");
@@ -170,10 +299,9 @@ impl ClaudeSession {
         // The single choke point: one reader, one router.
         {
             let session = session.clone();
-            let mut stdout_rx = proc.stdout_rx;
+            let mut stdout_rx = stdout_rx;
             let events_tx = events_tx.clone();
             let mcp = Arc::new(mcp);
-            let broker = broker.clone();
             tokio::spawn(async move {
                 while let Some(line) = stdout_rx.recv().await {
                     let frame: Value = match serde_json::from_str(&line) {
@@ -189,23 +317,7 @@ impl ClaudeSession {
                 }
             });
         }
-
-        // Handshake. `system/init` will NOT arrive until the first turn
-        // (reference §4.1) — nothing here blocks on it.
-        let mut init_req = json!({
-            "subtype": "initialize",
-            "sdkMcpServers": [crate::mcp::SERVER_NAME],
-        });
-        if let Some(charter) = &cfg.charter {
-            init_req["appendSystemPrompt"] = json!(charter);
-        }
-        let resp = session
-            .request(init_req, Duration::from_secs(60))
-            .await
-            .context("initialize handshake")?;
-        *session.handshake.0.lock().unwrap() = Some(resp);
-
-        Ok((session, events_rx))
+        (session, events_rx)
     }
 
     /// Send one control request and await its correlated response.
@@ -553,6 +665,22 @@ impl SessionHandle for ClaudeSession {
 
     fn pid(&self) -> Option<u32> {
         self.pid
+    }
+
+    fn hosted(&self) -> bool {
+        self.host.is_some()
+    }
+
+    fn detach(&self) {
+        if let Some(h) = &self.host {
+            h.detach();
+        }
+    }
+
+    fn host_memo(&self, key: &str, value: Value) {
+        if let Some(h) = &self.host {
+            h.memo(key, value);
+        }
     }
 
     async fn mcp_servers(&self) -> Result<Vec<aspen_core::McpServerState>> {

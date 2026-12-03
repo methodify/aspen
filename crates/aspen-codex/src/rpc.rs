@@ -53,23 +53,33 @@ pub struct RpcClient {
     pending: Pending,
     next_id: AtomicU64,
     kill_tx: Mutex<Option<oneshot::Sender<()>>>,
+    /// Present when an agent host holds the process (PROPOSALS-2026-12-A).
+    pub host: Option<aspen_core::host::HostControl>,
     pub pid: Option<u32>,
 }
 
 impl RpcClient {
+    /// The app server's command line (after the binary).
+    fn args(spec: &ProcessSpec) -> Vec<String> {
+        let mut a: Vec<String> = vec!["app-server".into(), "--listen".into(), "stdio://".into()];
+        for (k, v) in &spec.config_overrides {
+            a.push("-c".into());
+            a.push(format!("{k}={v}"));
+        }
+        a.extend(spec.extra_args.iter().cloned());
+        a
+    }
+
     /// Spawn the process. Returns the client and the inbound stream.
     pub fn spawn(spec: &ProcessSpec) -> Result<(Arc<Self>, mpsc::Receiver<Inbound>)> {
         let mut cmd = Command::new(&spec.codex_bin); // quiet: CREATE_NO_WINDOW below
-        cmd.arg("app-server").arg("--listen").arg("stdio://");
-        for (k, v) in &spec.config_overrides {
-            cmd.arg("-c").arg(format!("{k}={v}"));
-        }
-        cmd.args(&spec.extra_args)
+        cmd.args(Self::args(spec))
             .current_dir(&spec.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env_remove("ASPEN_DETACHED")
+            .env_remove("ASPEN_SUPERVISOR")
             .kill_on_drop(true);
         for (k, v) in &spec.extra_env {
             if aspen_core::process::env_entry_ok(k, v) {
@@ -85,21 +95,16 @@ impl RpcClient {
                 spec.cwd.display()
             )
         })?;
+        let pid = child.id();
         let stdin = child.stdin.take().context("child stdin missing")?;
         let stdout = child.stdout.take().context("child stdout missing")?;
         let stderr = child.stderr.take().context("child stderr missing")?;
 
         let (stdin_tx, mut stdin_rx) = mpsc::channel::<String>(1024);
-        let (inbound_tx, inbound_rx) = mpsc::channel::<Inbound>(4096);
-        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let (out_tx, out_rx) = mpsc::channel::<String>(4096);
+        let (err_tx, err_rx) = mpsc::channel::<String>(256);
         let (kill_tx, kill_rx) = oneshot::channel::<()>();
-        let client = Arc::new(Self {
-            stdin_tx,
-            pending: pending.clone(),
-            next_id: AtomicU64::new(1),
-            kill_tx: Mutex::new(Some(kill_tx)),
-            pid: child.id(),
-        });
+        let (exit_tx, exit_rx) = oneshot::channel::<Option<i32>>();
 
         // Writer.
         tokio::spawn(async move {
@@ -113,14 +118,115 @@ impl RpcClient {
                 let _ = stdin.flush().await;
             }
         });
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if out_tx.send(line).await.is_err() {
+                    return;
+                }
+            }
+        });
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = err_tx.send(line).await;
+            }
+        });
+        // Supervisor.
+        tokio::spawn(async move {
+            let code = tokio::select! {
+                status = child.wait() => status.ok().and_then(|s| s.code()),
+                _ = kill_rx => {
+                    let _ = child.kill().await;
+                    None
+                }
+            };
+            let _ = exit_tx.send(code);
+        });
+        Ok(Self::wire(
+            stdin_tx,
+            out_rx,
+            err_rx,
+            exit_rx,
+            Some(kill_tx),
+            None,
+            pid,
+            1,
+        ))
+    }
+
+    /// Run the app server under an agent host (PROPOSALS-2026-12-A).
+    pub async fn spawn_hosted(
+        spec: &ProcessSpec,
+        launch: &aspen_core::host::HostLaunch,
+    ) -> Result<(Arc<Self>, mpsc::Receiver<Inbound>)> {
+        let hs = aspen_core::host::HostSpec {
+            program: spec.codex_bin.clone(),
+            args: Self::args(spec),
+            cwd: spec.cwd.clone(),
+            env: spec.extra_env.clone(),
+            env_remove: vec!["ASPEN_DETACHED".into(), "ASPEN_SUPERVISOR".into()],
+            rule: aspen_core::host::RequestRule::JsonRpc,
+            transient: Vec::new(),
+            registry: launch.registry.clone(),
+            agent: launch.agent.clone(),
+            harness: "codex".into(),
+        };
+        let conn = aspen_core::host::launch(&launch.exe, &hs).await?;
+        Ok(Self::from_host(conn))
+    }
+
+    /// Over a host connection: a fresh one, or one taken back.
+    pub fn from_host(conn: aspen_core::host::HostConn) -> (Arc<Self>, mpsc::Receiver<Inbound>) {
+        // Ids this client asks with start past any an earlier node used,
+        // so a late answer to one of those never settles one of ours.
+        let first = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(1);
+        let control = conn.control.clone();
+        Self::wire(
+            conn.stdin_tx,
+            conn.stdout_rx,
+            conn.stderr_rx,
+            conn.exit_rx,
+            None,
+            Some(control),
+            conn.child_pid,
+            first,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wire(
+        stdin_tx: mpsc::Sender<String>,
+        mut out_rx: mpsc::Receiver<String>,
+        mut err_rx: mpsc::Receiver<String>,
+        exit_rx: oneshot::Receiver<Option<i32>>,
+        kill_tx: Option<oneshot::Sender<()>>,
+        host: Option<aspen_core::host::HostControl>,
+        pid: Option<u32>,
+        first_id: u64,
+    ) -> (Arc<Self>, mpsc::Receiver<Inbound>) {
+        let (inbound_tx, inbound_rx) = mpsc::channel::<Inbound>(4096);
+        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
+        let client = Arc::new(Self {
+            stdin_tx,
+            pending: pending.clone(),
+            next_id: AtomicU64::new(first_id),
+            kill_tx: Mutex::new(kill_tx),
+            host,
+            pid,
+        });
 
         // Reader: responses settle pending calls; everything else flows out.
+        // (The stream ends when the process does; the exit follows it.)
+        let (read_done_tx, read_done_rx) = oneshot::channel::<()>();
         {
             let pending = pending.clone();
             let inbound_tx = inbound_tx.clone();
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                while let Some(line) = out_rx.recv().await {
                     let v: Value = match serde_json::from_str(&line) {
                         Ok(v) => v,
                         Err(_) => {
@@ -164,6 +270,7 @@ impl RpcClient {
                         (None, None) => {}
                     }
                 }
+                let _ = read_done_tx.send(());
             });
         }
 
@@ -171,8 +278,7 @@ impl RpcClient {
         {
             let inbound_tx = inbound_tx.clone();
             tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                while let Some(line) = err_rx.recv().await {
                     tracing::debug!(target: "codex_stderr", "{line}");
                     let _ = inbound_tx.send(Inbound::Stderr(line)).await;
                 }
@@ -183,13 +289,8 @@ impl RpcClient {
         {
             let pending = pending.clone();
             tokio::spawn(async move {
-                let code = tokio::select! {
-                    status = child.wait() => status.ok().and_then(|s| s.code()),
-                    _ = kill_rx => {
-                        let _ = child.kill().await;
-                        None
-                    }
-                };
+                let code = exit_rx.await.ok().flatten();
+                let _ = tokio::time::timeout(Duration::from_secs(5), read_done_rx).await;
                 let drained: Vec<_> = pending.lock().unwrap().drain().collect();
                 for (_, tx) in drained {
                     let _ = tx.send(Err("app-server exited".into()));
@@ -198,7 +299,7 @@ impl RpcClient {
             });
         }
 
-        Ok((client, inbound_rx))
+        (client, inbound_rx)
     }
 
     async fn write(&self, v: Value) -> Result<()> {
@@ -259,6 +360,9 @@ impl RpcClient {
     pub fn kill(&self) {
         if let Some(tx) = self.kill_tx.lock().unwrap().take() {
             let _ = tx.send(());
+        }
+        if let Some(h) = &self.host {
+            h.kill();
         }
     }
 }

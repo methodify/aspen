@@ -102,6 +102,10 @@ Safe to restart means, **all of** (rewritten 2026-09-15, v0.30):
 - if a window is set: now is inside it;
 - for policy-driven drains: the release has soaked (§2).
 
+An agent under an agent host (v0.59.0, PROPOSALS-2026-12-A) is no reason to wait at all, busy or
+not: it keeps running while the node restarts, open prompts included, and the new node takes it
+back. A node whose agents are all hosted updates as soon as the release has soaked.
+
 An *idle* session is not a reason to wait: a restart revives it where it
 is. The first version of this gate also required every session to have
 been idle for five minutes and nothing to have spawned in that time,
