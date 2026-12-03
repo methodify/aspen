@@ -93,7 +93,7 @@ pub struct ClaudeSession {
 
 /// How the process ends: a child of this node, or one an agent host holds.
 enum Ending {
-    Child(tokio::process::Child),
+    Child(Box<tokio::process::Child>),
     Host(
         oneshot::Receiver<Option<i32>>,
         aspen_core::host::HostControl,
@@ -168,7 +168,7 @@ impl ClaudeSession {
                 proc.stdout_rx,
                 proc.stderr_rx,
                 pid,
-                Ending::Child(proc.child),
+                Ending::Child(Box::new(proc.child)),
                 None,
                 mcp,
                 broker,
