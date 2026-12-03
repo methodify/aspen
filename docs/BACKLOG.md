@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-03: agents that outlive their node (v0.59.0, queued)
+## Shipped — 2026-12-03: agents that outlive their node (v0.59.0)
 
 Proposal 2026-12-A (PROPOSALS-2026-12-A.md).
 - **Agent hosts**: every agent (Claude and Codex) runs under `aspen host`, a small process that holds its pipes, keeps what the agent writes while no node is connected, and keeps the requests it waits on. A node update, restart, or crash no longer stops agents: the new node takes each one back where it is, with no new process and no new handshake. Permission prompts and `aspen` tool calls that were waiting are answered by the new node. A newer node makes Claude list the `aspen` tools again, between turns.
