@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-04: background work known after a restart (v0.59.2, queued)
+
+- **An agent taken back from its host showed no background work**: the node learns what runs (workflows, tasks, subagents) from the transcript at the end of each turn, and a node that took an idle agent back had nothing until the next turn ended, hours later for an agent waiting on a long workflow. The status line and the sidebar showed it idle with nothing running. The node now works it out as it takes each agent back. Found after the v0.59.1 update on a work node; verified on a rig (a background task counted before and right after a node restart).
+
 ## Shipped — 2026-12-04: dismissed mail stays dismissed; your messages in order (v0.59.1)
 
 - **Your messages piled up at the end of a chat**: the node shows your inputs that the transcript does not hold as user lines (a message the agent took in the middle of a turn, or with a project notice) at their time. When the first such input was a little earlier than the transcript's first line (same second; the record dropped milliseconds), it went to the end, and every later input followed it there. Inputs now go before the first later item, keep their milliseconds, and a delivery of several bus messages already in the transcript is no longer shown a second time. Found 2026-12-04 on `main@overwatch`.

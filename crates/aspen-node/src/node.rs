@@ -134,6 +134,32 @@ pub fn stop_agents_flag(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("stop-agents-on-exit")
 }
 
+/// The session's background work as its transcript says now: what is
+/// running (`kind:id` → label) and the counts the fleet views read.
+/// Reads the whole transcript, so off the runtime workers.
+async fn derive_activity(
+    inner: &Arc<NodeInner>,
+    sess: &ManagedSession,
+) -> (HashMap<String, String>, serde_json::Value) {
+    let sid = inner
+        .store
+        .agents()
+        .ok()
+        .and_then(|rows| rows.into_iter().find(|a| a.name == sess.name))
+        .and_then(|a| a.session_id);
+    let inner2 = inner.clone();
+    let harness = sess.harness;
+    let repo = sess.repo.clone();
+    let since = Some(sess.spawned_at);
+    tokio::task::spawn_blocking(move || {
+        let ids = crate::notify::running_ids(&inner2, harness, &repo, sid.as_deref(), since);
+        let counts = activity_counts(&inner2, harness, &repo, sid.as_deref(), since);
+        (ids, counts)
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Remove host binaries no running host uses, except this binary's copy.
 fn prune_host_bins(data_dir: &std::path::Path) {
     let bin = data_dir.join("hosts").join("bin");
@@ -2297,6 +2323,20 @@ impl Node {
         if let Some(t) = busy_since {
             *managed.turn_state.lock().unwrap() = TurnState::Busy;
             *managed.busy_since.lock().unwrap() = Some(t);
+        }
+        // What runs in the background (workflows, tasks, subagents): the
+        // old node knew it from turn ends; this one works it out now, not
+        // at the next turn end, which an idle agent may not reach for
+        // hours (found after the v0.59.1 update, 2026-12-04).
+        {
+            let inner = self.inner.clone();
+            let sess = managed.clone();
+            tokio::spawn(async move {
+                let (running, counts) = derive_activity(&inner, &sess).await;
+                *sess.activity_counts.lock().unwrap() = counts;
+                *sess.running_acts.lock().unwrap() = running;
+                crate::federation::broadcast_roster(&inner);
+            });
         }
         let _ = self.inner.store.set_agent_live(name, true);
         let _ = self.inner.store.record_event(
@@ -4686,35 +4726,7 @@ async fn pump(
                         first.as_deref(),
                         Some(&link),
                     );
-                    let sid = inner
-                        .store
-                        .agents()
-                        .ok()
-                        .and_then(|rows| rows.into_iter().find(|a| a.name == sess.name))
-                        .and_then(|a| a.session_id);
-                    // Deriving the ledger reads the whole transcript: off
-                    // the runtime workers, and cached for the fleet views.
-                    let (now_running, counts) = {
-                        let inner2 = inner.clone();
-                        let harness = sess.harness;
-                        let repo = sess.repo.clone();
-                        let sid2 = sid.clone();
-                        let since = Some(sess.spawned_at);
-                        tokio::task::spawn_blocking(move || {
-                            let ids = crate::notify::running_ids(
-                                &inner2,
-                                harness,
-                                &repo,
-                                sid2.as_deref(),
-                                since,
-                            );
-                            let counts =
-                                activity_counts(&inner2, harness, &repo, sid2.as_deref(), since);
-                            (ids, counts)
-                        })
-                        .await
-                        .unwrap_or_default()
-                    };
+                    let (now_running, counts) = derive_activity(&inner, &sess).await;
                     *sess.activity_counts.lock().unwrap() = counts;
                     let mut prev = sess.running_acts.lock().unwrap();
                     for (key, label) in prev.iter() {
