@@ -1300,6 +1300,15 @@ fn merge_record(
             }
             let ts = iso_of(inp.ts);
             for (i, (bus, seg)) in split_segments(t).into_iter().enumerate() {
+                // Segment by segment: the transcript's merged lines are
+                // split already, so a delivery of several messages is
+                // there as several items, never as one.
+                if user_texts
+                    .iter()
+                    .any(|u| *u == seg || u.contains(seg.as_str()))
+                {
+                    continue;
+                }
                 synth.push(serde_json::json!({
                     "role": "user", "bus": bus, "text": seg, "images": [],
                     "uuid": if i == 0 { inp.ingest_uuid.clone() } else { format!("{}#{i}", inp.ingest_uuid) },
@@ -1308,27 +1317,34 @@ fn merge_record(
                 }));
             }
         }
-        if !synth.is_empty() {
-            let ts_of = |v: &serde_json::Value| {
-                v.get("timestamp")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("")
-                    .to_owned()
-            };
-            for sv in synth {
-                let t = ts_of(&sv);
-                // After the last item whose timestamp is not later; items
-                // without one (rare) sort as early.
-                let pos = items
-                    .iter()
-                    .rposition(|i| ts_of(i) <= t && !ts_of(i).is_empty())
-                    .map(|p| p + 1)
-                    .unwrap_or(items.len());
-                items.insert(pos, sv);
-            }
-        }
+        place_by_time(&mut items, synth);
     }
     items
+}
+
+/// Put each recorded input among the transcript's items at its time:
+/// before the first item that is later. (It used to go after the last item
+/// that was not later, and to the end when there was none: an input from
+/// the same second as the first line went to the end, and every later
+/// input followed it there, 2026-12-04.)
+fn place_by_time(items: &mut Vec<serde_json::Value>, synth: Vec<serde_json::Value>) {
+    let ts_of = |v: &serde_json::Value| {
+        v.get("timestamp")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_owned()
+    };
+    for sv in synth {
+        let t = ts_of(&sv);
+        let pos = items
+            .iter()
+            .position(|i| {
+                let ti = ts_of(i);
+                !ti.is_empty() && ti > t
+            })
+            .unwrap_or(items.len());
+        items.insert(pos, sv);
+    }
 }
 
 /// The items after the user line `after` (and whether it was there).
@@ -1359,6 +1375,7 @@ fn request_context_tokens(u: &serde_json::Value) -> u64 {
 
 fn iso_of(epoch: f64) -> String {
     let secs = epoch.floor() as i64;
+    let ms = (((epoch - epoch.floor()) * 1000.0) as i64).clamp(0, 999);
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
     // civil from days (Howard Hinnant)
@@ -1373,7 +1390,7 @@ fn iso_of(epoch: f64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z",
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{ms:03}Z",
         rem / 3600,
         (rem % 3600) / 60,
         rem % 60
@@ -5058,6 +5075,31 @@ mod title_tests {
             w.iter().find(|e| e["agentId"] == "a1").unwrap()["state"],
             "done"
         );
+    }
+
+    #[test]
+    fn recorded_inputs_go_in_at_their_time() {
+        let at = |t: &str, id: &str| serde_json::json!({ "timestamp": t, "uuid": id });
+        let mut items = vec![
+            at("2026-12-03T20:28:56.736Z", "a"),
+            at("2026-12-03T20:38:16.777Z", "b"),
+            at("2026-12-04T20:41:50.131Z", "c"),
+            at("2026-12-04T20:58:35.469Z", "d"),
+        ];
+        // The first input is from the same second as the first line, a
+        // little before it; it used to go to the end and take the rest
+        // with it.
+        super::place_by_time(
+            &mut items,
+            vec![
+                at("2026-12-03T20:28:56.000Z", "x"),
+                at("2026-12-04T20:41:49.000Z", "y"),
+                at("2026-12-04T20:59:00.000Z", "z"),
+            ],
+        );
+        let order: Vec<&str> = items.iter().map(|i| i["uuid"].as_str().unwrap()).collect();
+        assert_eq!(order, ["x", "a", "b", "y", "c", "d", "z"]);
+        assert_eq!(super::iso_of(1796416909.25), "2026-12-04T20:41:49.250Z");
     }
 
     #[test]
