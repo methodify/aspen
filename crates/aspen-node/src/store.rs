@@ -360,6 +360,11 @@ pub struct Board {
     /// `[{node, path}]`, each applied on its node.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roots: Option<serde_json::Value>,
+    /// Folders kept in sync with part of the project's files
+    /// (PROPOSALS-2026-12-C): `[{id, node, path, prefix, mirror_deletes,
+    /// cap_mb, label}]`, each kept by its node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<serde_json::Value>,
     /// The team's decisions (§5): `[{id, at, by, text, pinned, edited?}]`,
     /// a set merged by id, never a value replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -387,6 +392,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "rail",
     "decisions",
     "roots",
+    "links",
     "deleted",
 ];
 
@@ -759,6 +765,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE agents ADD COLUMN effort TEXT",
         "ALTER TABLE boards ADD COLUMN decisions TEXT",
         "ALTER TABLE boards ADD COLUMN roots TEXT",
+        "ALTER TABLE boards ADD COLUMN links TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -778,7 +785,10 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS project_disk(
            project TEXT NOT NULL, path TEXT NOT NULL, sha TEXT NOT NULL,
            size INTEGER NOT NULL, mtime REAL NOT NULL,
-           PRIMARY KEY(project, path));",
+           PRIMARY KEY(project, path));
+         CREATE TABLE IF NOT EXISTS link_pending(
+           link TEXT NOT NULL, path TEXT NOT NULL, sha TEXT NOT NULL, at REAL NOT NULL,
+           PRIMARY KEY(link, path));",
     )?;
     // Ambient notices (PROPOSALS-2026-11-A §A-3): the urgency CHECK cannot
     // be altered in place, so a store made before v0.53 rebuilds the
@@ -2201,7 +2211,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2244,6 +2254,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     roots: r
                         .get::<_, Option<String>>(15)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    links: r
+                        .get::<_, Option<String>>(16)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -2297,10 +2310,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17",
             params![
                 b.id,
                 b.name,
@@ -2317,7 +2330,8 @@ impl BusStore {
                 j(&b.rail),
                 j(&b.stamps),
                 j(&b.decisions),
-                j(&b.roots)
+                j(&b.roots),
+                j(&b.links)
             ],
         )?;
         Ok(())
@@ -2476,6 +2490,34 @@ impl BusStore {
             .filter_map(|r| r.ok())
             .collect();
         Ok(rows)
+    }
+
+    /// Deletes from the mesh a linked folder holds for the operator to
+    /// confirm (PROPOSALS-2026-12-C): path → (sha, when).
+    pub fn link_pending(&self, link: &str) -> Result<Vec<(String, String, f64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT path, sha, at FROM link_pending WHERE link = ?1 ORDER BY path")?;
+        let rows = stmt
+            .query_map(params![link], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_link_pending(&self, link: &str, path: &str, sha: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        match sha {
+            Some(sha) => conn.execute(
+                "INSERT INTO link_pending(link, path, sha, at) VALUES(?1, ?2, ?3, ?4)
+                 ON CONFLICT(link, path) DO UPDATE SET sha = ?3",
+                params![link, path, sha, now_epoch()],
+            )?,
+            None => conn.execute(
+                "DELETE FROM link_pending WHERE link = ?1 AND path = ?2",
+                params![link, path],
+            )?,
+        };
+        Ok(())
     }
 
     pub fn set_disk_state(
@@ -3953,6 +3995,7 @@ mod plugin_library_tests {
             stamps: None,
             decisions: None,
             roots: None,
+            links: None,
             updated_at: 1.0,
             deleted: false,
         })

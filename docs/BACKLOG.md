@@ -47,6 +47,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-07: linked folders for project files (v0.61.0, queued)
+
+Proposal 2026-12-C (PROPOSALS-2026-12-C.md).
+- **A folder on one node kept in sync with part of a project's files**, both ways: a SharePoint library that OneDrive syncs, for example, under `sharepoint/`. Every member sees the files in its `.aspen/projects/<slug>/`; analysts see what agents write there.
+- **Careful with the shared folder**: deletes from the mesh wait for the operator (**delete in SharePoint** or **put back**) unless the link mirrors deletes; Office lock files, OneDrive conflict copies and cloud-only placeholders are left out (placeholders offered for download); writes go through a `.tmp` file OneDrive skips; its own size limit (2 GB default).
+- **Only the folder's node can link it**: the request is a trust-level op to that node, which checks the path and keeps its approval; it syncs only links it approved. A forged link in a project save is dropped. Agents cannot link folders.
+- Verified on a two-node rig and in the browser (both themes, phone width). Not yet on Windows with OneDrive itself.
+
 ## Shipped — 2026-12-07: Codex closer to Claude; project files that read well (v0.60.0)
 
 Proposal 2026-12-B (PROPOSALS-2026-12-B.md).

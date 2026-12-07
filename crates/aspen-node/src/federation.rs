@@ -183,6 +183,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "processes"
         | "search"
         | "sub"
+        | "project_links"
         | "http" => Capability::Observe,
         "spawn" | "template_spawn" => Capability::Spawn,
         "adoption"
@@ -193,7 +194,8 @@ pub fn op_capability(op: &str) -> Capability {
         | "repo_import_preflight"
         | "repo_import"
         | "transfer_start"
-        | "transfer_install" => Capability::Trust,
+        | "transfer_install"
+        | "project_link_add" => Capability::Trust,
         _ => Capability::Control,
     }
 }
@@ -2055,6 +2057,10 @@ fn exposure_precheck(
                 | "project_files"
                 | "project_blob"
                 | "project_activity"
+                | "project_links"
+                | "project_link_add"
+                | "project_link_remove"
+                | "project_link_act"
                 | "plugin_registry"
                 | "plugins_sync"
                 | "plugins_registry_view"
@@ -2496,6 +2502,41 @@ async fn serve_api_req(
         }
         "boards" => Ok(json!(node.inner.store.boards(true)?)),
         "project_files" => Ok(json!(node.inner.store.file_entries(None)?)),
+        // Linked folders this node keeps (PROPOSALS-2026-12-C).
+        "project_links" | "project_link_add" | "project_link_remove" | "project_link_act" => {
+            let project = body
+                .get("project")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing project"))?;
+            let id = body.get("link").and_then(|v| v.as_str()).unwrap_or("");
+            match op {
+                "project_links" => Ok(json!(crate::projfiles::link_report(&node.inner, project))),
+                "project_link_add" => Ok(json!(crate::projfiles::link_add(
+                    &node.inner,
+                    project,
+                    body.get("spec").unwrap_or(&Value::Null)
+                )?)),
+                "project_link_remove" => {
+                    crate::projfiles::link_remove(&node.inner, project, id)?;
+                    Ok(json!({ "ok": true }))
+                }
+                _ => {
+                    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                    let path = body.get("path").and_then(|v| v.as_str());
+                    let inner = node.inner.clone();
+                    let (project, id, action, path) = (
+                        project.to_owned(),
+                        id.to_owned(),
+                        action.to_owned(),
+                        path.map(str::to_owned),
+                    );
+                    tokio::task::spawn_blocking(move || {
+                        crate::projfiles::link_act(&inner, &project, &id, &action, path.as_deref())
+                    })
+                    .await?
+                }
+            }
+        }
         "project_blob" => {
             let sha = body
                 .get("sha")

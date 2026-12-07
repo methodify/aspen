@@ -309,6 +309,15 @@ pub async fn serve(
             "/boards/{id}/files/restore",
             post(post_project_file_restore),
         )
+        .route(
+            "/boards/{id}/links",
+            get(get_project_links).post(post_project_link),
+        )
+        .route(
+            "/boards/{id}/links/{link}",
+            axum::routing::delete(delete_project_link),
+        )
+        .route("/boards/{id}/links/{link}/act", post(post_project_link_act))
         .route("/boards/{id}/search", get(get_project_search))
         // Moving repos around the mesh (PROPOSALS-2026-10-U).
         .route("/fs/list", get(get_fs_list))
@@ -3302,12 +3311,204 @@ struct ProjectFileQuery {
     v: Option<String>,
 }
 
+// ------------------------------------------------- linked folders (2026-12-C)
+
+/// Is `node` this node (empty: this node)?
+fn here(s: &AppState, node: &str) -> bool {
+    node.is_empty()
+        || s.node
+            .inner
+            .mesh()
+            .is_none_or(|m| m.identity.node.eq_ignore_ascii_case(node))
+}
+
+/// A linked-folder op on the node that keeps the folder.
+async fn link_op(s: &AppState, node: &str, op: &str, body: Value) -> Result<Value, String> {
+    if here(s, node) {
+        let inner = s.node.inner.clone();
+        let project = body["project"].as_str().unwrap_or("").to_owned();
+        let link = body["link"].as_str().unwrap_or("").to_owned();
+        let op = op.to_owned();
+        return tokio::task::spawn_blocking(move || match op.as_str() {
+            "project_links" => Ok(json!(aspen_node::projfiles::link_report(&inner, &project))),
+            "project_link_add" => {
+                aspen_node::projfiles::link_add(&inner, &project, &body["spec"]).map(|l| json!(l))
+            }
+            "project_link_remove" => aspen_node::projfiles::link_remove(&inner, &project, &link)
+                .map(|_| json!({ "ok": true })),
+            _ => aspen_node::projfiles::link_act(
+                &inner,
+                &project,
+                &link,
+                body["action"].as_str().unwrap_or(""),
+                body["path"].as_str(),
+            ),
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"));
+    }
+    let mesh = s.node.inner.mesh().ok_or("this node is in no mesh")?;
+    mesh.api_call(node, op, "", body, std::time::Duration::from_secs(30))
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The node a project's link is kept by.
+fn link_node(s: &AppState, project: &str, link: &str) -> Option<String> {
+    let b = s
+        .node
+        .inner
+        .store
+        .boards(false)
+        .ok()?
+        .into_iter()
+        .find(|b| b.id == project)?;
+    aspen_node::projfiles::links(&b)
+        .into_iter()
+        .find(|l| l.id == link)
+        .map(|l| l.node)
+}
+
+/// GET /api/boards/{id}/links — each linked folder with what its node
+/// says of it (status, deletes waiting), asked of every keeping node.
+async fn get_project_links(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(b) = s
+        .node
+        .inner
+        .store
+        .boards(false)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|b| b.id == id)
+    else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let ls = aspen_node::projfiles::links(&b);
+    let nodes: std::collections::BTreeSet<String> = ls.iter().map(|l| l.node.clone()).collect();
+    let mut reports: std::collections::HashMap<String, Value> = Default::default();
+    let mut unreachable: std::collections::HashSet<String> = Default::default();
+    for n in nodes {
+        match link_op(&s, &n, "project_links", json!({ "project": id })).await {
+            Ok(v) => {
+                for r in v.as_array().cloned().unwrap_or_default() {
+                    if let Some(lid) = r["id"].as_str() {
+                        reports.insert(lid.to_owned(), r);
+                    }
+                }
+            }
+            Err(_) => {
+                unreachable.insert(n);
+            }
+        }
+    }
+    let rows: Vec<Value> = ls
+        .iter()
+        .map(|l| {
+            let mut v = json!(l);
+            let r = reports.get(&l.id).cloned().unwrap_or(Value::Null);
+            v["approved"] = r["approved"].clone();
+            v["status"] = r["status"].clone();
+            v["pending_deletes"] = r["pending_deletes"].clone();
+            v["reachable"] = json!(!unreachable.contains(&l.node));
+            v
+        })
+        .collect();
+    Json(json!({ "links": rows })).into_response()
+}
+
+/// POST /api/boards/{id}/links `{node, path, prefix?, label?,
+/// mirror_deletes?, cap_mb?}` — link a folder on `node` (asked of that
+/// node, which checks and approves it).
+async fn post_project_link(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(spec): Json<Value>,
+) -> impl IntoResponse {
+    let node = spec["node"].as_str().unwrap_or("").to_owned();
+    match link_op(
+        &s,
+        &node,
+        "project_link_add",
+        json!({ "project": id, "spec": spec }),
+    )
+    .await
+    {
+        Ok(v) => {
+            aspen_node::federation::broadcast_roster(&s.node.inner);
+            Json(json!({ "ok": true, "link": v })).into_response()
+        }
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// DELETE /api/boards/{id}/links/{link} — stop syncing the folder (its
+/// files stay, in the folder and in the project).
+async fn delete_project_link(
+    State(s): S,
+    Path((id, link)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let Some(node) = link_node(&s, &id, &link) else {
+        return err(StatusCode::NOT_FOUND, "no such linked folder").into_response();
+    };
+    match link_op(
+        &s,
+        &node,
+        "project_link_remove",
+        json!({ "project": id, "link": link }),
+    )
+    .await
+    {
+        Ok(_) => {
+            aspen_node::federation::broadcast_roster(&s.node.inner);
+            Json(json!({ "ok": true })).into_response()
+        }
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// POST /api/boards/{id}/links/{link}/act `{action, path?}` — delete |
+/// keep (a delete waiting), download (a cloud-only file), rescan.
+async fn post_project_link_act(
+    State(s): S,
+    Path((id, link)): Path<(String, String)>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    let Some(node) = link_node(&s, &id, &link) else {
+        return err(StatusCode::NOT_FOUND, "no such linked folder").into_response();
+    };
+    match link_op(
+        &s,
+        &node,
+        "project_link_act",
+        json!({ "project": id, "link": link, "action": b["action"], "path": b["path"] }),
+    )
+    .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
 /// GET /api/boards/{id}/files — the manifest (current entries, both-kept
 /// copies marked, each with its history), the total and the limit.
 async fn get_project_files(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
     let inner = &s.node.inner;
     let files = aspen_node::projfiles::listing(inner, &id);
-    let total: u64 = files.iter().map(|e| e.size).sum();
+    // Linked folders have limits of their own (PROPOSALS-2026-12-C).
+    let ls = inner
+        .store
+        .boards(false)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|b| b.id == id)
+        .map(|b| aspen_node::projfiles::links(&b))
+        .unwrap_or_default();
+    let total: u64 = files
+        .iter()
+        .filter(|e| !ls.iter().any(|l| l.rel(&e.path).is_some()))
+        .map(|e| e.size)
+        .sum();
     let present: Vec<bool> = files
         .iter()
         .map(|e| aspen_node::projfiles::has_blob(inner, &e.sha))
@@ -3562,8 +3763,9 @@ async fn put_board(
     };
     o.insert("id".into(), json!(id));
     // The node's clock decides; a console's stamps or deleted flag are not
-    // its to set (delete is DELETE).
-    for k in ["updated_at", "stamps", "deleted"] {
+    // its to set (delete is DELETE). Linked folders change only through
+    // their node (`/links`, PROPOSALS-2026-12-C §C-4).
+    for k in ["updated_at", "stamps", "deleted", "links"] {
         o.remove(k);
     }
     match aspen_node::boards::patch_and_notify(&s.node.inner, &b) {

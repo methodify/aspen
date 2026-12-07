@@ -292,6 +292,15 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     data_b64}` — write as the operator; `DELETE /api/boards/{id}/files?path=…`;
     `POST /api/boards/{id}/files/restore {path, sha}`.
   - `GET /api/boards/{id}/search?q=` — `{files: [{path, lines: [{n, text}]}], messages}`.
+  - Linked folders (v0.61, PROPOSALS-2026-12-C): `GET /api/boards/{id}/links` — `{links: [{id,
+    node, path, prefix, mirror_deletes, cap_mb, label, approved, reachable, status: {scanned_at,
+    error, files, offline, too_large}, pending_deletes: [{path, at}]}]}`;
+    `POST /api/boards/{id}/links {node, path, prefix?, label?, mirror_deletes?, cap_mb?}` (asked of
+    `node`, which checks and approves the folder); `DELETE /api/boards/{id}/links/{link}`;
+    `POST /api/boards/{id}/links/{link}/act {action: delete|keep|download|rescan, path?}`. A
+    project save (`PUT /api/boards/{id}`) drops `links`. Mesh ops `project_links` (observe),
+    `project_link_add` (trust), `project_link_remove`, `project_link_act`. `total` in
+    `GET …/files` leaves out linked files (they have their own limit).
   - `GET /api/boards/{id}/activity` gathers the team thread from every reachable peer (mesh op
     `project_activity`).
   - Mesh: roster field `project_files_digest`; ops `project_files` (the manifest),

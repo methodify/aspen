@@ -224,3 +224,12 @@
      and zooming are desktop verbs. */
   .board-page .session-bar .bar-trailing, .board-page .session-bar .pane-index { display: none; }
 }
+/* Linked folders (PROPOSALS-2026-12-C) */
+.project-links { margin: 6px 0 10px; }
+.project-link { border-top: 1px solid var(--line); padding: 4px 0; }
+.project-link-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.project-link-pending { margin: 4px 0 4px 12px; }
+.project-link-form { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; max-width: 720px; }
+.project-link-form label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.project-link-form label .input { flex: 1; min-width: 12ch; }
+.project-link-path .input { min-width: 24ch; }

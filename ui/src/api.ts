@@ -769,6 +769,21 @@ export interface ProjectFiles {
   /** The folder on the console's node, when a member is there. */
   folder: string | null;
 }
+/** A folder on one node kept in sync with a project's files under a
+ *  prefix (PROPOSALS-2026-12-C), with what its node says of it. */
+export interface ProjectLink {
+  id: string;
+  node: string;
+  path: string;
+  prefix: string;
+  mirror_deletes?: boolean;
+  cap_mb?: number | null;
+  label?: string | null;
+  approved?: boolean | null;
+  reachable?: boolean;
+  status?: { scanned_at: number; error: string | null; files: number; offline: string[]; too_large: string[] } | null;
+  pending_deletes?: { path: string; at: number }[] | null;
+}
 export interface ProjectSearch {
   files: { path: string; lines: { n: number; text: string }[] }[];
   messages: BusMessage[];
@@ -805,6 +820,8 @@ export interface Board {
   decisions?: ProjectDecision[] | null;
   /** Folders served to its members, each on its node (PROPOSALS-2026-11-C). */
   roots?: { node: string; path: string }[] | null;
+  /** Linked folders (PROPOSALS-2026-12-C); changed only through `/links`. */
+  links?: ProjectLink[] | null;
   /** A dynamic board: panes are whatever matches. */
   query?: { node?: string; channel?: string; state?: "busy" | "live" | "attention" | "activity" | "any"; name?: string; style?: "grid" | "main" };
   updated_at: number;
@@ -1985,6 +2002,13 @@ export const api = {
   projectDecisionPin: (id: string, did: string, pinned: boolean) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, { pinned }),
   projectFiles: (id: string) => request<ProjectFiles>(`/api/boards/${enc(id)}/files`),
+  projectLinks: (id: string) => request<{ links: ProjectLink[] }>(`/api/boards/${enc(id)}/links`),
+  projectLinkAdd: (id: string, spec: { node: string; path: string; prefix?: string; label?: string; mirror_deletes?: boolean; cap_mb?: number }) =>
+    post<{ ok: boolean; link: ProjectLink }>(`/api/boards/${enc(id)}/links`, spec),
+  projectLinkRemove: (id: string, link: string) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/links/${enc(link)}`, { method: "DELETE" }),
+  projectLinkAct: (id: string, link: string, action: "delete" | "keep" | "download" | "rescan", path?: string) =>
+    post<{ ok: boolean }>(`/api/boards/${enc(id)}/links/${enc(link)}/act`, { action, path }),
   /** A project file's bytes (an earlier version by sha). */
   projectFileBlob: (id: string, path: string, v?: string) =>
     blobAt(`/api/boards/${enc(id)}/files/raw?path=${enc(path)}${v ? `&v=${enc(v)}` : ""}`),

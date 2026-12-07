@@ -454,8 +454,387 @@ pub fn folder_for(inner: &Arc<NodeInner>, agent: &str, b: &Board) -> Option<Stri
     Some(dir.to_string_lossy().into_owned())
 }
 
-fn current_bytes(entries: &[FileEntry]) -> u64 {
-    entries.iter().filter(|e| !e.deleted).map(|e| e.size).sum()
+// ---------------------------------------------------------- linked folders
+
+/// A folder on one node kept in sync with the project's files under a
+/// prefix (PROPOSALS-2026-12-C): a SharePoint library synced by OneDrive,
+/// for example.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Link {
+    pub id: String,
+    pub node: String,
+    pub path: String,
+    /// The project folder it fills: `sharepoint` → `sharepoint/…`.
+    pub prefix: String,
+    /// A delete made on the mesh deletes the file in the folder too. Off:
+    /// it waits for the operator to confirm.
+    #[serde(default)]
+    pub mirror_deletes: bool,
+    /// The most the linked files may hold, in MB.
+    #[serde(default)]
+    pub cap_mb: Option<u64>,
+    /// What the folder is called in notices and the console.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// The default size limit of a linked folder.
+pub const LINK_CAP_MB: u64 = 2048;
+
+impl Link {
+    pub fn cap(&self) -> u64 {
+        self.cap_mb.unwrap_or(LINK_CAP_MB).max(1) * 1024 * 1024
+    }
+    pub fn label(&self) -> String {
+        self.label
+            .clone()
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| "linked folder".into())
+    }
+    /// The path inside the folder for a project path under the prefix.
+    pub fn rel<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.prefix.as_str())?.strip_prefix('/')
+    }
+    /// Where this node keeps its approval of the link (`served_roots`).
+    pub fn scope(&self, project: &str) -> String {
+        format!("link:{project}:{}", self.id)
+    }
+}
+
+/// A project's linked folders (the well-formed ones).
+pub fn links(b: &Board) -> Vec<Link> {
+    b.links
+        .as_ref()
+        .and_then(|v| serde_json::from_value::<Vec<Link>>(v.clone()).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|l| clean_path(&l.prefix).ok().as_deref() == Some(l.prefix.as_str()))
+        .collect()
+}
+
+/// The link whose prefix holds a path, if any.
+fn link_of<'a>(ls: &'a [Link], path: &str) -> Option<&'a Link> {
+    ls.iter().find(|l| l.rel(path).is_some())
+}
+
+/// What a write would bring a project's (or a link's) files to.
+fn check_cap(b: &Board, entries: &[FileEntry], path: &str, held: u64, add: u64) -> Result<()> {
+    let ls = links(b);
+    match link_of(&ls, path) {
+        Some(l) => {
+            let used: u64 = entries
+                .iter()
+                .filter(|e| !e.deleted && l.rel(&e.path).is_some())
+                .map(|e| e.size)
+                .sum();
+            if used - held + add > l.cap() {
+                bail!(
+                    "the files of {} would pass {} MB",
+                    l.label(),
+                    l.cap() / (1024 * 1024)
+                );
+            }
+        }
+        None => {
+            let used: u64 = entries
+                .iter()
+                .filter(|e| !e.deleted && link_of(&ls, &e.path).is_none())
+                .map(|e| e.size)
+                .sum();
+            if used - held + add > MAX_PROJECT_BYTES {
+                bail!(
+                    "the project's files would pass {} MB",
+                    MAX_PROJECT_BYTES / (1024 * 1024)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a node last found in its linked folders, for the console.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct LinkStatus {
+    pub scanned_at: f64,
+    pub error: Option<String>,
+    pub files: usize,
+    /// Cloud-only placeholders (OneDrive Files On-Demand): not read until
+    /// someone asks.
+    pub offline: Vec<String>,
+    /// Over the link's size limit: left out.
+    pub too_large: Vec<String>,
+}
+
+fn link_status() -> &'static Mutex<HashMap<String, LinkStatus>> {
+    static S: OnceLock<Mutex<HashMap<String, LinkStatus>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Is this link this node's to keep? Its node is this one, and this node
+/// approved this very path (PROPOSALS-2026-12-C §C-4).
+fn ours(inner: &NodeInner, project: &str, l: &Link) -> bool {
+    l.node.eq_ignore_ascii_case(&self_node(inner))
+        && inner
+            .store
+            .served_roots(&[l.scope(project)])
+            .unwrap_or_default()
+            .iter()
+            .any(|(_, p)| *p == l.path)
+}
+
+/// The machine name OneDrive puts in its conflict copies
+/// (`Report-LAPTOP-1.docx`).
+fn machine_names() -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(c) = std::env::var("COMPUTERNAME") {
+        v.push(c.to_lowercase());
+    }
+    if let Ok(h) = std::fs::read_to_string("/etc/hostname") {
+        v.push(h.trim().to_lowercase());
+    }
+    v.retain(|n| !n.is_empty());
+    v
+}
+
+/// A name a linked folder leaves alone besides the usual: OneDrive's
+/// conflict copies of this machine, LibreOffice locks.
+fn link_ignored(name: &str, machines: &[String]) -> bool {
+    if name.starts_with(".~lock.") {
+        return true;
+    }
+    let stem = name
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(name)
+        .to_lowercase();
+    machines
+        .iter()
+        .any(|m| stem.ends_with(&format!("-{m}")) || stem.contains(&format!("-{m}-")))
+}
+
+/// The links this node keeps, with their projects.
+fn our_links(inner: &NodeInner) -> Vec<(Board, Link)> {
+    inner
+        .store
+        .boards(false)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|b| !b.deleted)
+        .flat_map(|b| {
+            let mine: Vec<Link> = links(&b)
+                .into_iter()
+                .filter(|l| ours(inner, &b.id, l))
+                .collect();
+            mine.into_iter().map(|l| (b.clone(), l)).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Link a folder on this node into a project (§C-4): the folder must be
+/// one this node can open, outside its own data, and not already linked.
+/// This node records its approval; the project records the link.
+pub fn link_add(inner: &Arc<NodeInner>, project: &str, spec: &Value) -> Result<Link> {
+    let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    let path = spec
+        .get("path")
+        .and_then(|p| p.as_str())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| anyhow!("a linked folder needs its path"))?;
+    let dir = std::path::Path::new(path);
+    if !dir.is_absolute() {
+        bail!("give the folder's full path");
+    }
+    if !dir.is_dir() {
+        bail!("{path} is not a folder this node can open");
+    }
+    let canon = dunce::canonicalize(dir)?;
+    if let Some(dd) = inner
+        .data_dir
+        .as_deref()
+        .and_then(|d| dunce::canonicalize(d).ok())
+    {
+        if canon.starts_with(&dd) || dd.starts_with(&canon) {
+            bail!("a linked folder cannot hold, or be inside, Aspen's own data");
+        }
+    }
+    let path = canon.to_string_lossy().into_owned();
+    let default_prefix = canon
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase().replace(' ', "-"))
+        .unwrap_or_else(|| "linked".into());
+    let prefix = clean_path(
+        spec.get("prefix")
+            .and_then(|p| p.as_str())
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or(&default_prefix),
+    )?;
+    let existing = links(&b);
+    for l in &existing {
+        if l.prefix == prefix
+            || l.prefix.starts_with(&format!("{prefix}/"))
+            || prefix.starts_with(&format!("{}/", l.prefix))
+        {
+            bail!("{prefix}/ overlaps the linked folder at {}/", l.prefix);
+        }
+        if l.node.eq_ignore_ascii_case(&self_node(inner)) && l.path == path {
+            bail!("{path} is already linked to this project");
+        }
+    }
+    let link = Link {
+        id: uuid::Uuid::new_v4().simple().to_string()[..12].to_owned(),
+        node: self_node(inner),
+        path: path.clone(),
+        prefix,
+        mirror_deletes: spec
+            .get("mirror_deletes")
+            .and_then(|m| m.as_bool())
+            .unwrap_or(false),
+        cap_mb: spec.get("cap_mb").and_then(|c| c.as_u64()),
+        label: spec
+            .get("label")
+            .and_then(|l| l.as_str())
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned),
+    };
+    inner.store.add_served_root(&link.scope(project), &path)?;
+    let mut all = existing;
+    all.push(link.clone());
+    crate::boards::patch_and_notify(inner, &json!({ "id": project, "links": all }))?;
+    wake();
+    Ok(link)
+}
+
+/// Unlink a folder: the project stops syncing it. Its files stay, in the
+/// folder and in the project.
+pub fn link_remove(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<()> {
+    let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    let all = links(&b);
+    let l = all
+        .iter()
+        .find(|l| l.id == id)
+        .ok_or_else(|| anyhow!("no linked folder {id}"))?;
+    let _ = inner.store.remove_served_root(&l.scope(project), &l.path);
+    for (p, _, _) in inner
+        .store
+        .link_pending(&l.scope(project))
+        .unwrap_or_default()
+    {
+        let _ = inner.store.set_link_pending(&l.scope(project), &p, None);
+    }
+    let rest: Vec<&Link> = all.iter().filter(|x| x.id != id).collect();
+    crate::boards::patch_and_notify(inner, &json!({ "id": project, "links": rest }))?;
+    link_status().lock().unwrap().remove(id);
+    Ok(())
+}
+
+/// What this node knows of a project's links it keeps: status and the
+/// deletes waiting for the operator.
+pub fn link_report(inner: &Arc<NodeInner>, project: &str) -> Vec<Value> {
+    let Some(b) = board(inner, project) else {
+        return Vec::new();
+    };
+    links(&b)
+        .into_iter()
+        .filter(|l| l.node.eq_ignore_ascii_case(&self_node(inner)))
+        .map(|l| {
+            let approved = ours(inner, project, &l);
+            let st = link_status().lock().unwrap().get(&l.id).cloned();
+            let pending: Vec<Value> = inner
+                .store
+                .link_pending(&l.scope(project))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(p, _, at)| json!({ "path": p, "at": at }))
+                .collect();
+            json!({
+                "id": l.id,
+                "approved": approved,
+                "status": st,
+                "pending_deletes": pending,
+            })
+        })
+        .collect()
+}
+
+/// The operator's answer about a linked folder (§C-3): `delete` (a delete
+/// from the mesh, carried out in the folder), `keep` (the folder's copy
+/// goes back into the project), `download` (fetch a cloud-only file),
+/// `rescan`.
+pub fn link_act(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    id: &str,
+    action: &str,
+    rel: Option<&str>,
+) -> Result<Value> {
+    let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    let l = links(&b)
+        .into_iter()
+        .find(|l| l.id == id)
+        .ok_or_else(|| anyhow!("no linked folder {id}"))?;
+    if !ours(inner, project, &l) {
+        bail!("this node does not keep that linked folder");
+    }
+    let scope = l.scope(project);
+    let key = format!("{project}#{}", l.id);
+    let dir = PathBuf::from(&l.path);
+    let rel_path = |r: Option<&str>| -> Result<(String, PathBuf)> {
+        let r = clean_path(r.ok_or_else(|| anyhow!("which file?"))?)?;
+        let full = dir.join(&r);
+        Ok((r, full))
+    };
+    match action {
+        "delete" => {
+            let (r, full) = rel_path(rel)?;
+            let _ = std::fs::remove_file(&full);
+            inner.store.set_disk_state(&key, &r, None)?;
+            inner.store.set_link_pending(&scope, &r, None)?;
+            prune_dirs(&dir, full.parent());
+            Ok(json!({ "ok": true }))
+        }
+        "keep" => {
+            let (r, full) = rel_path(rel)?;
+            let bytes = std::fs::read(&full)?;
+            inner.store.set_link_pending(&scope, &r, None)?;
+            write(
+                inner,
+                project,
+                &format!("{}/{r}", l.prefix),
+                &bytes,
+                "operator",
+            )?;
+            Ok(json!({ "ok": true }))
+        }
+        "download" => {
+            let (_, full) = rel_path(rel)?;
+            // Reading a placeholder makes the sync client download it.
+            let n = std::fs::read(&full)?.len();
+            wake();
+            Ok(json!({ "ok": true, "bytes": n }))
+        }
+        "rescan" => {
+            wake();
+            Ok(json!({ "ok": true }))
+        }
+        other => bail!("unknown action {other:?}"),
+    }
+}
+
+/// Is a file a cloud-only placeholder (reading it downloads it)?
+#[allow(unused_variables)]
+fn placeholder(md: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
+        md.file_attributes() & (0x0000_1000 | 0x0004_0000 | 0x0040_0000) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -526,12 +905,7 @@ pub fn write(
         .filter(|c| !c.deleted)
         .map(|c| c.size)
         .unwrap_or(0);
-    if current_bytes(&entries) - held + bytes.len() as u64 > MAX_PROJECT_BYTES {
-        bail!(
-            "the project's files would pass {} MB",
-            MAX_PROJECT_BYTES / (1024 * 1024)
-        );
-    }
+    check_cap(&b, &entries, &path, held, bytes.len() as u64)?;
     let sha = store_blob(inner, bytes)?;
     if let Some(c) = cur.as_ref().filter(|c| !c.deleted && c.sha == sha) {
         return Ok(c.clone());
@@ -814,11 +1188,20 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String)> {
     let local: BTreeSet<String> = local_agents(inner).into_keys().collect();
     let mut out = Vec::new();
     for b in inner.store.boards(false).unwrap_or_default() {
-        if local_members(inner, &b, &local).is_empty() {
+        // A member here needs them all; a linked folder here, its own.
+        let mine: Vec<Link> = links(&b)
+            .into_iter()
+            .filter(|l| ours(inner, &b.id, l))
+            .collect();
+        let member = !local_members(inner, &b, &local).is_empty();
+        if !member && mine.is_empty() {
             continue;
         }
         for e in inner.store.file_entries(Some(&b.id)).unwrap_or_default() {
-            if !e.deleted && !has_blob(inner, &e.sha) {
+            if e.deleted || has_blob(inner, &e.sha) {
+                continue;
+            }
+            if member || link_of(&mine, &e.path).is_some() {
                 out.push((e.sha, e.node));
             }
         }
@@ -859,6 +1242,15 @@ fn reconcile(inner: &Arc<NodeInner>) -> bool {
         match sync_folder(inner, b, &dir, &members) {
             Ok(c) => changed |= c,
             Err(e) => tracing::warn!(project = %b.id, err = %e, "project folder not synced"),
+        }
+    }
+    // Linked folders this node keeps (PROPOSALS-2026-12-C).
+    for (b, l) in our_links(inner) {
+        match sync_link(inner, &b, &l) {
+            Ok(c) => changed |= c,
+            Err(e) => {
+                tracing::warn!(project = %b.id, link = %l.id, err = %e, "linked folder not synced")
+            }
         }
     }
     let Some(root) = inner.data_dir.as_deref().map(|d| d.join("projects")) else {
@@ -928,28 +1320,112 @@ fn folder_author(inner: &NodeInner, members: &[String]) -> String {
 }
 
 fn sync_folder(inner: &Arc<NodeInner>, b: &Board, dir: &Path, members: &[String]) -> Result<bool> {
+    let by = folder_author(inner, members);
+    sync_dir(inner, b, dir, &b.id, None, &by)
+}
+
+/// Keep one linked folder in step with the project's files under its
+/// prefix (PROPOSALS-2026-12-C).
+fn sync_link(inner: &Arc<NodeInner>, b: &Board, l: &Link) -> Result<bool> {
+    let dir = PathBuf::from(&l.path);
+    let mut st = LinkStatus {
+        scanned_at: crate::store::now_epoch(),
+        ..Default::default()
+    };
+    if !dir.is_dir() {
+        st.error = Some(format!("{} is not a folder this node can open", l.path));
+        link_status().lock().unwrap().insert(l.id.clone(), st);
+        return Ok(false);
+    }
+    let by = format!("({} on {})", l.label(), self_node(inner));
+    let key = format!("{}#{}", b.id, l.id);
+    let r = sync_dir(inner, b, &dir, &key, Some(l), &by);
+    if let Err(e) = &r {
+        st.error = Some(format!("{e:#}"));
+    }
+    // What the scan found, kept by sync_dir in the same map.
+    let mut m = link_status().lock().unwrap();
+    let found = m.remove(&format!("{key}#scan")).unwrap_or_default();
+    st.files = found.files;
+    st.offline = found.offline;
+    st.too_large = found.too_large;
+    m.insert(l.id.clone(), st);
+    r
+}
+
+/// One folder against the manifest: changes found in it become versions,
+/// versions made elsewhere are written into it. `link`: a linked folder
+/// holding the files under its prefix; None: a members' folder holding all.
+fn sync_dir(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    dir: &Path,
+    key: &str,
+    link: Option<&Link>,
+    by: &str,
+) -> Result<bool> {
     let store = &inner.store;
-    let mut disk = store.disk_state(&b.id)?;
+    let ls = links(b);
+    let to_path = |rel: &str| match link {
+        Some(l) => format!("{}/{rel}", l.prefix),
+        None => rel.to_owned(),
+    };
+    let to_rel = |path: &str| -> Option<String> {
+        match link {
+            Some(l) => l.rel(path).map(str::to_owned),
+            None => Some(path.to_owned()),
+        }
+    };
+    let cap_of = |path: &str| {
+        link_of(&ls, path)
+            .map(|l| l.cap())
+            .unwrap_or(MAX_PROJECT_BYTES)
+    };
+    let mut disk = store.disk_state(key)?;
     let entries: HashMap<String, FileEntry> = store
         .file_entries(Some(&b.id))?
         .into_iter()
-        .map(|e| (e.path.clone(), e))
+        .filter_map(|e| Some((to_rel(&e.path)?, e)))
         .collect();
+    let machines = if link.is_some() {
+        machine_names()
+    } else {
+        Vec::new()
+    };
     let mut files = Vec::new();
     walk(dir, "", &mut files);
+    if link.is_some() {
+        files.retain(|(rel, _, _)| {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            !link_ignored(name, &machines)
+        });
+    }
+    let mut scan = LinkStatus::default();
     let mut seen = HashSet::new();
     let mut changed = false;
     let writable = status(b) != "archived";
     // What changed in the folder since this node last looked.
     for (rel, full, md) in &files {
         seen.insert(rel.clone());
+        let path = to_path(rel);
+        if clean_path(&path).ok().as_deref() != Some(path.as_str()) {
+            continue;
+        }
+        // A cloud-only placeholder: reading it downloads it, so a scan
+        // never does; the console offers to.
+        if link.is_some() && placeholder(md) {
+            scan.offline.push(rel.clone());
+            continue;
+        }
+        scan.files += 1;
         let (size, mt) = (md.len(), mtime(md));
         if let Some((_, s, m)) = disk.get(rel) {
             if *s == size && *m == mt {
                 continue;
             }
         }
-        if size > MAX_PROJECT_BYTES {
+        if size > cap_of(&path) {
+            scan.too_large.push(rel.clone());
             continue;
         }
         let Ok(bytes) = std::fs::read(full) else {
@@ -959,14 +1435,13 @@ fn sync_folder(inner: &Arc<NodeInner>, b: &Board, dir: &Path, members: &[String]
         let base = disk.get(rel).map(|(s, _, _)| s.clone());
         let cur = entries.get(rel);
         if cur.is_some_and(|e| !e.deleted && e.sha == sha) {
-            store.set_disk_state(&b.id, rel, Some((&sha, size, mt)))?;
+            store.set_disk_state(key, rel, Some((&sha, size, mt)))?;
             disk.insert(rel.clone(), (sha, size, mt));
             continue;
         }
         if !writable {
             continue;
         }
-        let by = folder_author(inner, members);
         // Written on top of what the manifest holds: a version. Written on
         // top of something older (the manifest moved on meanwhile): kept
         // beside it.
@@ -976,10 +1451,10 @@ fn sync_folder(inner: &Arc<NodeInner>, b: &Board, dir: &Path, members: &[String]
             Some(e) => base.as_deref() == Some(e.sha.as_str()),
         };
         let r = if on_top {
-            write(inner, &b.id, rel, &bytes, &by).map(|_| ())
+            write(inner, &b.id, &path, &bytes, by).map(|_| ())
         } else {
-            let p = conflict_path(rel, &by, &self_node(inner));
-            write(inner, &b.id, &p, &bytes, &by).map(|e| {
+            let p = conflict_path(&path, by, &self_node(inner));
+            write(inner, &b.id, &p, &bytes, by).map(|e| {
                 let mut e = e;
                 e.conflict = true;
                 let _ = store.put_file_entry(&e);
@@ -989,14 +1464,24 @@ fn sync_folder(inner: &Arc<NodeInner>, b: &Board, dir: &Path, members: &[String]
             Ok(()) => {
                 changed = true;
                 if on_top {
-                    store.set_disk_state(&b.id, rel, Some((&sha, size, mt)))?;
+                    store.set_disk_state(key, rel, Some((&sha, size, mt)))?;
                     disk.insert(rel.clone(), (sha, size, mt));
+                }
+                if let Some(l) = link {
+                    // Written again in the folder: no delete is waiting.
+                    let _ = store.set_link_pending(&l.scope(&b.id), rel, None);
                 }
             }
             Err(e) => {
-                tracing::warn!(project = %b.id, path = %rel, err = %e, "a folder change was not taken")
+                tracing::warn!(project = %b.id, path = %path, err = %e, "a folder change was not taken")
             }
         }
+    }
+    if link.is_some() {
+        link_status()
+            .lock()
+            .unwrap()
+            .insert(format!("{key}#scan"), scan);
     }
     // Removed from the folder.
     for (rel, (sha, _, _)) in disk.clone() {
@@ -1004,40 +1489,86 @@ fn sync_folder(inner: &Arc<NodeInner>, b: &Board, dir: &Path, members: &[String]
             continue;
         }
         let cur = entries.get(&rel);
-        if writable && cur.is_some_and(|e| !e.deleted && e.sha == sha) {
-            let by = folder_author(inner, members);
-            if delete(inner, &b.id, &rel, &by).is_ok() {
-                changed = true;
-            }
+        if writable
+            && cur.is_some_and(|e| !e.deleted && e.sha == sha)
+            && delete(inner, &b.id, &to_path(&rel), by).is_ok()
+        {
+            changed = true;
         }
-        store.set_disk_state(&b.id, &rel, None)?;
+        store.set_disk_state(key, &rel, None)?;
         disk.remove(&rel);
+        if let Some(l) = link {
+            let _ = store.set_link_pending(&l.scope(&b.id), &rel, None);
+        }
     }
     // The manifest, written out.
-    let entries = store.file_entries(Some(&b.id))?;
-    for e in &entries {
-        let on_disk = disk.get(&e.path).map(|(s, _, _)| s.as_str());
-        let full = dir.join(&e.path);
+    let pending: HashSet<String> = match link {
+        Some(l) => store
+            .link_pending(&l.scope(&b.id))?
+            .into_iter()
+            .map(|(p, _, _)| p)
+            .collect(),
+        None => HashSet::new(),
+    };
+    for e in store.file_entries(Some(&b.id))? {
+        let Some(rel) = to_rel(&e.path) else { continue };
+        let on_disk = disk.get(&rel).map(|(s, _, _)| s.clone());
+        let full = dir.join(&rel);
         if e.deleted {
-            if on_disk.is_some() {
-                let _ = std::fs::remove_file(&full);
-                store.set_disk_state(&b.id, &e.path, None)?;
-                prune_dirs(dir, full.parent());
+            if let Some(sha) = on_disk {
+                match link {
+                    // Someone else's folder: a delete from the mesh waits
+                    // for the operator, the file kept (§C-3).
+                    Some(l) if !l.mirror_deletes => {
+                        if !pending.contains(&rel) {
+                            store.set_link_pending(&l.scope(&b.id), &rel, Some(&sha))?;
+                        }
+                    }
+                    _ => {
+                        let _ = std::fs::remove_file(&full);
+                        store.set_disk_state(key, &rel, None)?;
+                        prune_dirs(dir, full.parent());
+                    }
+                }
             }
             continue;
         }
-        if on_disk == Some(e.sha.as_str()) || !has_blob(inner, &e.sha) {
+        if let Some(l) = link {
+            if pending.contains(&rel) {
+                // Written again on the mesh: the delete no longer waits.
+                store.set_link_pending(&l.scope(&b.id), &rel, None)?;
+            }
+        }
+        if on_disk.as_deref() == Some(e.sha.as_str()) || !has_blob(inner, &e.sha) {
             continue;
         }
         // A file there that this node never wrote nor saw (on_disk None):
         // the scan above already took it as a change, so it is safe.
         let bytes = read_blob(inner, &e.sha)?;
-        write_atomic(&full, &bytes)?;
+        if link.is_some() {
+            write_quiet(&full, &bytes)?;
+        } else {
+            write_atomic(&full, &bytes)?;
+        }
         if let Ok(md) = std::fs::metadata(&full) {
-            store.set_disk_state(&b.id, &e.path, Some((&e.sha, md.len(), mtime(&md))))?;
+            store.set_disk_state(key, &rel, Some((&e.sha, md.len(), mtime(&md))))?;
         }
     }
     Ok(changed)
+}
+
+/// `write_atomic` for a folder a sync client watches: the temporary file
+/// ends in `.tmp`, which OneDrive does not upload, and Aspen's scan skips.
+fn write_quiet(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().ok_or_else(|| anyhow!("no parent"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".aspen-tmp-{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 fn prune_dirs(root: &Path, mut dir: Option<&Path>) {
@@ -1253,6 +1784,30 @@ pub fn as_text(bytes: &[u8]) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_linked_folder_maps_its_prefix_and_skips_onedrive_noise() {
+        let l = Link {
+            id: "l1".into(),
+            node: "win".into(),
+            path: "/x".into(),
+            prefix: "sharepoint".into(),
+            mirror_deletes: false,
+            cap_mb: None,
+            label: None,
+        };
+        assert_eq!(l.rel("sharepoint/specs/api.md"), Some("specs/api.md"));
+        assert_eq!(l.rel("sharepointish/a.md"), None);
+        assert_eq!(l.rel("notes.md"), None);
+        assert_eq!(l.cap(), LINK_CAP_MB * 1024 * 1024);
+        assert_eq!(l.label(), "linked folder");
+        let machines = vec!["lt-bryon-t15p".to_string()];
+        assert!(link_ignored("Design-LT-BRYON-T15P.docx", &machines));
+        assert!(link_ignored("Design-lt-bryon-t15p-2.docx", &machines));
+        assert!(link_ignored(".~lock.Design.docx#", &machines));
+        assert!(!link_ignored("Design.docx", &machines));
+        assert!(!link_ignored("Weekly-status.md", &machines));
+    }
+
     use super::*;
 
     fn e(path: &str, rev: &str, sha: &str, at: f64, anc: &[&str]) -> FileEntry {

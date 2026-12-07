@@ -328,3 +328,12 @@ A board is now a **project**: a place for work, its layout the **desk**.
   desk, and each member has a *desk* checkbox: unchecked benches it (still on the team, still
   briefed, still on the thread), checked brings it back where it sat.
 
+## 14. Linked folders (v0.61, PROPOSALS-2026-12-C)
+
+A project can keep a folder on one node in sync with its files under a prefix, for example a
+SharePoint library that OneDrive syncs to a Windows folder: project `sharepoint/…` ↔ the folder.
+Link one from **Files → link a folder…**; the node that has the folder checks and approves it,
+and only links that node approved are synced. A delete made on the mesh waits for you to confirm
+it before the folder's copy goes (unless the link mirrors deletes); a delete made in the folder
+reaches the project. Office lock files, OneDrive's conflict copies, and cloud-only placeholders
+are left out; a linked folder has its own size limit (2 GB by default).
