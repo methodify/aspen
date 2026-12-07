@@ -233,3 +233,4 @@
 .project-link-form label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .project-link-form label .input { flex: 1; min-width: 12ch; }
 .project-link-path .input { min-width: 24ch; }
+.project-link-help { margin: -2px 0 4px; opacity: 0.85; }

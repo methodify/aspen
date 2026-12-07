@@ -552,13 +552,19 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
             <button type="button" className="btn ghost sm" onClick={() => setPicking(true)}>browse…</button>
           </label>
           <label className="mono-meta">
-            in the project at
-            <input className="input mono" value={form.prefix} onChange={(e) => setForm({ ...form, prefix: e.target.value })} placeholder="the folder's name" />
+            project folder
+            <input className="input mono" value={form.prefix} onChange={(e) => setForm({ ...form, prefix: e.target.value })} placeholder="for example, sharepoint (empty: the linked folder's own name)" />
           </label>
+          <div className="mono-meta project-link-help">
+            Where the linked files appear in the project: <span className="mono">{(form.prefix.trim() || "sharepoint")}/…</span> in this list, and <span className="mono">.aspen/projects/{board.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}/{form.prefix.trim() || "sharepoint"}/</span> in each agent's repo. What an agent writes there goes to the linked folder.
+          </div>
           <label className="mono-meta">
-            called
-            <input className="input" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="SharePoint" />
+            display name
+            <input className="input" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="for example, SharePoint (empty: linked folder)" />
           </label>
+          <div className="mono-meta project-link-help">
+            How this page and each file's history name the folder, for example &ldquo;{form.label.trim() || "SharePoint"} on {form.node || self || "this node"}&rdquo;.
+          </div>
           <label className="mono-meta">
             size limit (MB)
             <input className="input mono" value={form.cap} onChange={(e) => setForm({ ...form, cap: e.target.value.replace(/[^0-9]/g, "") })} placeholder="2048" />

@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-08: linked folder form in plain words (v0.61.1, queued)
+
+- The **link a folder** form's *in the project at* and *called* were unclear (the operator asked what they meant). Now **project folder** and **display name**, each with a line that shows the result: where the files appear in the project and in each agent's repo, and how the page and file history name the folder.
+
 ## Shipped — 2026-12-07: linked folders for project files (v0.61.0)
 
 Proposal 2026-12-C (PROPOSALS-2026-12-C.md).
