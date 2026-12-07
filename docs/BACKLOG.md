@@ -47,6 +47,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-07: Codex closer to Claude; project files that read well (v0.60.0, queued)
+
+Proposal 2026-12-B (PROPOSALS-2026-12-B.md).
+- **Project files read like the file viewer**: markdown rendered (with *rendered / source*), JSON indented, text with line numbers, images and PDFs shown. A link to another project file opens it in the Files tab; images come from the project's files; raw HTML stays text. Edit and earlier versions as before. The file viewer and the Files tab share one renderer (`fileBody.tsx`).
+- **Codex agents**: their subagents in the activity ledger (counts, sidebar, status line, settled notices, the subagent's transcript); effort; skills from Aspen's library, reloaded live; new `aspen` tools after a node update; branch from an earlier message; recap.
+- **Fixed on the way**: a Codex agent stayed *busy* after a subagent finished between turns; Codex subagent threads were listed as sessions and seen as outside forks; `aspen down --stop-agents` left host files that kept agents stopped at the next start.
+- Verified on rigs with real Codex and Claude agents, and in the browser (both themes, phone width).
+
 ## Shipped — 2026-12-04: background work known after a restart (v0.59.2)
 
 - **An agent taken back from its host showed no background work**: the node learns what runs (workflows, tasks, subagents) from the transcript at the end of each turn, and a node that took an idle agent back had nothing until the next turn ended, hours later for an agent waiting on a long workflow. The status line and the sidebar showed it idle with nothing running. The node now works it out as it takes each agent back. Found after the v0.59.1 update on a work node; verified on a rig (a background task counted before and right after a node restart).

@@ -195,7 +195,8 @@
 .project-file-path { text-align: left; overflow-wrap: anywhere; }
 .project-file-history { padding: 0 0 4px 18px; border-left: 2px solid var(--line); margin-left: 6px; }
 .project-file-preview { padding: 4px 4px 10px; }
-.project-file-text { max-height: 60vh; overflow: auto; }
+.project-file-body { max-height: 70vh; overflow: auto; flex: none; padding: 10px 14px; border: 1px solid var(--line); margin: 6px 0; }
+.project-file-frame { width: 100%; height: 70vh; border: 0; }
 .project-file-img { max-width: 100%; max-height: 60vh; display: block; margin-top: 6px; }
 .project-search { display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
 .project-search-group { display: flex; flex-direction: column; gap: 6px; }

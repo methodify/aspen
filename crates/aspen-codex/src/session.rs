@@ -50,6 +50,21 @@ pub struct CodexConfig {
     pub bridge: Option<Bridge>,
     /// Run under an agent host (PROPOSALS-2026-12-A).
     pub host: Option<aspen_core::host::HostLaunch>,
+    /// Codex's reasoning effort for every turn (Aspen's *max* is *xhigh*).
+    pub effort: Option<String>,
+    /// Aspen's skills for this agent: a folder of `<name>/SKILL.md`.
+    pub skills_root: Option<String>,
+    /// With `fork`: the last turn the fork keeps (a branch from an earlier
+    /// message).
+    pub fork_through: Option<String>,
+}
+
+/// Aspen's effort in Codex's words.
+pub fn codex_effort(e: &str) -> &str {
+    match e {
+        "max" => "xhigh",
+        other => other,
+    }
 }
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -60,6 +75,11 @@ pub struct CodexSession {
     thread_id: Mutex<String>,
     current_turn: Mutex<Option<String>>,
     model: Mutex<Option<String>>,
+    effort: Mutex<Option<String>>,
+    cwd: String,
+    /// The Codex binary, for a recap's short-lived app server.
+    codex_bin: String,
+    skills_root: Mutex<Option<String>>,
     mode: Mutex<&'static Mode>,
     last_usage: Mutex<Value>,
     runtime: Mutex<RuntimeInfo>,
@@ -181,6 +201,9 @@ impl CodexSession {
             }
             (Some(id), true) => {
                 params["threadId"] = json!(id);
+                if let Some(t) = &cfg.fork_through {
+                    params["lastTurnId"] = json!(t);
+                }
                 "thread/fork"
             }
             (None, _) => "thread/start",
@@ -220,6 +243,10 @@ impl CodexSession {
             thread_id: Mutex::new(thread_id.clone()),
             current_turn: Mutex::new(None),
             model: Mutex::new(cfg.model.clone()),
+            effort: Mutex::new(cfg.effort.clone()),
+            cwd: cwd_str.clone(),
+            codex_bin: cfg.codex_bin.clone(),
+            skills_root: Mutex::new(cfg.skills_root.clone()),
             mode: Mutex::new(mode_now),
             last_usage: Mutex::new(Value::Null),
             runtime: Mutex::new(RuntimeInfo {
@@ -250,36 +277,19 @@ impl CodexSession {
                     .collect();
             }
         }
-        if let Ok(skills) = rpc
-            .call(
-                "skills/list",
-                json!({ "cwds": [cwd_str] }),
-                Duration::from_secs(20),
-            )
-            .await
-        {
-            let mut out = Vec::new();
-            for entry in skills
-                .get("data")
-                .and_then(|d| d.as_array())
-                .cloned()
-                .unwrap_or_default()
-            {
-                for s in entry
-                    .get("skills")
-                    .and_then(|s| s.as_array())
-                    .cloned()
-                    .unwrap_or_default()
-                {
-                    if s.get("enabled") == Some(&Value::Bool(false)) {
-                        continue;
-                    }
-                    out.push(json!({ "name": s.get("name"), "description": s.get("shortDescription").or_else(|| s.get("description")), "path": s.get("path"), "scope": s.get("scope") }));
-                }
-            }
-            session.runtime.lock().unwrap().skills = out;
+        // Aspen's skills for this agent (PROPOSALS-2026-12-B §B-4): one
+        // more skills root, set before the first listing.
+        let root = session.skills_root.lock().unwrap().clone();
+        if let Some(root) = root {
+            let _ = rpc
+                .call(
+                    "skills/extraRoots/set",
+                    json!({ "extraRoots": [root] }),
+                    Duration::from_secs(20),
+                )
+                .await;
         }
-
+        session.load_skills(false).await;
         let init_raw = {
             let rt = session.runtime.lock().unwrap();
             json!({
@@ -302,7 +312,7 @@ impl CodexSession {
             let rt = session.runtime.lock().unwrap().clone();
             h.memo(
                 "codex",
-                json!({ "thread": thread_id, "model": cfg.model, "mode": mode_now.id, "runtime": rt }),
+                json!({ "thread": thread_id, "model": cfg.model, "mode": mode_now.id, "runtime": rt, "effort": cfg.effort, "cwd": cwd_str, "skills_root": cfg.skills_root, "bin": cfg.codex_bin }),
             );
         }
         Self::route(session.clone(), inbound, events_tx, broker);
@@ -343,6 +353,16 @@ impl CodexSession {
             .pointer("/memo/codex_turn")
             .and_then(|t| t.as_str())
             .map(str::to_owned);
+        let conn_effort = conn
+            .welcome
+            .pointer("/memo/codex_effort")
+            .and_then(|e| e.as_str())
+            .map(str::to_owned)
+            .or_else(|| {
+                memo.get("effort")
+                    .and_then(|e| e.as_str())
+                    .map(str::to_owned)
+            });
         let (rpc, inbound) = RpcClient::from_host(conn);
         let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
         let session = Arc::new(Self {
@@ -353,6 +373,22 @@ impl CodexSession {
             model: Mutex::new(
                 memo.get("model")
                     .and_then(|m| m.as_str())
+                    .map(str::to_owned),
+            ),
+            effort: Mutex::new(conn_effort.clone()),
+            cwd: memo
+                .get("cwd")
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_owned(),
+            codex_bin: memo
+                .get("bin")
+                .and_then(|c| c.as_str())
+                .unwrap_or("codex")
+                .to_owned(),
+            skills_root: Mutex::new(
+                memo.get("skills_root")
+                    .and_then(|c| c.as_str())
                     .map(str::to_owned),
             ),
             mode: Mutex::new(mode_now),
@@ -401,6 +437,42 @@ impl CodexSession {
                 }
             }
         });
+    }
+
+    /// Codex's skills for the working folder (its own and Aspen's), into the
+    /// runtime info. `force`: read them from disk again.
+    async fn load_skills(&self, force: bool) {
+        let Ok(skills) = self
+            .rpc
+            .call(
+                "skills/list",
+                json!({ "cwds": [self.cwd], "forceReload": force }),
+                Duration::from_secs(20),
+            )
+            .await
+        else {
+            return;
+        };
+        let mut out = Vec::new();
+        for entry in skills
+            .get("data")
+            .and_then(|d| d.as_array())
+            .cloned()
+            .unwrap_or_default()
+        {
+            for s in entry
+                .get("skills")
+                .and_then(|s| s.as_array())
+                .cloned()
+                .unwrap_or_default()
+            {
+                if s.get("enabled") == Some(&Value::Bool(false)) {
+                    continue;
+                }
+                out.push(json!({ "name": s.get("name"), "description": s.get("shortDescription").or_else(|| s.get("description")), "path": s.get("path"), "scope": s.get("scope") }));
+            }
+        }
+        self.runtime.lock().unwrap().skills = out;
     }
 
     /// Note the running turn in the host, for the next node's interrupt.
@@ -452,6 +524,18 @@ impl CodexSession {
                     // status, not tool cards.
                     "extension" | "sleep" => {
                         send(SessionEvent::Status { raw: json!({ "type": "extension", "kind": item.get("kind"), "duration_ms": item.get("durationMs") }) }).await;
+                    }
+                    // A subagent's news between turns (it finished after its
+                    // parent's turn ended): background work, not a tool the
+                    // agent is running; as a ToolUse it marked the agent busy
+                    // with no turn to end it (found 2026-12-07).
+                    "subAgentActivity" | "collabAgentToolCall"
+                        if self.current_turn.lock().unwrap().is_none() =>
+                    {
+                        send(SessionEvent::Status {
+                            raw: json!({ "type": "subagent_activity", "kind": item.get("kind"), "id": item.get("id") }),
+                        })
+                        .await;
                     }
                     _ => {
                         // Only tool items: an approval names one by id, and
@@ -511,6 +595,14 @@ impl CodexSession {
                     }
                     "userMessage" | "reasoning" | "hookPrompt" | "contextCompaction"
                     | "extension" | "sleep" => {}
+                    "subAgentActivity" | "collabAgentToolCall"
+                        if self.current_turn.lock().unwrap().is_none() =>
+                    {
+                        send(SessionEvent::Status {
+                            raw: json!({ "type": "subagent_activity", "kind": item.get("kind"), "id": item.get("id") }),
+                        })
+                        .await;
+                    }
                     _ => {
                         if let Some(id) = item.get("id").and_then(|i| i.as_str()) {
                             self.items.lock().unwrap().remove(id);
@@ -1245,6 +1337,9 @@ impl CodexSession {
         if let Some(m) = self.model.lock().unwrap().clone() {
             p["model"] = json!(m);
         }
+        if let Some(e) = self.effort.lock().unwrap().clone() {
+            p["effort"] = json!(codex_effort(&e));
+        }
         p
     }
 
@@ -1395,6 +1490,115 @@ impl SessionHandle for CodexSession {
 
     fn hosted(&self) -> bool {
         self.rpc.host.is_some()
+    }
+
+    async fn recap_text(&self, prompt: &str) -> Result<Option<String>> {
+        // A recap apart from the conversation (PROPOSALS-2026-12-B §B-7): a
+        // second app server forks the thread without saving the fork, asks
+        // in a read-only sandbox, and goes away. The agent's own thread and
+        // its events are not touched.
+        let spec = ProcessSpec {
+            codex_bin: self.codex_bin.clone(),
+            cwd: PathBuf::from(&self.cwd),
+            config_overrides: vec![(
+                format!("projects.{}.trust_level", toml_str(&self.cwd)),
+                toml_str("trusted"),
+            )],
+            extra_env: vec![(
+                "CODEX_INTERNAL_ORIGINATOR_OVERRIDE".to_owned(),
+                "aspen".to_owned(),
+            )],
+            extra_args: Vec::new(),
+        };
+        let (rpc, mut inbound) = RpcClient::spawn(&spec)?;
+        let run = async {
+            rpc.call(
+                "initialize",
+                json!({ "clientInfo": { "name": "aspen", "title": "Aspen", "version": env!("CARGO_PKG_VERSION") }, "capabilities": null }),
+                Duration::from_secs(30),
+            )
+            .await?;
+            rpc.notify("initialized", json!({})).await?;
+            let fork = rpc
+                .call(
+                    "thread/fork",
+                    json!({
+                        "threadId": self.thread(), "ephemeral": true, "excludeTurns": true,
+                        "cwd": self.cwd, "approvalPolicy": "never", "sandbox": "read-only",
+                    }),
+                    CALL_TIMEOUT,
+                )
+                .await?;
+            let tid = fork
+                .pointer("/thread/id")
+                .and_then(|i| i.as_str())
+                .ok_or_else(|| anyhow!("the recap fork has no thread id"))?
+                .to_owned();
+            rpc.call(
+                "turn/start",
+                json!({ "threadId": tid, "input": [{ "type": "text", "text": prompt, "text_elements": [] }] }),
+                CALL_TIMEOUT,
+            )
+            .await?;
+            let mut last = String::new();
+            while let Some(msg) = inbound.recv().await {
+                match msg {
+                    Inbound::Notification { method, params } => match method.as_str() {
+                        "item/completed" => {
+                            let item = params.get("item").cloned().unwrap_or(Value::Null);
+                            if item.get("type").and_then(|t| t.as_str()) == Some("agentMessage") {
+                                if let Some(t) = item.get("text").and_then(|t| t.as_str()) {
+                                    last = t.to_owned();
+                                }
+                            }
+                        }
+                        "turn/completed" => break,
+                        _ => {}
+                    },
+                    Inbound::Request { id, .. } => {
+                        // Read-only and never asks; refuse anything that does.
+                        let _ = rpc.respond_error(id, "a recap runs no tools").await;
+                    }
+                    Inbound::Exited(_) => break,
+                    Inbound::Stderr(_) => {}
+                }
+            }
+            Ok::<_, anyhow::Error>(last)
+        };
+        let out = tokio::time::timeout(Duration::from_secs(120), run).await;
+        rpc.kill();
+        match out {
+            Ok(Ok(t)) if !t.trim().is_empty() => Ok(Some(t.trim().to_owned())),
+            Ok(Ok(_)) => Err(anyhow!("the recap came back empty")),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(anyhow!("the recap took longer than two minutes")),
+        }
+    }
+
+    async fn reload(&self) -> Result<Value> {
+        // Aspen's skills changed (§B-4): the root again, then a fresh list.
+        let root = self.skills_root.lock().unwrap().clone();
+        if let Some(root) = root {
+            self.rpc
+                .call(
+                    "skills/extraRoots/set",
+                    json!({ "extraRoots": [root] }),
+                    Duration::from_secs(20),
+                )
+                .await?;
+        }
+        self.load_skills(true).await;
+        Ok(json!({ "skills": self.runtime.lock().unwrap().skills.len() }))
+    }
+
+    async fn set_effort(&self, effort: Option<&str>) -> Result<()> {
+        // From the next turn (`turn/start` carries it); kept in the host's
+        // note for a node that takes the agent back.
+        *self.effort.lock().unwrap() = effort.map(str::to_owned);
+        if let Some(h) = &self.rpc.host {
+            h.memo("codex_effort", json!(effort));
+        }
+        Ok(())
     }
 
     fn detach(&self) {

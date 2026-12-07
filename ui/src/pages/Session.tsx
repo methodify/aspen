@@ -3293,8 +3293,17 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             ))}
           </select>
           </MenuField>
-          {(agent?.harness ?? "claude") === "claude" && (
-            <MenuField label="effort" hint={agent?.live ? "how hard the model thinks; applies now without running a turn, and on later starts" : "how hard the model thinks; applies from the agent's next start"}>
+          {(
+            <MenuField
+              label="effort"
+              hint={
+                !agent?.live
+                  ? "how hard the model thinks; applies from the agent's next start"
+                  : agent?.harness === "codex"
+                    ? "how hard the model thinks; applies from the next turn (Codex calls max xhigh)"
+                    : "how hard the model thinks; applies now without running a turn, and on later starts"
+              }
+            >
               <select
                 className="ctl-select"
                 value={agent?.effort ?? ""}

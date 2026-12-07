@@ -671,6 +671,13 @@ impl SessionHandle for ClaudeSession {
         self.host.is_some()
     }
 
+    async fn set_effort(&self, effort: Option<&str>) -> Result<()> {
+        // Claude's own `/effort` command: local to the CLI, no model turn.
+        self.send_user(format!("/effort {}", effort.unwrap_or("auto")))
+            .await
+            .map(|_| ())
+    }
+
     fn detach(&self) {
         if let Some(h) = &self.host {
             h.detach();

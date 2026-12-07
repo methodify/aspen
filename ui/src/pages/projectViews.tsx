@@ -1,6 +1,8 @@
 // A project's views beside its desk (PROPOSALS-2026-11-A §A-6): the team,
 // the charter and the operator's notes, and the activity.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
+import "./view.css";
 import { Link } from "react-router-dom";
 import { api, type Agent, type Board, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
 import { Meter, presenceOf, relTime } from "../components";
@@ -311,31 +313,71 @@ function download(blob: Blob, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** One file opened: text shown (and edited), an image shown, anything
- *  else offered as a download. */
-function FilePreview({ board, file, version, readOnly, onSaved }: { board: Board; file: ProjectFile; version: string | null; readOnly: boolean; onSaved: () => void }) {
+/** A path inside the project, from a reference in `from` (a file there). */
+function projectPath(from: string, rel: string): string {
+  const base = rel.startsWith("/") ? [] : from.split("/").slice(0, -1);
+  for (const part of rel.replace(/^\//, "").split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") base.pop();
+    else base.push(part);
+  }
+  return base.join("/");
+}
+
+/** An image a project document refers to: fetched from the project's files. */
+function ProjectImg({ board, path, alt }: { board: Board; path: string; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let u: string | null = null;
+    let stop = false;
+    api
+      .projectFileBlob(board.id, path)
+      .then((b) => {
+        if (stop) return;
+        u = URL.createObjectURL(b);
+        setUrl(u);
+      })
+      .catch(() => {});
+    return () => {
+      stop = true;
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [board.id, path]);
+  return url ? <img src={url} alt={alt} /> : <span className="mono-meta">[{alt || path}]</span>;
+}
+
+/** One file opened, read the way the file viewer reads it (fileBody.tsx):
+ *  markdown rendered (or its source), JSON indented, text with line
+ *  numbers, images and PDFs shown; text files can be edited. */
+function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { board: Board; file: ProjectFile; version: string | null; readOnly: boolean; onSaved: () => void; onOpen: (path: string) => void }) {
   const [text, setText] = useState<string | null>(null);
-  const [img, setImg] = useState<string | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [kind, setKind] = useState<FileKind | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [mode, setMode] = useState<"rendered" | "source">("rendered");
   useEffect(() => {
     let url: string | null = null;
     let stop = false;
     setText(null);
-    setImg(null);
+    setBlobUrl(null);
+    setKind(null);
     setErr(null);
     setEdit(null);
     api
       .projectFileBlob(board.id, file.path, version ?? undefined)
       .then(async (b) => {
         if (stop) return;
-        if (b.type.startsWith("image/")) {
+        const k = kindOf(b.type, file.path);
+        setKind(k);
+        if (k === "image" || k === "pdf") {
           url = URL.createObjectURL(b);
-          setImg(url);
-        } else if (b.type.startsWith("text/") || b.type.startsWith("application/json")) {
-          setText(await b.text());
-        } else setErr(`binary file (${size(b.size)}): to open it, download it`);
+          setBlobUrl(url);
+        } else if (k === "markdown" || k === "json" || k === "text") {
+          if (b.size > 4 * 1024 * 1024) setErr(`over 4 MB (${size(b.size)}), too large to show as text. To see it, download it.`);
+          else setText(await b.text());
+        } else setErr(`a binary file (${size(b.size)}). To open it, download it.`);
       })
       .catch((e) => !stop && setErr(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -355,20 +397,51 @@ function FilePreview({ board, file, version, readOnly, onSaved }: { board: Board
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)))
       .finally(() => setSaving(false));
   };
+  const body = (() => {
+    if (blobUrl && kind === "image") return <img src={blobUrl} alt={file.path} className="project-file-img" />;
+    if (blobUrl && kind === "pdf") return <iframe className="view-frame project-file-frame" src={blobUrl} title={file.path} />;
+    if (text === null) return null;
+    if (kind === "markdown" && mode === "rendered")
+      return (
+        <MarkdownBody
+          text={text}
+          img={(src, alt) => (isExternal(src) ? <img src={src} alt={alt} /> : <ProjectImg board={board} path={projectPath(file.path, src)} alt={alt} />)}
+          link={(href, children) =>
+            isExternal(href) ? (
+              <a href={href} target="_blank" rel="noreferrer">{children}</a>
+            ) : (
+              <button type="button" className="link" onClick={() => onOpen(projectPath(file.path, href.split("#")[0]))}>{children}</button>
+            )
+          }
+        />
+      );
+    if (kind === "json" && mode === "rendered") return <Numbered text={prettyJson(text)} />;
+    return <Numbered text={text} />;
+  })();
   return (
     <div className="project-file-preview">
-      {version && <div className="mono-meta">an earlier version ({version.slice(0, 10)})</div>}
-      {err && <div className="mono-meta">{err}</div>}
-      {img && <img src={img} alt={file.path} className="project-file-img" />}
-      {text !== null && edit === null && (
-        <>
-          <pre className="project-act-pre project-file-text">{text}</pre>
-          {!readOnly && !version && (
-            <button type="button" className="btn ghost sm" onClick={() => setEdit(text)}>
-              edit
-            </button>
+      {(version || hasModes(kind)) && edit === null && (
+        <div className="project-compose-row">
+          {version && <span className="mono-meta">an earlier version ({version.slice(0, 10)})</span>}
+          <span style={{ flex: 1 }} />
+          {hasModes(kind) && text !== null && (
+            <span className="seg">
+              <button type="button" className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>
+                {kind === "json" ? "pretty" : "rendered"}
+              </button>
+              <button type="button" className={mode === "source" ? "on" : ""} onClick={() => setMode("source")}>
+                source
+              </button>
+            </span>
           )}
-        </>
+        </div>
+      )}
+      {err && <div className="mono-meta">{err}</div>}
+      {edit === null && body && <div className="project-file-body view-body">{body}</div>}
+      {text !== null && edit === null && !readOnly && !version && (
+        <button type="button" className="btn ghost sm" onClick={() => setEdit(text)}>
+          edit
+        </button>
       )}
       {edit !== null && (
         <>
@@ -528,7 +601,19 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
                 ))}
               </div>
             )}
-            {isOpen && <FilePreview board={board} file={f} version={open?.version ?? null} readOnly={readOnly} onSaved={() => void load()} />}
+            {isOpen && (
+              <FilePreview
+                board={board}
+                file={f}
+                version={open?.version ?? null}
+                readOnly={readOnly}
+                onSaved={() => void load()}
+                onOpen={(p) => {
+                  if (files.some((x) => x.path === p)) setOpen({ path: p, version: null, history: false });
+                  else setErr(`${p} is not one of this project's files`);
+                }}
+              />
+            )}
           </div>
         );
       })}

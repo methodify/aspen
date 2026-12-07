@@ -114,6 +114,9 @@ pub struct ManagedSession {
     pub spawned_at: f64,
 }
 
+/// What a runtime without its own recap command is asked.
+const RECAP_PROMPT: &str = "Write a short recap of this session for the person who is coming back to it: what you were asked, what you did, where things stand now, and what is next or waiting on them. Use a few short paragraphs or bullets. Do not run any tools.";
+
 /// A session ready to go live: what `install` needs.
 struct Installed {
     name: String,
@@ -1835,11 +1838,21 @@ impl Node {
         let mut extra_args = crate::settings::split_args(&defaults, opts.extra_args.as_deref())?;
         // The operator's effort for this agent (A-10), after the runtime's
         // defaults so it wins.
-        if harness == Harness::Claude {
-            if let Some(e) = self.inner.store.agent_effort(name) {
+        let effort = self.inner.store.agent_effort(name);
+        match (harness, effort.as_deref()) {
+            (Harness::Claude, Some(e)) => {
                 extra_args.push("--effort".into());
-                extra_args.push(e);
+                extra_args.push(e.to_owned());
             }
+            (Harness::Codex, Some(e)) => {
+                // Codex: the start's config, and every turn (§B-3).
+                extra_args.push("-c".into());
+                extra_args.push(format!(
+                    "model_reasoning_effort=\"{}\"",
+                    aspen_codex::session::codex_effort(e)
+                ));
+            }
+            _ => {}
         }
         // Plugins by scope (plugins.rs): every enclosing rule's plugin, at
         // its cached version, as plugin dirs — for harnesses that take them.
@@ -1860,14 +1873,18 @@ impl Node {
             }
             _ => (Vec::new(), Vec::new()),
         };
-        let mut plugin_dirs: Vec<String> = active_plugins.iter().map(|a| a.path.clone()).collect();
-        // Skills from Aspen's library (PROPOSALS-2026-11-F): one plugin
-        // folder per agent, always there, so a skill added later reaches it.
-        if harness == Harness::Claude && caps.plugin_dirs {
-            if let Some(dir) = crate::skilllib::prepare(&self.inner, name, &repo) {
-                plugin_dirs.push(dir);
+        let plugin_dirs: Vec<String> = active_plugins.iter().map(|a| a.path.clone()).collect();
+        // Skills from Aspen's library (PROPOSALS-2026-11-F): one folder per
+        // agent, always there, so a skill added later reaches it. Claude
+        // takes it as a plugin, Codex its skills as a root (2026-12-B §B-4).
+        let skills = match harness {
+            Harness::Claude if caps.plugin_dirs => {
+                crate::skilllib::prepare(&self.inner, name, &repo)
             }
-        }
+            Harness::Codex => crate::skilllib::prepare(&self.inner, name, &repo)
+                .map(|d| format!("{}/skills", d.trim_end_matches(['/', '\\']))),
+            _ => None,
+        };
         if !missing_plugins.is_empty() {
             let note = format!("started without plugins: {}", missing_plugins.join(", "));
             spawn_note = Some(match spawn_note {
@@ -1892,6 +1909,8 @@ impl Node {
         let host = self.host_launch(name);
         let spec = aspen_core::SpawnSpec {
             host,
+            effort,
+            skills,
             repo: repo.clone(),
             session_id,
             resume: opts.resume.clone(),
@@ -2280,6 +2299,8 @@ impl Node {
             node_api: None,
             env: Vec::new(),
             host: None,
+            effort: self.inner.store.agent_effort(name),
+            skills: None,
         };
         let (handle, adapter_rx) = adapter.attach(conn, spec).await?;
         let from_version = nm
@@ -2358,7 +2379,13 @@ impl Node {
                         break;
                     }
                 }
-                if sess.handle.mcp_toggle("aspen", false).await.is_ok() {
+                if sess.harness == Harness::Codex {
+                    // Codex reloads its MCP servers from config, which starts
+                    // the `aspen` bridge again on this node (2026-12-B §B-5).
+                    if let Err(e) = sess.handle.mcp_reconnect("aspen").await {
+                        tracing::warn!(agent = %sess.name, err = %e, "aspen tools not reloaded after taking the agent back");
+                    }
+                } else if sess.handle.mcp_toggle("aspen", false).await.is_ok() {
                     if let Err(e) = sess.handle.mcp_toggle("aspen", true).await {
                         tracing::warn!(agent = %sess.name, err = %e, "aspen tools not turned back on after taking the agent back");
                     }
@@ -4012,18 +4039,10 @@ impl Node {
                 return Err(anyhow!("effort is one of {}", EFFORTS.join(", ")));
             }
         }
-        let row = self.agent_row(name)?;
-        if row.harness != Harness::Claude {
-            return Err(anyhow!(
-                "effort is set for Claude sessions (this one runs on {})",
-                row.harness.as_str()
-            ));
-        }
+        self.agent_row(name)?;
         self.inner.store.set_agent_effort(name, effort)?;
         if let Some(sess) = self.inner.live(name) {
-            sess.handle
-                .send_user(format!("/effort {}", effort.unwrap_or("auto")))
-                .await?;
+            sess.handle.set_effort(effort).await?;
         }
         let _ =
             self.inner
@@ -4110,6 +4129,16 @@ impl Node {
                 "unsupported: {} has no recap of its own",
                 sess.harness
             ));
+        }
+        // A runtime that writes the recap apart from the conversation
+        // (Codex, PROPOSALS-2026-12-B §B-7): no side turn, any time.
+        let started = std::time::Instant::now();
+        if let Some(text) = sess.handle.recap_text(RECAP_PROMPT).await? {
+            return Ok(serde_json::json!({
+                "text": text,
+                "took_ms": started.elapsed().as_millis() as u64,
+                "at": crate::store::now_epoch(),
+            }));
         }
         if sess.turn_state() == TurnState::Busy {
             return Err(anyhow!(
@@ -4924,6 +4953,36 @@ async fn pump(
                 if cur.is_empty() {
                     *cur = servers.clone();
                 }
+            }
+            SessionEvent::Status { raw }
+                if raw.get("type").and_then(|t| t.as_str()) == Some("subagent_activity") =>
+            {
+                // A subagent started or finished while the agent is idle
+                // (Codex): the ledger again, with settled notices.
+                let inner2 = inner.clone();
+                let sess2 = sess.clone();
+                tokio::spawn(async move {
+                    let (now_running, counts) = derive_activity(&inner2, &sess2).await;
+                    *sess2.activity_counts.lock().unwrap() = counts;
+                    let link = format!("/session/{}", sess2.name);
+                    let mut prev = sess2.running_acts.lock().unwrap();
+                    for (key, label) in prev.iter() {
+                        if !now_running.contains_key(key) {
+                            let kind = key.split(':').next().unwrap_or("task");
+                            crate::notify::raise(
+                                &inner2,
+                                &sess2.name,
+                                "activity_settled",
+                                &format!("{kind} settled for @{}", sess2.name),
+                                Some(label),
+                                Some(&link),
+                            );
+                        }
+                    }
+                    *prev = now_running;
+                    drop(prev);
+                    crate::federation::broadcast_roster(&inner2);
+                });
             }
             SessionEvent::Status { raw }
                 if raw.get("type").and_then(|t| t.as_str()) == Some("mcp_startup") =>

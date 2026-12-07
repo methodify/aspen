@@ -71,6 +71,12 @@ pub struct SpawnSpec {
     /// Run the runtime under an agent host so it outlives this node
     /// (PROPOSALS-2026-12-A); None: a child of the node, as before.
     pub host: Option<crate::host::HostLaunch>,
+    /// How hard the model thinks (Aspen's words: low … max), for runtimes
+    /// that take it per session rather than as an argument.
+    pub effort: Option<String>,
+    /// The agent's skills from Aspen's library (PROPOSALS-2026-11-F): for
+    /// Claude a plugin folder, for Codex the folder of skills inside it.
+    pub skills: Option<String>,
 }
 
 /// One harness: how to spawn its sessions and read its store.
@@ -178,6 +184,23 @@ pub trait SessionHandle: Send + Sync {
         Err(Unsupported {
             harness: self.harness(),
             what: "context usage",
+        }
+        .into())
+    }
+    /// A recap the runtime writes apart from the conversation (Codex: an
+    /// ephemeral fork). None: the runtime has its own command for it
+    /// (Claude's `/recap`), run as a side turn.
+    async fn recap_text(&self, prompt: &str) -> Result<Option<String>> {
+        let _ = prompt;
+        Ok(None)
+    }
+    /// Set how hard the model thinks (Aspen's words: low … max; None: the
+    /// model's default), from the next turn or at once.
+    async fn set_effort(&self, effort: Option<&str>) -> Result<()> {
+        let _ = effort;
+        Err(Unsupported {
+            harness: self.harness(),
+            what: "setting the effort",
         }
         .into())
     }

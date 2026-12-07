@@ -186,7 +186,8 @@ pub fn refresh_live(inner: &Arc<NodeInner>) {
     tokio::spawn(async move {
         let agents = inner.store.agents().unwrap_or_default();
         for a in agents {
-            if a.harness != aspen_core::Harness::Claude || inner.live(&a.name).is_none() {
+            // Claude reloads its plugins; Codex its skills root (§B-4).
+            if inner.live(&a.name).is_none() {
                 continue;
             }
             let Some(dir) = folder(&inner, &a.name) else {

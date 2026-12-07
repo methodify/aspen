@@ -595,11 +595,40 @@ pub async fn serve(
                     }
                 }
             }
+            let hosted = shutdown_node
+                .inner
+                .live(&name)
+                .is_some_and(|s| s.handle.hosted());
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(8),
                 shutdown_node.shutdown_for_restart(&name),
             )
             .await;
+            // Stopped by this node on its way down: its host's file must not
+            // read as "exited while the node was away" at the next start,
+            // which would keep the agent stopped instead of resuming it.
+            if hosted {
+                if let Some(dd) = shutdown_node.inner.data_dir.as_deref() {
+                    let f = dd
+                        .join("hosts")
+                        .join(aspen_core::host::registry_name(&name));
+                    // The host writes the exit into its file as the agent
+                    // ends; wait for that write, then remove the file.
+                    for _ in 0..25 {
+                        let done = std::fs::read(&f)
+                            .ok()
+                            .and_then(|b| {
+                                serde_json::from_slice::<aspen_core::host::Registry>(&b).ok()
+                            })
+                            .is_none_or(|r| r.exited.is_some());
+                        if done {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    let _ = std::fs::remove_file(&f);
+                }
+            }
         }
         if kept > 0 {
             // Let the last acknowledgements reach the hosts.

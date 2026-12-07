@@ -242,8 +242,10 @@ answer) completes.
 - `files()` for replication lists the rollout and its history base; the
   fork's parent must exist on the target (Phase 3 places both).
 - No per-project memory dir: Codex memory is global (`memories_1.sqlite`).
-- Activities: `collabAgentToolCall` / `subAgentActivity` are shown as
-  tool cards, not yet in the activity ledger.
+- Activities (v0.60.0): Codex's own subagents are in the activity ledger,
+  read from their rollouts (`session_meta.source.subagent.thread_spawn`
+  names the parent; running until the last `task_started` has a
+  `task_complete`). Background terminals (unified exec) are not yet.
 - Elicitations from third-party MCP servers are declined.
 - The console's deny message is not delivered to Codex (no channel for
   it in the approval response).

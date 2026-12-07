@@ -46,6 +46,18 @@ pub struct RolloutMeta {
     pub cli_version: Option<String>,
     /// A fork's inherited prefix: (parent thread id, exclusive end ordinal).
     pub history_base: Option<(String, u64)>,
+    /// Set when the thread is one of Codex's own subagents (`spawn_agent`):
+    /// not a session of its own, but background work of its parent.
+    pub spawned_by: Option<SpawnedBy>,
+}
+
+/// A subagent thread's parent and name (`session_meta.source.subagent`).
+#[derive(Debug, Clone)]
+pub struct SpawnedBy {
+    pub parent: String,
+    pub nickname: Option<String>,
+    pub path: Option<String>,
+    pub role: Option<String>,
 }
 
 /// Every rollout file under the sessions tree, newest directory first.
@@ -109,7 +121,62 @@ pub fn read_meta(path: &Path) -> Option<RolloutMeta> {
                 h.get("end_ordinal_exclusive")?.as_u64()?,
             ))
         }),
+        spawned_by: p
+            .pointer("/source/subagent/thread_spawn")
+            .and_then(|t| {
+                let s = |k: &str| t.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+                Some(SpawnedBy {
+                    parent: s("parent_thread_id")?,
+                    nickname: s("agent_nickname").or_else(|| s("nickname")),
+                    path: s("agent_path"),
+                    role: s("agent_role"),
+                })
+            })
+            .or_else(|| {
+                // Older rollouts name the parent at the top.
+                (s("thread_source").as_deref() == Some("subagent")).then(|| SpawnedBy {
+                    parent: s("parent_thread_id").unwrap_or_default(),
+                    nickname: s("agent_nickname"),
+                    path: s("agent_path"),
+                    role: None,
+                })
+            }),
     })
+}
+
+/// A subagent's state from its own rollout: (running, ended at, its task).
+/// Running while its last `task_started` has no `task_complete` after it.
+fn subagent_state(lines: &[Value]) -> (bool, Option<String>, Option<String>) {
+    let mut running = false;
+    let mut ended: Option<String> = None;
+    let mut task: Option<String> = None;
+    for l in lines {
+        if l.get("type").and_then(|t| t.as_str()) != Some("event_msg") {
+            continue;
+        }
+        let p = &l["payload"];
+        match p.get("type").and_then(|t| t.as_str()) {
+            Some("task_started") => running = true,
+            Some("task_complete") | Some("turn_aborted") => {
+                running = false;
+                ended = l
+                    .get("timestamp")
+                    .and_then(|t| t.as_str())
+                    .map(str::to_owned);
+            }
+            Some("item_completed")
+                if task.is_none()
+                    && p["item"].get("type").and_then(|t| t.as_str()) == Some("UserMessage") =>
+            {
+                let t = item_text(&p["item"]);
+                if !t.trim().is_empty() {
+                    task = Some(t.trim().chars().take(300).collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    (running, ended, task)
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -192,6 +259,87 @@ impl CodexStore {
             .filter_map(|p| self.meta_cached(&p).map(|m| (p, m)))
             .filter(|(_, m)| same_dir(&m.cwd, repo))
             .collect()
+    }
+
+    /// The turn that holds an item (a message's `uuid` in the console), for
+    /// a fork through it (PROPOSALS-2026-12-B §B-6).
+    pub fn turn_of(&self, thread_id: &str, item_id: &str) -> Option<String> {
+        let path = self.rollout_path(thread_id)?;
+        let lines = read_lines_with_history(self, &path, 0).ok()?;
+        lines.iter().find_map(|l| {
+            let p = l.get("payload")?;
+            (p.pointer("/item/id")?.as_str()? == item_id)
+                .then(|| p.get("turn_id")?.as_str().map(str::to_owned))?
+        })
+    }
+
+    /// The repo's sessions: its rollouts without Codex's own subagents.
+    fn sessions_for(&self, repo: &Path) -> Vec<(PathBuf, RolloutMeta)> {
+        self.rollouts_for(repo)
+            .into_iter()
+            .filter(|(_, m)| m.spawned_by.is_none())
+            .collect()
+    }
+
+    /// A thread's subagents (PROPOSALS-2026-12-B §B-2) as ledger entries,
+    /// shaped like Claude's (`aspen_claude::activity::Activity`). One
+    /// started before `since` (the agent's current process) and still
+    /// marked running is stopped: its process went with the old one.
+    pub fn subagent_activities(&self, repo: &Path, sid: &str, since: Option<f64>) -> Vec<Value> {
+        let mut out = Vec::new();
+        for (path, meta) in self.rollouts_for(repo) {
+            let Some(sp) = meta.spawned_by.as_ref().filter(|sp| sp.parent == sid) else {
+                continue;
+            };
+            let lines = read_lines(&path).unwrap_or_default();
+            let (running, ended, task) = subagent_state(&lines);
+            let started = meta.timestamp.clone();
+            let stale = running
+                && since.is_some_and(|s| {
+                    started
+                        .as_deref()
+                        .and_then(aspen_core::time::parse_iso)
+                        .is_some_and(|t| t < s)
+                });
+            let status = if stale {
+                "stopped"
+            } else if running {
+                "running"
+            } else {
+                "completed"
+            };
+            let name = sp
+                .path
+                .as_deref()
+                .and_then(|p| p.rsplit('/').next())
+                .filter(|n| !n.is_empty())
+                .map(|n| n.replace('_', " "))
+                .or_else(|| sp.nickname.clone())
+                .unwrap_or_else(|| "subagent".into());
+            out.push(json!({
+                "id": meta.thread_id,
+                "kind": "agent",
+                "label": name,
+                "tool_use_id": "",
+                "started_at": started,
+                "ended_at": if running && !stale { None } else { ended },
+                "status": status,
+                "detail": {
+                    "agent_type": sp.role.clone().or_else(|| sp.nickname.clone()),
+                    "nickname": sp.nickname,
+                    "path": sp.path,
+                    "prompt": task,
+                },
+                "has_transcript": true,
+            }));
+        }
+        out.sort_by(|a, b| {
+            a["started_at"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(b["started_at"].as_str().unwrap_or(""))
+        });
+        out
     }
 }
 
@@ -588,7 +736,7 @@ impl SessionStore for CodexStore {
     }
     fn enumerate(&self, repo: &Path) -> Result<Vec<SessionInfo>> {
         let mut out = Vec::new();
-        for (path, meta) in self.rollouts_for(repo) {
+        for (path, meta) in self.sessions_for(repo) {
             let lines = read_lines(&path).unwrap_or_default();
             let mut user_messages = 0usize;
             let mut title: Option<String> = None;
@@ -710,14 +858,30 @@ impl SessionStore for CodexStore {
             None => Value::Null,
         }
     }
-    fn activities(&self, _repo: &Path, _sid: &str, _since: Option<f64>) -> Vec<Value> {
-        Vec::new()
+    fn activities(&self, repo: &Path, sid: &str, since: Option<f64>) -> Vec<Value> {
+        self.subagent_activities(repo, sid, since)
     }
-    fn activity_counts(&self, _repo: &Path, _sid: Option<&str>, _since: Option<f64>) -> Value {
-        json!({ "running": 0, "agents": 0, "tasks": 0, "workflows": 0, "monitors": 0 })
+    fn activity_counts(&self, repo: &Path, sid: Option<&str>, since: Option<f64>) -> Value {
+        let running = sid
+            .map(|s| {
+                self.subagent_activities(repo, s, since)
+                    .iter()
+                    .filter(|a| a["status"] == "running")
+                    .count()
+            })
+            .unwrap_or(0);
+        json!({ "running": running, "agents": running, "tasks": 0, "workflows": 0, "monitors": 0 })
     }
-    fn subagent(&self, _repo: &Path, _sid: &str, agent_id: &str) -> Result<Vec<Value>> {
-        anyhow::bail!("codex sessions have no subagent transcripts (agent {agent_id})")
+    fn subagent(&self, _repo: &Path, sid: &str, agent_id: &str) -> Result<Vec<Value>> {
+        // A Codex subagent is a thread of its own: its rollout, when it is
+        // this session's.
+        let path = self
+            .rollout_path(agent_id)
+            .with_context(|| format!("no rollout for subagent {agent_id}"))?;
+        match self.meta_cached(&path).and_then(|m| m.spawned_by) {
+            Some(sp) if sp.parent == sid => Ok(rehydrate_lines(&read_lines(&path)?)),
+            _ => anyhow::bail!("{agent_id} is not a subagent of this session"),
+        }
     }
     fn project_dirs(&self, _repo: &Path) -> ProjectDirs {
         let home = codex_home();
@@ -732,7 +896,7 @@ impl SessionStore for CodexStore {
     fn discover_repos(&self) -> Vec<(PathBuf, usize)> {
         let mut by_cwd: HashMap<PathBuf, usize> = HashMap::new();
         for p in rollout_files() {
-            if let Some(m) = self.meta_cached(&p) {
+            if let Some(m) = self.meta_cached(&p).filter(|m| m.spawned_by.is_none()) {
                 if m.cwd.is_dir() {
                     *by_cwd.entry(m.cwd).or_default() += 1;
                 }
@@ -757,6 +921,41 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_subagent_rollout_names_its_parent_and_says_when_it_is_done() {
+        // Line shapes from a real `spawn_agent` run (codex-cli 0.153.4).
+        let t = tempfile::tempdir().unwrap();
+        let p = t
+            .path()
+            .join("rollout-2026-12-07T10-38-40-01a251cd-06bf-7df3-b72c-ded05105cee4.jsonl");
+        let meta = json!({"timestamp":"2026-12-07T18:38:40.838Z","type":"session_meta","payload":{
+            "id":"01a251cd-06bf-7df3-b72c-ded05105cee4","forked_from_id":"P","parent_thread_id":"P",
+            "timestamp":"2026-12-07T18:38:40.835Z","cwd":"/r","originator":"codex_exec",
+            "source":{"subagent":{"thread_spawn":{"parent_thread_id":"P","depth":1,"agent_path":"/root/sleep_command","agent_nickname":"Plato","agent_role":null}}},
+            "thread_source":"subagent"}});
+        let started = json!({"timestamp":"2026-12-07T18:38:41Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}});
+        let asked = json!({"timestamp":"2026-12-07T18:38:41Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"run sleep 20"}]}}});
+        let done = json!({"timestamp":"2026-12-07T18:39:02Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}});
+        let write = |lines: &[&Value]| {
+            let text: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            std::fs::write(&p, text.join("\n") + "\n").unwrap();
+        };
+        write(&[&meta, &started, &asked]);
+        let m = read_meta(&p).unwrap();
+        let sp = m.spawned_by.unwrap();
+        assert_eq!(sp.parent, "P");
+        assert_eq!(sp.nickname.as_deref(), Some("Plato"));
+        assert_eq!(sp.path.as_deref(), Some("/root/sleep_command"));
+        let (running, ended, task) = subagent_state(&read_lines(&p).unwrap());
+        assert!(running);
+        assert!(ended.is_none());
+        assert_eq!(task.as_deref(), Some("run sleep 20"));
+        write(&[&meta, &started, &asked, &done]);
+        let (running, ended, _) = subagent_state(&read_lines(&p).unwrap());
+        assert!(!running);
+        assert_eq!(ended.as_deref(), Some("2026-12-07T18:39:02Z"));
+    }
 
     #[test]
     fn epoch_parse() {

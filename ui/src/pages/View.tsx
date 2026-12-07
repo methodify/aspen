@@ -6,8 +6,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { api, ApiError, type FileStat } from "../api";
 import { ErrorBar, relTime } from "../components";
 import { linkifyPaths } from "../pathLinks";
@@ -16,18 +14,9 @@ import { ServeFolder } from "../serveFolder";
 import { canShareFiles, copyFile, prepareFile, qualifiedAgent, shareFile, TapAgain, type AspenFileRef } from "../fileActions";
 import "./view.css";
 import { fmtBytes } from "./sessionExtras";
+import { hasModes, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
 
 type Mode = "rendered" | "source";
-
-function kindOf(media: string, name: string): "image" | "markdown" | "pdf" | "json" | "text" | "binary" {
-  if (media.startsWith("image/")) return "image";
-  if (media === "application/pdf") return "pdf";
-  if (media === "text/markdown" || /\.(md|markdown)$/i.test(name)) return "markdown";
-  if (media === "application/json" || /\.json$/i.test(name)) return "json";
-  if (media.startsWith("text/") || media === "application/x-ndjson" || media === "application/toml" || media === "application/x-yaml" || media === "application/javascript" || media === "application/xml")
-    return "text";
-  return "binary";
-}
 
 export default function View(props: { agent?: string; path?: string; embedded?: boolean } = {}) {
   const { name: routeName = "" } = useParams<{ name: string }>();
@@ -167,14 +156,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   const resolveRel = (src: string) =>
     /^(https?:|data:|blob:)/.test(src) ? src : api.fileUrl(name, joinRel(src));
 
-  const pretty = useMemo(() => {
-    if (kind !== "json" || text === null) return null;
-    try {
-      return JSON.stringify(JSON.parse(text), null, 2);
-    } catch {
-      return text;
-    }
-  }, [kind, text]);
+  const pretty = useMemo(() => (kind !== "json" || text === null ? null : prettyJson(text)), [kind, text]);
 
   const body = (() => {
     if (loading) return <div className="dim">loading from {node ?? "this node"}…</div>;
@@ -191,25 +173,18 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         return <iframe className="view-frame" src={raw} title={stat.name ?? path} />;
       case "markdown":
         return mode === "rendered" ? (
-          <div className="md view-md">
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                // Relative images and links inside the document resolve
-                // against the document's directory, through the viewer.
-                img: ({ src, alt }) => <img src={resolveRel(String(src ?? ""))} alt={alt ?? ""} />,
-                a: ({ href, children }) => {
-                  const h = String(href ?? "");
-                  if (/^(https?:|mailto:|#)/.test(h) || h.startsWith("/view/")) {
-                    return h.startsWith("/view/") ? <Link to={h}>{children}</Link> : <a href={h} target="_blank" rel="noreferrer">{children}</a>;
-                  }
-                  return <Link to={`/view/${encodeURIComponent(name)}?path=${encodeURIComponent(joinRel(h))}`}>{children}</Link>;
-                },
-              }}
-            >
-              {linkifyPaths(text ?? "", name)}
-            </ReactMarkdown>
-          </div>
+          <MarkdownBody
+            text={linkifyPaths(text ?? "", name)}
+            // Relative images and links inside the document resolve
+            // against the document's directory, through the viewer.
+            img={(src, alt) => <img src={resolveRel(src)} alt={alt} />}
+            link={(h, children) => {
+              if (/^(https?:|mailto:|#)/.test(h) || h.startsWith("/view/")) {
+                return h.startsWith("/view/") ? <Link to={h}>{children}</Link> : <a href={h} target="_blank" rel="noreferrer">{children}</a>;
+              }
+              return <Link to={`/view/${encodeURIComponent(name)}?path=${encodeURIComponent(joinRel(h))}`}>{children}</Link>;
+            }}
+          />
         ) : (
           <Numbered text={text ?? ""} />
         );
@@ -246,7 +221,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
           </span>
         )}
         <span style={{ flex: 1 }} />
-        {(kind === "markdown" || kind === "json") && (
+        {hasModes(kind) && (
           <span className="seg">
             <button className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>
               {kind === "json" ? "pretty" : "rendered"}
@@ -296,20 +271,5 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
       )}
       <div className="view-body">{body}</div>
     </div>
-  );
-}
-
-function Numbered({ text }: { text: string }) {
-  const lines = text.split("\n");
-  return (
-    <pre className="view-code">
-      {lines.map((l, i) => (
-        <span key={i} className="view-line">
-          <span className="view-ln">{i + 1}</span>
-          {l}
-          {"\n"}
-        </span>
-      ))}
-    </pre>
   );
 }

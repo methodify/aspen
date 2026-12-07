@@ -18,7 +18,7 @@ use crate::store::CodexStore;
 
 pub fn capabilities() -> HarnessCapabilities {
     HarnessCapabilities {
-        recap: false,
+        recap: true,
         streaming: true,
         interrupt: true,
         mid_turn_inject: true,
@@ -29,7 +29,7 @@ pub fn capabilities() -> HarnessCapabilities {
         set_model: true,
         set_mode: true,
         context_usage: true,
-        reload: false,
+        reload: true,
         slash_commands: false,
         skill_mentions: true,
         subagents: true,
@@ -339,6 +339,19 @@ impl AgentAdapter for CodexAdapter {
                     .unwrap_or_else(|| "aspen".into()),
             }),
             host: spec.host.clone(),
+            effort: spec.effort.clone(),
+            skills_root: spec.skills.clone(),
+            // A branch from a message: the fork keeps the turn that holds it.
+            fork_through: match (&spec.resume, &spec.resume_at, spec.fork) {
+                (Some(t), Some(at), true) => {
+                    let turn = self.store.turn_of(t, at);
+                    if turn.is_none() {
+                        anyhow::bail!("no turn holds message {at} in thread {t}");
+                    }
+                    turn
+                }
+                _ => None,
+            },
         };
         let broker: Arc<dyn aspen_core::PermissionBroker> = match spec.broker.clone() {
             Some(b) => b,

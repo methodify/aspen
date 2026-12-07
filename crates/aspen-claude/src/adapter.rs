@@ -344,6 +344,10 @@ impl AgentAdapter for ClaudeAdapter {
         cfg.extra_args = spec.extra_args.clone();
         cfg.env = spec.env.clone();
         cfg.host = spec.host.clone();
+        if let Some(d) = &spec.skills {
+            cfg.extra_args.push("--plugin-dir".into());
+            cfg.extra_args.push(d.clone());
+        }
         for d in &spec.plugin_dirs {
             cfg.extra_args.push("--plugin-dir".into());
             cfg.extra_args.push(d.clone());

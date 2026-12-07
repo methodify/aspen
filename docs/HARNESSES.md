@@ -122,6 +122,15 @@ from its host without a new process or handshake; what that needs (Claude's hand
 thread and settings, the running turn) the session keeps in the host's notes. `ASPEN_NO_HOST=1`
 starts agents as children of the node, as before.
 
+## 5c. Codex closer to Claude (v0.60.0)
+
+PROPOSALS-2026-12-B: Codex agents get the activity ledger (their subagents), effort (`turn/start`
+`effort`; *max* is *xhigh*), Aspen's skills (`skills/extraRoots/set`, reloaded live), new `aspen`
+tools after an update (`config/mcpServer/reload`), branching from an earlier message (`thread/fork`
+`lastTurnId`), and recap (an ephemeral fork in a short-lived app server). Still Claude-only: cost in
+dollars, deny with a reason, the delivery receipt, plugins and slash commands, workflows, and
+per-agent MCP server changes.
+
 ## 6. The Codex adapter (v0.21)
 
 `crates/aspen-codex` (CODEX_HEADLESS_GUIDE.md is the standalone guide for
