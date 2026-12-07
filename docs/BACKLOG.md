@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-07: Codex closer to Claude; project files that read well (v0.60.0, queued)
+## Shipped — 2026-12-07: Codex closer to Claude; project files that read well (v0.60.0)
 
 Proposal 2026-12-B (PROPOSALS-2026-12-B.md).
 - **Project files read like the file viewer**: markdown rendered (with *rendered / source*), JSON indented, text with line numbers, images and PDFs shown. A link to another project file opens it in the Files tab; images come from the project's files; raw HTML stays text. Edit and earlier versions as before. The file viewer and the Files tab share one renderer (`fileBody.tsx`).
