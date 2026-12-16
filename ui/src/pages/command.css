@@ -24,7 +24,7 @@
 }
 .needs-body { padding: 0 var(--sp-3) var(--sp-3); }
 .needs-kind {
-  font: 700 0.68rem/1 var(--font-display);
+  font: 700 0.68rem/1 var(--font-brand);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   padding: 2px 6px;

@@ -83,7 +83,8 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:7420",
+        // ASPEN_API points it at another node (the console-shots rig).
+        target: process.env.ASPEN_API ?? "http://127.0.0.1:7420",
         ws: true,
       },
     },

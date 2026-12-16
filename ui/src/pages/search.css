@@ -12,5 +12,5 @@ a.search-hit:hover { background: var(--bg-strip-2); color: var(--text-hi); }
 .search-role { min-width: 40px; }
 .search-role.user { color: var(--sig-normal); }
 .search-snippet { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-snippet mark { background: var(--sig-info-dim); color: var(--sig-info); padding: 0 2px; border-radius: 0; }
+.search-snippet mark { background: var(--sig-info-dim); color: var(--sig-info); padding: 0 2px; border-radius: var(--r-xs); }
 .search-when { white-space: nowrap; }

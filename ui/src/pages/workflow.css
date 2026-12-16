@@ -8,7 +8,7 @@
 .wf-phase:hover { background: var(--bg-strip-2); }
 .wf-phase.active { border-color: var(--accent); color: var(--text-hi); background: var(--bg-panel); }
 .wf-phase.live .wf-phase-title::after { content: " ●"; color: var(--sig-busy); }
-.wf-phase-title { font: 600 0.72rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; }
+.wf-phase-title { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  }
 .wf-phase-detail { margin: 0 0 var(--sp-2); }
 .wf-agents { display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--bg-panel); }
 .wf-agent + .wf-agent { border-top: 1px solid var(--line); }
@@ -29,7 +29,7 @@
 .wf-retry { color: var(--sig-waiting); }
 .wf-agent-detail { padding: 4px 12px 12px 96px; display: flex; flex-direction: column; gap: 8px; }
 .wf-kv { display: grid; grid-template-columns: 64px 1fr; gap: 10px; }
-.wf-kv .k { font: 600 0.68rem/1.6 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); }
+.wf-kv .k { font: 600 0.75rem/1.6 var(--font-display); letter-spacing: 0;  color: var(--text-dim); }
 .wf-pre { white-space: pre-wrap; font: 400 0.82rem/1.5 var(--font-mono); color: var(--text-mid); }
 .wf-kv .md { font: 400 0.9rem/1.55 var(--font-body); color: var(--text-hi); }
 .wf-kv .md :is(p, ul, ol, pre) { margin: 0 0 0.5em; }

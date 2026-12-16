@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { scoped } from "./profiles";
-import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
 import { usePoll } from "./hooks";
 import { BoardMeter, Meter, presenceOf, useTheme } from "./components";
@@ -285,14 +285,14 @@ function MeshColumn() {
       </button>
       {NAV.map((n) => (
         <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-item${isActive ? " active" : ""}${n.phone ? " nav-phone" : ""}`} title={n.label}>
-          <span className="nav-key" style={{ color: "var(--text-dim)", width: 14 }}>{n.key}</span>
+          <span className="nav-key">{n.key}</span>
           <span>{n.label}</span>
           {n.label === "Now" && needs > 0 && <span className="badge-count">{needs}</span>}
           {n.label === "Flow" && needs > 0 && <span className="badge-count" title={`${needs} unread for you`}>{needs}</span>}
         </NavLink>
       ))}
       <button type="button" className="nav-item nav-more" onClick={() => setMoreOpen(true)} title={pwaTick.needRefresh ? "More — a new console is ready" : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
-        <span className="nav-key" style={{ color: "var(--text-dim)", width: 14 }}>⋯</span>
+        <span className="nav-key">⋯</span>
         <span>More</span>
         {pwaTick.needRefresh && <span className="rail-wait-pip" title="a new console is ready — reload from More" />}
       </button>
@@ -453,6 +453,17 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
   );
 }
 
+/** An address no page answers: say so, instead of an empty stage. */
+function NoPage() {
+  const loc = useLocation();
+  return (
+    <div className="empty" style={{ padding: 24 }}>
+      <p>This address matches no page: <span className="mono">{loc.pathname}</span></p>
+      <p><Link to="/">Go to Now</Link></p>
+    </div>
+  );
+}
+
 function FlowRedirect() {
   const location = useLocation();
   return <Navigate to={location.pathname.replace(/^\/conversations/, "/flow")} replace />;
@@ -582,7 +593,7 @@ function StatusBar() {
   return (
     <header className="statusbar">
       <span className="sb-zone">
-        <span className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="18" height="18" />ASP<b>E</b>N</span>
+        <span className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="18" height="18" /><span className="brand-word">ASP<b>E</b>N</span></span>
         <button type="button" className="btn ghost sm palette-btn" onClick={() => window.dispatchEvent(new Event("aspen:palette"))} title="command palette (⌘K / ctrl+K)" aria-label="open the command palette">⌘</button>
         <MeshSwitcher node={node} />
         <button type="button" className="sb-new" onClick={() => openNewSession()} title="start an agent (n on Now)" aria-label="start an agent">+</button>
@@ -725,6 +736,7 @@ export default function App() {
               <Route path="/conversations/:channel" element={<FlowRedirect />} />
               <Route path="/map" element={<Navigate to="/mesh" replace />} />
               <Route path="/library" element={<Navigate to="/mesh?view=list" replace />} />
+              <Route path="*" element={<NoPage />} />
             </Routes>
           </main>
           </div>

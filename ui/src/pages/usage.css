@@ -4,7 +4,7 @@
 .usage-table-wrap { overflow-x: auto; }
 .usage-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 .usage-table th, .usage-table td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; white-space: nowrap; }
-.usage-table th { font: 600 0.72rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mid); }
+.usage-table th { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); }
 .usage-table tr.zero td { color: var(--text-dim); }
 .usage-table .num { text-align: right; }
 .usage-table .cost { color: var(--text-hi); }

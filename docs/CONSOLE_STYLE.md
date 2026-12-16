@@ -1,0 +1,68 @@
+# Console style
+
+The console's current rules. They replace the principles in PROPOSALS-2026-09-L.md (the v0.38
+polish), as decided in PROPOSALS-2026-12-D (the Workbench redesign). Where an older document
+disagrees with this one, this one holds. `scripts/check-style` checks the rules a grep can check;
+CI runs it.
+
+## Type
+
+- **Plex Sans** for every word of the interface: labels, tabs, titles, buttons, prose. Labels are
+  in sentence case, without letter spacing.
+- **Plex Mono** for anything a machine produced: names, paths, commands, ids, counts, times,
+  code. A machine name inside sans prose is inline mono.
+- **Chakra Petch** (`--font-brand`) only for the wordmark and the delivery-class plates (gate,
+  normal, notice). These two keep their capitals.
+- Fonts come from the tokens: `--font-body`, `--font-display` (Plex Sans), `--font-mono`,
+  `--font-brand`.
+
+## Color
+
+- Values live in one block in `styles.css`, each a `light-dark()` pair. The theme setting sets
+  `color-scheme`: dark, light, or the system's.
+- **Amber has four jobs:** the primary button (`--accent-fill`, text `--on-accent`), the focus
+  ring (`--focus`), the active nav item, and the user turn (`--user-turn`). Amber text uses
+  `--accent-text`. Busy is green (`--live`, text `--live-text`), never amber.
+- **Red** means a gate or an error. **Cyan** means notice or info.
+- Contrast: body text at least 4.5:1 on its surface in both themes; field outlines
+  (`--line-field`) at least 3:1.
+
+## Surfaces, lines and corners
+
+- Depth comes from surfaces (`--bg-base`, `--bg-panel`, `--bg-strip`, `--bg-strip-2`), not from
+  lines. Buttons and chips have fills, not outlines. Lines are opaque (`--line`, `--line-hi`),
+  for fields, tables and the seams between regions.
+- **Border budget:** a view draws a line only where two regions meet or a field needs an edge. A
+  box inside a box needs a different surface, not a border.
+- Corners come from the scale: `--r-xs` 4 px (rows), `--r-sm` 6 px (controls and fields), `--r-md`
+  8 px (cards and menus), `--r-lg` 12 px (panes and floating panels), `--r-pill` (badges and
+  chips). Never a raw radius.
+- Shadows go on raised surfaces only: panes (`--shadow-card`, `--shadow-card-2`) and floating
+  panels (`--shadow-panel`).
+- **The chamfer is the brand mark.** It stays on the wordmark and the class plates. No surface
+  wears it.
+
+## Controls
+
+- One segmented control (`.seg`): a filled track, with the chosen segment raised. Tabs
+  (`.seg[role=tablist]`, the project views, Plugins' tabs) underline the chosen tab in amber.
+- On a touch screen, a ghost button keeps a fill, because a phone has no hover. Touch targets are
+  at least 40 px.
+- Every control shows focus with `--focus`, and every click target is a button or a link.
+
+## Layout
+
+- **The shell:** an icon rail and a working-set column, with no title bar. The column collapses
+  to the rail, and a focus mode hides both.
+- **Heads** (page, pane, panel) share one shape: identity on the left, verbs on the right, one ⋯.
+- **Session controls:** new *actions* go in ⋯ and the palette, never as new buttons. Readouts of
+  state can sit where you read them, for example the model and repo in the composer, and open
+  their own surface.
+- **Message times:** a gutter when the text column is wide enough (about 640 px), and inline
+  stamps otherwise. Never a gutter on a phone.
+- User turns are on the right, tinted, with a tail.
+
+## Words
+
+All interface text follows the house writing style: plain words, second person, conditions
+before instructions, and sentence case.

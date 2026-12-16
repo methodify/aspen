@@ -3756,7 +3756,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               <span className="working">
                 {workSecs !== null ? `working ${workSecs}s` : "working…"}
               </span>
-              {lastTool && <span className="status-tool">· last tool {lastTool}</span>}
+              {lastTool && <span className="status-tool" title="the last tool it ran">· {lastTool}</span>}
               {statusNote && <span className="status-note">{statusNote}</span>}
               <button
                 className="btn-interrupt"

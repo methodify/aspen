@@ -49,7 +49,7 @@
   color: var(--text-hi);
 }
 .wc-reply { color: var(--text-mid); }
-.wc-k { font: 600 0.68rem/1 var(--font-display); letter-spacing: 0.1em; color: var(--text-mid); margin-right: 6px; text-transform: uppercase; }
+.wc-k { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0; color: var(--text-mid); margin-right: 6px;  }
 .wc-stats {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   font: 500 0.72rem/1 var(--font-mono); color: var(--text-dim);

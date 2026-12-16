@@ -1,0 +1,374 @@
+[
+ {
+  "name": "d-now",
+  "path": "/",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-now",
+  "path": "/",
+  "dark": false,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-flow",
+  "path": "/flow",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-flow",
+  "path": "/flow",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-flow-inbox",
+  "path": "/flow?view=inbox",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-flow-inbox",
+  "path": "/flow?view=inbox",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-mesh",
+  "path": "/mesh",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-mesh",
+  "path": "/mesh",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-mesh-map",
+  "path": "/mesh?view=map",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-mesh-map",
+  "path": "/mesh?view=map",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-history",
+  "path": "/history",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-history",
+  "path": "/history",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-search",
+  "path": "/search",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-search",
+  "path": "/search",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-projects",
+  "path": "/projects",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-projects",
+  "path": "/projects",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-plugins",
+  "path": "/plugins",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-plugins",
+  "path": "/plugins",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-plugins-skills",
+  "path": "/plugins?tab=skills",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-plugins-skills",
+  "path": "/plugins?tab=skills",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-usage",
+  "path": "/usage",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-usage",
+  "path": "/usage",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-project-desk",
+  "path": "/project/{project}",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-desk",
+  "path": "/project/{project}",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-project-team",
+  "path": "/project/{project}?view=team",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-team",
+  "path": "/project/{project}?view=team",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-project-files",
+  "path": "/project/{project}?view=files",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-files",
+  "path": "/project/{project}?view=files",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-project-charter",
+  "path": "/project/{project}?view=charter",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-charter",
+  "path": "/project/{project}?view=charter",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-session",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-session",
+  "path": "/session/{agent}",
+  "dark": false,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-session-chat",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.session.renderMode": "chat"
+  }
+ },
+ {
+  "name": "d-session-console",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.session.renderMode": "console"
+  }
+ },
+ {
+  "name": "d-session-source",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.session.renderMode": "source"
+  }
+ },
+ {
+  "name": "d-session-times",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.session.showTimes": "1"
+  }
+ },
+ {
+  "name": "d-session-menu",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 1440,
+  "h": 900,
+  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='\u22ef')?.click();"
+ },
+ {
+  "name": "d-palette",
+  "path": "/",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900,
+  "js": "window.dispatchEvent(new Event('aspen:palette'));"
+ },
+ {
+  "name": "p-now",
+  "path": "/",
+  "dark": true,
+  "wait": 9000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-project-desk",
+  "path": "/project/{project}",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-session",
+  "path": "/session/{agent}",
+  "dark": true,
+  "wait": 9000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-mesh",
+  "path": "/mesh",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-flow",
+  "path": "/flow",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-plugins",
+  "path": "/plugins",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ }
+]

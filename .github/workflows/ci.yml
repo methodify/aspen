@@ -29,6 +29,9 @@ jobs:
       - name: spawn audit (no console windows on Windows)
         shell: bash
         run: scripts/check-spawns
+      - name: console style check (docs/CONSOLE_STYLE.md)
+        shell: bash
+        run: scripts/check-style
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test

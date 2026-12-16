@@ -1,0 +1,28 @@
+#!/bin/bash
+# The console's style rules (docs/CONSOLE_STYLE.md), checked where a grep
+# can check them. Each rule is clean today; this keeps it that way.
+#  - Corners come from the radius tokens: no raw px radius in CSS, and no
+#    borderRadius in an inline style.
+#  - The chamfer is the brand mark: clip-path only on the class plates.
+#  - Fonts come from the font tokens: no raw font-family in CSS, and no
+#    fontFamily in an inline style.
+set -u
+cd "$(dirname "$0")/../ui/src"
+fail=0
+report() { echo "$1"; echo "$2"; echo; fail=1; }
+
+out=$(grep -rnE "border-radius:\s*[1-9][0-9.]*(px|rem|em)" --include=*.css . )
+[ -n "$out" ] && report "raw radius (use --r-xs, --r-sm, --r-md, --r-lg or --r-pill):" "$out"
+
+out=$(grep -rn "clip-path" --include=*.css . | grep -v "polygon(4px 0" )
+[ -n "$out" ] && report "clip-path outside the class plates (the chamfer is the brand mark):" "$out"
+
+out=$(grep -rnE "font-family:\s*[\"'A-Za-z]" --include=*.css . | grep -v "var(--font" )
+[ -n "$out" ] && report "raw font-family (use --font-body, --font-mono, --font-display or --font-brand):" "$out"
+
+# main.tsx's crash page must not depend on the stylesheet.
+out=$(grep -rnE "style=\{\{[^}]*(borderRadius|fontFamily)" --include=*.tsx . | grep -v "^./main.tsx:" )
+[ -n "$out" ] && report "inline borderRadius or fontFamily (use a class):" "$out"
+
+[ $fail = 0 ] && echo "style check: ok"
+exit $fail

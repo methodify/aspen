@@ -9,53 +9,66 @@
 @import url("https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap");
 
 :root {
-  color-scheme: dark;
+  /* The console redesign (PROPOSALS-2026-12-D, Workbench). One block for
+     both themes: light-dark() picks by color-scheme, which the theme
+     setting sets (dark, light, or the system's). Values are the Workbench
+     mockups'; names are the ones the pages already use. */
+  color-scheme: light dark;
 
-  /* Base / panel layers (deepest → raised), blue-graphite not near-black */
-  --bg-well: #090d12;
-  --bg-base: #0e141b;
-  --bg-panel: #151e28;
-  --bg-strip: #1c2833;
-  --bg-strip-2: #24323f;
-  --line: #2b3a47;
-  --line-hi: #3b4e5e;
+  /* Surfaces, deepest to raised */
+  --bg-well: light-dark(#f5f6f8, #06090c);
+  --bg-base: light-dark(#eceef1, #080c10);
+  --bg-panel: light-dark(#ffffff, #10161d);
+  --bg-strip: light-dark(#f2f4f6, #171f28);
+  --bg-strip-2: light-dark(#e6e9ed, #202a35);
+  --bg-rail: light-dark(#f4f5f7, #0c1116);
+  /* Lines are opaque: two translucent edges stack into a brighter seam. */
+  --line: light-dark(#dfe3e8, #1c242d);
+  --line-hi: light-dark(#cdd3da, #2a3540);
+  --line-field: light-dark(#808f9c, #55697a);
 
-  --text-hi: #e8eff4;
-  --text-mid: #a2b3c1;
-  --text-dim: #64798a;
+  --text-hi: light-dark(#10171f, #e9eff4);
+  --text-mid: light-dark(#3f5263, #aab9c6);
+  --text-dim: light-dark(#586b7c, #7d92a3);
 
-  /* PRIORITY — the three delivery classes */
-  --sig-gate: #ff3b57;
-  --sig-normal: #ffb02e;
-  --sig-notice: #35c2d1;
-  --sig-gate-dim: #3a171e;
-  --sig-normal-dim: #362a12;
-  --sig-notice-dim: #123037;
+  /* PRIORITY: the three delivery classes */
+  --sig-gate: light-dark(#d01029, #ff3b57);
+  --sig-normal: light-dark(#a9640a, #ffb02e);
+  --sig-notice: light-dark(#0c7e8c, #35c2d1);
+  --sig-gate-dim: light-dark(#fbe3e7, #3a171e);
+  --sig-normal-dim: light-dark(#fbf1df, #362a12);
+  --sig-notice-dim: light-dark(#e3f3f5, #123037);
 
-  /* PRESENCE — turn-state (a separate, live palette) */
-  --live: #37e08b;
-  --idle: #8a9aa8;
-  --offline: #46545f;
+  /* PRESENCE: turn state */
+  --live: light-dark(#0e9e56, #37e08b);
+  --live-text: light-dark(#0b7a44, #37e08b);
+  --idle: light-dark(#5f7180, #8a9aa8);
+  --offline: light-dark(#a3aeb7, #4d5b66);
 
-  --focus: #ffb02e;
+  --focus: light-dark(#a9640a, #ffb02e);
 
-  /* v0.38 (PROPOSALS-2026-09-L.md): the same palette under the names the
-     components use. Surfaces 0/1/2 = page / bars, rows, cards / panels,
-     hover. Inputs get their own surface: the well in dark (they sink),
-     white in light (they lift) — the well itself stays for code, pre,
-     console mode and the rail glyphs. */
+  /* Surfaces by role */
   --surface-0: var(--bg-base);
   --surface-1: var(--bg-panel);
   --surface-2: var(--bg-strip);
-  --surface-input: var(--bg-well);
+  --surface-input: light-dark(#ffffff, #0c1117);
   --line-strong: var(--line-hi);
-  --shadow-panel: 0 8px 24px rgb(0 0 0 / 0.45);
-  --shadow-sheet: 0 -8px 24px rgb(0 0 0 / 0.45);
-  /* The one interactive accent is the amber signature (by subtraction:
-     it keeps primary, focus, active nav and the user turn, and loses the
-     decorative uses). */
+  --shadow-panel: light-dark(0 6px 20px rgb(16 23 31 / 0.14), 0 8px 24px rgb(0 0 0 / 0.45));
+  --shadow-sheet: light-dark(0 -6px 20px rgb(16 23 31 / 0.14), 0 -8px 24px rgb(0 0 0 / 0.45));
+  /* Raised cards (panes): soft, two steps. */
+  --shadow-card: light-dark(0 1px 2px rgb(16 23 31 / 0.06), 0 1px 0 rgb(255 255 255 / 0.03) inset);
+  --shadow-card-2: light-dark(0 6px 20px rgb(16 23 31 / 0.07), 0 12px 32px rgb(0 0 0 / 0.45));
+
+  /* Amber keeps four jobs: primary button, focus ring, active nav, the
+     user turn. Fill and text differ in light, where amber text on white
+     needs to be darker than an amber button. */
   --accent: var(--sig-normal);
+  --accent-fill: light-dark(#8a5208, #ffb02e);
+  --accent-text: light-dark(#8a5208, #ffb02e);
+  --on-accent: light-dark(#ffffff, #080c10);
   --accent-dim: var(--sig-normal-dim);
+  --user-turn: light-dark(#fbf1df, color-mix(in srgb, #ffb02e 9%, #171f28));
+
   /* Signals by meaning. Old names stay as aliases. */
   --sig-busy: var(--live);
   --sig-idle: var(--idle);
@@ -68,87 +81,35 @@
   --sig-info-dim: var(--sig-notice-dim);
   --sig-error: var(--sig-gate);
   --sig-busy-dim: color-mix(in srgb, var(--live) 14%, transparent);
-  --diff-add: #6cc97a;
-  --diff-del: #e0707a;
+  --diff-add: light-dark(#1f8f3a, #6cc97a);
+  --diff-del: light-dark(#c0303c, #e0707a);
   --mono: var(--font-mono);
   --bg-1: var(--bg-strip);
-  --r-chip: 2px; --r-sheet: 10px;
+
+  /* Corners: a scale, never raw values. Pills for badges. */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-pill: 999px;
+  --r-chip: var(--r-pill); --r-sheet: var(--r-lg);
   --ctl-h: 32px; --ctl-h-sm: 28px; --ctl-h-lg: 36px;
 
-  --font-display: "Chakra Petch", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  /* Plex Sans for every word of the interface; Chakra Petch only for the
+     wordmark and the delivery-class plates; Plex Mono for machine data. */
+  --font-brand: "Chakra Petch", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "IBM Plex Sans", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", "Cascadia Code", monospace;
 
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px;
   --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px;
 
-  --r: 0; --r-cap: 2px; --chamfer: 8px;
+  --r: var(--r-xs); --r-cap: var(--r-xs); --chamfer: 8px;
   --bus-w: 6px; --mesh-w: 236px; --inbox-w: 320px; --statusbar-h: 44px;
   --dur-fast: 0.09s; --dur-normal: 0.24s; --dur-drift: 0.6s;
   --ease-seat: cubic-bezier(0.2, 0.7, 0.2, 1);
 
   --seam: 1px solid var(--line);
 }
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg-well: #d3dae0;
-  --bg-base: #e6ebef;
-  --bg-panel: #f1f5f8;
-  --bg-strip: #ffffff;
-  --bg-strip-2: #eaf0f5;
-  --line: #c2cdd6;
-  --line-hi: #9babb8;
-  --text-hi: #10171f;
-  --text-mid: #46596a;
-  --text-dim: #5f7284;
-  --surface-input: #ffffff;
-  --shadow-panel: 0 6px 20px rgb(16 23 31 / 0.14);
-  --shadow-sheet: 0 -6px 20px rgb(16 23 31 / 0.14);
-  --diff-add: #1f8f3a;
-  --diff-del: #c0303c;
-  --sig-gate: #d01029;
-  --sig-normal: #a9640a;
-  --sig-notice: #0c7e8c;
-  --sig-gate-dim: #fbe3e7;
-  --sig-normal-dim: #f6ecd8;
-  --sig-notice-dim: #dcf0f2;
-  --live: #0e9e56;
-  --idle: #5f7180;
-  --offline: #9ba7b0;
-  --focus: #a9640a;
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg-well: #d3dae0;
-    --bg-base: #e6ebef;
-    --bg-panel: #f1f5f8;
-    --bg-strip: #ffffff;
-    --bg-strip-2: #eaf0f5;
-    --line: #c2cdd6;
-    --line-hi: #9babb8;
-    --text-hi: #10171f;
-    --text-mid: #46596a;
-    --text-dim: #5f7284;
-    --surface-input: #ffffff;
-    --shadow-panel: 0 6px 20px rgb(16 23 31 / 0.14);
-    --shadow-sheet: 0 -6px 20px rgb(16 23 31 / 0.14);
-    --diff-add: #1f8f3a;
-    --diff-del: #c0303c;
-    --sig-gate: #d01029;
-    --sig-normal: #a9640a;
-    --sig-notice: #0c7e8c;
-    --sig-gate-dim: #fbe3e7;
-    --sig-normal-dim: #f6ecd8;
-    --sig-notice-dim: #dcf0f2;
-    --live: #0e9e56;
-    --idle: #5f7180;
-    --offline: #9ba7b0;
-    --focus: #a9640a;
-  }
-}
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
@@ -172,11 +133,11 @@ body {
 .t-ui { font: 500 0.8125rem/1.3 var(--font-body); }
 .t-meta, .mono-meta { font: 400 0.75rem/1.4 var(--font-mono); letter-spacing: 0.01em; color: var(--text-dim); }
 .t-micro, .micro { font: 500 0.6875rem/1 var(--font-mono); letter-spacing: 0.02em; }
-/* The label keeps its face; the fuzz was size and tracking, not the face. */
+/* Labels are language: Plex Sans, sentence case (PROPOSALS-2026-12-D). */
 .label, .t-label {
-  font: 600 0.72rem/1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font: 600 0.75rem/1 var(--font-display);
+  letter-spacing: 0;
+  
   color: var(--text-mid);
 }
 .mono { font-family: var(--font-mono); font-size: 0.8125rem; }
@@ -202,15 +163,16 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
 }
 
 /* ── Chamfer + seam forms ───────────────────────────────────────────── */
-.chamfer {
-  clip-path: polygon(var(--chamfer) 0, 100% 0, 100% 100%, 0 100%, 0 var(--chamfer));
-}
+/* The chamfer is the brand mark now (PROPOSALS-2026-12-D): it stays on
+   the wordmark and the delivery-class plates. Surfaces that carried it
+   get the radius scale instead. */
+.chamfer { border-radius: var(--r-md); }
 /* The clip removes the border along the cut, which reads as a bite out
    of the box (2026-09-24). Every chamfered surface draws the diagonal
    edge itself: a line from (0, chamfer) up to (chamfer, 0), in the
    surface's own edge color. */
-.chamfer, .strip:not(.flat), .board-card, .hk-panel, .trust-panel, .pal-panel, .class-badge, .needs-kind { position: relative; }
-.chamfer::before, .strip:not(.flat)::before, .board-card::before, .hk-panel::before, .trust-panel::before, .pal-panel::before {
+.class-badge, .needs-kind { position: relative; }
+.chamfer-cut::before {
   content: "";
   position: absolute;
   left: -1px;
@@ -222,8 +184,6 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
   transform: rotate(-45deg);
   pointer-events: none;
 }
-.hk-panel::before { background: var(--line-hi); }
-.trust-panel::before { background: var(--sig-normal); }
 .class-badge::before, .needs-kind::before {
   content: "";
   position: absolute;
@@ -249,7 +209,7 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
   border-bottom: var(--seam);
 }
 .statusbar .brand {
-  font: 700 0.95rem/1 var(--font-display);
+  font: 700 0.95rem/1 var(--font-brand);
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--text-hi);
@@ -320,10 +280,13 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
   margin-left: auto;
   font-family: var(--font-mono);
   font-size: 0.7rem;
+  font-weight: 600;
+  min-width: 18px;
+  text-align: center;
   padding: 1px 6px;
-  background: var(--sig-gate-dim);
-  color: var(--sig-gate);
-  border: 1px solid var(--sig-gate);
+  background: var(--sig-gate);
+  color: light-dark(#ffffff, #080c10);
+  border-radius: var(--r-pill);
 }
 
 /* ── Stage ──────────────────────────────────────────────────────────── */
@@ -363,7 +326,7 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
 /* ── Delivery-class badge — engraved label plate ────────────────────── */
 .class-badge {
   display: inline-block;
-  font: 700 0.625rem/1 var(--font-display);
+  font: 700 0.625rem/1 var(--font-brand);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   padding: 2px 6px;
@@ -401,12 +364,12 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
 /* ── Strip (the universal chamfered card / flight strip) ────────────── */
 .strip {
   background: var(--bg-strip);
-  border: var(--seam);
-  clip-path: polygon(var(--chamfer) 0, 100% 0, 100% 100%, 0 100%, 0 var(--chamfer));
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
   padding: var(--sp-3) var(--sp-4);
 }
 .strip:hover { background: var(--bg-strip-2); }
-.strip.flat { clip-path: none; }
+.strip.flat { border-radius: 0; }
 
 /* ── Message row (docked off the bus) ───────────────────────────────── */
 .msg {
@@ -448,21 +411,26 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
   padding: 0 var(--sp-3);
   background: var(--bg-strip);
   color: var(--text-hi);
-  border: 1px solid var(--line-hi);
+  /* Fills carry buttons; no outline (PROPOSALS-2026-12-D). */
+  border: 1px solid transparent;
   cursor: pointer;
-  border-radius: 0;
+  border-radius: var(--r-sm);
   white-space: nowrap;
   transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
-.btn:hover { background: var(--bg-strip-2); border-color: var(--text-dim); }
-.btn:disabled { opacity: 0.4; cursor: default; }
-.btn.primary { background: var(--accent); color: var(--bg-well); border-color: var(--accent); font-weight: 600; }
+.btn:hover { background: var(--bg-strip-2); }
+.btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.primary { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill); font-weight: 600; }
 .btn.primary:hover { filter: brightness(1.08); }
-.btn.primary:disabled { filter: none; background: color-mix(in srgb, var(--accent) 45%, var(--bg-strip)); border-color: transparent; opacity: 1; color: color-mix(in srgb, var(--bg-well) 70%, var(--accent)); }
+/* Disabled: a surface with a shape, never muddy amber. */
+.btn.primary:disabled { filter: none; background: var(--bg-strip-2); border-color: transparent; opacity: 1; color: var(--text-dim); }
 .btn.danger { background: var(--sig-gate); color: #fff; border-color: var(--sig-gate); font-weight: 600; }
 .btn.danger.quiet, .btn.danger.ghost { background: transparent; color: var(--sig-gate); }
-.btn.ghost, .btn.quiet { background: transparent; border-color: var(--line); color: var(--text-mid); }
-.btn.ghost:hover, .btn.quiet:hover { background: var(--bg-strip); color: var(--text-hi); border-color: var(--line-hi); }
+.btn.ghost, .btn.quiet { background: transparent; border-color: transparent; color: var(--text-mid); }
+.btn.ghost:hover, .btn.quiet:hover { background: var(--bg-strip); color: var(--text-hi); }
+/* A phone has no hover: a ghost button keeps a fill there. */
+@media (pointer: coarse) { .btn.ghost, .btn.quiet { background: var(--bg-strip); } }
 .btn.sm { min-height: var(--ctl-h-sm); padding: 0 var(--sp-2); font-size: 0.75rem; }
 .btn.icon { width: var(--ctl-h); padding: 0; font-family: var(--font-mono); position: relative; }
 .btn.icon.sm { width: var(--ctl-h-sm); }
@@ -476,7 +444,7 @@ input, textarea, select {
   background: var(--surface-input);
   color: var(--text-hi);
   border: 1px solid var(--line-hi);
-  border-radius: 0;
+  border-radius: var(--r-sm);
   padding: var(--sp-2) var(--sp-3);
   transition: border-color var(--dur-fast);
 }
@@ -506,9 +474,10 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 /* Class selector (compose) */
 .class-select { display: inline-flex; border: 1px solid var(--line-hi); }
 .class-select button {
-  font: 600 0.65rem/1 var(--font-display);
-  letter-spacing: 0.1em;
+  font: 600 0.65rem/1 var(--font-brand);
   text-transform: uppercase;
+  letter-spacing: 0;
+  
   padding: var(--sp-2) var(--sp-3);
   background: var(--bg-well);
   color: var(--text-dim);
@@ -528,19 +497,22 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
   gap: 4px;
   font-family: var(--font-mono);
   font-size: 0.75rem;
-  padding: 2px 6px;
-  background: var(--bg-well);
-  border: 1px solid var(--line);
+  padding: 2px 8px;
+  background: var(--bg-strip);
+  border: 1px solid transparent;
+  border-radius: var(--r-pill);
   color: var(--text-mid);
 }
-.chip.op { color: var(--text-hi); border-color: var(--line-hi); }
-.chip.busy, .chip.chip-busy { color: var(--sig-busy); border-color: var(--sig-busy); background: var(--sig-busy-dim); }
-.chip.idle { color: var(--sig-idle); border-color: var(--sig-idle); }
-.chip.off { color: var(--sig-off); border-color: var(--sig-off); }
-.chip.waiting { color: var(--sig-waiting); border-color: var(--sig-waiting); background: var(--sig-waiting-dim); }
-.chip.gating { color: var(--sig-gating); border-color: var(--sig-gating); background: var(--sig-gating-dim); }
-.chip.info { color: var(--sig-info); border-color: var(--sig-info); background: var(--sig-info-dim); }
-.chip.harness-chip { font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mid); }
+/* Chips are tinted fills, no outline; idle and off keep a fill so they
+   stay readable as chips. */
+.chip.op { color: var(--text-hi); }
+.chip.busy, .chip.chip-busy { color: var(--live-text); background: var(--sig-busy-dim); }
+.chip.idle { color: var(--sig-idle); background: var(--bg-strip-2); }
+.chip.off { color: var(--sig-off); background: var(--bg-strip-2); }
+.chip.waiting { color: var(--accent-text); background: var(--sig-waiting-dim); }
+.chip.gating { color: var(--sig-gating); background: var(--sig-gating-dim); }
+.chip.info { color: var(--sig-info); background: var(--sig-info-dim); }
+.chip.harness-chip { font-size: 0.72rem; letter-spacing: 0; color: var(--text-dim); background: transparent; padding: 0 2px; }
 .chip .rm { cursor: pointer; color: var(--text-dim); }
 .chip .rm:hover { color: var(--sig-gate); }
 
@@ -597,13 +569,13 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 /* ── The table (lifted from Usage) ───────────────────────────────────── */
 .table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
 .table th, .table td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
-.table th { font: 600 0.72rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mid); white-space: nowrap; }
+.table th { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); white-space: nowrap; }
 .table .num { text-align: right; font-family: var(--font-mono); }
 .table tr.zero td { color: var(--text-dim); }
 
 /* ── The panel: one popover skin (PROPOSALS-2026-09-L.md §2) ─────────── */
 .panel-frame, .artifacts-menu, .notices-menu, .ctx-pop, .ac-pop, .session-menu, .pal-panel {
-  background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: 0; box-shadow: var(--shadow-panel);
+  background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: var(--r-md); box-shadow: var(--shadow-panel);
 }
 .panel-frame, .artifacts-menu, .ctx-pop, .session-menu { animation: panel-in var(--dur-normal) var(--ease-seat); }
 .panel-frame .panel-head, .artifacts-menu .row.panel-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: var(--seam); }
@@ -683,15 +655,15 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .tool-card { align-self: flex-start; background: var(--bg-strip); border: 1px solid var(--line); max-width: calc(100% - var(--chat-gutter)); width: 100%; }
 .tool-card summary { display: flex; align-items: center; gap: 8px; padding: var(--sp-2) var(--sp-3); cursor: pointer; list-style: none; }
 .tool-card summary::-webkit-details-marker { display: none; }
-.tool-name { font-weight: 500; }
+.tool-name { font-weight: 500; white-space: nowrap; flex: none; }
 .tool-summary { color: var(--text-dim); font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
 .tool-card summary .chip { flex: 0 0 auto; }
 .tool-detail { padding: 0 var(--sp-3) var(--sp-3); }
 .tool-detail pre { background: var(--bg-well); border: 1px solid var(--line); padding: var(--sp-2); overflow: auto; font-size: 0.78rem; max-height: 320px; }
-.tool-section-label { font: 600 0.68rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mid); margin: var(--sp-2) 0 4px; }
-.chip.chip-busy { color: var(--live); border-color: var(--live); }
-.chip.chip-error { color: var(--sig-gate); border-color: var(--sig-gate); }
-.chip.chip-perm { color: var(--sig-gate); border-color: var(--sig-gate); background: var(--sig-gate-dim); }
+.tool-section-label { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); margin: var(--sp-2) 0 4px; }
+.chip.chip-busy { color: var(--live-text); background: var(--sig-busy-dim); }
+.chip.chip-error { color: var(--sig-gate); background: var(--sig-gate-dim); }
+.chip.chip-perm { color: var(--sig-gate); background: var(--sig-gate-dim); }
 
 /* Permission card — gate language, unmissable */
 .perm-card { align-self: stretch; max-width: none; border: 1px solid var(--sig-gate); background: color-mix(in srgb, var(--sig-gate-dim) 45%, var(--bg-strip)); }
@@ -711,7 +683,10 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 
 .status-line { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-6); border-top: var(--seam); background: var(--bg-panel); font: 500 0.8125rem/1.3 var(--font-body); color: var(--text-mid); }
 .status-line .mono, .status-line .mono-meta { font-family: var(--font-mono); }
-.status-left { display: flex; align-items: center; gap: var(--sp-3); }
+/* One line, always: the tool name is never cut, the note gives way first. */
+.status-left { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: nowrap; min-width: 0; white-space: nowrap; }
+.status-left > * { flex: none; }
+.status-left > .status-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .status-right { margin-left: auto; color: var(--text-dim); }
 .working { color: var(--live); }
 .btn-interrupt { font: 500 0.75rem/1 var(--font-body); min-height: var(--ctl-h-sm); padding: 0 8px; background: transparent; border: 1px solid var(--sig-gate); color: var(--sig-gate); cursor: pointer; }
@@ -771,7 +746,7 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .svc-log { margin: 0; padding: 8px 10px; background: var(--bg-well); border: 1px solid var(--line); font: 400 0.74rem/1.4 var(--font-mono); white-space: pre-wrap; word-break: break-all; max-height: 60vh; overflow: auto; color: var(--text-mid); }
 
 /* ── Collapsible rail ───────────────────────────────────────────────── */
-.rail-toggle { align-self: flex-end; margin: 0 var(--sp-3) 0 0; border: 1px solid var(--line); background: transparent; color: var(--text-dim); font: 600 0.8rem/1 var(--font-mono); padding: 1px 6px; cursor: pointer; border-radius: 0; }
+.rail-toggle { align-self: flex-end; margin: 0 var(--sp-3) 0 0; border: 1px solid var(--line); background: transparent; color: var(--text-dim); font: 600 0.8rem/1 var(--font-mono); padding: 1px 6px; cursor: pointer; border-radius: var(--r-sm); }
 .rail-toggle:hover { color: var(--text-hi); }
 body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 .mesh-col.narrow { padding: var(--sp-3) 0; gap: var(--sp-1); overflow-x: hidden; }
@@ -788,7 +763,7 @@ body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 
 /* narrow rail: sessions as two-letter glyphs colored by presence */
 .rail-glyph { display: none; }
-.mesh-col.narrow .rail-glyph { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: 0; font: 600 0.62rem/1 var(--font-mono); letter-spacing: 0.04em; color: var(--text-hi); background: var(--bg-strip); border: 1px solid var(--line); }
+.mesh-col.narrow .rail-glyph { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: var(--r-sm); font: 600 0.62rem/1 var(--font-mono); letter-spacing: 0.04em; color: var(--text-hi); background: var(--bg-strip); border: 1px solid var(--line); }
 .mesh-col.narrow .rail-glyph.busy { border-color: var(--live); color: var(--live); }
 .mesh-col.narrow .rail-glyph.idle { border-color: var(--idle); }
 .mesh-col.narrow .rail-glyph.off { opacity: 0.5; }
@@ -801,7 +776,7 @@ body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 /* Notices (NOTIFICATIONS.md): bell, toasts, the panel. */
 .bell { position: relative; font-size: 1rem; }
 .bell.has-unseen { color: var(--sig-gate); }
-.bell-count { position: absolute; top: -4px; right: -6px; font-size: 0.62rem; padding: 0 4px; background: var(--sig-gate); color: #fff; border-radius: 8px; line-height: 1.4; }
+.bell-count { position: absolute; top: -4px; right: -6px; font-size: 0.62rem; padding: 0 4px; background: var(--sig-gate); color: #fff; border-radius: var(--r-pill); line-height: 1.4; }
 .toast-stack { position: fixed; right: 14px; bottom: 14px; z-index: 60; display: flex; flex-direction: column; gap: 8px; width: 360px; max-width: calc(100vw - 28px); }
 .toast {
   display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; cursor: pointer;
@@ -823,7 +798,9 @@ body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 .notices-menu .notices-head label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .notices-kinds { flex-wrap: wrap; gap: 6px; }
 .kind-toggle { cursor: pointer; }
-.kind-toggle input { display: none; }
+/* Hidden from sight, not from the keyboard. */
+.kind-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.kind-toggle:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .kind-toggle.off { opacity: 0.45; text-decoration: line-through; }
 .notices-list { max-height: 40vh; overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 6px 0; }
 .notice-row { cursor: pointer; align-items: flex-start; }
@@ -852,13 +829,13 @@ body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 .mesh-switch { position: relative; display: inline-flex; }
 .mesh-switch-menu {
   position: absolute; top: calc(100% + 4px); left: 0; z-index: 60; min-width: 260px;
-  background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: 0;
+  background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: var(--r-md);
   box-shadow: var(--shadow-panel); padding: 4px 0; display: flex; flex-direction: column;
   animation: panel-in var(--dur-normal) var(--ease-seat);
 }
 .mesh-switch-row {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
-  padding: 6px 12px; border: 0; background: transparent; color: inherit; border-radius: 0; cursor: pointer; font: inherit;
+  padding: 6px 12px; border: 0; background: transparent; color: inherit; border-radius: var(--r-xs); cursor: pointer; font: inherit;
   border-left: 2px solid transparent;
 }
 .mesh-switch-row:hover { background: var(--bg-strip); }
@@ -891,7 +868,7 @@ button.link:hover { text-decoration-style: solid; }
 .bundle-panel.strip { border-top: var(--seam); }
 .bundle-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .bundle-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.bundle-k { font: 600 0.68rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-dim); width: 84px; flex: 0 0 auto; }
+.bundle-k { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-dim); width: 84px; flex: 0 0 auto; }
 .bundle-choices { display: flex; gap: 6px; flex-wrap: wrap; }
 .bundle-choice { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); background: var(--bg-strip); cursor: pointer; font-size: 0.85rem; }
 .bundle-choice.on { border-color: var(--accent); background: var(--bg-panel); }
@@ -933,7 +910,7 @@ button.link:hover { text-decoration-style: solid; }
 .compaction { margin: 14px 0; }
 .compaction-rule { display: flex; align-items: center; gap: 10px; }
 .compaction-rule::before, .compaction-rule::after { content: ""; flex: 1 1 auto; border-top: 1px dashed var(--line-hi); }
-.compaction-label { flex: 0 1 auto; min-width: 0; font: 600 0.7rem/1.3 var(--font-display); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-mid); text-align: center; overflow-wrap: anywhere; }
+.compaction-label { flex: 0 1 auto; min-width: 0; font: 600 0.7rem/1.3 var(--font-display); letter-spacing: 0;  color: var(--text-mid); text-align: center; overflow-wrap: anywhere; }
 .compaction-summary { margin: 4px auto 0; max-width: 72ch; }
 .compaction-summary > summary { cursor: pointer; text-align: center; list-style: none; }
 .compaction-summary > summary::-webkit-details-marker { display: none; }
@@ -962,7 +939,7 @@ button.link:hover { text-decoration-style: solid; }
 /* The title bar's new-session +: quiet until hovered (PROPOSALS-2026-11-B). */
 .statusbar .sb-new {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 4px;
+  width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: var(--r-xs);
   background: transparent; color: var(--text-mid); font: 600 16px/1 var(--font-mono); cursor: pointer;
 }
 .statusbar .sb-new:hover, .statusbar .sb-new:focus-visible { color: var(--text-hi); border-color: var(--line-hi); background: var(--surface-1); }

@@ -1,5 +1,8 @@
 # Proposal: polish — the console as a crafted studio (v0.38)
 
+> **Superseded (2026-12-16):** the console's current rules are in `docs/CONSOLE_STYLE.md`, from
+> PROPOSALS-2026-12-D (the Workbench redesign). The principles below are history.
+
 **Status:** decided and built as v0.38 (2026-09-22; §6). Inputs:
 a full audit of every surface in light and dark on the rig
 (`docs/proposals/AUDIT-2026-09-22-console.md`, 65 screenshots in

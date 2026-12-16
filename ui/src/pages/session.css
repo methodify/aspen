@@ -86,7 +86,7 @@
 .session-menu .menu-foot { padding: 6px 12px; border-top: 1px solid var(--line); }
 .menu-group { display: flex; flex-direction: column; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .menu-group:last-of-type { border-bottom: none; }
-.menu-label { font: 600 0.68rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mid); padding: 6px 12px 4px; }
+.menu-label { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); padding: 6px 12px 4px; }
 .menu-row {
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 6px 12px;
   border: 0; background: transparent; color: var(--text-hi); font: 500 0.8rem/1.2 var(--font-body); cursor: pointer;
@@ -110,9 +110,9 @@
 .session-menu .charter-toggle:hover, .session-menu .charter-toggle:focus-visible { background: var(--bg-strip); outline: none; }
 .ctl-group { display: inline-flex; align-items: center; gap: 6px; }
 .ctl-label {
-  font: 600 0.68rem/1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font: 600 0.75rem/1 var(--font-display);
+  letter-spacing: 0;
+  
   color: var(--text-mid);
 }
 .ctl-select {
@@ -125,24 +125,33 @@
 .ctl-note { color: var(--live); font: 400 0.72rem/1 var(--font-mono); }
 .ctl-error { color: var(--sig-gate); font: 400 0.72rem/1 var(--font-mono); }
 
-/* Segmented render-mode control (echoes .class-select) */
-.seg { display: inline-flex; border: 1px solid var(--line-hi); }
+/* The segmented control, everywhere (PROPOSALS-2026-12-D): a filled
+   track, the chosen segment raised. No lines. */
+.seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--bg-strip); border-radius: var(--r-sm); }
 .seg button {
-  font: 600 0.65rem/1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 4px var(--sp-2);
-  background: var(--bg-well);
-  color: var(--text-dim);
+  font: 500 0.75rem/1 var(--font-body);
+  letter-spacing: 0;
+  padding: 5px var(--sp-2);
+  background: transparent;
+  color: var(--text-mid);
   border: none;
-  border-right: 1px solid var(--line);
+  border-radius: var(--r-xs);
   cursor: pointer;
+  white-space: nowrap;
 }
-.seg button:last-child { border-right: none; }
-.seg button[aria-pressed="true"] {
+.seg button:hover { color: var(--text-hi); }
+.seg button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.seg button[aria-pressed="true"], .seg button.on, .seg button[aria-selected="true"] {
   background: var(--bg-strip-2);
   color: var(--text-hi);
+  box-shadow: var(--shadow-card);
 }
+/* Tabs read as tabs: the project views and the like, an underline under
+   the chosen one, no track. */
+.seg.project-views, .seg[role="tablist"] { background: transparent; padding: 0; gap: var(--sp-1); }
+.seg.project-views button, .seg[role="tablist"] button { font-size: 0.84rem; padding: 6px 8px; border-radius: 0; box-shadow: none; background: transparent; border-bottom: 2px solid transparent; }
+.seg.project-views button[aria-selected="true"], .seg.project-views button[aria-pressed="true"], .seg.project-views button.on,
+.seg[role="tablist"] button[aria-selected="true"], .seg[role="tablist"] button[aria-pressed="true"], .seg[role="tablist"] button.on { border-bottom-color: var(--accent); color: var(--text-hi); }
 
 /* ── Context meter ──────────────────────────────────────────────────── */
 .ctx-meter {
@@ -205,9 +214,9 @@
 }
 .q-block { padding: 0 var(--sp-3) var(--sp-2); }
 .q-header-label {
-  font: 700 0.68rem/1 var(--font-display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font: 700 0.75rem/1 var(--font-display);
+  letter-spacing: 0;
+  
   color: var(--sig-normal);
   margin-bottom: 2px;
 }
@@ -526,32 +535,32 @@
 
 /* Tool cards: live-then-summary (PROPOSALS §2) */
 .tool-hint { margin-left: 6px; white-space: nowrap; flex-shrink: 0; }
-.tool-cmd { background: var(--bg-well); border: 1px solid var(--line); color: var(--text-hi); padding: 6px 8px; border-radius: 0; white-space: pre-wrap; }
+.tool-cmd { background: var(--bg-well); border: 1px solid var(--line); color: var(--text-hi); padding: 6px 8px; border-radius: var(--r-sm); white-space: pre-wrap; }
 .tool-err { color: var(--sig-error); }
-.tool-diff { padding: 6px 8px; border-radius: 0; background: var(--bg-well); border: 1px solid var(--line); white-space: pre-wrap; }
+.tool-diff { padding: 6px 8px; border-radius: var(--r-sm); background: var(--bg-well); border: 1px solid var(--line); white-space: pre-wrap; }
 .diff-del { color: var(--diff-del); }
 .diff-add { color: var(--diff-add); }
 .tool-pattern { font-weight: 600; }
 .tool-more > summary { cursor: pointer; }
 .tool-card-tui > summary { font-family: var(--font-mono); }
 .user-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.user-images img { max-width: 360px; max-height: 280px; border-radius: 0; border: 1px solid var(--line); }
+.user-images img { max-width: 360px; max-height: 280px; border-radius: var(--r-md); border: 1px solid var(--line); }
 .path-link, .tool-path { color: var(--text-hi); text-decoration: underline dotted; text-underline-offset: 3px; }
 .art-wrote { color: var(--sig-busy); border-color: var(--sig-busy); background: var(--sig-busy-dim); }
 .art-edited { color: var(--sig-info); border-color: var(--sig-info); background: var(--sig-info-dim); }
 .art-read { color: var(--text-mid); }
 /* attachments (PROPOSALS §4) */
 .attach-row { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; align-items: center; }
-.attach-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 0; padding: 2px 6px; background: var(--bg-panel); }
+.attach-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: var(--r-sm); padding: 2px 6px; background: var(--bg-panel); }
 .attach-chip.over { border-color: var(--sig-error); }
-.attach-chip img { width: 28px; height: 28px; object-fit: cover; border-radius: 0; }
+.attach-chip img { width: 28px; height: 28px; object-fit: cover; border-radius: var(--r-xs); }
 .attach-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attach-x { border: 0; background: transparent; cursor: pointer; font-size: 14px; color: var(--text-dim); }
 .attach-x:hover { color: var(--text-hi); }
 /* move dialog (PROPOSALS §5) */
 .move-form { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
 .move-form label { display: flex; flex-direction: column; gap: 4px; }
-.move-form select, .move-form input { border-radius: 0; }
+.move-form select, .move-form input { border-radius: var(--r-sm); }
 /* session inside a board pane */
 .session.in-pane { height: 100%; min-height: 0; }
 .view-embedded .view-head { padding: 4px 8px; }
@@ -588,7 +597,7 @@
 .usage-btn { background: none; border: 0; cursor: pointer; color: inherit; font: inherit; padding: 0; }
 .usage-btn:hover { text-decoration: underline dotted; }
 .usage-mini { border-collapse: collapse; width: calc(100% - 20px); margin: 4px 10px; font-size: 0.78rem; }
-.usage-mini th { text-align: right; font: 600 0.68rem/1 var(--font-display); letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mid); padding: 2px 6px; }
+.usage-mini th { text-align: right; font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); padding: 2px 6px; }
 .usage-mini th:first-child, .usage-mini td:first-child { text-align: left; }
 .usage-mini td { padding: 2px 6px; border-top: 1px solid var(--line); }
 .usage-mini .num { text-align: right; }
@@ -598,7 +607,7 @@
 .act-block.open { background: var(--bg-strip); }
 .act-details { padding: 6px 12px 10px 48px; display: grid; gap: 6px; }
 .act-kv { display: grid; grid-template-columns: 70px 1fr; gap: 8px; align-items: start; font-size: 12px; }
-.act-kv .k { color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.06em; font: 500 0.6875rem/1.3 var(--font-mono); padding-top: 2px; }
+.act-kv .k { color: var(--text-dim);  letter-spacing: 0; font: 500 0.6875rem/1.3 var(--font-mono); padding-top: 2px; }
 .act-kv .v.live { color: var(--sig-busy); }
 .act-script, .act-output { margin: 0; white-space: pre-wrap; word-break: break-all; max-height: 200px; overflow: auto; font-size: 12px; }
 .act-actions { display: flex; gap: 6px; align-items: center; }
@@ -636,7 +645,7 @@
 /* ── the branch card (PROPOSALS-2026-09-J §4.2) ───────────────────────── */
 .branch-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
 .branch-card-title { font: 600 0.9rem/1.2 var(--font-display); letter-spacing: 0.02em; color: var(--text-hi); }
-.branch-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 0; cursor: pointer; }
+.branch-choice { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-md); cursor: pointer; }
 .branch-choice.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .branch-choice input[type="radio"] { margin-top: 3px; }
 .branch-choice-body { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
