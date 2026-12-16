@@ -96,7 +96,7 @@ import {
   loadRenderMode,
   loadShowTimes,
   storeShowTimes,
-  fmtMessageTime,
+  fmtMessageParts,
   fmtMessageStamp,
   fmtAgo,
   normalizeModels,
@@ -293,9 +293,13 @@ const TimesContext = createContext(false);
 function MsgTime({ at }: { at?: number | null }) {
   const show = useContext(TimesContext);
   if (!at || !show) return null;
+  // Day and time apart, so the gutter can stack them; inline they read
+  // as one stamp (fmtMessageTime's form).
+  const { day, hm } = fmtMessageParts(at);
   return (
     <span className="msg-time mono-meta" title={fmtMessageStamp(at)}>
-      {fmtMessageTime(at)}
+      {day && <span className="mt-day">{day} </span>}
+      <span className="mt-hm">{hm}</span>
     </span>
   );
 }
@@ -3022,12 +3026,14 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       <div className={`session-bar${pane ? " in-pane" : ""}`} {...(pane?.barProps ?? {})}>
         {pane?.leading}
         <PresenceGlyph presence={barPresence(agent, wsState, exited !== null, !!subagent)} />
-        <span className="mono session-name" title={`@${name}${agent ? ` · ${agent.repo ?? `node ${agent.node}`} · #${agent.channel}` : ""}${title ? ` · ${title}` : ""}`}>@{pane ? name.split("@")[0] : name}</span>
-        {agent?.harness && (
-          <span className="chip mono harness-chip" title={`this agent runs on ${agent.harness}${modelInUse ? ` · latest reply from ${modelInUse}` : ""}`}>
-            {agent.harness}
-          </span>
-        )}
+        <span className="bar-ident">
+          <span className="mono session-name" title={`@${name}${agent ? ` · ${agent.repo ?? `node ${agent.node}`} · #${agent.channel}` : ""}${title ? ` · ${title}` : ""}`}>@{pane ? name.split("@")[0] : name}</span>
+          {agent && (
+            <span className="bar-sub mono" title={`runtime · node · the model of the latest reply`}>
+              {[agent.harness, agent.node ?? (agent.address ?? "").split("@")[2], modelInUse].filter(Boolean).join(" · ")}
+            </span>
+          )}
+        </span>
         {!pane && (
           <>
         {titleEditing ? (
@@ -3146,15 +3152,6 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </div>
         )}
 
-          {modelInUse && (
-            <span
-              className="mono-meta ctl-model-inuse"
-              title={`the model named in the latest reply${agent?.summary?.model ? "" : " (from the transcript on disk)"}${modelValue !== "default" && !modelInUse.startsWith(modelValue) ? " — the selection takes effect on the next turn" : ""}`}
-            >
-              {modelInUse}
-              {agent?.effort ? <span title="the effort you chose for this agent (⋯ → effort)"> · {agent.effort}</span> : null}
-            </span>
-          )}
         {busy && exited === null && !subagent && (
           <BarVerb glyph="⏸" title="interrupt the running turn (i)" onClick={() => void interrupt()} disabled={interrupting} className="verb-interrupt" />
         )}
@@ -3221,7 +3218,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       <SessionMenu open={menuOpen} onClose={closeMenu} anchor={menuAt}>
         <div className="menu-head">
           <span className="mono">@{name}</span>
-          <span className="mono-meta">{[agent?.harness, modelInUse].filter(Boolean).join(" · ")}</span>
+          <span className="mono-meta">{[agent?.harness, modelInUse, lastTurn?.costUsd != null ? `session $${lastTurn.costUsd.toFixed(2)}` : null].filter(Boolean).join(" · ")}</span>
           <span className="menu-ctx" title={menuCtx ? `context: ${menuCtx.source}` : undefined}>
             <span className="label">context</span>
             {menuCtx ? (
@@ -3709,7 +3706,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         />
       )}
       <div
-        className={renderMode === "console" ? "transcript console" : "transcript"}
+        className={`transcript${renderMode === "console" ? " console" : ""}${showTimes ? " times-on" : ""}`}
         ref={scrollRef}
         onScroll={(e) => {
           const el = e.currentTarget;
@@ -3758,13 +3755,17 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               </span>
               {lastTool && <span className="status-tool" title="the last tool it ran">· {lastTool}</span>}
               {statusNote && <span className="status-note">{statusNote}</span>}
-              <button
-                className="btn-interrupt"
-                onClick={() => void interrupt()}
-                disabled={interrupting}
-              >
-                {interrupting ? "interrupting…" : "interrupt"}
-              </button>
+              {/* One interrupt: the head's ⏸, which a subagent's view
+                  does not draw; there, this one stands in. */}
+              {subagent && (
+                <button
+                  className="btn-interrupt"
+                  onClick={() => void interrupt()}
+                  disabled={interrupting}
+                >
+                  {interrupting ? "interrupting…" : "interrupt"}
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -3838,6 +3839,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             {attachOver && <span className="error-text mono-meta">too large: the limit is 8 MB per file and 24 MB in total</span>}
           </div>
         )}
+        <div className="composer-box">
         <textarea
           ref={composerRef}
           value={draft}
@@ -3861,13 +3863,38 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           rows={2}
           autoFocus={!pane || pane.focused}
         />
-        <button
-          onClick={() => void send()}
-          disabled={composerDisabled || !draft.trim() || attachOver}
-          title="Enter · paste or drop files to attach"
-        >
-          send
-        </button>
+        {/* Readouts of state sit where you read them and open their own
+            surface (docs/CONSOLE_STYLE.md); actions stay in ⋯. */}
+        <div className="composer-tools">
+          <label className="ct-btn ct-attach" title="attach files (pasting or dropping them works too)">
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5.1 5.1a4.2 4.2 0 0 0 6 6L14 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>
+            <input type="file" multiple hidden disabled={composerDisabled} onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) void addFiles(f); }} />
+            <span className="sr-only">attach files</span>
+          </label>
+          {(modelInUse || agent?.effort) && (
+            <button type="button" className="ct-btn ct-readout mono" title="model and effort: open the agent's setup" onClick={() => openMenu()}>
+              {modelInUse ?? "default model"}
+              {agent?.effort ? ` · ${agent.effort}` : ""} ▾
+            </button>
+          )}
+          {agent?.repo && (
+            <button type="button" className="ct-btn ct-readout mono" title={`${agent.repo}: open the agent's files`} onClick={() => nav(`/session/${encodeURIComponent(name)}/files`)}>
+              {agent.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}/
+            </button>
+          )}
+          <span className="spacer" />
+          <button
+            type="button"
+            className="ct-send"
+            onClick={() => void send()}
+            disabled={composerDisabled || !draft.trim() || attachOver}
+            title="send (Enter)"
+            aria-label="send"
+          >
+            <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        </div>
+        </div>
       </div>}
     </div>
   );

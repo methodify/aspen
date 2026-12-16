@@ -487,6 +487,17 @@ export function fmtMessageTime(ms: number, now = Date.now()): string {
   return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${hm}`;
 }
 
+/** The same, in two parts for the time gutter: the day when it is not
+ *  today (else null), and the clock time. */
+export function fmtMessageParts(ms: number, now = Date.now()): { day: string | null; hm: string } {
+  const d = new Date(ms);
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return { day: null, hm };
+  if (now - ms < 6 * 86400_000 && ms <= now) return { day: d.toLocaleDateString([], { weekday: "short" }), hm };
+  return { day: d.toLocaleDateString([], { day: "numeric", month: "short" }), hm };
+}
+
 /** The full stamp for a tooltip: local date and time, and UTC. */
 export function fmtMessageStamp(ms: number): string {
   const d = new Date(ms);

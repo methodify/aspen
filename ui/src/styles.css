@@ -618,13 +618,24 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 /* Chat: both parties fill the view; the gutter is what says who spoke.
    The agent's turns keep a gutter to their RIGHT, the operator's to their
    LEFT (pulled right); neither is squeezed into a column. */
-.transcript { --chat-gutter: clamp(48px, 16%, 220px); }
+.transcript { --chat-gutter: clamp(48px, 16%, 220px); container: transcript / inline-size; }
+/* The time gutter (PROPOSALS-2026-12-D): with *times* on and room for it,
+   each reply's time sits in a column to the left and everything else lines
+   up with the text; narrower, times stay inline. Never on a phone. */
+@container transcript (min-width: 700px) {
+  .transcript.times-on:not(.console) > :not(.bubble-user) { margin-left: 76px; }
+  .transcript.times-on:not(.console) .bubble-assistant { position: relative; }
+  .transcript.times-on:not(.console) .bubble-assistant > .msg-time { position: absolute; left: -76px; top: 3px; width: 68px; margin: 0; text-align: right; display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; white-space: nowrap; font-size: 0.66rem; }
+  .transcript.times-on:not(.console) .bubble-assistant > .msg-time .mt-day { font-size: 0.62rem; }
+}
 .bubble { max-width: calc(100% - var(--chat-gutter)); }
 .bubble-assistant { align-self: flex-start; }
-.bubble-user { align-self: flex-end; background: var(--bg-strip); border-left: 2px solid var(--sig-normal); padding: var(--sp-2) var(--sp-4); min-width: min(24ch, 100%); }
-.bubble-user .bubble-tag { color: var(--sig-normal); font-size: 0.7rem; margin-bottom: 2px; }
+/* Your turn: on the right, amber-tinted, with a tail (CONSOLE_STYLE.md). */
+.bubble-user { position: relative; align-self: flex-end; background: var(--user-turn); border-radius: var(--r-lg) var(--r-lg) var(--r-xs) var(--r-lg); padding: 10px 14px; min-width: min(24ch, 100%); }
+.bubble-user::after { content: ""; position: absolute; right: -7px; bottom: 0; width: 0; height: 0; border-left: 9px solid var(--user-turn); border-top: 9px solid transparent; }
+.bubble-user .bubble-tag { color: var(--accent-text); font-size: 0.7rem; margin-bottom: 2px; }
 .bubble-user .user-text { white-space: pre-wrap; }
-.bubble-bus { align-self: stretch; max-width: none; background: color-mix(in srgb, var(--sig-notice-dim) 50%, var(--bg-strip)); border-left: 2px solid var(--sig-notice); padding: 2px var(--sp-3) 2px var(--sp-4); }
+.bubble-bus { align-self: stretch; max-width: none; background: color-mix(in srgb, var(--sig-notice-dim) 50%, var(--bg-strip)); border-left: 2px solid var(--sig-notice); border-radius: 0 var(--r-sm) var(--r-sm) 0; padding: 2px var(--sp-3) 2px var(--sp-4); }
 .bubble-bus.open { padding-bottom: var(--sp-2); }
 .bubble-bus .bus-header { color: var(--sig-notice); font-size: 0.72rem; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bubble-bus .bus-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -652,7 +663,9 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .tool-chip { align-self: flex-start; display: inline-flex; gap: 6px; padding: 3px 8px; background: var(--bg-strip); border: 1px solid var(--line); font-size: 0.78rem; }
 /* Wide enough that the summary and the "NN lines" hint share a line: the
    summary ellipsizes, the hint never wraps. */
-.tool-card { align-self: flex-start; background: var(--bg-strip); border: 1px solid var(--line); max-width: calc(100% - var(--chat-gutter)); width: 100%; }
+/* A tool call is a low fill, no box; inside a folded run it is a line. */
+.tool-card { align-self: flex-start; background: var(--bg-strip); border: 1px solid transparent; border-radius: var(--r-md); max-width: calc(100% - var(--chat-gutter)); width: 100%; }
+.tool-card.tool-failed, .tool-card:has(.chip-error) { background: color-mix(in srgb, var(--sig-gate-dim) 60%, var(--bg-strip)); }
 .tool-card summary { display: flex; align-items: center; gap: 8px; padding: var(--sp-2) var(--sp-3); cursor: pointer; list-style: none; }
 .tool-card summary::-webkit-details-marker { display: none; }
 .tool-name { font-weight: 500; white-space: nowrap; flex: none; }
@@ -692,11 +705,25 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .btn-interrupt { font: 500 0.75rem/1 var(--font-body); min-height: var(--ctl-h-sm); padding: 0 8px; background: transparent; border: 1px solid var(--sig-gate); color: var(--sig-gate); cursor: pointer; }
 .btn-interrupt:disabled { opacity: 0.5; }
 
-.composer { display: flex; gap: var(--sp-3); padding: var(--sp-3) var(--sp-6) var(--sp-4); border-top: var(--seam); background: var(--bg-panel); align-items: flex-end; }
-.composer textarea { flex: 1; min-height: var(--ctl-h-lg); }
-.composer > button { font: 600 0.8125rem/1 var(--font-body); padding: 0 var(--sp-5); min-height: var(--ctl-h-lg); background: var(--accent); color: var(--bg-well); border: 1px solid var(--accent); cursor: pointer; align-self: stretch; }
-.composer > button:hover { filter: brightness(1.08); }
-.composer > button:disabled { filter: none; background: color-mix(in srgb, var(--accent) 45%, var(--bg-strip)); border-color: transparent; color: color-mix(in srgb, var(--bg-well) 70%, var(--accent)); cursor: default; }
+/* The composer (PROPOSALS-2026-12-D): one rounded box, the field over a
+   tools row (attach, the model and repo readouts, send). */
+.composer { display: flex; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4) var(--sp-3); background: var(--bg-panel); align-items: flex-end; }
+.composer-box { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-input); border: 1px solid var(--line-hi); border-radius: var(--r-lg); transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }
+.composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.composer-box textarea { flex: 1; min-height: var(--ctl-h-lg); border: 0; background: transparent; box-shadow: none; outline: none; resize: vertical; padding: 10px 12px 4px; }
+.composer-box textarea:focus { outline: none; box-shadow: none; }
+.composer-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px 6px; }
+.composer-tools .spacer { flex: 1; }
+.ct-btn { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-dim); font-size: 0.75rem; cursor: pointer; white-space: nowrap; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
+.ct-btn:hover { background: var(--bg-strip); color: var(--text-hi); }
+.ct-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ct-attach { padding: 0 6px; }
+.ct-send { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: var(--r-pill); background: var(--accent-fill); color: var(--on-accent); cursor: pointer; flex: none; }
+.ct-send:hover { filter: brightness(1.08); }
+.ct-send:disabled { background: var(--bg-strip-2); color: var(--text-dim); cursor: default; filter: none; }
+.ct-send:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (pointer: coarse) { .ct-send { width: 40px; height: 40px; } .ct-btn { height: 36px; } }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ── Nav rail session entries: name + identity line ─────────────────── */
 .nav-item.rail-session { gap: 10px; align-items: flex-start; padding-top: 6px; padding-bottom: 6px; }
@@ -817,11 +844,11 @@ body.rail-narrow .body-grid { grid-template-columns: 52px 1fr; }
 .attach-state.s-down { color: var(--sig-gate); border-color: var(--sig-gate); }
 
 /* a run of finished tool cards, folded (Session: ToolRunSummary) */
-.tool-run { display: flex; align-items: center; gap: 8px; padding: var(--sp-2) var(--sp-3); cursor: pointer; user-select: none; }
+.tool-run { display: flex; align-items: center; gap: 8px; padding: var(--sp-1) var(--sp-3); cursor: pointer; user-select: none; background: transparent; border: 0; border-radius: var(--r-sm); }
 .tool-run .tool-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); flex-shrink: 0; }
 .tool-run.has-error .tool-dot { background: var(--sig-error); }
-.tool-run.open { border-style: dashed; }
-.tool-run:hover { border-color: var(--line-hi); }
+.tool-run.open { background: var(--bg-strip); }
+.tool-run:hover { background: var(--bg-strip); }
 .tool-run-collapse { align-self: flex-start; background: none; border: 0; padding: 2px 0; cursor: pointer; color: var(--text-dim); font: inherit; font-size: 0.75rem; }
 .tool-run-collapse:hover { text-decoration: underline; }
 

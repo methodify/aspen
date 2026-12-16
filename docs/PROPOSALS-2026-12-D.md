@@ -207,4 +207,21 @@ Kept unchanged: the phone layout rules (v0.45 touch sizes, the bottom bar), "the
 6. **Pair moves to ⋯.** The pane head keeps zoom, split and close.
 7. **The rules in *Earlier decisions this reopens* replace PROPOSALS-2026-09-L's principles.** They live in `docs/CONSOLE_STYLE.md`.
 
+Decided after the mockups of the remaining screens (2026-12-16, all as recommended):
+
+8. **Brief:** two columns (charter and decisions; team and notes). **Post to the team** sits beside **post as a decision**; team posts stay readable in Flow, on the project's thread.
+9. **Now:** no Projects strip; the working-set column lists the projects.
+10. **Phone bottom bar:** Now, Projects, Flow, Search, then More (Mesh, History, Plugins and Usage inside it).
+11. **Quiet channels:** a channel with no message in 7 days folds under *quiet channels (n)*, for every kind, and comes back when a message arrives.
+12. **Mesh List:** **Add repository** and **Import a repo** buttons open dialogs; the forms live in Setup.
+13. **Hotkeys:** `[` collapses or expands the column; `\` enters and leaves focus mode, and Esc also leaves it. Focus mode keeps the project header.
+14. **Chips:** *blocked* is neutral grey; *autostart on* is busy green.
+15. **The column's foot:** two lines, the counts and then the version (and, on the hosted console, the route).
+
+After the Tabs mockup (2026-12-16):
+
+16. **The tab strip can be unpinned.** Pinned (the default) it sits under the project header, as drawn. Unpinned, it hides and gives the desk its height back; hovering over **Desk** (or focusing it, or tapping it on a phone) shows the strip as a horizontal menu floating over the desk, just below the tab. A pin control at the strip's right end switches between the two, and the console remembers the choice.
+17. **Phone tabs:** benched members fold behind the *bench* label, and the agent's ⋯ stays pinned at the strip's right edge in place of the pane head's verbs.
+18. **One pane in Tabs:** the pane head keeps branch, stop and ⋯; split, zoom and close appear only in Layout.
+
 Still open, for W3: what counts as "needs you", the `.` key that opens the oldest waiting item, and an `a` hotkey for a new agent.

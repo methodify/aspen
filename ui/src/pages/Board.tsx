@@ -623,28 +623,28 @@ export default function BoardPage() {
         {p.kind === "session" && p.agent && <MenuRow label="open as a page" hint="this agent on its own page, outside the project" onClick={() => nav(`/session/${encodeURIComponent(p.agent!)}`)} />}
         {!locked && <MenuRow label="change what this pane shows" hint="pick another agent or a file to view" onClick={() => setPicker(p.id)} />}
         <MenuRow label={zoom === p.id ? "unzoom" : "zoom this pane"} hint="alt+z" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} />
+        {/* Pair and bench live here; the head keeps zoom, split and close
+            (PROPOSALS-2026-12-D, decision 6). */}
+        {!locked && p.kind === "session" && p.agent && (
+          partnerOf(p.id) ? (
+            <MenuRow label="unpair" hint="stop pairing these two agents" onClick={() => { const pr = pairs.find(([a, b]) => a === p.id || b === p.id); if (pr) void unpair(pr[0], pr[1]); }} />
+          ) : (
+            <MenuRow label="pair with another agent…" hint="then click pair on the other agent's pane; the two can message each other directly" onClick={() => setPairFrom(p.id)} />
+          )
+        )}
+        {!locked && p.kind === "session" && p.agent && (
+          <MenuRow label="move to the bench" hint="off the desk, still on the team; it keeps running" onClick={() => update((b) => benchPane(b, p.id))} />
+        )}
       </MenuGroup>
     );
     const trailing = (
       <>
-        {!locked && p.kind === "session" && p.agent && (
-          partnerOf(p.id) ? (
-            <button className="pane-btn" onClick={() => { const pr = pairs.find(([a, b]) => a === p.id || b === p.id); if (pr) void unpair(pr[0], pr[1]); }} title="Stop pairing these two agents.">⇄×</button>
-          ) : pairFrom === p.id ? (
-            <button className="pane-btn on" onClick={() => setPairFrom(null)} title="To pair them, click ⇄ on another agent's pane. To cancel, click this again.">⇄…</button>
+        {/* While you pick a partner: cancel here, pair there. */}
+        {!locked && p.kind === "session" && p.agent && pairFrom && !partnerOf(p.id) && (
+          pairFrom === p.id ? (
+            <button className="pane-btn on" onClick={() => setPairFrom(null)} title="Pick the other agent's pane, or click this to cancel.">⇄ cancel</button>
           ) : (
-            <button
-              className="pane-btn"
-              onClick={() => {
-                if (pairFrom && pairFrom !== p.id) {
-                  void pair(pairFrom, p.id);
-                  setPairFrom(null);
-                } else setPairFrom(p.id);
-              }}
-              title={pairFrom ? "Pair this agent with the one you picked." : "Pair this agent with another on the desk so they can message each other directly. To pair, click this, then click ⇄ on the other agent's pane."}
-            >
-              ⇄
-            </button>
+            <button className="pane-btn on" onClick={() => { void pair(pairFrom, p.id); setPairFrom(null); }} title="Pair this agent with the one you picked.">⇄ pair here</button>
           )
         )}
         <button className="pane-btn" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} title="Show only this pane (Alt+Z). To go back, click it again.">{zoom === p.id ? "⤡" : "⤢"}</button>
@@ -652,11 +652,6 @@ export default function BoardPage() {
           <>
             <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "row") }))} title="Add an empty pane to the right of this one.">⫿</button>
             <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "col") }))} title="Add an empty pane below this one.">⫽</button>
-            {p.kind === "session" && p.agent && (
-              <button className="pane-btn" onClick={() => update((b) => benchPane(b, p.id))} title="Move to the bench: take this agent off the desk but keep it on the team (it keeps running). To bring it back, use the bench row below.">
-                ⤓
-              </button>
-            )}
             {closeAsk === p.id ? (
               <span className="inline-confirm">
                 <button className="btn primary sm" onClick={() => { setCloseAsk(null); update((b) => benchPane(b, p.id)); }} title="Take this agent off the desk but keep it on the team (it keeps running).">

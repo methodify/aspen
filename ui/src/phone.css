@@ -99,3 +99,11 @@
   .sess-row.sess-indent { margin-left: 8px; }
   .sess-title { white-space: normal; }
 }
+
+/* The phone's status line keeps state, tool and last reply; the session
+   cost moves to the ⋯ head (PROPOSALS-2026-12-D). */
+@media (max-width: 720px) {
+  .status-line .usage-btn { display: none; }
+  .status-line .status-tool { margin-right: 6px; }
+}
+

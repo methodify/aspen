@@ -32,12 +32,15 @@
   position: relative;
 }
 /* a turn is running: a hairline travels the bar's bottom edge */
-.session-bar.busy::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, var(--sig-busy) 40%, var(--sig-busy) 60%, transparent); background-size: 40% 100%; animation: bar-run 1.8s linear infinite; }
+.session-bar.busy::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--sig-busy) 40%, var(--sig-busy) 60%, transparent); background-size: 40% 100%; animation: bar-run 1.8s linear infinite; }
 @keyframes bar-run { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 .session-bar .spacer { flex: 1; }
 /* room goes name > title > repo: the name never shrinks, the repo path
    gives way first */
-.session-bar .session-name { font: 600 0.95rem/1 var(--font-display); color: var(--text-hi); letter-spacing: 0.02em; white-space: nowrap; flex: 0 0 auto; }
+.session-bar .session-name { font: 600 0.95rem/1.15 var(--font-mono); color: var(--text-hi); letter-spacing: 0; white-space: nowrap; flex: 0 0 auto; }
+/* The identity: the name over runtime · node · model. */
+.bar-ident { display: inline-flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; flex: 0 1 auto; }
+.bar-sub { font-size: 0.7rem; line-height: 1.1; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-bar .session-repo { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 6ch; max-width: 48ch; flex: 0 1 auto; direction: rtl; text-align: left; }
 .session-bar .session-title { flex: 0 1 auto; min-width: 6ch; }
 .session-bar .ctl-model-inuse { white-space: nowrap; }
@@ -49,19 +52,21 @@
 .presence-glyph.p-reconnecting { color: var(--sig-normal); animation: pulse 1.2s ease-in-out infinite; }
 .presence-glyph.p-exited { color: var(--offline); }
 .presence-glyph.p-readonly { color: var(--text-dim); }
+/* Head verbs are plain icons; a fill on hover (PROPOSALS-2026-12-D). */
 .bar-verb {
-  border: 1px solid var(--line); background: transparent; color: var(--text-mid); cursor: pointer;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-mid); cursor: pointer;
   font: 500 0.85rem/1 var(--font-mono); width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
   position: relative; flex: 0 0 auto;
 }
 .bar-verb::after { content: ""; position: absolute; inset: -4px; } /* 36 px hit area */
 .bar-verb:hover { background: var(--bg-strip); color: var(--text-hi); }
 .bar-verb:disabled { opacity: 0.4; cursor: default; }
-.bar-verb.danger { border-color: var(--sig-gate); color: var(--sig-gate); }
+.bar-verb.danger { color: var(--sig-gate); }
 .bar-verb.danger:hover { background: var(--sig-gate-dim); }
-.bar-verb.verb-interrupt { border-color: var(--live); color: var(--live); }
+.bar-verb.verb-interrupt { color: var(--live-text); }
+.bar-verb:focus-visible, .bar-menu-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .bar-menu-btn {
-  border: 1px solid var(--line); background: transparent; color: var(--text-mid); cursor: pointer;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-mid); cursor: pointer;
   font: 700 0.95rem/1 var(--font-mono); height: 28px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto;
 }
 .bar-menu-btn:hover, .bar-menu-btn.open { background: var(--bg-strip); color: var(--text-hi); }
@@ -567,7 +572,7 @@
 
 /* compact pane: the bar is the pane bar (PROPOSALS-2026-09-G.md) — one
    class, no per-control hiding; the menu holds the rest */
-.session.in-pane .session-bar { padding: 3px 8px; font-size: 12px; min-height: 0; gap: 6px; }
+.session.in-pane .session-bar { padding: 7px 10px 6px; font-size: 12px; min-height: 44px; gap: 6px; }
 .session.in-pane .session-bar .session-name { font-size: 12.5px; }
 .session.in-pane .ctx-bar { width: 40px; }
 .session.in-pane.compact .ctl-model-inuse { display: none; }

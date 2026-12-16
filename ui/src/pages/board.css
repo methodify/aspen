@@ -5,7 +5,7 @@
 .board-name-input { font: inherit; font-weight: 600; padding: 2px 4px; border: 1px solid var(--line); border-radius: var(--r-sm); }
 .bcast-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-dim); cursor: pointer; }
 .bcast-toggle.on { color: var(--accent); font-weight: 600; }
-.board-body { flex: 1; min-height: 0; display: flex; padding: 6px; }
+.board-body { flex: 1; min-height: 0; display: flex; padding: 8px; }
 .board-body > * { flex: 1; min-width: 0; min-height: 0; }
 
 .split { display: flex; flex: 1; min-width: 0; min-height: 0; }
@@ -16,13 +16,15 @@
 .divider { position: absolute; z-index: 5; background: transparent; }
 .split-row > .split-cell > .divider { top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; }
 .split-col > .split-cell > .divider { left: 0; right: 0; bottom: -4px; height: 8px; cursor: row-resize; }
-.divider:hover { background: color-mix(in srgb, var(--line-hi) 60%, transparent); }
+.divider:hover { background: color-mix(in srgb, var(--line-hi) 60%, transparent); border-radius: var(--r-pill); }
 .divider.locked { cursor: default; }
 .divider.locked:hover { background: transparent; }
 
-.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 0; margin: 2px; background: var(--bg-base); overflow: hidden; transition: border-color var(--dur-fast), outline-color var(--dur-fast); }
-.pane.focused { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px; }
-.pane.attention { border-color: var(--sig-gating); outline: 1px solid var(--sig-gating); outline-offset: -1px; }
+/* Panes are raised cards with a gap between them (PROPOSALS-2026-12-D);
+   the focused one wears an amber halo, one that needs you a red one. */
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: var(--r-lg); margin: 4px; background: var(--bg-panel); overflow: hidden; box-shadow: var(--shadow-card), var(--shadow-card-2); transition: border-color var(--dur-fast), box-shadow var(--dur-fast); }
+.pane.focused { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-card-2); }
+.pane.attention { border-color: var(--sig-gating); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sig-gating) 22%, transparent), var(--shadow-card-2); }
 .pane.attention .pane-bar { background: var(--sig-gating-dim); }
 .pane-bar { display: flex; align-items: center; gap: 6px; padding: 3px 8px; border-bottom: 1px solid var(--line); font-size: 12px; cursor: grab; user-select: none; }
 .pane-bar:active { cursor: grabbing; }

@@ -95,10 +95,16 @@ each mode, *render as chat / console / source*, and *session menu*
 `/activity` and `/recap` open the same surfaces, beside `/mcp`,
 `/tasks` and `/branch`.
 
-**Where the next control goes.** The bar has three verb slots and two
-readout slots, and they are taken. A new session feature ships as a
-menu row in one of the three groups and a `SessionCommand`; it never
-touches the bar. Promotion to the bar needs a demotion, and the bar is
+**Where the next control goes** (as revised by PROPOSALS-2026-12-D; the
+current rules are in `docs/CONSOLE_STYLE.md`). A new session *action*
+ships as a menu row in one of the three groups and a `SessionCommand`; it
+never becomes a new button. A *readout* of state can sit where you read
+it and open its own surface: the composer carries the model and effort
+(opens the setup in ⋯) and the repo (opens Files). The head shows the
+name over `runtime · node · model`, and its verbs (⏸ while busy, branch,
+stop, ⋯); ⏸ is the only interrupt. On the desk, pair and move to the
+bench are in the pane's ⋯; the head keeps zoom, split and close (Layout
+only). Promotion to the bar needs a demotion, and the bar is
 for what most operators use more than once per session. When a folded
 feature has state worth a glance, it gets a badge on the ⋯ button, not
 a button of its own.
