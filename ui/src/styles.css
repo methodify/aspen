@@ -304,8 +304,8 @@ button, a, input, select, textarea, label, [role="button"], .btn, .chip { touch-
 .board-meter i.busy:nth-child(2n) { animation-delay: 0.1s; }
 .board-meter i.busy:nth-child(3n) { animation-delay: 0.05s; }
 .board-meter i.off { height: 2px; background: var(--offline); align-self: center; }
-.meter.off { gap: 0; height: 12px; align-items: center; }
-.meter.off i { height: 2px; width: 14px; background: var(--offline); }
+.meter.off { gap: 2px; height: 12px; align-items: center; }
+.meter.off i { height: 2px; width: 3px; background: var(--offline); }
 @keyframes vu { 0% { height: 3px; } 50% { height: 12px; } 100% { height: 6px; } }
 
 .presence-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }

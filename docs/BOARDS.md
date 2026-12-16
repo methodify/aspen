@@ -226,6 +226,13 @@ sends no notice.
   so switching is instant. The choice is remembered per board on this
   console, the last choice the default for a board never set. Below
   900px a board is always tabs: one strip on every screen.
+- **The strip's pin** (PROPOSALS-2026-12-D, decision 16): pinned (the
+  default) the strip sits above the desk. Unpinned it is hidden, and
+  hovering, focusing or selecting **Desk** shows it over the desk, under
+  the tab, like a menu; picking a tab hides it again. The pin is at the
+  strip's right end and in the header's ⋯, remembered per console. In
+  Tabs a pane's head keeps branch, stop and ⋯; zoom, split and close are
+  Layout's.
 - **+ at the end of the strip** adds a member without leaving tabs
   (v0.51.1): the board's picker ("Add to the board") lists the fleet,
   marks who is on the board already, and starts a **new agent** in any
@@ -264,11 +271,14 @@ A board is now a **project**: a place for work, its layout the **desk**.
 - **Fields:** `status` (active · paused · archived), `charter` (to every member), `notes` (the
   operator's only), `rail` (`{shown, order}`, synced), beside the desk's layout, bench, tab order
   and pairs.
-- **The page** (`/project/{id}`, `/board/{id}` still works) has four views, the choice in the URL
-  (`?view=`): **desk** (as before), **team** (stage and bench: state, role from each charter's
-  first line, node, last worked; bench, bring back, remove; *+ add a member*), **charter & notes**
-  (edited in place), **activity** (joins, leaves, charter and status changes, renames, and the
-  team's messages). The header carries *in rail*, *pause* / *archive* / *resume*.
+- **The page** (`/project/{id}`, `/board/{id}` still works) has three views, the choice in the URL
+  (`?view=`): **Desk** (as before), **Brief** (`?view=brief`: the charter, rendered and edited in
+  place; the decisions with the box that posts to the team or posts and pins; the team with each
+  member's role, node, state, and desk or bench, and remove; the project's events, one line each;
+  your notes, folded) and **Files**. The header's **Search project** (`/`) is `?view=search`. The
+  old `?view=team`, `charter` and `activity` open Brief (PROPOSALS-2026-12-D, W4). The header's ⋯
+  holds *show in the column*, *pause* / *archive* / *resume*, *stop all*, broadcast, and the tab
+  strip's pin.
 - **Status:** paused keeps the members, says nothing more until it resumes, and leaves the rail;
   archived is read-only and no one's team (`board_panes` is empty).
 - **Charter layering:** each project an agent is on adds a block to its instructions at spawn (the
@@ -291,10 +301,10 @@ A board is now a **project**: a place for work, its layout the **desk**.
   `project_files`, `project_read`, `project_write`, `project_delete`. A project is named by id or
   name; an agent on one project may leave it out. `bus_status` and the spawn instructions name the
   folder.
-- **The team thread** shows in the project's Activity, gathered from every reachable node (a post
-  lives on its sender's node and each recipient's). The operator posts there too.
+- **The team thread** shows in Flow, on the project's thread, gathered from every reachable node (a
+  post lives on its sender's node and each recipient's). The operator posts from Brief.
 - **Decisions** are a synced set (`decisions`, merged by id; an unpin is a later edit). Pinned ones
-  head Activity and every new member's briefing.
+  are listed in Brief and in every new member's briefing.
 - **The briefing:** a member's joining notice (ambient) carries the charter, the team with roles,
   the decisions, the folder and the file list.
 - **Project files:** a manifest synced like boards (per-path entries with revisions, ancestors and
@@ -324,9 +334,9 @@ A board is now a **project**: a place for work, its layout the **desk**.
   stopped and broadcast move into ⋯ (a bottom sheet); save as template, export and delete live there
   at every width. A pane's bar shows the bare name and drops the layout verbs (the tab names the
   member), and the catch-up recap folds to three lines (tap for all).
-- **The desk, at a glance** (v0.55): the Team view counts who is on the team and who is on the
-  desk, and each member has a *desk* checkbox: unchecked benches it (still on the team, still
-  briefed, still on the thread), checked brings it back where it sat.
+- **The desk, at a glance** (v0.55): Brief's team counts who is on the team and who is on the
+  desk, and each member has *desk* and *bench*: bench keeps it on the team, briefed and on the
+  thread; desk brings it back where it sat.
 
 ## 14. Linked folders (v0.61, PROPOSALS-2026-12-C)
 

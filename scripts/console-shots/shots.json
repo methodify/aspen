@@ -427,5 +427,56 @@
   "w": 390,
   "h": 844,
   "js": "document.querySelector('.ri-more')?.click();"
+ },
+ {
+  "name": "d-project-brief",
+  "path": "/project/{project}?view=brief",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-brief",
+  "path": "/project/{project}?view=brief",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-project-tabs",
+  "path": "/project/{project}",
+  "dark": true,
+  "wait": 7000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.board.view": "tabs",
+   "aspen.board.view.{project}": "tabs"
+  }
+ },
+ {
+  "name": "d-project-tabs-unpinned",
+  "path": "/project/{project}",
+  "dark": true,
+  "wait": 7000,
+  "w": 1440,
+  "h": 900,
+  "storage": {
+   "aspen.board.view": "tabs",
+   "aspen.board.view.{project}": "tabs",
+   "aspen.board.tabsPinned": "0"
+  },
+  "js": "document.querySelector('.project-views button')?.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));"
+ },
+ {
+  "name": "p-project-brief",
+  "path": "/project/{project}?view=brief",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
  }
 ]

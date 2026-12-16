@@ -455,9 +455,9 @@ function PhoneTop() {
 }
 
 /** Focus mode's way out, where no page head carries it. */
-function FocusExit() {
+export function FocusExit({ inline = false }: { inline?: boolean } = {}) {
   return (
-    <button type="button" className="focus-exit" onClick={() => window.dispatchEvent(new CustomEvent("aspen:focus", { detail: false }))} title="Leave focus mode (Esc or \)">
+    <button type="button" className={`focus-exit${inline ? " inline" : ""}`} onClick={() => window.dispatchEvent(new CustomEvent("aspen:focus", { detail: false }))} title="Leave focus mode (Esc or \)">
       <Icon name="unfocus" size={14} /> Leave focus <kbd>Esc</kbd>
     </button>
   );
@@ -756,6 +756,12 @@ function OpenLink() {
   return null;
 }
 
+/** The shell's state, for a page head that carries focus mode's way out. */
+const ShellContext = createContext<{ focusMode: boolean }>({ focusMode: false });
+export function useShell(): { focusMode: boolean } {
+  return useContext(ShellContext);
+}
+
 /** The shell: the rail, the working-set column and the stage; on a phone,
  *  a top bar, the stage and the bottom bar. Focus mode keeps the stage. */
 function Shell({ children }: { children: ReactNode }) {
@@ -771,7 +777,7 @@ function Shell({ children }: { children: ReactNode }) {
       {!phone && !collapsed && <WorkingColumn onCollapse={toggle} />}
       <main className="stage">
         {focusMode && !ownExit && <FocusExit />}
-        {children}
+        <ShellContext.Provider value={{ focusMode }}>{children}</ShellContext.Provider>
       </main>
     </div>
   );

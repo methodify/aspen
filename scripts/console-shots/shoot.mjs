@@ -32,7 +32,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const shots = JSON.parse(readFileSync(join(here, "shots.json"), "utf8"))
   .filter((s) => !only || new RegExp(only).test(s.name))
   .filter((s) => (!s.path.includes("{agent}") || agent) && (!s.path.includes("{project}") || project))
-  .map((s) => ({ ...s, path: s.path.replace("{agent}", encodeURIComponent(agent)).replace("{project}", encodeURIComponent(project)) }));
+  .map((s) => ({
+    ...s,
+    path: s.path.replace("{agent}", encodeURIComponent(agent)).replace("{project}", encodeURIComponent(project)),
+    storage: s.storage && Object.fromEntries(Object.entries(s.storage).map(([k, v]) => [k.replace("{project}", project), v])),
+  }));
 
 const tokenFile = join(dataDir, "api-token");
 const token = existsSync(tokenFile) ? readFileSync(tokenFile, "utf8").trim() : "";

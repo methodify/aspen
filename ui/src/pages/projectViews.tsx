@@ -1,6 +1,6 @@
-// A project's views beside its desk (PROPOSALS-2026-11-A §A-6): the team,
-// the charter and the operator's notes, and the activity.
-import { useCallback, useEffect, useRef, useState } from "react";
+// A project's views beside its desk (PROPOSALS-2026-11-A §A-6; 2026-12-D
+// W4): the Brief (charter, decisions, team, notes), Files, and Search.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
 import { Link } from "react-router-dom";
@@ -29,228 +29,130 @@ function roleOf(a: Agent | undefined): string | null {
   return a?.role ?? a?.title ?? null;
 }
 
-export function TeamView({
-  members,
-  agents,
-  attention,
-  readOnly,
-  onBench,
-  onBringBack,
-  onRemove,
-  onAdd,
-}: {
-  members: TeamMember[];
-  agents: Agent[];
-  attention: Set<string>;
-  readOnly: boolean;
-  onBench: (paneId: string) => void;
-  onBringBack: (agent: string) => void;
-  onRemove: (m: TeamMember) => void;
-  onAdd: () => void;
-}) {
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const onDesk = members.filter((m) => !m.benched).length;
-  return (
-    <div className="project-team">
-      {members.length > 0 && (
-        <div className="project-team-head mono-meta">
-          <span>{members.length} on the team · {onDesk} on the desk</span>
-          <span style={{ flex: 1 }} />
-          <span title="Checked: on the desk, shown as a pane. Unchecked: on the bench, still on the team and still told project updates, but not shown and not started by &quot;start all&quot;.">desk</span>
-        </div>
-      )}
-      {members.length === 0 && <div className="empty">no one on this project yet</div>}
-      {members.map((m) => {
-        const a = lookup(agents, m.agent);
-        const state = m.benched ? "benched" : a?.live ? (a.turn_state === "busy" ? "busy" : "idle") : "stopped";
-        return (
-          <div key={m.agent} className={`project-member${m.benched ? " benched" : ""}`}>
-            <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />
-            <Link className="mono project-member-name" to={`/session/${encodeURIComponent(a?.name ?? m.agent)}`}>@{bare(m.agent)}</Link>
-            {attention.has(a?.name ?? m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
-            <span className="project-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? <span className="dim">no charter</span>}</span>
-            <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
-            <span className="mono-meta project-member-state">{state}</span>
-            <span className="mono-meta project-member-when">{a?.last_active ? relTime(a.last_active) : ""}</span>
-            <label className="project-member-desk" title={m.benched ? "On the bench: still on the team, but not shown on the desk and not started by \"start all\". To put it back on the desk, check this." : "On the desk: shown as a pane. To move it to the bench, uncheck this. It stays on the team and keeps running, but is not shown."}>
-              <input
-                type="checkbox"
-                checked={!m.benched}
-                disabled={readOnly || (!m.benched && !m.pane)}
-                onChange={(e) => (e.target.checked ? onBringBack(m.agent) : m.pane && onBench(m.pane))}
-                aria-label={`@${bare(m.agent)} on the desk`}
-              />
-            </label>
-            {!readOnly && (
-              <span className="project-member-verbs">
-                {confirm === m.agent ? (
-                  <>
-                    <button type="button" className="btn sm" onClick={() => { setConfirm(null); onRemove(m); }}>remove from team</button>
-                    <button type="button" className="btn ghost sm" onClick={() => setConfirm(null)}>keep</button>
-                  </>
-                ) : (
-                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(m.agent)} title="Take this agent off the project (it is told on its next turn). The agent keeps running.">remove…</button>
-                )}
-              </span>
-            )}
-          </div>
-        );
-      })}
-      {!readOnly && (
-        <div className="project-team-add">
-          <button type="button" className="btn sm" onClick={onAdd}>+ add an agent</button>
-          <span className="mono-meta">an agent from anywhere on the mesh, or a new one</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The charter (what every member reads) and the operator's notes (what
- *  only the operator reads), edited in place. */
-export function CharterNotesView({ board, readOnly, onSave }: { board: Board; readOnly: boolean; onSave: (field: "charter" | "notes", value: string | null) => void }) {
-  const [charter, setCharter] = useState(board.charter ?? "");
-  const [notes, setNotes] = useState(board.notes ?? "");
-  // A save elsewhere replaces what is shown, unless it is being edited.
-  const [editing, setEditing] = useState<null | "charter" | "notes">(null);
-  useEffect(() => {
-    if (editing !== "charter") setCharter(board.charter ?? "");
-    if (editing !== "notes") setNotes(board.notes ?? "");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board.charter, board.notes]);
-  const field = (k: "charter" | "notes", value: string, set: (v: string) => void, title: string, hint: string, placeholder: string) => {
-    const saved = (k === "charter" ? board.charter : board.notes) ?? "";
-    const dirty = value !== saved;
-    return (
-      <div className="project-text">
-        <div className="project-text-head">
-          <span className="label">{title}</span>
-          <span className="mono-meta">{hint}</span>
-          <span style={{ flex: 1 }} />
-          {dirty && !readOnly && (
-            <>
-              <button type="button" className="btn ghost sm" onClick={() => { set(saved); setEditing(null); }}>discard</button>
-              <button type="button" className="btn primary sm" onClick={() => { onSave(k, value.trim() ? value : null); setEditing(null); }}>save</button>
-            </>
-          )}
-        </div>
-        <textarea
-          className="project-textarea"
-          value={value}
-          readOnly={readOnly}
-          placeholder={placeholder}
-          onFocus={() => setEditing(k)}
-          onChange={(e) => set(e.target.value)}
-          rows={k === "charter" ? 12 : 8}
-        />
-      </div>
-    );
-  };
-  return (
-    <div className="project-texts">
-      {field("charter", charter, setCharter, "charter", "each agent reads this when it starts. Agents see a change on their next turn; saving does not prompt them.", "What this project is for, how the team works, what done means. Each agent's own charter (its role) comes after it.")}
-      {field("notes", notes, setNotes, "your notes", "only you: never sent to an agent", "Anything for your own reference: links, decisions, what to check next.")}
-    </div>
-  );
-}
-
 const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
-  project_joined: (d) => `@${bare(String(d.agent ?? "?"))} joined the team`,
-  project_left: (d) => `@${bare(String(d.agent ?? "?"))} left the team`,
+  project_joined: (d) => `@${bare(String(d.agent ?? "?"))} joined`,
+  project_left: (d) => `@${bare(String(d.agent ?? "?"))} left`,
   project_charter: (d) => (d.charter ? "the charter changed" : "the charter was cleared"),
-  project_status: (d) => (d.to === "active" ? "resumed" : `${String(d.to)}`),
+  project_status: (d) => (d.to === "active" ? "the project resumed" : `the project was ${String(d.to)}`),
   project_renamed: (d) => `renamed from “${String(d.from)}”`,
-  project_deleted: () => "deleted",
+  project_deleted: () => "the project was deleted",
 };
 
-const who = (by: string) => (by === "operator" || by.startsWith("(") ? by : `@${bare(by)}`);
+const who = (by: string) => (by === "operator" || by.startsWith("(") ? "you" : `@${bare(by)}`);
 
-/** The decisions the team pinned, newest first; unpinned ones folded. */
-function Decisions({ board, readOnly, onChanged }: { board: Board; readOnly: boolean; onChanged: () => void }) {
-  const [showOld, setShowOld] = useState(false);
-  const all: ProjectDecision[] = board.decisions ?? [];
-  const pinned = all.filter((d) => d.pinned !== false).reverse();
-  const old = all.filter((d) => d.pinned === false).reverse();
-  if (all.length === 0) return null;
-  const pin = (d: ProjectDecision, on: boolean) => void api.projectDecisionPin(board.id, d.id, on).then(onChanged).catch(() => {});
+const mdLink = (href: string, children: ReactNode) => (
+  <a href={href} target="_blank" rel="noreferrer">
+    {children}
+  </a>
+);
+
+/** The charter, rendered, with edit in place. */
+function CharterCard({ board, readOnly, onSave }: { board: Board; readOnly: boolean; onSave: (value: string | null) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(board.charter ?? "");
+  useEffect(() => {
+    if (!editing) setDraft(board.charter ?? "");
+  }, [board.charter, editing]);
+  const charter = board.charter?.trim() ?? "";
   return (
-    <div className="project-decisions">
-      <div className="project-text-head">
-        <span className="label">decisions</span>
-        <span className="mono-meta">pinned here and given to each agent that joins</span>
+    <section className="brief-card">
+      <div className="brief-card-head">
+        <span className="brief-card-title">Charter</span>
+        <span className="mono-meta">read by each agent when it starts</span>
+        <span className="spacer" />
+        {!readOnly && !editing && (
+          <button type="button" className="btn ghost sm" onClick={() => setEditing(true)} title="Agents see a change on their next turn. Saving does not prompt them.">
+            edit
+          </button>
+        )}
+        {editing && (
+          <>
+            <button type="button" className="btn ghost sm" onClick={() => { setDraft(board.charter ?? ""); setEditing(false); }}>discard</button>
+            <button type="button" className="btn primary sm" onClick={() => { onSave(draft.trim() ? draft : null); setEditing(false); }}>save</button>
+          </>
+        )}
       </div>
-      {pinned.map((d) => (
-        <div key={d.id} className="project-decision">
-          <span className="project-decision-text">{d.text}</span>
-          <span className="mono-meta">{who(d.by)} · {relTime(d.at)}</span>
-          {!readOnly && <button type="button" className="btn ghost sm" onClick={() => pin(d, false)} title="Unpin it. It moves to the unpinned list below.">unpin</button>}
-        </div>
-      ))}
-      {old.length > 0 && (
-        <button type="button" className="link mono-meta" onClick={() => setShowOld(!showOld)}>
-          {showOld ? "hide" : "show"} unpinned ({old.length})
-        </button>
-      )}
-      {showOld &&
-        old.map((d) => (
-          <div key={d.id} className="project-decision old">
-            <span className="project-decision-text">{d.text}</span>
-            <span className="mono-meta">{who(d.by)} · {relTime(d.at)}</span>
-            {!readOnly && <button type="button" className="btn ghost sm" onClick={() => pin(d, true)}>pin again</button>}
+      <div className="brief-card-body">
+        {editing ? (
+          <textarea
+            className="project-textarea"
+            autoFocus
+            rows={14}
+            value={draft}
+            placeholder="What this project is for, how the team works, what done means. Each agent's own charter (its role) comes after it."
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        ) : charter ? (
+          <MarkdownBody text={charter} img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>} link={mdLink} />
+        ) : (
+          <div className="brief-empty">
+            No charter yet. A charter says what the project is for, how the team works, and what done means.
+            {!readOnly && <> To write one, select <b>edit</b>.</>}
           </div>
-        ))}
-    </div>
+        )}
+      </div>
+    </section>
   );
 }
 
-/** The project's timeline (events here, the team thread across the mesh),
- *  newest first, under its decisions and a box to post to the team. */
-export function ActivityView({ board, readOnly, onChanged }: { board: Board; readOnly: boolean; onChanged: () => void }) {
-  const id = board.id;
-  const [items, setItems] = useState<ProjectActivityItem[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+/** The decisions the team pinned, oldest first and numbered, under the box
+ *  that posts to the team (or posts and pins). */
+function DecisionsCard({ board, readOnly, onChanged }: { board: Board; readOnly: boolean; onChanged: () => void }) {
+  const [showOld, setShowOld] = useState(false);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const load = useCallback(
-    () =>
-      api
-        .projectActivity(id)
-        .then((r) => (setItems(r.items), setErr(null)))
-        .catch((e) => setErr(e instanceof Error ? e.message : String(e))),
-    [id],
-  );
-  useEffect(() => {
-    void load();
-    const t = window.setInterval(() => void load(), 10_000);
-    return () => window.clearInterval(t);
-  }, [load]);
+  const all: ProjectDecision[] = board.decisions ?? [];
+  const pinned = all.filter((d) => d.pinned !== false);
+  const old = all.filter((d) => d.pinned === false);
+  const pin = (d: ProjectDecision, on: boolean) => void api.projectDecisionPin(board.id, d.id, on).then(onChanged).catch(() => {});
   const send = (kind: "message" | "decision") => {
     const body = draft.trim();
     if (!body) return;
     setSending(true);
     setNote(null);
     api
-      .projectPost(id, body, kind)
+      .projectPost(board.id, body, kind)
       .then((r) => {
         setDraft("");
-        setNote(r.notes.join("; "));
-        void load();
-        if (kind === "decision") onChanged();
+        setNote(r.notes.join("; ") || (kind === "decision" ? "posted and pinned" : "posted to the team"));
+        onChanged();
       })
       .catch((e) => setNote(e instanceof Error ? e.message : String(e)))
       .finally(() => setSending(false));
   };
-  const list = [...(items ?? [])].reverse();
-  return (
-    <div className="project-activity">
-      <Decisions board={board} readOnly={readOnly} onChanged={onChanged} />
+  const row = (d: ProjectDecision, n: number | null) => (
+    <div key={d.id} className={`brief-decision${n == null ? " old" : ""}`}>
+      <span className="brief-decision-n mono">{n ?? "·"}</span>
+      <div className="brief-decision-main">
+        <div className="brief-decision-text">{d.text}</div>
+        <div className="mono-meta">{who(d.by)} · {relTime(d.at)}</div>
+      </div>
       {!readOnly && (
-        <div className="project-compose">
+        <button type="button" className="btn ghost sm brief-decision-verb" onClick={() => pin(d, n == null)} title={n == null ? "Pin it again" : "Unpin it. It moves to the unpinned list."}>
+          {n == null ? "pin again" : "unpin"}
+        </button>
+      )}
+    </div>
+  );
+  return (
+    <section className="brief-card">
+      <div className="brief-card-head">
+        <span className="brief-card-title">Decisions</span>
+        <span className="mono-meta">{pinned.length} · pinned for every agent on the team</span>
+      </div>
+      {pinned.length === 0 && <div className="brief-card-body brief-empty">No decisions yet. To pin one for every agent, post it as a decision.</div>}
+      {pinned.map((d, i) => row(d, i + 1))}
+      {old.length > 0 && (
+        <button type="button" className="link mono-meta brief-more" onClick={() => setShowOld(!showOld)}>
+          {showOld ? "hide" : "show"} unpinned ({old.length})
+        </button>
+      )}
+      {showOld && old.map((d) => row(d, null))}
+      {!readOnly && (
+        <div className="brief-compose">
           <textarea
-            className="project-textarea"
-            rows={3}
+            rows={2}
             value={draft}
             placeholder="A message to every agent on the team, on the project's thread. An idle agent starts a turn when it arrives."
             onChange={(e) => setDraft(e.target.value)}
@@ -261,44 +163,236 @@ export function ActivityView({ board, readOnly, onChanged }: { board: Board; rea
               }
             }}
           />
-          <div className="project-compose-row">
-            <span className="mono-meta">{note}</span>
-            <span style={{ flex: 1 }} />
-            <button type="button" className="btn ghost sm" disabled={sending || !draft.trim()} onClick={() => send("decision")} title="post it and pin it as a decision">
-              post as a decision
-            </button>
-            <button type="button" className="btn primary sm" disabled={sending || !draft.trim()} onClick={() => send("message")} title="ctrl+enter">
+          <div className="brief-compose-row">
+            <span className="mono-meta">{note ?? "agents' posts stay in Flow"}</span>
+            <span className="spacer" />
+            <button type="button" className="btn sm" disabled={sending || !draft.trim()} onClick={() => send("message")} title="Ctrl+Enter">
               post to the team
+            </button>
+            <button type="button" className="btn primary sm" disabled={sending || !draft.trim()} onClick={() => send("decision")} title="Post it, and pin it for every agent on the team">
+              post as a decision
             </button>
           </div>
         </div>
       )}
-      {err && <div className="error-text mono-meta">{err}</div>}
-      {!items && !err && <div className="dim">loading…</div>}
-      {items && list.length === 0 && <div className="empty">nothing yet. Agents joining and leaving, charter changes, status changes, and team messages show here.</div>}
-      {list.map((it, i) => (
-        <div key={i} className={`project-act ${it.kind}`}>
-          <span className="mono-meta project-act-when" title={new Date(it.ts * 1000).toLocaleString()}>{relTime(it.ts)}</span>
-          {it.kind === "event" ? (
-            <span className="project-act-body">
-              {(EVENT_TEXT[it.event] ?? ((d) => `${it.event} ${JSON.stringify(d)}`))(it.detail)}
-              {it.event === "project_charter" && typeof it.detail.charter === "string" && (
-                <>
-                  {" "}
-                  <button type="button" className="link mono-meta" onClick={() => setOpen(open === i ? null : i)}>{open === i ? "hide" : "show"}</button>
-                  {open === i && <pre className="project-act-pre">{it.detail.charter}</pre>}
-                </>
-              )}
+    </section>
+  );
+}
+
+/** The team: each member with its node, state, and desk or bench; the
+ *  project's events, one line each, under it. */
+function TeamCard({
+  board,
+  members,
+  agents,
+  attention,
+  readOnly,
+  reloadKey,
+  onBench,
+  onBringBack,
+  onRemove,
+  onAdd,
+}: {
+  board: Board;
+  members: TeamMember[];
+  agents: Agent[];
+  attention: Set<string>;
+  readOnly: boolean;
+  reloadKey: number;
+  onBench: (paneId: string) => void;
+  onBringBack: (agent: string) => void;
+  onRemove: (m: TeamMember) => void;
+  onAdd: () => void;
+}) {
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const onDesk = members.filter((m) => !m.benched).length;
+  const [events, setEvents] = useState<Extract<ProjectActivityItem, { kind: "event" }>[] | null>(null);
+  const [allEvents, setAllEvents] = useState(false);
+  const load = useCallback(
+    () =>
+      api
+        .projectActivity(board.id)
+        .then((r) => setEvents(r.items.filter((it): it is Extract<ProjectActivityItem, { kind: "event" }> => it.kind === "event").reverse()))
+        .catch(() => setEvents([])),
+    [board.id],
+  );
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(() => void load(), 15_000);
+    return () => window.clearInterval(t);
+  }, [load, reloadKey]);
+  const shown = allEvents ? events ?? [] : (events ?? []).slice(0, 5);
+  return (
+    <section className="brief-card">
+      <div className="brief-card-head">
+        <span className="brief-card-title">Team</span>
+        <span className="mono-meta">{members.length} on the team · {onDesk} on the desk</span>
+      </div>
+      {members.length === 0 && <div className="brief-card-body brief-empty">No one on this project yet.</div>}
+      {members.map((m) => {
+        const a = lookup(agents, m.agent);
+        const state = a?.live ? (a.turn_state === "busy" ? "busy" : "idle") : "stopped";
+        const name = bare(m.agent);
+        return (
+          <div key={m.agent} className={`brief-member${m.benched ? " benched" : ""}`}>
+            <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />
+            <div className="brief-member-who">
+              <Link className="mono brief-member-name" to={`/session/${encodeURIComponent(a?.name ?? m.agent)}`}>@{name}</Link>
+              <span className="brief-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? "no charter"}</span>
+            </div>
+            {attention.has(a?.name ?? m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
+            <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
+            <span className={`mono-meta brief-member-state ${state}`}>{state}{a?.last_active ? ` ${relTime(a.last_active)}` : ""}</span>
+            <span className="seg brief-member-place" role="group" aria-label={`where @${name} sits`}>
+              <button
+                type="button"
+                className={m.benched ? "" : "on"}
+                aria-pressed={!m.benched}
+                disabled={readOnly || !m.benched}
+                onClick={() => onBringBack(m.agent)}
+                title="On the desk: shown as a pane."
+              >
+                desk
+              </button>
+              <button
+                type="button"
+                className={m.benched ? "on" : ""}
+                aria-pressed={m.benched}
+                disabled={readOnly || m.benched || !m.pane}
+                onClick={() => m.pane && onBench(m.pane)}
+                title="On the bench: still on the team and told project updates, but not shown on the desk and not started by &quot;start all&quot;."
+              >
+                bench
+              </button>
             </span>
-          ) : (
-            <span className="project-act-body">
-              <span className="mono">{who(it.message.sender)}</span>
-              <span className="mono-meta"> → {it.message.to_display ?? it.message.recipient}</span>
-              <span className="project-act-msg">{it.message.body.length > 400 ? `${it.message.body.slice(0, 400)}…` : it.message.body}</span>
-            </span>
+            {!readOnly &&
+              (confirm === m.agent ? (
+                <span className="brief-member-confirm">
+                  <button type="button" className="btn sm" onClick={() => { setConfirm(null); onRemove(m); }}>remove</button>
+                  <button type="button" className="btn ghost sm" onClick={() => setConfirm(null)}>keep</button>
+                </span>
+              ) : (
+                <button type="button" className="ib brief-member-x" onClick={() => setConfirm(m.agent)} title="Take this agent off the project. It is told on its next turn, and it keeps running." aria-label={`remove @${name} from the team`}>
+                  ×
+                </button>
+              ))}
+          </div>
+        );
+      })}
+      {!readOnly && (
+        <button type="button" className="brief-add" onClick={onAdd}>
+          <span className="brief-add-plus">+</span> add an agent <span className="mono-meta">from anywhere on the mesh, or a new one</span>
+        </button>
+      )}
+      {events && events.length > 0 && (
+        <div className="brief-events">
+          {shown.map((it, i) => (
+            <div key={i} className="brief-event" title={new Date(it.ts * 1000).toLocaleString()}>
+              <span className="brief-event-text">
+                {(EVENT_TEXT[it.event] ?? ((d) => `${it.event} ${JSON.stringify(d)}`))(it.detail)}
+              </span>
+              <span className="mono-meta">{relTime(it.ts)}</span>
+            </div>
+          ))}
+          {events.length > 5 && (
+            <button type="button" className="link mono-meta brief-more" onClick={() => setAllEvents(!allEvents)}>
+              {allEvents ? "show fewer" : `show all ${events.length}`}
+            </button>
           )}
         </div>
-      ))}
+      )}
+    </section>
+  );
+}
+
+/** The operator's notes: only you read them. Folded until opened. */
+function NotesCard({ board, readOnly, onSave }: { board: Board; readOnly: boolean; onSave: (value: string | null) => void }) {
+  const [draft, setDraft] = useState(board.notes ?? "");
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) setDraft(board.notes ?? "");
+  }, [board.notes, editing]);
+  const saved = board.notes ?? "";
+  const lines = saved.trim() ? saved.trim().split("\n").length : 0;
+  return (
+    <details className="brief-card brief-notes">
+      <summary className="brief-card-head">
+        <span className="brief-card-title">Your notes</span>
+        <span className="mono-meta">only you · never sent to an agent{lines ? ` · ${lines} line${lines === 1 ? "" : "s"}` : ""}</span>
+      </summary>
+      <div className="brief-card-body">
+        <textarea
+          className="project-textarea"
+          rows={8}
+          value={draft}
+          readOnly={readOnly}
+          placeholder="Anything for your own reference: links, what to check next."
+          onFocus={() => setEditing(true)}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        {draft !== saved && !readOnly && (
+          <div className="brief-compose-row">
+            <span className="spacer" />
+            <button type="button" className="btn ghost sm" onClick={() => { setDraft(saved); setEditing(false); }}>discard</button>
+            <button type="button" className="btn primary sm" onClick={() => { onSave(draft.trim() ? draft : null); setEditing(false); }}>save</button>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/** The project's Brief (PROPOSALS-2026-12-D, W4): the charter and the
+ *  decisions in one column; the team, its events, and your notes in the
+ *  other. It replaces Team, Charter & notes, and Activity. */
+export function BriefView({
+  board,
+  members,
+  agents,
+  attention,
+  readOnly,
+  onSave,
+  onChanged,
+  reloadKey,
+  onBench,
+  onBringBack,
+  onRemove,
+  onAdd,
+}: {
+  board: Board;
+  members: TeamMember[];
+  agents: Agent[];
+  attention: Set<string>;
+  readOnly: boolean;
+  onSave: (field: "charter" | "notes", value: string | null) => void;
+  onChanged: () => void;
+  reloadKey: number;
+  onBench: (paneId: string) => void;
+  onBringBack: (agent: string) => void;
+  onRemove: (m: TeamMember) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <div className="brief">
+      <div className="brief-col">
+        <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
+        <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
+      </div>
+      <div className="brief-col">
+        <TeamCard
+          board={board}
+          members={members}
+          agents={agents}
+          attention={attention}
+          readOnly={readOnly}
+          reloadKey={reloadKey}
+          onBench={onBench}
+          onBringBack={onBringBack}
+          onRemove={onRemove}
+          onAdd={onAdd}
+        />
+        <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />
+      </div>
     </div>
   );
 }

@@ -27,6 +27,7 @@ const PATHS = {
   pin: <path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" />,
   x: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   split: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M12 4.5v15" /></>,
+  splitdown: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 12h17" /></>,
   tabs: <><rect x="3.5" y="4.5" width="17" height="15" rx="1.5" /><path d="M3.5 9h17M9.5 4.5V9M15 4.5V9" /></>,
 } as const;
 

@@ -7,12 +7,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, isProjectTemplate, type Agent, type Board, type BoardNode, type BoardPane, type BusMessage, type OpenPrompt, type ProjectTemplateSpec, type Template, type TemplateSpec } from "../api";
-import { useAppData } from "../App";
+import { FocusExit, useAppData, useShell } from "../App";
+import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
 import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components";
 import { scoped } from "../profiles";
 import { boardStatus, describeStatus, matchQuery, projectStatus, type DynamicQuery } from "../boardStatus";
-import { ActivityView, CharterNotesView, FilesView, SearchView, TeamView, type TeamMember } from "./projectViews";
+import { BriefView, FilesView, SearchView, type TeamMember } from "./projectViews";
 import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
 import { findAgent } from "../agentAddr";
@@ -142,7 +143,20 @@ export default function BoardPage() {
   // The project's view (PROPOSALS-2026-11-A §A-6), in the URL so a reload
   // or a link keeps it.
   const [params, setParams] = useSearchParams();
-  const view = (["team", "charter", "activity", "files", "search"] as const).find((v) => v === params.get("view")) ?? "desk";
+  // Desk · Brief · Files (PROPOSALS-2026-12-D, W4); Search is the
+  // header's search. The old views (team, charter, activity) are Brief.
+  const rawView = params.get("view");
+  const oldView = rawView === "team" || rawView === "charter" || rawView === "activity";
+  const view = rawView === "files" || rawView === "search" ? rawView : rawView === "brief" || oldView ? "brief" : "desk";
+  useEffect(() => {
+    if (oldView)
+      setParams((p) => {
+        const n = new URLSearchParams(p);
+        n.set("view", "brief");
+        return n;
+      }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oldView]);
   const setView = (v: string) =>
     setParams((p) => {
       const n = new URLSearchParams(p);
@@ -227,6 +241,38 @@ export default function BoardPage() {
   // "stop all" asks first (it interrupts agents mid-turn).
   const [stopAsk, setStopAsk] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const { focusMode } = useShell();
+  // The tab strip, pinned (the default) or unpinned: hidden, and shown over
+  // the desk while you hover or select Desk (W4). Per console.
+  const [stripPinned, setStripPinned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(scoped("aspen.board.tabsPinned")) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [stripShown, setStripShown] = useState(false);
+  const stripHide = useRef<number | null>(null);
+  const hideStripSoon = () => {
+    if (stripHide.current != null) window.clearTimeout(stripHide.current);
+    stripHide.current = window.setTimeout(() => setStripShown(false), 350);
+  };
+  // The Files tab's count, read once a minute.
+  const [projectFileCount, setProjectFileCount] = useState<number | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const read = () =>
+      void api
+        .projectFiles(id)
+        .then((r) => !gone && setProjectFileCount(r.total))
+        .catch(() => {});
+    read();
+    const t = window.setInterval(read, 60_000);
+    return () => {
+      gone = true;
+      window.clearInterval(t);
+    };
+  }, [id]);
 
   // Load, and re-read every 10 s: an edit made on another console (a
   // charter, a status, the rail) shows up here.
@@ -506,6 +552,7 @@ export default function BoardPage() {
         if (p) setFocus(p.id);
       },
     })),
+    { key: "/", description: "search this project", handler: () => setView("search") },
     { key: "alt+[", description: "previous tab (tabs view)", handler: () => stepTab(-1) },
     { key: "alt+]", description: "next tab (tabs view)", handler: () => stepTab(1) },
     { key: "alt+shift+[", description: "move this tab left (tabs view)", handler: () => shiftTab(-1) },
@@ -665,11 +712,15 @@ export default function BoardPage() {
             <button className="pane-btn on" onClick={() => { void pair(pairFrom, p.id); setPairFrom(null); }} title="Pair this agent with the one you picked.">⇄ pair here</button>
           )
         )}
-        <button className="pane-btn" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} title="Show only this pane (Alt+Z). To go back, click it again.">{zoom === p.id ? "⤡" : "⤢"}</button>
+        {/* In Tabs the head keeps branch, stop and ⋯; zoom, split and
+            close are Layout's (PROPOSALS-2026-12-D, decision 18). */}
+        {!tabsMode && (
+        <>
+        <button className="pane-btn" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} title={zoom === p.id ? "Back to the layout (Alt+Z)" : "Show only this pane (Alt+Z)"} aria-label={zoom === p.id ? "back to the layout" : "zoom this pane"}><Icon name={zoom === p.id ? "unfocus" : "focus"} size={15} /></button>
         {!locked && (
           <>
-            <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "row") }))} title="Add an empty pane to the right of this one.">⫿</button>
-            <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "col") }))} title="Add an empty pane below this one.">⫽</button>
+            <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "row") }))} title="Add an empty pane to the right of this one." aria-label="split right"><Icon name="split" size={15} /></button>
+            <button className="pane-btn" onClick={() => update((b) => ({ ...b, layout: splitPane(b.layout, p.id, "col") }))} title="Add an empty pane below this one." aria-label="split down"><Icon name="splitdown" size={15} /></button>
             {closeAsk === p.id ? (
               <span className="inline-confirm">
                 <button className="btn primary sm" onClick={() => { setCloseAsk(null); update((b) => benchPane(b, p.id)); }} title="Take this agent off the desk but keep it on the team (it keeps running).">
@@ -684,12 +735,15 @@ export default function BoardPage() {
               <button
                 className="pane-btn"
                 onClick={() => (p.kind === "session" && p.agent ? setCloseAsk(p.id) : update((b) => ({ ...b, layout: removePane(b.layout, p.id) ?? emptyPane() })))}
-                title={p.kind === "session" ? "close: move it to the bench, or remove it from the team" : "close pane"}
+                title={p.kind === "session" ? "Close: move it to the bench, or remove it from the team" : "Close this pane"}
+                aria-label="close"
               >
-                ×
+                <Icon name="x" size={15} />
               </button>
             )}
           </>
+        )}
+        </>
         )}
       </>
     );
@@ -964,134 +1018,119 @@ export default function BoardPage() {
       setReviveNote(skipped.length ? `started ${ok}; ${skipped.join(", ")} could not start; open ${skipped.length === 1 ? "it" : "them"} to see why` : `started ${ok}`);
     })();
   };
-  const viewLabel = (k: string): string =>
-    k === "team" ? (phone ? `team ${members.length}` : `team · ${members.length}`) : k === "charter" ? (phone ? "charter" : board.charter ? "charter & notes" : "charter & notes ·") : k;
+  const st = boardStatus(board, agents, waiting);
+  const fileCount = projectFileCount;
+  const pinStrip = (on: boolean) => {
+    setStripPinned(on);
+    try {
+      localStorage.setItem(scoped("aspen.board.tabsPinned"), on ? "1" : "0");
+    } catch {
+      // this visit only
+    }
+  };
 
   return (
-    <div className="board-page">
+    <div className={`board-page${tabsMode && view === "desk" && !stripPinned ? " strip-unpinned" : ""}`}>
       <div className="phone-note">On a phone you see one pane at a time: pick an agent from the tabs. To split panes or pair agents, use a larger screen.</div>
       <div className="board-head">
-        <Link className="mono-meta" to="/projects">projects</Link>
-        <span className="mono-meta">/</span>
-        {renaming ? (
-          <input
-            autoFocus
-            className="board-name-input"
-            value={nameDraft}
-            onChange={(e) => setNameDraft(e.target.value)}
-            onBlur={() => {
-              setRenaming(false);
-              if (nameDraft.trim()) update((b) => ({ ...b, name: nameDraft.trim() }));
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
-              if (e.key === "Escape") setRenaming(false);
-            }}
-          />
-        ) : (
-          <button className="board-name" onClick={() => { setNameDraft(board.name); setRenaming(true); }} title="rename">
-            {board.name}
-          </button>
-        )}
-        {dynamic && <span className="chip mono" title={JSON.stringify(board.query)}>dynamic · {panes.length}</span>}
-        {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the sidebar, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
-        <span className="seg project-views" role="tablist" aria-label="project view">
+        {focusMode && <FocusExit inline />}
+        <span className="board-ident">
+          {renaming ? (
+            <input
+              autoFocus
+              className="board-name-input"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              onBlur={() => {
+                setRenaming(false);
+                if (nameDraft.trim()) update((b) => ({ ...b, name: nameDraft.trim() }));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur();
+                if (e.key === "Escape") setRenaming(false);
+              }}
+            />
+          ) : (
+            <button className="board-name" onClick={() => { setNameDraft(board.name); setRenaming(true); }} title="Rename">
+              {board.name}
+            </button>
+          )}
+          <BoardMeter bars={st.bars} label={describeStatus(st)} />
+          {dynamic && <span className="chip mono" title={JSON.stringify(board.query)}>dynamic · {panes.length}</span>}
+          {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the sidebar, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
+        </span>
+        <span
+          className="project-views"
+          role="tablist"
+          aria-label="project view"
+          onMouseEnter={() => {
+            if (!tabsMode || stripPinned || view !== "desk") return;
+            if (stripHide.current != null) window.clearTimeout(stripHide.current);
+            setStripShown(true);
+          }}
+          onMouseLeave={() => !stripPinned && stripShown && hideStripSoon()}
+        >
           {(
             [
-              ["desk", viewLabel("desk")],
-              ["team", viewLabel("team")],
-              ["charter", viewLabel("charter")],
-              ["activity", "activity"],
-              ["files", "files"],
-              ["search", "search"],
+              ["desk", "Desk"],
+              ["brief", "Brief"],
+              ["files", "Files"],
             ] as const
           ).map(([k, label]) => (
-            <button key={k} type="button" role="tab" aria-pressed={view === k} aria-selected={view === k} className={view === k ? "on" : ""} onClick={() => setView(k)} title={k === "charter" && !board.charter ? "no charter yet" : undefined}>
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={view === k}
+              className={view === k ? "on" : ""}
+              onClick={() => {
+                if (k === "desk" && view === "desk" && tabsMode && !stripPinned) setStripShown((v) => !v);
+                else setView(k);
+              }}
+              onFocus={() => k === "desk" && view === "desk" && tabsMode && !stripPinned && setStripShown(true)}
+              title={k === "desk" && tabsMode && !stripPinned ? "The desk. The tab strip is unpinned: to show it, hover or select Desk." : undefined}
+            >
               {label}
+              {k === "files" && fileCount != null && fileCount > 0 && <span className="tab-count mono">{fileCount}</span>}
             </button>
           ))}
         </span>
-        {(() => {
-          // The board's members at a glance (BOARDS.md §10), and the two
-          // verbs for the whole team: start the stopped ones on the desk,
-          // stop every running one (desk and bench).
-          const st = boardStatus(board, agents, waiting);
-          // The stage only: benched members are dormant by choice (T §3.2).
-          const benched = new Set(bench.map((e) => agentOf(e.agent)?.name ?? e.agent));
-          const down = st.members.filter((a) => !a.live && !a.moved_to && !benched.has(a.name));
-          return (
-            <>
-              <BoardMeter bars={st.bars} label={describeStatus(st)} />
-              <span className="mono-meta" title={st.unknown ? `${st.unknown} agent${st.unknown === 1 ? "" : "s"} on this project can't be seen from this console (removed, or on a node that isn't connected).` : undefined}>{describeStatus(st)}</span>
-              {down.length > 0 && !locked && !phone && (
-                <button
-                  className="btn ghost sm"
-                  disabled={reviving}
-                  title={`Start the ${down.length} stopped agent${down.length === 1 ? "" : "s"} on the desk: ${down.map((a) => `@${a.bare ?? a.name.split("@")[0]}`).join(", ")}. Agents on the bench are not started.`}
-                  onClick={startStopped}
-                >
-                  {reviving ? "starting…" : `start all (${down.length})`}
-                </button>
-              )}
-              {runningMembers.length > 0 && !dynamic && (stopAsk || !phone) && (stopAsk ? (
-                <span className="inline-confirm">
-                  <span className="mono-meta">
-                    stop {runningMembers.length} running agent{runningMembers.length === 1 ? "" : "s"}
-                    {runningMembers.some((a) => a.turn_state === "busy") ? ` (${runningMembers.filter((a) => a.turn_state === "busy").length} in a turn will be interrupted)` : ""}?
-                  </span>
-                  <button className="btn sm" onClick={stopAll} disabled={stopping}>{stopping ? "stopping…" : "stop them"}</button>
-                  <button className="btn ghost sm" onClick={() => setStopAsk(false)}>keep running</button>
-                </span>
-              ) : (
-                <button
-                  className="btn ghost sm"
-                  onClick={() => setStopAsk(true)}
-                  title={`Stop all ${runningMembers.length} running agent${runningMembers.length === 1 ? "" : "s"} on this project, on the desk and the bench: ${runningMembers.map((a) => `@${a.bare ?? a.name.split("@")[0]}`).join(", ")}. An agent in the middle of a turn is interrupted. You confirm first, and you can start them again at any time.`}
-                >
-                  stop all ({runningMembers.length})
-                </button>
-              ))}
-              {reviveNote && <span className="mono-meta">{reviveNote}</span>}
-              {bench.length > 0 && !phone && <span className="mono-meta">· {bench.length} benched</span>}
-            </>
-          );
-        })()}
-        <span style={{ flex: 1 }} />
-        {!dynamic && !phone && (
-          <span className="project-life">
-            <label className="mono-meta" title="Show this project in the sidebar, on every console.">
-              <input type="checkbox" checked={board.rail?.shown !== false} disabled={pstatus !== "active"} onChange={(e) => update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: e.target.checked } }))} /> in sidebar
-            </label>
-            {pstatus === "active" ? (
-              <>
-                <button type="button" className="btn ghost sm" onClick={() => update((b) => ({ ...b, status: "paused" }))} title="Hide this project from the sidebar and stop sending its agents project updates (new members, charter changes). The agents keep running and stay on the team. To undo it, resume the project.">pause</button>
-                <button type="button" className="btn ghost sm" onClick={() => update((b) => ({ ...b, status: "archived" }))} title="Close this project: it becomes read-only and its agents are no longer a team. Each agent is told on its next turn. The agents keep running. To reopen it, resume the project.">archive</button>
-              </>
-            ) : (
-              <button type="button" className="btn sm" onClick={() => update((b) => ({ ...b, status: null }))}>resume</button>
-            )}
+        <span className="spacer" />
+        <button type="button" className={`head-search${view === "search" ? " on" : ""}`} onClick={() => setView(view === "search" ? "desk" : "search")} title="Search this project's files and its agents' transcripts ( / )">
+          <Icon name="search" size={15} />
+          <span>Search project</span>
+          <kbd>/</kbd>
+        </button>
+        <span className="mono-meta head-counts" title={st.unknown ? `${st.unknown} agent${st.unknown === 1 ? "" : "s"} on this project can't be seen from this console (removed, or on a node that isn't connected).` : undefined}>
+          {describeStatus(st)}
+          {bench.length > 0 && !phone ? ` · ${bench.length} benched` : ""}
+        </span>
+        {stoppedOnStage.length > 0 && !locked && !phone && (
+          <button
+            className="btn sm"
+            disabled={reviving}
+            title={`Start the ${stoppedOnStage.length} stopped agent${stoppedOnStage.length === 1 ? "" : "s"} on the desk: ${stoppedOnStage.map((a) => `@${a.bare ?? a.name.split("@")[0]}`).join(", ")}. Agents on the bench are not started.`}
+            onClick={startStopped}
+          >
+            {reviving ? "starting…" : `start all (${stoppedOnStage.length})`}
+          </button>
+        )}
+        {reviveNote && <span className="mono-meta">{reviveNote}</span>}
+        {stopAsk && (
+          <span className="inline-confirm">
+            <span className="mono-meta">
+              stop {runningMembers.length} running agent{runningMembers.length === 1 ? "" : "s"}
+              {runningMembers.some((a) => a.turn_state === "busy") ? ` (${runningMembers.filter((a) => a.turn_state === "busy").length} in a turn will be interrupted)` : ""}?
+            </span>
+            <button className="btn sm" onClick={stopAll} disabled={stopping}>{stopping ? "stopping…" : "stop them"}</button>
+            <button className="btn ghost sm" onClick={() => setStopAsk(false)}>keep running</button>
           </span>
         )}
-        {!narrow && view === "desk" && (
-          <span className="seg view-toggle" role="group" aria-label="desk view">
-            <button type="button" className={viewPref === "layout" ? "on" : ""} aria-pressed={viewPref === "layout"} onClick={() => chooseView("layout")} title="Show the desk's agents side by side.">layout</button>
-            <button type="button" className={viewPref === "tabs" ? "on" : ""} aria-pressed={viewPref === "tabs"} onClick={() => chooseView("tabs")} title="Show one agent at a time, full size, with tabs to switch (Alt+1…9, Alt+[ and Alt+]).">tabs</button>
-          </span>
+        {broadcast && (
+          <button type="button" className="chip chip-busy" onClick={() => setBroadcast(false)} title="Broadcast is on: what you type in any pane goes to every agent on the desk. To turn it off, select this.">
+            broadcast on ×
+          </button>
         )}
-        {!phone && <label className={`bcast-toggle${broadcast ? " on" : ""}`} title="Send what you type in any pane to every agent on the desk.">
-          <input
-            type="checkbox"
-            checked={broadcast}
-            onChange={(e) => {
-              if (e.target.checked && !bcastArmed) {
-                setBcastAsk(true);
-                return;
-              }
-              setBroadcast(e.target.checked);
-            }}
-          />
-          broadcast
-        </label>}
         {bcastAsk && (
           <span className="inline-confirm">
             <span className="mono-meta">every message you send in any pane goes to all {sessionPanes.length} agents on the desk:</span>
@@ -1105,7 +1144,7 @@ export default function BoardPage() {
             onClick={() => update((b) => ({ ...b, query: undefined, layout: tree }))}
             title="Make this a normal project that keeps the agents it shows now. It stops adding and removing agents on its own."
           >
-            pin
+            keep these agents
           </button>
         )}
         {deleteAsk && (
@@ -1115,66 +1154,83 @@ export default function BoardPage() {
             <button className="btn sm" onClick={() => setDeleteAsk(false)}>keep</button>
           </span>
         )}
-        <button type="button" className="btn ghost sm bar-menu-btn project-menu-btn" aria-haspopup="menu" aria-expanded={projMenu} onClick={(e) => openProjMenu(e.currentTarget)} title="More actions for this project">⋯</button>
+        {!narrow && view === "desk" && (
+          <span className="seg seg-icons view-toggle" role="group" aria-label="desk view">
+            <button type="button" className={viewPref === "layout" ? "on" : ""} aria-pressed={viewPref === "layout"} onClick={() => chooseView("layout")} title="Layout: the desk's agents side by side" aria-label="layout">
+              <Icon name="split" size={16} />
+            </button>
+            <button type="button" className={viewPref === "tabs" ? "on" : ""} aria-pressed={viewPref === "tabs"} onClick={() => chooseView("tabs")} title="Tabs: one agent at a time, full size (Alt+1…9, Alt+[ and Alt+])" aria-label="tabs">
+              <Icon name="tabs" size={16} />
+            </button>
+          </span>
+        )}
+        <button type="button" className="ib project-menu-btn" aria-haspopup="menu" aria-expanded={projMenu} onClick={(e) => openProjMenu(e.currentTarget)} title="More for this project" aria-label="more for this project">
+          <Icon name="more" size={18} />
+        </button>
       </div>
       <SessionMenu open={projMenu} onClose={closeProjMenu} anchor={projMenuAt}>
         <div className="menu-head">
-          <span className="mono">{board.name}</span>
+          <span>{board.name}</span>
           <span className="mono-meta">{pstatus}</span>
         </div>
-        {phone && !dynamic && (
-          <MenuGroup label="project">
+        {!dynamic && (
+          <MenuGroup label="Project">
             <MenuRow
-              label={board.rail?.shown !== false ? "hide from the sidebar" : "show in the sidebar"}
-              hint="Show or hide this project in the sidebar, on every console."
+              label={board.rail?.shown !== false ? "Hide from the column" : "Show in the column"}
+              hint="Show or hide this project in the working-set column, on every console."
               disabled={pstatus !== "active"}
               onClick={() => { setProjMenu(false); update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: b.rail?.shown === false } })); }}
             />
             {pstatus === "active" ? (
               <>
-                <MenuRow label="pause" hint="Hide it from the sidebar and stop sending its agents project updates. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
-                <MenuRow label="archive" hint="Close it: read-only, no longer a team. Each agent is told. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "archived" })); }} />
+                <MenuRow label="Pause" hint="Hide it from the column and stop sending its agents project updates. The agents keep running and stay on the team." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
+                <MenuRow label="Archive" hint="Close it: read-only, and no longer a team. Each agent is told on its next turn. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "archived" })); }} />
               </>
             ) : (
-              <MenuRow label="resume" onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: null })); }} />
+              <MenuRow label="Resume" onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: null })); }} />
             )}
           </MenuGroup>
         )}
-        {phone && (
-          <MenuGroup label="team">
-            {runningMembers.length > 0 && !dynamic && (
-              <MenuRow label={`stop all (${runningMembers.length})…`} hint="Stop every running agent on this project, desk and bench (asks first)." onClick={() => { setProjMenu(false); setStopAsk(true); }} />
-            )}
-            {stoppedOnStage.length > 0 && !locked && (
-              <MenuRow label={reviving ? "starting…" : `start all (${stoppedOnStage.length})`} hint="Start the stopped agents on the desk. Agents on the bench are not started." disabled={reviving} onClick={() => { setProjMenu(false); startStopped(); }} />
-            )}
-            <MenuRow
-              label={broadcast ? "broadcast: on — turn off" : "broadcast to every pane…"}
-              hint="Send what you type in any pane to every agent on the desk."
-              onClick={() => {
-                setProjMenu(false);
-                if (broadcast) setBroadcast(false);
-                else if (bcastArmed) setBroadcast(true);
-                else setBcastAsk(true);
-              }}
-            />
-          </MenuGroup>
-        )}
-        <MenuGroup label="more">
-          {!dynamic && <MenuRow label="save as template" hint="Save the charter and each agent's setup, to start the same team again later." onClick={() => { setProjMenu(false); saveTemplate(); }} />}
-          <MenuRow label="export" hint="Copy this project's settings as JSON." onClick={() => { setProjMenu(false); exportJson(); }} />
-          <MenuRow label="delete…" hint="Delete this project (asks first). The agents keep running." onClick={() => { setProjMenu(false); setDeleteAsk(true); }} />
+        <MenuGroup label="Team">
+          {phone && stoppedOnStage.length > 0 && !locked && (
+            <MenuRow label={reviving ? "Starting…" : `Start all (${stoppedOnStage.length})`} hint="Start the stopped agents on the desk. Agents on the bench are not started." disabled={reviving} onClick={() => { setProjMenu(false); startStopped(); }} />
+          )}
+          {runningMembers.length > 0 && !dynamic && (
+            <MenuRow label={`Stop all (${runningMembers.length})…`} hint="Stop every running agent on this project, desk and bench. An agent in a turn is interrupted. You confirm first." onClick={() => { setProjMenu(false); setStopAsk(true); }} />
+          )}
+          <MenuRow
+            label={broadcast ? "Broadcast: on. Turn it off" : "Broadcast to every pane…"}
+            hint="Send what you type in any pane to every agent on the desk."
+            onClick={() => {
+              setProjMenu(false);
+              if (broadcast) setBroadcast(false);
+              else if (bcastArmed) setBroadcast(true);
+              else setBcastAsk(true);
+            }}
+          />
+          {tabsMode && (
+            <MenuRow label={stripPinned ? "Unpin the tab strip" : "Pin the tab strip"} hint="Unpinned, the tab strip shows over the desk when you hover or select Desk." onClick={() => { setProjMenu(false); pinStrip(!stripPinned); }} />
+          )}
+        </MenuGroup>
+        <MenuGroup label="More">
+          {!dynamic && <MenuRow label="Save as template" hint="Save the charter and each agent's setup, to start the same team again later." onClick={() => { setProjMenu(false); saveTemplate(); }} />}
+          <MenuRow label="Export" hint="Copy this project's settings as JSON." onClick={() => { setProjMenu(false); exportJson(); }} />
+          <MenuRow label="Delete…" hint="Delete this project (asks first). The agents keep running." onClick={() => { setProjMenu(false); setDeleteAsk(true); }} />
         </MenuGroup>
       </SessionMenu>
       <ErrorBar error={err} />
       {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team. To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</div>}
-      {view === "team" ? (
+      {view === "brief" ? (
         <div className="project-view">
-          <TeamView
+          <BriefView
+            board={board}
             members={members}
             agents={agents}
             attention={attention}
             readOnly={locked}
+            reloadKey={reloadTick}
+            onSave={(f, v) => update((b) => ({ ...b, [f]: v }))}
+            onChanged={() => setReloadTick((t) => t + 1)}
             onBench={(paneId) => update((b) => benchPane(b, paneId))}
             onBringBack={(ag) => update((b) => unbench(b, ag))}
             onRemove={(m) =>
@@ -1184,14 +1240,6 @@ export default function BoardPage() {
             }
             onAdd={() => setPicker(ADD)}
           />
-        </div>
-      ) : view === "charter" ? (
-        <div className="project-view">
-          <CharterNotesView board={board} readOnly={archived} onSave={(f, v) => update((b) => ({ ...b, [f]: v }))} />
-        </div>
-      ) : view === "activity" ? (
-        <div className="project-view">
-          <ActivityView board={board} readOnly={archived} onChanged={() => setReloadTick((t) => t + 1)} />
         </div>
       ) : view === "files" ? (
         <div className="project-view">
@@ -1203,7 +1251,13 @@ export default function BoardPage() {
         </div>
       ) : tabsMode ? (
         <div className="board-tabs-wrap">
-          <div className="board-tabs" role="tablist">
+          <div
+            className={`board-tabs${stripPinned ? "" : " floating"}${!stripPinned && stripShown ? " shown" : ""}`}
+            role="tablist"
+            onMouseEnter={() => stripHide.current != null && window.clearTimeout(stripHide.current)}
+            onMouseLeave={() => !stripPinned && hideStripSoon()}
+            onBlur={(e) => !stripPinned && !e.currentTarget.contains(e.relatedTarget as Node | null) && hideStripSoon()}
+          >
             {tabs.map((t, i) => {
               const a = t.agent ? agentOf(t.agent) : undefined;
               // (the + after the last tab adds a member: below)
@@ -1214,7 +1268,10 @@ export default function BoardPage() {
                     role="tab"
                     aria-selected={t.key === active?.key}
                     className={`${t.key === active?.key ? "on" : ""}${t.benched ? " benched" : ""}${dragTab === t.key ? " dragging" : ""}${dropAt?.key === t.key ? (dropAt.after ? " drop-after" : " drop-before") : ""}`}
-                    onClick={() => selectTab(t.key)}
+                    onClick={() => {
+                      selectTab(t.key);
+                      if (!stripPinned) setStripShown(false);
+                    }}
                     draggable={!locked}
                     title={dynamic ? undefined : "drag to reorder (alt+shift+[ / ])"}
                     onDragStart={(e) => {
@@ -1257,6 +1314,20 @@ export default function BoardPage() {
                 +
               </button>
             )}
+            <span className="spacer" />
+            <button
+              type="button"
+              className={`ib board-tabs-pin${stripPinned ? " on" : ""}`}
+              onClick={() => {
+                pinStrip(!stripPinned);
+                setStripShown(false);
+              }}
+              aria-pressed={stripPinned}
+              title={stripPinned ? "Unpin the tab strip: hide it, and show it over the desk when you hover or select Desk" : "Pin the tab strip above the desk"}
+              aria-label={stripPinned ? "unpin the tab strip" : "pin the tab strip"}
+            >
+              <Icon name="pin" size={15} />
+            </button>
           </div>
           <div className="board-body">
             {tabs
