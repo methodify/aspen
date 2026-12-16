@@ -6,6 +6,7 @@
 // turned it on — raises a browser Notification while the page is hidden.
 // Every preference is this browser's, in localStorage.
 
+import { Icon } from "./icons";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { scoped } from "./profiles";
 import { createPortal } from "react-dom";
@@ -260,7 +261,7 @@ function ToastStack() {
 }
 
 /** The bell: unseen count, the recent list, and this browser's toggles. */
-export function NoticesBell() {
+export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
   const { recent, unseen, markSeen, prefs, setPrefs, requestBrowser } = useNotices();
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -306,16 +307,18 @@ export function NoticesBell() {
   return (
     <span className="artifacts-wrap">
       <button
-        className={`btn ghost sm bell${unseen > 0 ? " has-unseen" : ""}`}
-        title="notifications"
+        className={`${rail ? "ri" : "btn ghost sm"} bell${unseen > 0 ? " has-unseen" : ""}`}
+        title="Notifications"
         aria-label="notifications"
         onClick={(e) => {
           const r = (e.currentTarget as HTMLButtonElement).getBoundingClientRect();
-          setAt({ top: r.bottom + 4, left: Math.max(8, Math.min(r.left - 380, window.innerWidth - 480)) });
+          // From the rail the panel opens beside the bell; from a top bar,
+          // under it.
+          setAt(rail ? { top: Math.max(8, r.bottom - 560), left: r.right + 8 } : { top: r.bottom + 4, left: Math.max(8, Math.min(r.left - 380, window.innerWidth - 480)) });
           setOpen((o) => !o);
         }}
       >
-        <svg className="bell-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a4 4 0 0 0-4 4v2.6c0 .6-.2 1.1-.6 1.6L2.3 11h11.4l-1.1-1.3a2.5 2.5 0 0 1-.6-1.6V5.5a4 4 0 0 0-4-4Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.3 13a1.8 1.8 0 0 0 3.4 0" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <Icon name="bell" size={rail ? 19 : 16} />
         {unseen > 0 && <span className="bell-count mono">{unseen}</span>}
       </button>
       {open && (

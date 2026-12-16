@@ -50,3 +50,16 @@ export function usePoll<T>(fetcher: () => Promise<T>, ms: number): Poll<T> {
   return { data, error, refresh };
 }
 
+
+/** Whether a media query matches, following changes. */
+export function useMedia(query: string): boolean {
+  const [hit, setHit] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const on = () => setHit(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, [query]);
+  return hit;
+}

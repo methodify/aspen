@@ -403,6 +403,24 @@ export default function BoardPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectAgent, tabs.map((t) => t.key).join(",")]);
+  // The working-set column links a member as `?agent=` (W3): select it.
+  const agentParam = params.get("agent");
+  useEffect(() => {
+    if (!agentParam) return;
+    setSelectAgent(agentParam);
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      n.delete("agent");
+      return n;
+    }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentParam]);
+  // The column marks the focused member.
+  const focusedAgent = tabs.find((t) => t.pane?.id === focus || t.key === focus)?.agent ?? null;
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("aspen:board-focus", { detail: { id, agent: focusedAgent } }));
+  }, [id, focusedAgent]);
+  useEffect(() => () => void window.dispatchEvent(new CustomEvent("aspen:board-focus", { detail: { id: null, agent: null } })), []);
   // The last three tabs stay mounted (hidden), so switching is instant.
   useEffect(() => {
     if (active) setMounted((m) => [active.key, ...m.filter((k) => k !== active.key)].slice(0, 3));

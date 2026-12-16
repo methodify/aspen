@@ -87,6 +87,7 @@ const js = (expression) => send("Runtime.evaluate", { expression: `(async()=>{${
 await send("Page.enable");
 await send("Runtime.enable");
 let first = true;
+let setKeys = new Set();
 for (const s of shots) {
   await send("Emulation.setDeviceMetricsOverride", { width: s.w, height: s.h, deviceScaleFactor: 1, mobile: !!s.mobile });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: s.dark ? "dark" : "light" }] });
@@ -97,8 +98,12 @@ for (const s of shots) {
   await sleep(1500);
   // Console settings this shot needs (render mode, times), then a reload so
   // the page starts with them.
+  // A setting an earlier shot made is cleared, so each shot starts from
+  // the defaults plus its own.
   const storage = { "aspen.theme": s.dark ? "dark" : "light", ...(s.storage ?? {}) };
-  await js(`for (const [k, v] of Object.entries(${JSON.stringify(storage)})) localStorage.setItem(k, v);`);
+  const stale = [...setKeys].filter((k) => !(k in storage));
+  await js(`for (const k of ${JSON.stringify(stale)}) localStorage.removeItem(k); for (const [k, v] of Object.entries(${JSON.stringify(storage)})) localStorage.setItem(k, v);`);
+  setKeys = new Set(Object.keys(storage));
   await send("Page.reload");
   await sleep(s.wait ?? 6000);
   await js(`document.documentElement.dataset.theme=${JSON.stringify(s.dark ? "dark" : "light")};`);

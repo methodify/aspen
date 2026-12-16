@@ -65,12 +65,6 @@
   border: 1px solid var(--line); vertical-align: middle;
 }
 .ctx-bar > span { display: block; height: 100%; background: var(--sig-notice); }
-.rail-pin {
-  margin-left: auto; background: transparent; border: none; color: var(--text-dim);
-  cursor: pointer; font-size: 10px; padding: 0 4px; opacity: 0;
-}
-.rail-session:hover .rail-pin, .rail-session.active .rail-pin { opacity: 1; }
-
 /* Activity band (PROPOSALS-B §2) */
 .activity-band { display: flex; flex-direction: column; gap: 8px; }
 .activity-group {

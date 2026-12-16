@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { scoped } from "./profiles";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
-import { usePoll } from "./hooks";
+import { useMedia, usePoll } from "./hooks";
+import { Icon, type IconName } from "./icons";
 import { BoardMeter, Meter, presenceOf, useTheme } from "./components";
 import { boardStatus, describeStatus, railProjects, useBoards } from "./boardStatus";
 import Now from "./pages/Now";
@@ -72,22 +73,23 @@ export function useAppData(): AppData {
   return useContext(AppDataContext);
 }
 
-// `phone`: on the bottom bar at phone width; the rest are in the More
-// sheet there (PROPOSALS-2026-09-I.md §2.1). Nothing is hidden.
-const NAV: { to: string; key: string; label: string; end?: boolean; phone?: boolean }[] = [
-  { to: "/", key: "N", label: "Now", end: true, phone: true },
-  { to: "/flow", key: "F", label: "Flow", phone: true },
-  { to: "/mesh", key: "M", label: "Mesh", phone: true },
-  { to: "/history", key: "H", label: "History" },
-  { to: "/search", key: "S", label: "Search", phone: true },
-  { to: "/projects", key: "B", label: "Projects", phone: true },
-  { to: "/plugins", key: "P", label: "Plugins" },
-  { to: "/usage", key: "U", label: "Usage" },
+// The rail (PROPOSALS-2026-12-D, W3): the surfaces as icons, their
+// hotkey letters in the tooltips. `phone`: on the bottom bar at phone
+// width; the rest are in the More sheet there. Nothing is hidden.
+const NAV: { to: string; key: string; label: string; icon: IconName; hint: string; end?: boolean; phone?: boolean; low?: boolean }[] = [
+  { to: "/", key: "N", label: "Now", icon: "now", hint: "what needs you, and the agents at work", end: true, phone: true },
+  { to: "/projects", key: "B", label: "Projects", icon: "projects", hint: "every project, its desk and its brief", phone: true },
+  { to: "/flow", key: "F", label: "Flow", icon: "flow", hint: "the messages between agents, and yours", phone: true },
+  { to: "/search", key: "S", label: "Search", icon: "search", hint: "every transcript on the mesh", phone: true },
+  { to: "/history", key: "H", label: "History", icon: "history", hint: "every session, by repo" },
+  { to: "/mesh", key: "M", label: "Mesh", icon: "mesh", hint: "nodes, repositories, and the map", low: true },
+  { to: "/plugins", key: "P", label: "Plugins", icon: "plugins", hint: "library, skills, and templates", low: true },
+  { to: "/usage", key: "U", label: "Usage", icon: "usage", hint: "cost and tokens, by agent and day", low: true },
 ];
 
 /** The phone's More sheet: every rail item that is not on the bottom bar,
- *  the palette, and the status bar's tail (meshes, notifications, install,
- *  theme) — reachable by tap, in the desktop's words. */
+ *  the palette, and this console's settings (notifications, install,
+ *  version, theme). */
 function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const nav = useNavigate();
   const [theme, toggleTheme] = useTheme();
@@ -101,24 +103,24 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <SessionMenu open={open} onClose={onClose} anchor={null}>
       <div className="menu-head">
-        <span className="mono">more</span>
+        <span>More</span>
       </div>
-      <MenuGroup label="surfaces">
+      <MenuGroup label="Pages">
         {NAV.filter((n) => !n.phone).map((n) => (
-          <MenuRow key={n.to} label={`${n.key}  ${n.label}`} onClick={() => go(n.to)} />
+          <MenuRow key={n.to} label={n.label} hint={n.hint} onClick={() => go(n.to)} />
         ))}
-        <MenuRow label="⌘  command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
+        <MenuRow label="Command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
       </MenuGroup>
-      <MenuGroup label="this console">
-        {hosted && <MenuRow label="meshes · connect" hint="the meshes this console is connected to, and how" onClick={() => go("/attach")} />}
-        <MenuRow label="notifications & push" hint="notices, push to this device, outbound hooks" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:notices")); }} />
-        {pwa.canInstall && <MenuRow label="install as app" hint="its own window, a dock icon with the needs-you count" onClick={() => { onClose(); void pwa.install(); }} />}
+      <MenuGroup label="This console">
+        {hosted && <MenuRow label="Meshes and connections" hint="the meshes this console is connected to, and how" onClick={() => go("/attach")} />}
+        <MenuRow label="Notifications and push" hint="notices, push to this device, outbound hooks" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:notices")); }} />
+        {pwa.canInstall && <MenuRow label="Install as app" hint="its own window, and the needs-you count on the icon" onClick={() => { onClose(); void pwa.install(); }} />}
         {pwa.needRefresh ? (
-          <MenuRow label={`new console ready — reload (this is v${__ASPEN_UI_VERSION__})`} hint="a newer build is available; reload to use it" onClick={() => pwa.reload()} />
+          <MenuRow label={`New console ready: reload (this is v${__ASPEN_UI_VERSION__})`} hint="a newer build is available; to use it, reload" onClick={() => pwa.reload()} />
         ) : (
-          <MenuRow label={`console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
+          <MenuRow label={`Console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
         )}
-        <MenuRow label={`theme: ${theme}`} hint="cycle system · light · dark" onClick={() => toggleTheme()} />
+        <MenuRow label={`Theme: ${theme}`} hint="cycle system, light and dark" onClick={() => toggleTheme()} />
       </MenuGroup>
     </SessionMenu>
   );
@@ -150,64 +152,155 @@ function saveWorkingSet(ws: WorkingSet) {
   }
 }
 
-/** The rail is the operator's working set, not a fourth copy of the fleet:
- *  pinned sessions, the last few opened, and the fleet pulse. The whole
- *  roster lives in Now. */
-function MeshColumn() {
-  // The shared hook (boardStatus.ts): this was a copy of it. Saves and
-  // deletes signal `aspen:boards`, so it follows them at once.
-  const boards = useBoards();
-  // The rail collapses to a narrow strip of keys and dots (per browser).
-  const [narrow, setNarrowState] = useState<boolean>(() => {
+/** The column's state: open or collapsed to the rail (remembered), and
+ *  focus mode (this visit). Below 1100 px the column starts collapsed and
+ *  opens only when asked, for this visit. */
+function useShellState() {
+  const narrowWindow = useMedia("(max-width: 1100px)");
+  const [stored, setStored] = useState<boolean>(() => {
     try {
       return localStorage.getItem("aspen.rail") === "narrow";
     } catch {
       return false;
     }
   });
-  const setNarrow = (f: (n: boolean) => boolean) =>
-    setNarrowState((cur) => {
-      const next = f(cur);
+  const [narrowOpen, setNarrowOpen] = useState(false);
+  const collapsed = narrowWindow ? !narrowOpen : stored;
+  const toggle = () => {
+    if (narrowWindow) {
+      setNarrowOpen((o) => !o);
+      return;
+    }
+    setStored((cur) => {
+      const next = !cur;
       try {
         localStorage.setItem("aspen.rail", next ? "narrow" : "wide");
       } catch {
-        // fine
+        // fine: this visit only
       }
-      document.body.classList.toggle("rail-narrow", next);
       return next;
     });
+  };
+  const [focusMode, setFocusMode] = useState(false);
   useEffect(() => {
-    document.body.classList.toggle("rail-narrow", narrow);
-  }, [narrow]);
+    document.body.classList.toggle("focus-mode", focusMode);
+  }, [focusMode]);
+  // The hotkeys and the palette signal these.
+  const toggleRef = useRef(toggle);
+  toggleRef.current = toggle;
   useEffect(() => {
-    const onToggle = () => setNarrow((n) => !n);
-    window.addEventListener("aspen:rail", onToggle);
-    return () => window.removeEventListener("aspen:rail", onToggle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const onRail = () => toggleRef.current();
+    const onFocus = (e: Event) => {
+      const want = (e as CustomEvent<boolean | undefined>).detail;
+      setFocusMode((f) => (typeof want === "boolean" ? want : !f));
+    };
+    window.addEventListener("aspen:rail", onRail);
+    window.addEventListener("aspen:focus", onFocus);
+    return () => {
+      window.removeEventListener("aspen:rail", onRail);
+      window.removeEventListener("aspen:focus", onFocus);
+    };
   }, []);
-  const { agents, inbox, waiting } = useAppData();
+  // Esc leaves focus mode, unless something else (a menu, a dialog, a
+  // field) takes it first.
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      setFocusMode(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focusMode]);
+  return { collapsed, toggle, focusMode, setFocusMode };
+}
+
+/** The icon rail: the brand, the surfaces, and the bell. On a phone it is
+ *  the bottom bar: four surfaces and More. */
+function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: () => void; phone: boolean }) {
+  const { inbox } = useAppData();
+  const needs = inbox.length;
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [pwaTick, setPwaTick] = useState({ needRefresh: pwa.needRefresh });
+  useEffect(() => pwa.onChange(() => setPwaTick({ needRefresh: pwa.needRefresh })), []);
+  const item = (n: (typeof NAV)[number]) => (
+    <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `ri${isActive ? " on" : ""}${n.phone ? " ri-phone" : ""}`} title={`${n.label} · ${n.key}`} aria-label={n.label}>
+      <Icon name={n.icon} size={19} />
+      <span className="ri-label">{n.label}</span>
+      {(n.label === "Now" || n.label === "Flow") && needs > 0 && <span className="pill" title={`${needs} unread for you`}>{needs}</span>}
+    </NavLink>
+  );
+  return (
+    <nav className="irail" aria-label="primary">
+      <Link to="/" className="irail-brand" title="Aspen" aria-label="Aspen, go to Now">
+        <img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="20" height="20" />
+      </Link>
+      {collapsed && !phone && (
+        <>
+          <button type="button" className="ri ri-tog" onClick={onExpand} title="Show the working-set column ( [ )" aria-label="show the working-set column">
+            <Icon name="colopen" size={19} />
+          </button>
+          <span className="irail-rule" />
+        </>
+      )}
+      {NAV.filter((n) => !n.low).map(item)}
+      <span className="irail-gap" />
+      {NAV.filter((n) => n.low).map(item)}
+      <button type="button" className="ri ri-more" onClick={() => setMoreOpen(true)} title={pwaTick.needRefresh ? "More: a new console is ready" : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
+        <Icon name="more" size={19} />
+        <span className="ri-label">More</span>
+        {pwaTick.needRefresh && <span className="rail-wait-pip" title="a new console is ready; to reload, open More" />}
+      </button>
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+      {!phone && (
+        <>
+          <span className="irail-rule" />
+          <NoticesBell rail />
+        </>
+      )}
+    </nav>
+  );
+}
+
+/** The working-set column: the mesh and +, then pinned agents, the
+ *  projects (the open one shows its members), and recent agents; at the
+ *  foot, the fleet's counts and the version. The whole roster lives in
+ *  Now. */
+function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
+  // The shared hook (boardStatus.ts). Saves and deletes signal
+  // `aspen:boards`, so it follows them at once.
+  const boards = useBoards();
+  const { agents, waiting, node } = useAppData();
   const rail = useMemo(() => railProjects(boards, agents, waiting), [boards, agents, waiting]);
   const location = useLocation();
   const [ws, setWs] = useState<WorkingSet>(loadWorkingSet);
-  const [moreOpen, setMoreOpen] = useState(false);
+  // The member focused on the open project's desk (Board.tsx says).
+  const [deskFocus, setDeskFocus] = useState<{ id: string | null; agent: string | null }>({ id: null, agent: null });
+  useEffect(() => {
+    const on = (e: Event) => setDeskFocus((e as CustomEvent<{ id: string | null; agent: string | null }>).detail);
+    window.addEventListener("aspen:board-focus", on);
+    return () => window.removeEventListener("aspen:board-focus", on);
+  }, []);
   // Visiting a session adds it to the recents.
   useEffect(() => {
-    const m = /^\/session\/(.+)$/.exec(location.pathname);
+    const m = /^\/session\/([^/]+)/.exec(location.pathname);
     if (!m) return;
     const name = safeDecode(m[1]);
     setWs((cur) => {
+      if (cur.recent[0] === name) return cur;
       const recent = [name, ...cur.recent.filter((n) => n !== name)].slice(0, 8);
       const next = { ...cur, recent };
       saveWorkingSet(next);
       return next;
     });
   }, [location.pathname]);
+  const openProject = /^\/(?:project|board)\/([^/?]+)/.exec(location.pathname)?.[1] ?? null;
 
   function togglePin(name: string) {
     setWs((cur) => {
-      const pinned = cur.pinned.includes(name)
-        ? cur.pinned.filter((n) => n !== name)
-        : [...cur.pinned, name];
+      const pinned = cur.pinned.includes(name) ? cur.pinned.filter((n) => n !== name) : [...cur.pinned, name];
       const next = { ...cur, pinned };
       saveWorkingSet(next);
       return next;
@@ -216,138 +309,157 @@ function MeshColumn() {
 
   const byName = new Map(agents.map((a) => [a.name, a] as const));
   const busy = agents.filter((a) => a.live && a.turn_state === "busy").length;
-  const live = agents.filter((a) => a.live).length;
-  const needs = inbox.length;
-  const [pwaTick, setPwaTick] = useState({ needRefresh: pwa.needRefresh });
-  useEffect(() => pwa.onChange(() => setPwaTick({ needRefresh: pwa.needRefresh })), []);
+  const idle = agents.filter((a) => a.live && a.turn_state !== "busy").length;
+  const off = agents.length - busy - idle;
   const pinnedRows = ws.pinned.map((n) => byName.get(n)).filter((a): a is Agent => !!a);
   const recentRows = ws.recent
     .filter((n) => !ws.pinned.includes(n))
     .map((n) => byName.get(n))
     .filter((a): a is Agent => !!a);
 
-  const row = (a: Agent, pinned: boolean) => {
+  const agentRow = (a: Agent, pinned: boolean) => {
     const bare = a.bare ?? a.name.split("@")[0];
-    const identity = [a.title, `#${a.channel}`, a.remote ? a.node : null].filter(Boolean).join(" · ");
+    const pres = presenceOf(a.live, a.turn_state);
     return (
       <NavLink
         key={a.name}
         to={`/session/${encodeURIComponent(a.name)}`}
-        className={({ isActive }) => `nav-item rail-session${isActive ? " active" : ""}`}
-        title={`${a.repo ?? `remote · ${a.node}`} · ${a.live ? (a.turn_state ?? "running") : "not running"}`}
+        className={({ isActive }) => `col-row col-agent${isActive ? " on" : ""}`}
+        title={`${[a.title, a.repo ?? `remote · ${a.node}`].filter(Boolean).join(" · ")} · ${a.live ? (a.turn_state ?? "running") : "not running"}`}
       >
-        <Meter presence={presenceOf(a.live, a.turn_state)} />
-        <span className={`rail-glyph ${presenceOf(a.live, a.turn_state)}`} aria-hidden>
-          {bare.slice(0, 2).toUpperCase()}
-        </span>
-        <span className="rail-body">
-          <span className="rail-line1">
-            <span className="mono rail-name">@{bare}</span>
-            {waiting.has(a.name) && (
-              <span className="rail-wait-pip" title="waiting on you — a permission prompt or question is open" aria-label="waiting on you" />
-            )}
-            {(a.activities?.running ?? 0) > 0 && (
-              <span
-                className="rail-activity-pip"
-                title={`${a.activities!.running} background ${a.activities!.running === 1 ? "activity" : "activities"} running — subagents, tasks, workflows`}
-                aria-label="background activity running"
-              />
-            )}
-            {a.pending > 0 && <span className="badge-count">{a.pending}</span>}
-          </span>
-          <span className="rail-line2">{identity}</span>
-        </span>
+        <Meter presence={pres} />
+        <span className="col-name mono">@{bare}</span>
+        {waiting.has(a.name) && <span className="rail-wait-pip" title="waiting on you: a permission prompt or question is open" aria-label="waiting on you" />}
+        {(a.activities?.running ?? 0) > 0 && (
+          <span className="rail-activity-pip" title={`${a.activities!.running} background ${a.activities!.running === 1 ? "activity" : "activities"} running: subagents, tasks, workflows`} aria-label="background activity running" />
+        )}
+        {a.pending > 0 && <span className="badge-count">{a.pending}</span>}
+        <span className="col-end">{a.remote ? a.node : `#${a.channel}`}</span>
         <button
           type="button"
-          className="rail-pin"
-          title={pinned ? "unpin" : "pin to the sidebar"}
+          className="col-pin"
+          title={pinned ? "Unpin" : "Pin to this column"}
+          aria-label={pinned ? `unpin @${bare}` : `pin @${bare}`}
+          aria-pressed={pinned}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
             togglePin(a.name);
           }}
         >
-          {pinned ? "●" : "○"}
+          <Icon name={pinned ? "x" : "pin"} size={13} />
         </button>
       </NavLink>
     );
   };
 
+  const stateWord = (a: Agent) => (!a.live ? "stopped" : a.turn_state === "busy" ? "working" : "idle");
+
   return (
-    <nav className={`mesh-col${narrow ? " narrow" : ""}`} aria-label="primary">
-      <button
-        className="rail-toggle"
-        onClick={() => setNarrow((n) => !n)}
-        title={narrow ? "expand the sidebar" : "collapse the sidebar to icons"}
-        aria-label={narrow ? "expand navigation" : "collapse navigation"}
-      >
-        {narrow ? "»" : "«"}
-      </button>
-      {NAV.map((n) => (
-        <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-item${isActive ? " active" : ""}${n.phone ? " nav-phone" : ""}`} title={n.label}>
-          <span className="nav-key">{n.key}</span>
-          <span>{n.label}</span>
-          {n.label === "Now" && needs > 0 && <span className="badge-count">{needs}</span>}
-          {n.label === "Flow" && needs > 0 && <span className="badge-count" title={`${needs} unread for you`}>{needs}</span>}
-        </NavLink>
-      ))}
-      <button type="button" className="nav-item nav-more" onClick={() => setMoreOpen(true)} title={pwaTick.needRefresh ? "More — a new console is ready" : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
-        <span className="nav-key">⋯</span>
-        <span>More</span>
-        {pwaTick.needRefresh && <span className="rail-wait-pip" title="a new console is ready — reload from More" />}
-      </button>
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
-      <div className="nav-section label" style={{ marginTop: 12 }} title="agents in a turn · agents running out of all agents">
-        Agents · {busy} busy · {live}/{agents.length} on
+    <aside className="wcol" aria-label="working set">
+      <div className="wcol-head">
+        <MeshSwitcher node={node} stacked />
+        <span className="spacer" />
+        <button type="button" className="ib" onClick={onCollapse} title="Collapse the column ( [ )" aria-label="collapse the working-set column">
+          <Icon name="colclose" size={18} />
+        </button>
+        <button type="button" className="ib" onClick={() => openNewSession()} title="Start an agent" aria-label="start an agent">
+          <Icon name="plus" size={18} />
+        </button>
       </div>
-      <div className="rail-scroll">
-      {(rail.shown.length > 0 || rail.hiddenWaiting.length > 0) && (
-        <>
-          <NavLink to="/projects" className="nav-section label rail-section-link" style={{ marginTop: 6 }} title="all projects: show, hide and order them here">Projects</NavLink>
-          {rail.shown.map((b) => {
-            // The board's members at a glance (BOARDS.md §10): a bar each,
-            // busy first; the pips say who waits on you and who runs
-            // background work.
-            const st = boardStatus(b, agents, waiting);
-            return (
-              <NavLink key={b.id} to={`/project/${b.id}`} className={({ isActive }) => `nav-item rail-board${isActive ? " active" : ""}`} title={`${b.name} — ${describeStatus(st)}`}>
-                <span className="nav-key board-key">
-                  <BoardMeter bars={st.bars} label={describeStatus(st)} />
-                </span>
-                <span className={`rail-board-name ${st.presence}`}>{b.name}</span>
-                {st.waiting > 0 && (
-                  <span className="rail-wait-pip" title={`${st.waiting} agent${st.waiting === 1 ? "" : "s"} in this project waiting on you`} aria-label="an agent in this project is waiting on you" />
-                )}
-                {st.activity > 0 && (
-                  <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project running background work: subagents, tasks, or workflows`} aria-label="background activity in this project" />
-                )}
+      <div className="wcol-scroll">
+        {pinnedRows.length > 0 && (
+          <>
+            <div className="wcol-sec">Pinned</div>
+            {pinnedRows.map((a) => agentRow(a, true))}
+          </>
+        )}
+        {(rail.shown.length > 0 || rail.hiddenWaiting.length > 0) && (
+          <>
+            <Link to="/projects" className="wcol-sec wcol-sec-link" title="All projects: show, hide and order them">
+              Projects<span className="col-end">{rail.shown.length}</span>
+            </Link>
+            {rail.shown.map((b) => {
+              // The project's members at a glance (BOARDS.md §10): a bar
+              // each, busy first; the pips say who waits on you and who
+              // runs background work.
+              const st = boardStatus(b, agents, waiting);
+              const open = b.id === openProject;
+              return (
+                <div key={b.id} className={`col-proj${open ? " open" : ""}`}>
+                  <NavLink to={`/project/${b.id}`} className={({ isActive }) => `col-row col-board${isActive ? " on" : ""}`} title={`${b.name}: ${describeStatus(st)}`}>
+                    <BoardMeter bars={st.bars} label={describeStatus(st)} />
+                    <span className={`col-name${st.presence === "off" ? " dim" : ""}`}>{b.name}</span>
+                    {st.waiting > 0 && <span className="rail-wait-pip" title={`${st.waiting} agent${st.waiting === 1 ? "" : "s"} in this project waiting on you`} aria-label="an agent in this project is waiting on you" />}
+                    {st.activity > 0 && <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project running background work: subagents, tasks, or workflows`} aria-label="background activity in this project" />}
+                  </NavLink>
+                  {open &&
+                    st.members.map((a) => (
+                      <Link
+                        key={a.name}
+                        to={`/project/${b.id}?agent=${encodeURIComponent(a.name)}`}
+                        className={`col-row col-mem${deskFocus.id === b.id && deskFocus.agent === a.name ? " on" : ""}`}
+                        title={`Focus @${a.bare ?? a.name.split("@")[0]} on the desk`}
+                      >
+                        <Meter presence={presenceOf(a.live, a.turn_state)} />
+                        <span className="col-name mono">@{a.bare ?? a.name.split("@")[0]}</span>
+                        {waiting.has(a.name) && <span className="rail-wait-pip" aria-label="waiting on you" />}
+                        <span className="col-end">{stateWord(a)}</span>
+                      </Link>
+                    ))}
+                </div>
+              );
+            })}
+            {rail.hiddenWaiting.length > 0 && (
+              <NavLink to="/projects" className="col-row" title={`Hidden from this column, waiting on you: ${rail.hiddenWaiting.map((b) => b.name).join(", ")}`}>
+                <span className="col-name dim">hidden · {rail.hiddenWaiting.length} waiting</span>
+                <span className="rail-wait-pip" aria-label="waiting on you" />
               </NavLink>
-            );
-          })}
-          {rail.hiddenWaiting.length > 0 && (
-            <NavLink to="/projects" className="nav-item rail-hidden-waiting" title={`hidden from the sidebar, waiting on you: ${rail.hiddenWaiting.map((b) => b.name).join(", ")}`}>
-              <span className="nav-key" />
-              <span className="mono-meta">hidden · {rail.hiddenWaiting.length} waiting</span>
-              <span className="rail-wait-pip" aria-label="waiting on you" />
-            </NavLink>
-          )}
-        </>
-      )}
-      {pinnedRows.length > 0 && (
-        <>
-          <div className="nav-section label" style={{ marginTop: 6 }}>Pinned</div>
-          {pinnedRows.map((a) => row(a, true))}
-        </>
-      )}
-      <div className="nav-section label" style={{ marginTop: 6 }}>Recent</div>
-      {recentRows.length === 0 && (
-        <div style={{ padding: "4px 16px", color: "var(--text-dim)", fontSize: 12 }}>
-          agents you open appear here. To keep one in the sidebar, pin it.
-        </div>
-      )}
-      {recentRows.map((a) => row(a, false))}
+            )}
+          </>
+        )}
+        <div className="wcol-sec">Recent</div>
+        {recentRows.length === 0 && <div className="wcol-empty">Agents you open appear here. To keep one in this column, pin it.</div>}
+        {recentRows.map((a) => agentRow(a, false))}
       </div>
-    </nav>
+      <div className="wcol-foot">
+        <div className="wcol-counts" title="agents in a turn · live and idle · not running">
+          <span><i className="presence-dot busy" /><b>{busy}</b> busy</span>
+          <span><i className="presence-dot idle" /><b>{idle}</b> idle</span>
+          <span><i className="presence-dot off" /><b>{off}</b> off</span>
+        </div>
+        <div className="wcol-ver">
+          <VersionBadge node={node} />
+          <TunnelPill />
+          <PwaPill />
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+/** The phone's top bar: the brand, the mesh, the palette and the bell. */
+function PhoneTop() {
+  const { node } = useAppData();
+  return (
+    <header className="phone-top">
+      <span className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="18" height="18" /><span className="brand-word">ASP<b>E</b>N</span></span>
+      <MeshSwitcher node={node} />
+      <span className="spacer" />
+      <button type="button" className="ib" onClick={() => window.dispatchEvent(new Event("aspen:palette"))} title="Command palette" aria-label="open the command palette">
+        <Icon name="palette" size={18} />
+      </button>
+      <NoticesBell />
+    </header>
+  );
+}
+
+/** Focus mode's way out, where no page head carries it. */
+function FocusExit() {
+  return (
+    <button type="button" className="focus-exit" onClick={() => window.dispatchEvent(new CustomEvent("aspen:focus", { detail: false }))} title="Leave focus mode (Esc or \)">
+      <Icon name="unfocus" size={14} /> Leave focus <kbd>Esc</kbd>
+    </button>
   );
 }
 
@@ -499,7 +611,7 @@ function TunnelPill() {
  *  active profile's — and, hosted with more than one mesh, a menu that
  *  switches. The node's answer also names a profile that reached it
  *  directly before it knew where it was. */
-function MeshSwitcher({ node }: { node: NodeInfo | null }) {
+function MeshSwitcher({ node, stacked = false }: { node: NodeInfo | null; stacked?: boolean }) {
   const meshPoll = usePoll(api.mesh, 60000);
   const [open, setOpen] = useState(false);
   const [, setTick] = useState(0);
@@ -524,6 +636,13 @@ function MeshSwitcher({ node }: { node: NodeInfo | null }) {
   const nodeLabel = node ? `node ${node.node}` : "connecting…";
   if (!hosted) {
     const mesh = info ? (info.in_mesh && info.mesh ? info.mesh : "no mesh") : null;
+    if (stacked)
+      return (
+        <span className="wcol-ctx" title={mesh ? `this node is in mesh ${mesh}` : undefined}>
+          <span className="wcol-ctx-name">{mesh ?? "…"}</span>
+          <small>{node ? node.node : "connecting…"}</small>
+        </span>
+      );
     return <span className="mono-meta" title={mesh ? `this node is in mesh ${mesh}` : undefined}>{mesh ? `${mesh} · ${nodeLabel}` : nodeLabel}</span>;
   }
   const active = activeProfile();
@@ -533,16 +652,24 @@ function MeshSwitcher({ node }: { node: NodeInfo | null }) {
   const misfiled = active?.mesh && actual && actual !== active.mesh ? ` (in ${actual})` : "";
   return (
     <span className="mesh-switch" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        className="btn ghost sm mono"
-        onClick={() => setOpen((o) => !o)}
-        title={profiles.length > 1 ? "switch mesh" : "connect to another mesh"}
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {name} · {nodeLabel}{misfiled} ▾
-      </button>
+      {stacked ? (
+        <button type="button" className="wcol-ctx" onClick={() => setOpen((o) => !o)} title={profiles.length > 1 ? "Switch mesh" : "Connect to another mesh"} aria-haspopup="menu" aria-expanded={open}>
+          <span className="wcol-ctx-name">{name}{misfiled}</span>
+          <small>{node ? node.node : "connecting…"}</small>
+          <Icon name="down" size={14} className="wcol-ctx-chev" />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn ghost sm mono"
+          onClick={() => setOpen((o) => !o)}
+          title={profiles.length > 1 ? "switch mesh" : "connect to another mesh"}
+          aria-haspopup="menu"
+          aria-expanded={open}
+        >
+          {name} · {nodeLabel}{misfiled} ▾
+        </button>
+      )}
       {open && (
         <div className="mesh-switch-menu" role="menu">
           {profiles.map((p) => {
@@ -579,38 +706,6 @@ function MeshSwitcher({ node }: { node: NodeInfo | null }) {
         </div>
       )}
     </span>
-  );
-}
-
-/** The status bar in zones: brand · context | spacer | the presence
- *  strip | utilities (version, connection, install/reload, the bell).
- *  Theme lives in the palette and the phone's More sheet. */
-function StatusBar() {
-  const { agents, node } = useAppData();
-  const busy = agents.filter((a) => a.live && a.turn_state === "busy").length;
-  const idle = agents.filter((a) => a.live && a.turn_state !== "busy").length;
-  const off = agents.filter((a) => !a.live).length;
-  return (
-    <header className="statusbar">
-      <span className="sb-zone">
-        <span className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}aspen-mark.svg`} alt="" width="18" height="18" /><span className="brand-word">ASP<b>E</b>N</span></span>
-        <button type="button" className="btn ghost sm palette-btn" onClick={() => window.dispatchEvent(new Event("aspen:palette"))} title="command palette (⌘K / ctrl+K)" aria-label="open the command palette">⌘</button>
-        <MeshSwitcher node={node} />
-        <button type="button" className="sb-new" onClick={() => openNewSession()} title="start an agent (n on Now)" aria-label="start an agent">+</button>
-      </span>
-      <span className="spacer" />
-      <span className="presence-strip" title={`${busy} in a turn · ${idle} live and idle · ${off} not running`} aria-label="fleet presence">
-        <span><i className="presence-dot busy" /><b className="n">{busy}</b> busy</span>
-        <span><i className="presence-dot idle" /><b className="n">{idle}</b> idle</span>
-        <span className="off-count"><i className="presence-dot off" />{off} off</span>
-      </span>
-      <span className="sb-zone sb-utilities">
-        <VersionBadge node={node} />
-        <TunnelPill />
-        <PwaPill />
-        <NoticesBell />
-      </span>
-    </header>
   );
 }
 
@@ -661,6 +756,27 @@ function OpenLink() {
   return null;
 }
 
+/** The shell: the rail, the working-set column and the stage; on a phone,
+ *  a top bar, the stage and the bottom bar. Focus mode keeps the stage. */
+function Shell({ children }: { children: ReactNode }) {
+  const phone = useMedia("(max-width: 720px)");
+  const { collapsed, toggle, focusMode } = useShellState();
+  const loc = useLocation();
+  // A project's header carries its own way out of focus mode.
+  const ownExit = /^\/(project|board)\//.test(loc.pathname);
+  return (
+    <div className={`shell${collapsed || phone ? " col-collapsed" : ""}${focusMode ? " focused-mode" : ""}`}>
+      {phone && <PhoneTop />}
+      <Rail collapsed={collapsed} onExpand={toggle} phone={phone} />
+      {!phone && !collapsed && <WorkingColumn onCollapse={toggle} />}
+      <main className="stage">
+        {focusMode && !ownExit && <FocusExit />}
+        {children}
+      </main>
+    </div>
+  );
+}
+
 export default function App() {
   const agentsPoll = usePoll(api.agents, 2000);
   // The operator's mail from every node (PROPOSALS-2026-11-D): unread is
@@ -703,11 +819,7 @@ export default function App() {
         <GlobalHotkeys />
         <Palette />
         <NewSessionHost />
-        <div className="shell">
-        <StatusBar />
-        <div className="body-grid">
-          <MeshColumn />
-          <main className="stage">
+        <Shell>
             <Routes>
               <Route path="/" element={<Now />} />
               <Route path="/flow" element={<Conversations />} />
@@ -738,9 +850,7 @@ export default function App() {
               <Route path="/library" element={<Navigate to="/mesh?view=list" replace />} />
               <Route path="*" element={<NoPage />} />
             </Routes>
-          </main>
-          </div>
-        </div>
+        </Shell>
         </NoticesProvider>
       </HotkeysProvider>
     </AppDataContext.Provider>

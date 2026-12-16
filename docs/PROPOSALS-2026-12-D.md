@@ -224,4 +224,9 @@ After the Tabs mockup (2026-12-16):
 17. **Phone tabs:** benched members fold behind the *bench* label, and the agent's ⋯ stays pinned at the strip's right edge in place of the pane head's verbs.
 18. **One pane in Tabs:** the pane head keeps branch, stop and ⋯; split, zoom and close appear only in Layout.
 
-Still open, for W3: what counts as "needs you", the `.` key that opens the oldest waiting item, and an `a` hotkey for a new agent.
+Settled in W3:
+
+- **"Needs you"** keeps its meaning: your unread mail, the same number as the dock badge. The rail shows it on Now and on Flow.
+- **No `.` or `a` key yet.** The redesign adds only `[` (the column), `\` (focus mode) and `s` (Search). A key for the oldest waiting item and one for a new agent can come later, with the hotkey help.
+- **The column below 1100 px** starts collapsed. Opening it there lasts for the visit and does not change the remembered choice.
+- **The column's project members** link to the desk with `?agent=`, which focuses that member's pane (or tab); the member focused on the desk is marked in the column.

@@ -1,50 +1,36 @@
-/* The console on a phone (PROPOSALS-2026-09-D.md, D-10). One column: the
-   rail becomes a bottom bar of the main surfaces, the status bar keeps
-   the mark, the version pill and the bell, controls strips scroll
-   sideways, cards stack. Boards, the map and the library stay desktop
+/* The console on a phone (PROPOSALS-2026-09-D.md, D-10; 2026-12-D W3).
+   One column: the rail becomes a bottom bar of the main surfaces, a top
+   bar keeps the mark, the mesh, the palette and the bell, controls strips
+   scroll sideways, cards stack. Boards, the map and the library stay desktop
    surfaces and say so (.phone-note). */
-/* the palette button and the More tab exist for phones only; the base
-   rules come first so the phone block below wins at equal specificity */
-.statusbar .palette-btn { display: none; font-family: var(--font-mono); }
-.mesh-col .nav-more { display: none; }
-
 @media (max-width: 720px) {
   :root { --mesh-w: 0px; }
-  .body-grid { grid-template-columns: 1fr !important; }
   .stage { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
   .stage-head { padding: var(--sp-3) var(--sp-3); flex-wrap: wrap; gap: var(--sp-2); position: static; }
   .stage-body { padding: var(--sp-3); }
 
-  /* status bar: the essentials */
-  .statusbar { gap: var(--sp-2); padding: 0 var(--sp-3); overflow-x: auto; scrollbar-width: none; }
-  .statusbar::-webkit-scrollbar { display: none; }
-  .statusbar .btn, .statusbar .brand { white-space: nowrap; flex: 0 0 auto; }
-  .statusbar .brand { letter-spacing: 0.12em; }
-  .statusbar .micro, .statusbar > .mono-meta, .statusbar .presence-strip, .statusbar .sb-utilities .btn:not(.bell) { display: none; }
-  .statusbar .sb-utilities { border-left: 0; padding-left: 0; }
+  /* the shell: a top bar, the stage, the bottom bar (W3) */
+  .shell, .shell.col-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--statusbar-h) minmax(0, 1fr); }
+  .phone-top { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2) 0 var(--sp-3); background: var(--bg-base); border-bottom: 1px solid var(--line); min-width: 0; }
+  .phone-top .mono-meta, .phone-top .mesh-switch .btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* the rail → a bottom bar */
-  .mesh-col, .mesh-col.narrow {
+  /* the rail → a bottom bar: four surfaces and More; the rest live in
+     the More sheet (PROPOSALS-2026-09-I.md §2.1) */
+  .irail {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
     height: calc(56px + env(safe-area-inset-bottom));
     padding: 0 0 env(safe-area-inset-bottom);
     flex-direction: row; align-items: stretch; justify-content: space-around; gap: 0;
-    border-right: 0; border-top: var(--seam); overflow: visible;
+    border-right: 0; border-top: 1px solid var(--line); background: var(--bg-panel); overflow: visible;
   }
-  .mesh-col .rail-toggle, .mesh-col .nav-section, .mesh-col .rail-scroll { display: none !important; }
-  .mesh-col .nav-item {
-    flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px;
-    padding: 6px 2px; border-left: 0; border-top: 2px solid transparent;
-    font-size: 0.68rem; position: relative;
-  }
-  .mesh-col .nav-item.active { border-top-color: var(--sig-normal); }
-  .mesh-col .nav-item .nav-key { width: auto !important; font-size: 0.8rem; color: var(--text-hi) !important; }
-  /* the bottom bar: the phone items and More; the rest live in the More
-     sheet (PROPOSALS-2026-09-I.md §2.1) */
-  .mesh-col .nav-item:not(.nav-phone):not(.nav-more) { display: none; }
-  .mesh-col .nav-more { display: flex; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-  .statusbar .palette-btn { display: inline-flex; }
-  .mesh-col .nav-item .badge-count { position: absolute; top: 2px; right: 10%; margin: 0; }
+  .irail-brand, .irail-gap, .irail-rule, .ri-tog, .irail .ri:not(.ri-phone):not(.ri-more) { display: none; }
+  .irail .ri { flex: 1 1 0; width: auto; height: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-radius: 0; background: transparent; }
+  .irail .ri.on { background: transparent; }
+  .irail .ri.on::before { left: 30%; right: 30%; top: 0; bottom: auto; width: auto; height: 2px; border-radius: 0 0 2px 2px; }
+  .irail .ri-label { display: block; font: 500 11px/1 var(--font-body); }
+  .irail .ri.on .ri-label { color: var(--text-hi); }
+  .irail .ri .pill { top: 5px; right: calc(50% - 20px); }
+  .irail .ri-more { display: flex; }
 
   /* session */
   .session-bar { gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }

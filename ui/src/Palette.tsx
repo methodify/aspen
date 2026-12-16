@@ -16,6 +16,7 @@ import { api, isProjectTemplate } from "./api";
 import { openNewSession } from "./sessionStart";
 import type { Channel, Repo, Template } from "./api";
 import { useAppData } from "./App";
+import { useBoards } from "./boardStatus";
 import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
 import { presenceOf, useTheme } from "./components";
@@ -36,6 +37,10 @@ const NAV_TARGETS: { label: string; to: string }[] = [
   { label: "Mesh · map", to: "/mesh?view=map" },
   { label: "History", to: "/history" },
   { label: "Search", to: "/search" },
+  { label: "Projects", to: "/projects" },
+  { label: "Plugins", to: "/plugins" },
+  { label: "Plugins · skills", to: "/plugins?tab=skills" },
+  { label: "Usage", to: "/usage" },
 ];
 
 const presenceColor: Record<Presence, string> = {
@@ -76,6 +81,7 @@ function Dot({ presence }: { presence: Presence }) {
 export default function Palette() {
   const nav = useNavigate();
   const { agents } = useAppData();
+  const boards = useBoards();
   const sessionCmds = useSessionCommands();
 
   const [open, setOpen] = useState(false);
@@ -432,6 +438,55 @@ export default function Palette() {
       });
     }
 
+    // Each project's views (W3): Desk, Brief and Files.
+    for (const b of boards) {
+      for (const [view, q] of [["Desk", ""], ["Brief", "?view=brief"], ["Files", "?view=files"]] as const) {
+        const label = `${b.name} · ${view}`;
+        const s = Math.max(score(t, label), score(t, `project ${label}`));
+        if (s < 0) continue;
+        ranked.push({
+          s: s - 1,
+          order: order++,
+          item: {
+            key: `proj:${b.id}:${view}`,
+            section: "Navigate",
+            node: (
+              <>
+                <span>{b.name}</span>
+                <span className="pal-sub">{view}</span>
+              </>
+            ),
+            run: () => goto(`/project/${b.id}${q}`),
+          },
+        });
+      }
+    }
+    for (const [key, label, hint, ev] of [
+      ["act:column", "Collapse or expand the column", "the working-set column beside the rail · [", "aspen:rail"],
+      ["act:focus", "Focus mode", "hide the rail and the column · \\ or Esc to leave", "aspen:focus"],
+    ] as const) {
+      const s = score(t, label);
+      if (s < 0) continue;
+      ranked.push({
+        s,
+        order: order++,
+        item: {
+          key,
+          section: "Actions",
+          node: (
+            <>
+              <span>{label}</span>
+              <span className="pal-sub">{hint}</span>
+            </>
+          ),
+          run: () => {
+            setOpen(false);
+            window.dispatchEvent(new Event(ev));
+          },
+        },
+      });
+    }
+
     {
       const s = Math.max(score(t, "theme"), score(t, `theme ${theme}`), score(t, "dark mode"), score(t, "light mode"));
       if (s >= 0) {
@@ -576,7 +631,7 @@ export default function Palette() {
     }
 
     return out;
-  }, [q, agents, channels, repos, doSend, doInterrupt, fill, goto, theme, toggleTheme]);
+  }, [q, agents, boards, channels, repos, doSend, doInterrupt, fill, goto, theme, toggleTheme]);
 
   const selIdx = items.length === 0 ? 0 : Math.min(sel, items.length - 1);
 

@@ -233,14 +233,16 @@ export function GlobalHotkeys() {
     { key: "b", description: "go to Projects", handler: () => nav("/boards") },
     { key: "p", description: "go to Plugins", handler: () => nav("/plugins") },
     { key: "u", description: "go to Usage", handler: () => nav("/usage") },
-    { key: "[", description: "collapse or expand the sidebar", handler: () => window.dispatchEvent(new Event("aspen:rail")) },
+    { key: "s", description: "go to Search", handler: () => nav("/search") },
+    { key: "[", description: "collapse or expand the working-set column", handler: () => window.dispatchEvent(new Event("aspen:rail")) },
+    { key: "\\", description: "enter or leave focus mode (Esc also leaves)", handler: () => window.dispatchEvent(new Event("aspen:focus")) },
     { key: "⌘K", description: "command palette" },
     { key: "?", description: "this help" },
   ]);
   return null;
 }
 
-const CODES: Record<string, string> = { "[": "BracketLeft", "]": "BracketRight", ".": "Period", ",": "Comma", "/": "Slash", ";": "Semicolon", "-": "Minus", "=": "Equal" };
+const CODES: Record<string, string> = { "\\": "Backslash", "[": "BracketLeft", "]": "BracketRight", ".": "Period", ",": "Comma", "/": "Slash", ";": "Semicolon", "-": "Minus", "=": "Equal" };
 
 /** Does a key event match `key` — a plain key ("i") or a chord
  *  ("alt+1", "alt+shift+[", "alt+ArrowLeft")? A chord compares the
