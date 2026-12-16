@@ -1,21 +1,26 @@
-// Library — the merged Repositories + Skills surface. One stage, two sections
-// behind a segmented control: "Repositories" (remembered repos, their
-// discovered sessions, resume / new-session) and "Skills" (edit a repo's
-// skills + commands; saves reload live sessions). Reskin + merge of the old
-// Repos and Skills pages — same endpoints, same flows, no native prompts.
+// The Mesh page's List and Setup tabs (Mesh.tsx holds the head and the
+// Map). List: remembered repositories by node, their discovered sessions,
+// start, resume, and a repo's skills and commands in a drawer. Setup: the
+// mesh membership, nodes and updates, runtime defaults, replicas, and
+// declared links.
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { scoped } from "../profiles";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PathPicker } from "../pathPicker";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
-import { api, ApiError, type MeshRepoNode, type OthersGet, type Harness, type HarnessDefaultsView, type Repo, type SessionInfo, type SkillEntry } from "../api";
+import { api, ApiError, type Agent, type MeshRepoNode, type OthersGet, type Harness, type HarnessDefaultsView, type Repo, type SessionInfo, type SkillEntry } from "../api";
 import { usePoll, type Poll } from "../hooks";
-import { Empty, ErrorBar, relTime } from "../components";
+import { Empty, ErrorBar, Meter, presenceOf, relTime } from "../components";
+import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
+import { useAppData } from "../App";
 import { useTrustedStart } from "../trust";
 import { SessionList } from "../sessionRows";
 import { MeshPanel } from "../meshPanel";
 import { ExportPanel, ImportPanel } from "../bundles";
+import { Modal } from "../channels";
+import { HeadFilter } from "../pageHead";
+import { Icon } from "../icons";
 import { ServicingPanel, useMeshVersions, versionLabel } from "../servicing";
 
 function errText(e: unknown): string {
@@ -114,8 +119,9 @@ function NameComposer({
 const samePath = (a: string, b: string) => a.replace(/[\\/]+$/, "") === b.replace(/[\\/]+$/, "");
 
 /** Add a repository here or on any linked peer: the path is one on the
- *  chosen node, and that node registers it (op `node_repo_add`). */
-function AddRepoForm({ onAdded }: { onAdded: (node: string, path: string) => void }) {
+ *  chosen node, and that node registers it (op `node_repo_add`). The body
+ *  of the Add repository dialog. */
+function AddRepoForm({ onAdded, onCancel }: { onAdded: (node: string, path: string) => void; onCancel: () => void }) {
   const [nodes, setNodes] = useState<{ node: string; me: boolean }[]>([]);
   const [onNode, setOnNode] = useState<string>("");
   useEffect(() => {
@@ -142,7 +148,7 @@ function AddRepoForm({ onAdded }: { onAdded: (node: string, path: string) => voi
     if (busy) return;
     setError(null);
     if (!path.trim()) {
-      setError("path is required");
+      setError("Enter the repository's path.");
       return;
     }
     setBusy(true);
@@ -161,53 +167,48 @@ function AddRepoForm({ onAdded }: { onAdded: (node: string, path: string) => voi
   }
 
   return (
-    <form
-      className="strip flat"
-      onSubmit={submit}
-      style={{ display: "flex", flexDirection: "column", gap: 10, padding: 14 }}
-    >
-      <span className="label">Add repository</span>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+    <form className="mesh-form" onSubmit={submit}>
+      <p className="mesh-form-help">The node you choose registers the repository. After you add it, the start dialog opens so you can start an agent there.</p>
+      <div className="mesh-form-row">
         {nodes.length > 1 && (
-          <select value={onNode} onChange={(e) => setOnNode(e.target.value)} title="which node the path is on — that node registers the repository" aria-label="node">
+          <select value={onNode} onChange={(e) => setOnNode(e.target.value)} title="The node the path is on. That node registers the repository." aria-label="node">
             {nodes.map((n) => (
               <option key={n.node} value={n.node}>{n.me ? `${n.node} · this node` : n.node}</option>
             ))}
           </select>
         )}
         <input
+          autoFocus
           value={path}
           onChange={(e) => setPath(e.target.value)}
           placeholder={onNode && !nodes.find((n) => n.me && n.node === onNode) ? `a path on ${onNode}` : "/home/you/src/project"}
-          className="mono"
-          style={{ flex: 1, minWidth: 240 }}
+          className="mono mesh-grow"
+          aria-label="path"
+          spellCheck={false}
         />
-        <button type="button" className="btn ghost sm" onClick={() => setBrowsing(true)}>browse…</button>
-        <label
-          className="micro"
-          style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }}
-        >
-          <input
-            type="checkbox"
-            checked={skip}
-            onChange={(e) => setSkip(e.target.checked)}
-            style={{ width: "auto" }}
-          />
+        <button type="button" className="btn sm" onClick={() => setBrowsing(true)}>browse…</button>
+      </div>
+      <div className="mesh-form-row">
+        <label className="mesh-check">
+          <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
           skip permissions by default
         </label>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="a folder that is not there yet is made (with its parents) on that node">
-          <input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} style={{ width: "auto" }} />
+        <label className="mesh-check" title="If the folder is not there yet, the node makes it, with its parents.">
+          <input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} />
           create it if missing
         </label>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="run git init there (skipped if it is already in a work tree)">
-          <input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} style={{ width: "auto" }} />
+        <label className="mesh-check" title="Runs git init there. If the folder is already in a work tree, nothing changes.">
+          <input type="checkbox" checked={gitInit} onChange={(e) => setGitInit(e.target.checked)} />
           make it a git repo
         </label>
-        <button type="submit" className="btn sm" disabled={busy}>
+      </div>
+      <ErrorBar error={error} />
+      <div className="mesh-form-actions">
+        <button type="button" className="btn ghost sm" onClick={onCancel}>cancel</button>
+        <button type="submit" className="btn primary sm" disabled={busy}>
           {busy ? "adding…" : "add"}
         </button>
       </div>
-      <ErrorBar error={error} />
       {browsing && (
         <PathPicker
           node={onNode && onNode !== nodes.find((n) => n.me)?.node ? onNode : undefined}
@@ -225,27 +226,21 @@ function AddRepoForm({ onAdded }: { onAdded: (node: string, path: string) => voi
   );
 }
 
-/** "import a repo…": a bundle from another machine or mesh (docs/BUNDLES.md). */
-function ImportRow({ onDone }: { onDone: () => void }) {
-  const [open, setOpen] = useState(false);
+/** The Import dialog's body: a bundle from another machine or mesh
+ *  (docs/BUNDLES.md), as a new repo or into an existing one. */
+function ImportBody({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
   const [nodes, setNodes] = useState<{ node: string; me: boolean }[]>([]);
   useEffect(() => {
-    if (!open) return;
     api
       .mesh()
       .then((m) => setNodes([{ node: m.node, me: true }, ...(m.peers ?? []).filter((p) => p.link_up).map((p) => ({ node: p.node, me: false }))]))
       .catch(() => setNodes([{ node: "this node", me: true }]));
-  }, [open]);
-  if (!open) {
-    return (
-      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: -8 }}>
-        <button type="button" className="btn ghost sm" onClick={() => setOpen(true)} title="import a repo and its sessions from an .aspen-repo file, as a new repo or into an existing one">
-          import a repo…
-        </button>
-      </div>
-    );
-  }
-  return nodes.length ? <ImportPanel nodes={nodes} onDone={onDone} onClose={() => setOpen(false)} /> : <div className="dim">…</div>;
+  }, []);
+  return (
+    <div className="mesh-import">
+      {nodes.length ? <ImportPanel nodes={nodes} onDone={onDone} onClose={onClose} /> : <span className="mono-meta">loading…</span>}
+    </div>
+  );
 }
 
 function HarnessDefaults() {
@@ -304,19 +299,18 @@ function HarnessDefaults() {
 
   return (
     <form
-      className="strip flat"
+      className="mesh-card"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
-      style={{ display: "flex", flexDirection: "column", gap: 10, padding: 14 }}
     >
-      <span className="label">Runtime defaults</span>
-      <span className="micro" style={{ color: "var(--text-mid)" }}>
-        extra CLI args that every agent of a runtime starts with, for all nodes or overridden for one node. They sync to every node, like templates. An agent's own args come after these.
-      </span>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="all nodes, or one node's override">
+      <h2 className="mesh-card-title">Runtime defaults</h2>
+      <p className="mesh-form-help">
+        Extra command-line arguments that every agent of a runtime starts with, for all nodes or for one node. They sync to every node, like templates. An agent's own arguments come after these.
+      </p>
+      <div className="mesh-form-row">
+        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="All nodes, or one node's override">
           <option value="mesh">all nodes</option>
           {(view?.nodes ?? []).map((n) => (
             <option key={n} value={n}>{n}{n === view?.me ? " (this node)" : ""}</option>
@@ -334,37 +328,36 @@ function HarnessDefaults() {
             setSaved(false);
           }}
           placeholder={harness === "claude" ? "for example, --chrome" : "for example, -c model=\"gpt-5.6-sol\""}
-          className="mono"
-          style={{ flex: 1, minWidth: 240 }}
+          className="mono mesh-grow"
           spellCheck={false}
-          aria-label="default args"
+          aria-label="default arguments"
         />
         <button type="submit" className="btn sm" disabled={busy || !view}>
           {busy ? "saving…" : saved ? "saved" : "save"}
         </button>
         {hasRow && (
-          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void clear()} title={scope === "mesh" ? "remove the mesh-wide default" : "remove this node's override (it falls back to the mesh default)"}>
+          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void clear()} title={scope === "mesh" ? "Remove the default for all nodes" : "Remove this node's override. The node then uses the default for all nodes."}>
             clear
           </button>
         )}
       </div>
       {view && (
-        <table className="mono" style={{ fontSize: 12, borderCollapse: "collapse" }}>
+        <table className="mesh-table">
           <thead>
-            <tr style={{ color: "var(--text-dim)", textAlign: "left" }}>
-              <th style={{ paddingRight: 12 }}>node</th>
-              <th style={{ paddingRight: 12 }}>runtime</th>
-              <th style={{ paddingRight: 12 }}>starts with</th>
+            <tr>
+              <th>node</th>
+              <th>runtime</th>
+              <th>starts with</th>
               <th>from</th>
             </tr>
           </thead>
           <tbody>
             {view.effective.map((e) => (
               <tr key={`${e.node}/${e.harness}`}>
-                <td style={{ paddingRight: 12 }}>{e.node}</td>
-                <td style={{ paddingRight: 12 }}>{e.harness}</td>
-                <td style={{ paddingRight: 12 }}>{e.args || <span style={{ color: "var(--text-dim)" }}>—</span>}</td>
-                <td style={{ color: "var(--text-dim)" }}>{e.source === "mesh" ? "all nodes" : e.source ? "this node's override" : ""}</td>
+                <td className="mono">{e.node}</td>
+                <td className="mono">{e.harness}</td>
+                <td className="mono">{e.args || <span className="dim">—</span>}</td>
+                <td className="dim">{e.source === "mesh" ? "all nodes" : e.source ? "this node's override" : ""}</td>
               </tr>
             ))}
           </tbody>
@@ -412,6 +405,12 @@ function ExposureChips({ repo, onChanged }: { repo: Repo; onChanged: () => void 
   );
 }
 
+/** How many of a repo's agents its row names before "+N". */
+const ROW_AGENTS = 3;
+
+/** One repository as one line: the chevron opens its settings and
+ *  sessions, then its name and path, its agents, its runtime, + agent,
+ *  and ⋯ (skills, export, forget). */
 function RepoStrip({
   repo,
   node,
@@ -425,6 +424,8 @@ function RepoStrip({
   self,
   autoStart,
   onAutoStarted,
+  agents,
+  children,
 }: {
   repo: Repo;
   /** The node's mesh name (for templates scoped to it). */
@@ -436,13 +437,19 @@ function RepoStrip({
   /** The owning peer for a remote repo; undefined = this node. Every
    *  control acts on the owning node over the mesh. */
   node?: string;
+  /** The row is open: its settings line and its sessions show. */
   selected: boolean;
   onSelect: () => void;
   onChanged: () => void;
   onForgotten: () => void;
   onNewSession: (repo: string, choice: StartChoice) => void;
   onError: (msg: string) => void;
+  /** The agents in this repo, busy first, then idle, then stopped. */
+  agents: Agent[];
+  /** The sessions list, shown while the row is open. */
+  children?: ReactNode;
 }) {
+  const navigate = useNavigate();
   const [skipBusy, setSkipBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetting, setForgetting] = useState(false);
@@ -459,6 +466,14 @@ function RepoStrip({
   const [exportOpen, setExportOpen] = useState(false);
   const [handleDraft, setHandleDraft] = useState(repo.handle ?? "");
   const [renameBusy, setRenameBusy] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ top: number; left: number; right: number } | null>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  function openMenu(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    setMenuAt({ top: r.bottom + 4, left: r.left, right: Math.max(8, window.innerWidth - r.right) });
+    setMenuOpen((o) => !o);
+  }
 
   async function rename() {
     const next = handleDraft.trim();
@@ -519,216 +534,196 @@ function RepoStrip({
     }
   }
 
+  const name = repo.handle ?? repo.path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? repo.path;
+  const live = repo.live_agents ?? repo.live ?? 0;
+  const shown = agents.slice(0, ROW_AGENTS);
+  const more = agents.length - shown.length;
+
   return (
-    <div
-      className="strip"
-      style={{ display: "flex", flexDirection: "column", gap: 10, cursor: "default" }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <button
-          type="button"
-          onClick={onSelect}
-          aria-expanded={selected}
-          style={{
-            background: "transparent",
-            border: "none",
-            padding: 0,
-            cursor: "pointer",
-            color: "var(--text-hi)",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            textAlign: "left",
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
-          <span className="micro" style={{ color: "var(--text-dim)" }}>
-            {selected ? "▾" : "▸"}
-          </span>
-          <span
-            className="mono"
-            style={{ fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis" }}
-          >
-            {repo.path}
-          </span>
+    <div className={`mesh-repo${selected ? " open" : ""}`}>
+      <div className="mesh-repo-row">
+        <button type="button" className="ib mesh-repo-chev" onClick={onSelect} aria-expanded={selected} title={selected ? "Close this repository's settings and sessions" : "Show this repository's settings and sessions"} aria-label={`${selected ? "close" : "open"} ${name}`}>
+          <Icon name={selected ? "down" : "right"} size={14} />
         </button>
-        {!node && repo.meshes && <ExposureChips repo={repo} onChanged={onChanged} />}
-        {/* The handle: address segment (`arch@<handle>`) and channel name. */}
-        {renaming ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void rename();
-            }}
-            style={{ display: "flex", gap: 6, alignItems: "center" }}
-          >
-            <span className="mono-meta">#</span>
-            <input
-              className="mono"
-              value={handleDraft}
-              onChange={(e) => setHandleDraft(e.target.value)}
-              autoFocus
-              spellCheck={false}
-              style={{ width: 160 }}
-              aria-label="repo handle"
-              onKeyDown={(e) => e.key === "Escape" && setRenaming(false)}
-            />
-            <button type="submit" className="btn sm" disabled={renameBusy}>
-              {renameBusy ? "…" : "rename"}
+        <button type="button" className="mesh-repo-name" onClick={onSelect} title={repo.path}>
+          {name}
+        </button>
+        <span className="mesh-repo-path mono" title={repo.path}>{repo.path}</span>
+        <span className="mesh-repo-agents">
+          {shown.map((a) => (
+            <button key={a.name} type="button" className="mesh-agent mono" onClick={() => navigate(`/session/${encodeURIComponent(a.name)}`)} title={`Open @${a.bare ?? a.name.split("@")[0]}${a.title ? ` (${a.title})` : ""}`}>
+              <Meter presence={presenceOf(a.live, a.turn_state)} />@{a.bare ?? a.name.split("@")[0]}
             </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            className="chip mono"
-            onClick={() => {
-              setHandleDraft(repo.handle ?? "");
-              setRenaming(true);
-            }}
-            title="repo handle: agents here are addressed as name@handle, and #handle is the repo's channel. To rename it, stop its agents first, then click."
-          >
-            #{repo.handle ?? "?"}
-          </button>
-        )}
-        <span className="mono-meta">
-          {repo.sessions} session{repo.sessions === 1 ? "" : "s"}
+          ))}
+          {more > 0 && (
+            <button type="button" className="mesh-agent-more mono" onClick={() => !selected && onSelect()} title={agents.slice(ROW_AGENTS).map((a) => `@${a.bare ?? a.name.split("@")[0]}`).join(", ")}>
+              +{more}
+            </button>
+          )}
         </span>
-        {(() => {
-          const live = repo.live_agents ?? repo.live ?? 0;
-          return (
-            <span
-              className="mono-meta"
-              style={{ color: live > 0 ? "var(--live)" : undefined }}
-            >
-              {live} live
-            </span>
-          );
-        })()}
+        <span className="chip mono mesh-runtime" title="The runtime new agents here use, unless you choose another. To change it, open the row.">
+          {repo.default_harness ?? "claude"}
+        </span>
+        <button type="button" className="btn ghost sm mesh-add-agent" onClick={() => setNamingNew(true)} disabled={namingNew} title="Start an agent in this repository">
+          <Icon name="plus" size={14} /> agent
+        </button>
+        <button type="button" className="ib" aria-haspopup="menu" aria-expanded={menuOpen} onClick={(e) => openMenu(e.currentTarget)} title={`More for ${name}`} aria-label={`more for ${name}`}>
+          <Icon name="more" size={16} />
+        </button>
       </div>
 
-      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <label
-          className="micro"
-          style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }}
-        >
-          <input
-            type="checkbox"
-            checked={repo.skip_permissions}
-            disabled={skipBusy}
-            onChange={(e) => void toggleSkip(e.target.checked)}
-            style={{ width: "auto" }}
-          />
-          skip permissions
-        </label>
-        <span className="micro" style={{ color: "var(--text-dim)" }}>
-          agents here run without permission prompts
-        </span>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="the runtime new agents in this repo use, unless you choose another when you start one">
-          runtime
-          <select
-            value={repo.default_harness ?? ""}
-            disabled={harnessBusy}
-            onChange={(e) => void changeHarness(e.target.value)}
-            aria-label="default runtime"
-            style={{ width: "auto" }}
-          >
-            <option value="">claude (node default)</option>
-            <option value="claude">claude</option>
-            <option value="codex">codex</option>
-          </select>
-        </label>
-        <span style={{ flex: 1 }} />
-        {!namingNew && (
-          <button type="button" className="btn sm" onClick={() => setNamingNew(true)}>
-            new agent
-          </button>
-        )}
-        {!node && (
-          <button
-            type="button"
-            className="btn ghost sm"
-            aria-expanded={skillsOpen}
-            onClick={() => setSkillsOpen((v) => !v)}
-            title="this repo's skills and commands (.claude/*.md); saving reloads its running agents"
-          >
-            skills {skillsOpen ? "▴" : "▾"}
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn ghost sm"
-          aria-expanded={exportOpen}
-          onClick={() => setExportOpen((v) => !v)}
-          title="write this repo with its sessions, memory and names to one file (docs/BUNDLES.md)"
-        >
-          export…
-        </button>
-        {!confirmForget ? (
-            <button
-              type="button"
-              className="btn ghost sm"
-              onClick={() => setConfirmForget(true)}
-            >
-              forget…
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn danger sm"
-                disabled={forgetting}
-                onClick={() => void forget()}
-              >
-                {forgetting ? "forgetting…" : "really forget"}
-              </button>
-              <button
-                type="button"
-                className="btn ghost sm"
-                onClick={() => setConfirmForget(false)}
-              >
-                cancel
-              </button>
-            </>
+      <SessionMenu open={menuOpen} onClose={closeMenu} anchor={menuAt}>
+        <div className="menu-head">
+          <span>{name}</span>
+          <span className="mono-meta">{node ? `${repo.path} · on ${node}` : repo.path}</span>
+        </div>
+        <MenuGroup label="Repository">
+          {!node && (
+            <MenuRow
+              label={skillsOpen ? "Hide skills and commands" : "Skills and commands"}
+              hint="This repo's skills and commands (.claude/*.md). Saving reloads its running agents."
+              onClick={() => {
+                setSkillsOpen((v) => !v);
+                setMenuOpen(false);
+              }}
+            />
           )}
-      </div>
+          <MenuRow
+            label="Export…"
+            hint="Write this repo with its sessions, memory, and names to one file (docs/BUNDLES.md)"
+            onClick={() => {
+              setExportOpen(true);
+              setMenuOpen(false);
+            }}
+          />
+          <MenuRow
+            label="Forget…"
+            hint={`Removes it from ${node ? `${node}'s` : "this node's"} registry only. Sessions on disk are kept.`}
+            onClick={() => {
+              setConfirmForget(true);
+              setMenuOpen(false);
+            }}
+          />
+        </MenuGroup>
+      </SessionMenu>
+
+      {selected && (
+        <div className="mesh-repo-detail">
+          <div className="mesh-repo-settings">
+            {renaming ? (
+              <form
+                className="mesh-form-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void rename();
+                }}
+              >
+                <span className="mono-meta">#</span>
+                <input
+                  className="mono mesh-handle-input"
+                  value={handleDraft}
+                  onChange={(e) => setHandleDraft(e.target.value)}
+                  autoFocus
+                  spellCheck={false}
+                  aria-label="repo handle"
+                  onKeyDown={(e) => e.key === "Escape" && setRenaming(false)}
+                />
+                <button type="submit" className="btn sm" disabled={renameBusy}>
+                  {renameBusy ? "…" : "rename"}
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="chip mono"
+                onClick={() => {
+                  setHandleDraft(repo.handle ?? "");
+                  setRenaming(true);
+                }}
+                title="The repo handle: agents here are addressed as name@handle, and #handle is the repo's channel. To rename it, stop its agents first, then click."
+              >
+                #{repo.handle ?? "?"}
+              </button>
+            )}
+            <span className="mono-meta">
+              {repo.sessions} session{repo.sessions === 1 ? "" : "s"} · <span className={live > 0 ? "mesh-live" : undefined}>{live} live</span>
+            </span>
+            <label className="mesh-check">
+              <input type="checkbox" checked={repo.skip_permissions} disabled={skipBusy} onChange={(e) => void toggleSkip(e.target.checked)} />
+              skip permissions
+            </label>
+            <span className="mesh-hint">agents here run without permission prompts</span>
+            <label className="mesh-check" title="The runtime new agents in this repo use, unless you choose another when you start one">
+              runtime
+              <select value={repo.default_harness ?? ""} disabled={harnessBusy} onChange={(e) => void changeHarness(e.target.value)} aria-label="default runtime">
+                <option value="">claude (node default)</option>
+                <option value="claude">claude</option>
+                <option value="codex">codex</option>
+              </select>
+            </label>
+            {!node && repo.meshes && <ExposureChips repo={repo} onChanged={onChanged} />}
+          </div>
+          {children}
+        </div>
+      )}
 
       {namingNew && (
-        <StartDialog
-          node={nodeName}
-          self={self}
-          repo={{ path: repo.path, handle: repo.handle }}
-          onStart={(choice) => {
-            setNamingNew(false);
-            onNewSession(repo.path, choice);
-          }}
-          onCancel={() => setNamingNew(false)}
-        />
+        <div className="mesh-repo-extra">
+          <StartDialog
+            node={nodeName}
+            self={self}
+            repo={{ path: repo.path, handle: repo.handle }}
+            onStart={(choice) => {
+              setNamingNew(false);
+              onNewSession(repo.path, choice);
+            }}
+            onCancel={() => setNamingNew(false)}
+          />
+        </div>
       )}
 
       {skillsOpen && (
-        <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+        <div className="mesh-repo-extra">
           <SkillsSection repos={[repo]} />
         </div>
       )}
 
-      {exportOpen && <ExportPanel path={repo.path} node={node} onClose={() => setExportOpen(false)} />}
+      {exportOpen && (
+        <div className="mesh-repo-extra">
+          <ExportPanel path={repo.path} node={node} onClose={() => setExportOpen(false)} />
+        </div>
+      )}
 
       {confirmForget && (
-        <span className="micro" style={{ color: "var(--text-dim)" }}>
-          forgetting removes it from {node ? `${node}'s` : "this"} registry only; sessions on disk are kept.
-        </span>
+        <div className="mesh-repo-extra mesh-form-row">
+          <span className="mesh-hint">
+            Forgetting removes {name} from {node ? `${node}'s` : "this node's"} registry only. Sessions on disk are kept.
+          </span>
+          <span className="spacer" />
+          <button type="button" className="btn ghost sm" onClick={() => setConfirmForget(false)}>
+            cancel
+          </button>
+          <button type="button" className="btn danger sm" disabled={forgetting} onClick={() => void forget()}>
+            {forgetting ? "forgetting…" : "forget"}
+          </button>
+        </div>
       )}
     </div>
   );
 }
 
+export type MeshDialog = "add" | "import" | null;
+
 function RepositoriesSection({
   reposPoll,
   meshPoll,
+  dialog,
+  onDialog,
 }: {
   reposPoll: Poll<Repo[]>;
   meshPoll: Poll<{ nodes: MeshRepoNode[] }>;
+  dialog: MeshDialog;
+  onDialog: (d: MeshDialog) => void;
 }) {
   const navigate = useNavigate();
   const trust = useTrustedStart();
@@ -958,54 +953,64 @@ function RepositoriesSection({
 
   const meshed = nodes.length > 1;
 
+  // Each repo row names its agents: busy first, then idle, then stopped.
+  // A local agent carries its repo's path; a remote one, the repo's
+  // handle in its address (`name@handle@node`).
+  const { agents } = useAppData();
+  const rank = (a: Agent) => (!a.live ? 2 : a.turn_state === "busy" ? 0 : 1);
+  function agentsIn(node: string, r: Repo): Agent[] {
+    return agents
+      .filter((a) => a.node === node && (a.repo ? samePath(a.repo, r.path) : r.handle != null && (a.address ?? a.name).split("@")[1] === r.handle))
+      .sort((x, y) => rank(x) - rank(y) || (y.last_active ?? 0) - (x.last_active ?? 0));
+  }
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="mesh-list">
       {trust.dialog}
       <ErrorBar error={meshPoll.error ? `repos: ${meshPoll.error}` : null} />
       <ErrorBar error={actionError} />
 
-      <MeshPanel />
-      <ServicingPanel />
-      <AddRepoForm
-        onAdded={(node, path) => {
-          refresh();
-          // Then start an agent there (B-4): its node opens and its start
-          // dialog with it, once the list has it.
-          setOpenNodes((o) => ({ ...o, [node]: true }));
-          setJustAdded({ node, path });
-        }}
-      />
-      <ImportRow onDone={refresh} />
-      <HarnessDefaults />
-      <ReplicasSection />
-      <LinksSection />
+      {dialog === "add" && (
+        <Modal title="Add repository" onClose={() => onDialog(null)}>
+          <AddRepoForm
+            onCancel={() => onDialog(null)}
+            onAdded={(node, path) => {
+              onDialog(null);
+              refresh();
+              // Then start an agent there (B-4): its node opens and its start
+              // dialog with it, once the list has it.
+              setOpenNodes((o) => ({ ...o, [node]: true }));
+              setJustAdded({ node, path });
+            }}
+          />
+        </Modal>
+      )}
+      {dialog === "import" && (
+        <Modal title="Import a repository" onClose={() => onDialog(null)}>
+          <ImportBody onDone={refresh} onClose={() => onDialog(null)} />
+        </Modal>
+      )}
 
-      <div className="mesh-start-row" style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-        <label className="micro" style={{ display: "flex", alignItems: "center", gap: 6, color: "var(--text-mid)" }} title="when on, you stay on this page after you start or resume an agent, so you can start several. When off, the agent opens.">
-          <input type="checkbox" checked={stayHere} onChange={(e) => setStayHere(e.target.checked)} />
+      <div className="mesh-toolbar">
+        <HeadFilter value={filter} onChange={setFilter} placeholder="Filter repositories across all nodes" />
+        <label className="mesh-switch" title="When on, you stay on this page after you start or resume an agent, so you can start several. When off, the agent opens.">
+          <input type="checkbox" role="switch" checked={stayHere} onChange={(e) => setStayHere(e.target.checked)} />
           stay here after starting an agent
         </label>
         {started.length > 0 && (
-          <span className="mono-meta" style={{ display: "inline-flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="mono-meta mesh-started">
             started:
             {started.map((a) => (
-              <button key={a} type="button" className="link mono" onClick={() => navigate(`/session/${encodeURIComponent(a)}`)} title="open it">@{a.split("@")[0]}</button>
+              <button key={a} type="button" className="link mono" onClick={() => navigate(`/session/${encodeURIComponent(a)}`)} title="Open it">@{a.split("@")[0]}</button>
             ))}
-            <button type="button" className="btn ghost sm" onClick={() => setStarted([])} aria-label="clear the started list">×</button>
+            <button type="button" className="ib" onClick={() => setStarted([])} aria-label="Clear the started list" title="Clear the started list">
+              <Icon name="x" size={14} />
+            </button>
           </span>
         )}
       </div>
 
-      {nodes.reduce((acc, n) => acc + n.repos.length, 0) > 8 && (
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="filter repositories across all nodes…"
-          className="mono"
-          spellCheck={false}
-          aria-label="filter repositories"
-        />
-      )}
+      {!meshPoll.data && !meshPoll.error && <span className="mono-meta">loading repositories…</span>}
 
       {nodes.map((n) => {
         // A single (local) node stays flat — no section chrome. With peers,
@@ -1016,19 +1021,19 @@ function RepositoriesSection({
         const open = q !== "" ? true : meshed ? (openNodes[n.node] ?? n.self) : true;
         if (q !== "" && visible.length === 0) return null;
         const body = (
-          <div className="grid">
+          <div className="mesh-node-card">
             {visible.length === 0 ? (
               <Empty mark="◦">
                 {n.reachable
-                  ? "No repositories on this node yet. To find some, use discover, or add one above."
+                  ? "No repositories on this node yet. To find some, use discover, or use Add repository."
                   : "This node is unreachable. Its repositories show again when the connection returns."}
               </Empty>
             ) : (
               visible.map((r) => {
                 const k = key(n.node, r.path);
                 return (
-                  <div key={k} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <RepoStrip
+                  <RepoStrip
+                      key={k}
                       repo={r}
                       node={n.self ? undefined : n.node}
                       selected={selKey === k}
@@ -1044,18 +1049,9 @@ function RepositoriesSection({
                       self={n.self}
                       autoStart={justAdded?.node === n.node && samePath(justAdded.path, r.path)}
                       onAutoStarted={() => setJustAdded(null)}
-                    />
-                    {selKey === k && (
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                          paddingLeft: 12,
-                          borderLeft: "1px solid var(--line)",
-                          marginLeft: 8,
-                        }}
-                      >
+                      agents={agentsIn(n.node, r)}
+                    >
+                      <div className="mesh-repo-sessions">
                         {sessionsError && <ErrorBar error={`sessions: ${sessionsError}`} />}
                         {sessions === null && !sessionsError && (
                           <span className="mono-meta">loading…</span>
@@ -1082,8 +1078,7 @@ function RepositoriesSection({
                           />
                         )}
                       </div>
-                    )}
-                  </div>
+                  </RepoStrip>
                 );
               })
             )}
@@ -1092,29 +1087,11 @@ function RepositoriesSection({
 
         if (!meshed) return <div key={n.node}>{body}</div>;
         return (
-          <div key={n.node} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <button
-                type="button"
-                onClick={() => setOpenNodes((o) => ({ ...o, [n.node]: !open }))}
-                aria-expanded={open}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  padding: 0,
-                  cursor: "pointer",
-                  color: "var(--text-hi)",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                }}
-              >
-                <span className="micro" style={{ color: "var(--text-dim)" }}>
-                  {open ? "▾" : "▸"}
-                </span>
-                <span className="label" style={{ margin: 0 }}>
-                  {n.node}
-                </span>
+          <section key={n.node} className="mesh-node">
+            <div className="mesh-node-head">
+              <button type="button" className="mesh-node-toggle" onClick={() => setOpenNodes((o) => ({ ...o, [n.node]: !open }))} aria-expanded={open}>
+                <Icon name={open ? "down" : "right"} size={14} className="mesh-chev" />
+                <span className="mesh-node-name mono">{n.node}</span>
                 <span className="chip mono">{n.self ? "this node" : "peer"}</span>
                 {versionLabel(versions[n.node]) && (
                   <span
@@ -1136,7 +1113,7 @@ function RepositoriesSection({
                     : `${n.repos.length} repo${n.repos.length === 1 ? "" : "s"}`}
                 </span>
               </button>
-              <span style={{ flex: 1 }} />
+              <span className="spacer" />
               {n.reachable && (
                 <button
                   type="button"
@@ -1154,7 +1131,7 @@ function RepositoriesSection({
               )}
             </div>
             {open && body}
-          </div>
+          </section>
         );
       })}
     </div>
@@ -1611,10 +1588,8 @@ function SkillsSection({ repos }: { repos: Repo[] }) {
   );
 }
 
-// ── Library shell ──────────────────────────────────────────────────────────
+// ── Mesh list and setup ────────────────────────────────────────────────────
 
-/** The Mesh's list view: repos by node, editable in place; skills open
- *  as a drawer on a repo. (The map is the same data, drawn.) */
 function humanEndpoint(ep: string): string {
   if (ep === "operator") return "@operator";
   if (ep.startsWith("agent:")) return `@${ep.slice(6)}`;
@@ -1633,11 +1608,13 @@ function ReplicasSection() {
   const byNode = new Map<string, typeof rows>();
   for (const r of rows) byNode.set(r.node, [...(byNode.get(r.node) ?? []), r]);
   return (
-    <div className="strip flat" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 14 }}>
-      <span className="label">Replicas held here · {rows.length}</span>
-      <span className="micro" style={{ color: "var(--text-dim)" }}>
-        transcripts that peers copy to this node as they change. You can read them while their node is down, and you can start a copy of the agent here from one.
-      </span>
+    <div className="mesh-card">
+      <h2 className="mesh-card-title">
+        Replicas held here <span className="tab-count mono">{rows.length}</span>
+      </h2>
+      <p className="mesh-form-help">
+        Transcripts that peers copy to this node as they change. You can read them while their node is down, and you can start a copy of the agent here from one.
+      </p>
       {[...byNode.entries()].map(([node, rs]) => (
         <div key={node} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
           <span className="mono-meta">from {node}</span>
@@ -1663,11 +1640,13 @@ function LinksSection() {
   const [err, setErr] = useState<string | null>(null);
   if (links.length === 0) return null;
   return (
-    <div className="strip flat" style={{ display: "flex", flexDirection: "column", gap: 6, padding: 14 }}>
-      <span className="label">Links · {links.length}</span>
-      <span className="micro" style={{ color: "var(--text-dim)" }}>
-        links you declared. The agents on the from side are told each link's purpose. To add a link, draw it on the map.
-      </span>
+    <div className="mesh-card">
+      <h2 className="mesh-card-title">
+        Links <span className="tab-count mono">{links.length}</span>
+      </h2>
+      <p className="mesh-form-help">
+        Links you declared. The agents on the from side are told each link's purpose. To add a link, draw it on the map.
+      </p>
       <ErrorBar error={err} />
       {links.map((l) => (
         <div key={l.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "4px 0" }}>
@@ -1690,26 +1669,38 @@ function LinksSection() {
   );
 }
 
-export default function MeshList({ toggle }: { toggle: ReactNode }) {
-  const reposPoll = usePoll(api.repos, 15000);
-  const meshPoll = usePoll(api.meshRepos, 15000);
-  const repos = reposPoll.data ?? [];
-  const nodeCount = meshPoll.data?.nodes.length ?? 1;
-
+/** The Mesh page's List tab: repositories by node, editable in place;
+ *  a repo's skills open as a drawer on its row. */
+export default function MeshList({
+  reposPoll,
+  meshPoll,
+  dialog,
+  onDialog,
+}: {
+  reposPoll: Poll<Repo[]>;
+  meshPoll: Poll<{ nodes: MeshRepoNode[] }>;
+  dialog: MeshDialog;
+  onDialog: (d: MeshDialog) => void;
+}) {
   return (
-    <>
-      <div className="stage-head">
-        <span className="t-display">Mesh</span>
-        {toggle}
-        <span style={{ flex: 1 }} />
-        <span className="mono-meta">
-          {repos.length} local repo{repos.length === 1 ? "" : "s"}
-          {nodeCount > 1 ? ` · ${nodeCount} nodes` : ""}
-        </span>
+    <div className="stage-body">
+      <RepositoriesSection reposPoll={reposPoll} meshPoll={meshPoll} dialog={dialog} onDialog={onDialog} />
+    </div>
+  );
+}
+
+/** The Mesh page's Setup tab: membership, nodes and updates, runtime
+ *  defaults, replicas, and declared links. */
+export function MeshSetup() {
+  return (
+    <div className="stage-body mesh-setup">
+      <MeshPanel />
+      <ServicingPanel />
+      <div className="mesh-setup-grid">
+        <HarnessDefaults />
+        <ReplicasSection />
+        <LinksSection />
       </div>
-      <div className="stage-body">
-        <RepositoriesSection reposPoll={reposPoll} meshPoll={meshPoll} />
-      </div>
-    </>
+    </div>
   );
 }

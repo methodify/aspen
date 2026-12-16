@@ -2987,7 +2987,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       { id: "stop", group: "verb", label: "stop agent", hint: "asks to confirm", run: () => setConfirmStop(true) },
       { id: "branch", group: "verb", label: "branch here", hint: "move @name or start a new agent on a branch", run: () => openBranchCard({ choice: "move" }) },
       { id: "reload", group: "setup", label: "reload plugins & skills", run: () => void reload() },
-      { id: "rename", group: "setup", label: "rename this name…", hint: agent?.live ? "to rename it, stop the agent first" : "its address, sidebar entry, projects, and history move to the new name", run: () => setRenaming(bareName) },
+      { id: "rename", group: "setup", label: "rename this name…", hint: agent?.live ? "to rename it, stop the agent first" : "its address, its place in the column, its projects, and its history move to the new name", run: () => setRenaming(bareName) },
       { id: "charter", group: "inspect", label: "charter", run: () => setCharterOpen((o) => !o) },
       ...(subagent ? [] : [{ id: "reload-transcript", group: "inspect" as const, label: "reload transcript", hint: "full refetch from the node", run: () => void reloadTranscript() }]),
       ...(canRecap ? [{ id: "recap", group: "inspect" as const, label: "recap now", hint: "a one-line recap from the runtime", run: () => recapNow() }] : []),
@@ -3247,7 +3247,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </MenuGroup>
         </div>
         <MenuGroup label="setup">
-          <MenuRow label="rename this name…" hint={agent?.live ? "to rename it, stop the agent first" : "its address, sidebar entry, projects, and history move to the new name"} onClick={() => { closeMenu(); setRenaming(bareName); }} disabled={!!agent?.live} />
+          <MenuRow label="rename this name…" hint={agent?.live ? "to rename it, stop the agent first" : "its address, its place in the column, its projects, and its history move to the new name"} onClick={() => { closeMenu(); setRenaming(bareName); }} disabled={!!agent?.live} />
           {agent && !subagent && (
             <MenuRow
               label="save as template…"

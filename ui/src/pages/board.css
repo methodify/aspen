@@ -6,12 +6,6 @@
 .board-ident { display: inline-flex; align-items: center; gap: 8px; min-width: 0; margin-right: 18px; }
 .board-name { font: 600 15px/1.2 var(--font-body); color: var(--text-hi); background: transparent; border: 0; cursor: text; padding: 2px 4px; border-radius: var(--r-xs); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-exit.inline { position: static; transform: none; opacity: 1; box-shadow: none; margin-right: 4px; }
-.project-views { display: inline-flex; align-self: stretch; gap: 2px; }
-.project-views button { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--text-mid); font: 500 13.5px/1 var(--font-body); cursor: pointer; }
-.project-views button:hover { color: var(--text-hi); }
-.project-views button.on { color: var(--text-hi); border-bottom-color: var(--accent-fill); }
-.project-views button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.project-views .tab-count { font-size: 11px; color: var(--text-dim); }
 .head-search { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 6px 0 9px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-mid); font: 500 13px/1 var(--font-body); cursor: pointer; }
 .head-search:hover, .head-search.on { background: var(--bg-strip); color: var(--text-hi); }
 .head-search kbd { font: 400 11px/1 var(--font-mono); padding: 2px 5px; border-radius: var(--r-xs); background: var(--bg-strip-2); color: var(--text-dim); }

@@ -10,6 +10,8 @@ import { useNavigate } from "react-router-dom";
 import { api, type BusMessage, type FleetEvent, type History as HistoryData } from "../api";
 import { useHotkeys } from "../hotkeys";
 import { Empty, ErrorBar, relTime } from "../components";
+import { Icon } from "../icons";
+import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./history.css";
 
 type Span = { agent: string; start: number; end: number | null; ask: string; reply?: string; cost?: number | null; node: string };
@@ -96,6 +98,14 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
   for (const sp of open.values()) spans.push(sp); // still running
   return { spans, ticks };
 }
+
+type RangeId = "1h" | "3h" | "day" | "custom";
+/** The zoom presets: the last hour, the last three, or the whole day. */
+const RANGES: { id: RangeId; label: string; secs: number; title: string }[] = [
+  { id: "1h", label: "1h", secs: 3600, title: "The last hour" },
+  { id: "3h", label: "3h", secs: 10800, title: "The last three hours" },
+  { id: "day", label: "Day", secs: 0, title: "The whole day (0)" },
+];
 
 /** How a lifecycle tick reads to you (the kind stays the node's word). */
 const TICK_LABEL: Record<string, string> = { spawn: "started", revive: "started again", branch: "branched", reattach: "kept running while the node restarted" };
@@ -198,45 +208,42 @@ export default function History() {
 
   const dayLabel = new Date(day * 1000).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   const isToday = day === dayStart(new Date());
+  const range: RangeId = !win ? "day" : (RANGES.find((r) => r.secs !== 0 && Math.round(w1 - w0) === r.secs)?.id ?? "custom");
 
   return (
     <>
-      <div className="stage-head">
-        <span className="t-display">History</span>
-        <span className="mono-meta">
-          {turns} turns · ${cost.toFixed(2)} · {msgs} messages · {prompts} prompts
-          {win ? ` · ${fmtClock(w0)}–${fmtClock(w1)}` : ""}
-        </span>
-        <span style={{ flex: 1 }} />
-        <span className="ctl-cluster" role="group" aria-label="range and filter">
-        <button className="btn ghost sm" onClick={() => setDay((d) => d - 86400)} title="previous day ([)">◂</button>
-        <span className="mono" style={{ minWidth: 120, textAlign: "center" }}>{isToday ? "today" : dayLabel}</span>
-        <button className="btn ghost sm" disabled={isToday} onClick={() => setDay((d) => d + 86400)} title="next day (])">▸</button>
-        <span className="class-select" role="group" aria-label="zoom">
-          {([["1h", 3600], ["3h", 10800], ["day", 0]] as const).map(([label, secs]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setWin(secs === 0 ? null : [Math.max(day, to - secs), to])}
-              style={{
-                background: (secs === 0 ? !win : win && Math.round(w1 - w0) === secs) ? "var(--bg-strip-2)" : "var(--bg-well)",
-                color: "var(--text-mid)",
+      <PageHeader
+        title="History"
+        meta={
+          <>
+            {turns} turns · ${cost.toFixed(2)} · {msgs} messages · {prompts} prompts
+            {win ? ` · ${fmtClock(w0)}–${fmtClock(w1)}` : ""}
+          </>
+        }
+        actions={
+          <span className="hist-controls" role="group" aria-label="Day, range and agent">
+            <span className="hist-day">
+              <button type="button" className="ib hist-prev" onClick={() => setDay((d) => d - 86400)} title="Previous day ([)" aria-label="Previous day">
+                <Icon name="right" size={16} />
+              </button>
+              <span className="mono hist-day-label">{isToday ? "today" : dayLabel}</span>
+              <button type="button" className="ib" disabled={isToday} onClick={() => setDay((d) => d + 86400)} title="Next day (])" aria-label="Next day">
+                <Icon name="right" size={16} />
+              </button>
+            </span>
+            <Segmented
+              label="Range"
+              value={range}
+              onChange={(id) => {
+                const secs = RANGES.find((r) => r.id === id)?.secs ?? 0;
+                setWin(secs === 0 ? null : [Math.max(day, to - secs), to]);
               }}
-            >
-              {label}
-            </button>
-          ))}
-        </span>
-        <input
-          value={agentFilter}
-          onChange={(e) => setAgentFilter(e.target.value)}
-          placeholder="agent (name@repo)"
-          className="mono"
-          style={{ width: 180 }}
-          aria-label="filter by agent"
-        />
-        </span>
-      </div>
+              items={RANGES.map((r) => ({ id: r.id, label: r.label, title: r.title }))}
+            />
+            <HeadFilter value={agentFilter} onChange={setAgentFilter} placeholder="Agent (name@repo)" />
+          </span>
+        }
+      />
       <div className="stage-body" ref={wrapRef}>
         <ErrorBar error={err} />
         {data && agents.length === 0 ? (

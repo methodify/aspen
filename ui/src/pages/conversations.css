@@ -1,5 +1,74 @@
-/* Conversations page — DM rail, trail view, receipt expansion. Switchboard
-   tokens only: no new colors. */
+/* Flow — the channel list, the panes, the trail, receipts. Tokens only:
+   no new colors. */
+
+/* ── The page: a head, then list | pane | context ───────────────────── */
+.flow-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.flow-page .spacer { flex: 1; }
+.flow-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 248px minmax(0, 1fr); border-top: 1px solid var(--line); }
+.flow-body.has-ctx { grid-template-columns: 248px minmax(0, 1fr) 260px; }
+.flow-main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.flow-scroll { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
+.flow-composer { border-top: 1px solid var(--line); padding: 12px 20px; background: var(--bg-panel); }
+.flow-compose-row { display: flex; gap: 10px; align-items: flex-end; }
+.flow-compose-row textarea { flex: 1; min-width: 0; }
+.flow-notes { margin-bottom: 8px; }
+.flow-err { margin-top: 8px; }
+
+/* ── The channel list ───────────────────────────────────────────────── */
+.flow-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.flow-list-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 10px 12px; }
+.flow-ch {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 30px; padding: 4px 10px;
+  border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-mid);
+  font: 400 13px/1.3 var(--font-mono); text-align: left; cursor: pointer;
+}
+.flow-ch:hover { background: var(--bg-strip); color: var(--text-hi); }
+.flow-ch.on { background: var(--bg-strip-2); color: var(--text-hi); }
+.flow-ch:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.flow-ch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-ch-word { font: 500 13.5px/1.3 var(--font-body); }
+.flow-ch-end { flex: none; font-size: 11px; color: var(--text-dim); }
+.flow-ch .badge-count {
+  display: inline-block; min-width: 18px; padding: 1px 6px; border-radius: var(--r-pill);
+  background: var(--sig-gate); color: light-dark(#ffffff, #080c10);
+  font: 600 10.5px/1.3 var(--font-mono); text-align: center;
+}
+.flow-sec { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 14px 10px 4px; font: 600 12.5px/1.3 var(--font-body); color: var(--text-mid); }
+.flow-sec .mono-meta { font-weight: 400; }
+.flow-none { padding: 2px 10px; }
+.flow-quiet {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin-top: 12px; padding: 4px 10px;
+  border: 0; border-radius: var(--r-sm); background: var(--bg-strip); color: var(--text-hi);
+  font: 500 13px/1.3 var(--font-body); text-align: left; cursor: pointer;
+}
+.flow-quiet:hover { background: var(--bg-strip-2); }
+.flow-quiet:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.flow-quiet > span:nth-of-type(1) { flex: 1; }
+.flow-quiet svg { color: var(--text-dim); transition: transform var(--dur-fast); }
+.flow-quiet.open svg { transform: rotate(90deg); }
+.flow-quiet-list { padding-top: 4px; }
+.flow-list-note { flex: none; padding: 10px 20px 14px; color: var(--text-dim); font: 400 12px/1.5 var(--font-body); }
+
+/* The phone's picker (hidden on a wide screen). */
+.flow-pick-row { display: none; }
+
+/* ── The channel's context ──────────────────────────────────────────── */
+.flow-ctx { border-left: 1px solid var(--line); overflow: auto; padding: 16px; min-width: 0; }
+.flow-ctx-name { font: 600 15px/1.3 var(--font-mono); color: var(--text-hi); margin: 2px 0 4px; overflow-wrap: anywhere; }
+.flow-ctx-kind { margin-bottom: 16px; }
+.flow-ctx-topic { margin-bottom: 16px; font-size: 13px; color: var(--text-mid); }
+.flow-ctx-label { margin-bottom: 8px; }
+.flow-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.flow-ctx-add { display: flex; gap: 6px; margin-bottom: 8px; }
+.flow-ctx-add input { flex: 1; min-width: 0; }
+.flow-ctx-del { margin-top: 16px; }
+
+/* The forward dialog. */
+.route-quote { margin-bottom: 12px; white-space: pre-wrap; background: var(--bg-strip); padding: 10px; border-radius: var(--r-sm); }
+.route-as { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+.route-result { margin-bottom: 12px; }
+.route-open { align-items: center; }
+.route-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ── Direct-message rail rows ───────────────────────────────────────── */
 .dm-pair-label {
@@ -36,8 +105,8 @@
 .ticks.clickable:hover { color: var(--text-hi); }
 .receipts {
   margin-top: var(--sp-2);
-  border: 1px solid var(--line);
-  background: var(--bg-well);
+  border-radius: var(--r-sm);
+  background: var(--bg-strip);
   padding: var(--sp-2) var(--sp-3);
   white-space: normal;
 }
@@ -77,6 +146,7 @@
 }
 .trail-row:last-child { border-bottom: none; }
 .trail-row .addr { white-space: nowrap; flex: none; }
+.trail-row .trail-from { font-size: 12px; }
 .trail-body {
   flex: 1;
   min-width: 0;
@@ -96,11 +166,49 @@
 .flow-state { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .flow-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; }
 .flow-row .dim { color: var(--text-dim); }
+.flow-waiting { color: var(--sig-normal); }
+.flow-stuck { color: var(--sig-gate); }
 
 /* The operator's inbox (PROPOSALS-2026-11-D §D-3). */
-.inbox-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 20px; border-bottom: 1px solid var(--line); }
-.inbox-search { flex: 1 1 180px; min-width: 0; max-width: 320px; }
-.inbox-nodes { padding: 4px 20px; }
+.inbox-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 20px 8px; }
+.inbox-bar .seg-count { margin-left: 4px; font-size: 11px; color: var(--text-dim); }
+.inbox-bar select { min-height: 32px; }
+.inbox-bar .head-filter { flex: 0 1 240px; min-width: 160px; }
+.inbox-nodes { padding: 0 20px 4px; }
 .inbox-item { border-bottom: 1px solid var(--line); padding: 6px 0 8px; }
 .inbox-item.read { opacity: 0.72; }
+.inbox-item .need-actions, .inbox-item .need-reply { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.inbox-item .need-reply input { flex: 1; min-width: 0; }
 .inbox-item .need-actions a.btn { text-decoration: none; }
+
+/* ── A phone: the list becomes a picker; nothing scrolls sideways ───── */
+@media (max-width: 720px) {
+  .flow-body, .flow-body.has-ctx { display: flex; flex-direction: column; border-top: 0; }
+  .flow-list { display: none; }
+  .flow-pick-row { display: flex; align-items: center; gap: 8px; flex: none; padding: 0 12px 8px; }
+  .flow-pick { flex: 1; min-width: 0; min-height: 40px; }
+  .flow-pick-row .btn { min-height: 40px; flex: none; }
+  .flow-ctx { display: none; }
+  .flow-body.ctx-open .flow-ctx { display: block; flex: none; max-height: 45%; border-left: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); order: 1; }
+  .flow-body > .flow-main, .flow-body > .empty { order: 2; flex: 1; min-height: 0; }
+  .flow-scroll { padding: 10px 12px; }
+  .flow-composer { padding: 10px 12px; }
+  .flow-compose-row { flex-wrap: wrap; }
+  .flow-compose-row textarea { flex: 1 1 100%; order: -1; }
+  .flow-compose-row .btn { margin-left: auto; }
+  .inbox-bar { padding: 4px 12px 8px; }
+  .inbox-bar select { flex: 1 1 140px; min-width: 0; }
+  .inbox-bar .head-filter { flex: 1 1 100%; min-width: 0; }
+  .inbox-nodes { padding: 0 12px 4px; white-space: normal; }
+  .trail-filters { padding: var(--sp-2) 12px; }
+  .trail-filters input { flex: 1 1 40%; width: auto; min-width: 0; }
+  .trail-filters select { flex: none; min-width: 112px; }
+  .trail-rows { padding: var(--sp-2) 12px; }
+  .trail-row { flex-wrap: wrap; }
+  .trail-row .addr { white-space: normal; overflow-wrap: anywhere; flex: 0 1 auto; min-width: 0; }
+  .trail-body { flex: 1 1 100%; }
+  .flow-row { font-size: 0.8rem; }
+  .flow-row .mono-meta { overflow-wrap: anywhere; }
+  .msg .msg-head { min-width: 0; }
+  .msg .sender { overflow-wrap: anywhere; min-width: 0; }
+}

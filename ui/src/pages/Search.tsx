@@ -9,6 +9,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type SearchResult, type SearchSession } from "../api";
 import { useHotkeys } from "../hotkeys";
 import { Empty, ErrorBar, relTime } from "../components";
+import { Icon } from "../icons";
+import { PageHeader } from "../pageHead";
 import "./search.css";
 
 function harnessChip(h?: string) {
@@ -57,35 +59,45 @@ export default function Search() {
   }, []);
   return (
     <>
-      <div className="stage-head">
-        <span className="label">Search</span>
+      <PageHeader
+        title="Search"
+        meta={
+          res ? (
+            <span title={`nodes asked: ${res.nodes.join(", ")}${res.nodes_failed.length ? ` · no answer from ${res.nodes_failed.join(", ")}` : ""}`}>
+              {res.sessions.length} session{res.sessions.length === 1 ? "" : "s"} · {res.scanned} scanned · {res.nodes.length} node{res.nodes.length === 1 ? "" : "s"} · {res.took_ms} ms
+              {res.nodes_failed.length ? <span className="error-text"> · {res.nodes_failed.length} did not answer</span> : null}
+            </span>
+          ) : (
+            "every transcript on the mesh"
+          )
+        }
+      />
+      <div className="stage-body">
         <form
           className="search-form"
+          role="search"
           onSubmit={(e) => {
             e.preventDefault();
             void run(q);
           }}
         >
-          <input
-            ref={inputRef}
-            className="mono search-input"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="a word or phrase from any session, anywhere on the mesh"
-            aria-label="search text"
-          />
-          <button className="btn primary sm" type="submit" disabled={busy || q.trim().length < 2}>
-            {busy ? "searching…" : "search"}
+          <label className="search-box">
+            <Icon name="search" size={16} />
+            <input
+              ref={inputRef}
+              className="mono search-input"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="A word or phrase from any session, anywhere on the mesh"
+              aria-label="Search text"
+              spellCheck={false}
+            />
+            <kbd className="search-key" title="Press / to come back to this box">/</kbd>
+          </label>
+          <button className="btn primary" type="submit" disabled={busy || q.trim().length < 2}>
+            {busy ? "Searching…" : "Search"}
           </button>
         </form>
-        {res && (
-          <span className="mono-meta" title={`nodes asked: ${res.nodes.join(", ")}${res.nodes_failed.length ? ` · no answer from ${res.nodes_failed.join(", ")}` : ""}`}>
-            {res.sessions.length} session{res.sessions.length === 1 ? "" : "s"} · {res.scanned} scanned · {res.nodes.length} node{res.nodes.length === 1 ? "" : "s"} · {res.took_ms} ms
-            {res.nodes_failed.length ? <span className="error-text"> · {res.nodes_failed.length} did not answer</span> : null}
-          </span>
-        )}
-      </div>
-      <div className="stage-body">
         <ErrorBar error={err} />
         {!res && !busy && <Empty mark="?">Type a word or phrase you remember, such as a name, a decision, or an error. Aspen searches every transcript on the mesh.</Empty>}
         {res && res.sessions.length === 0 && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}

@@ -12,10 +12,12 @@ import { usePoll } from "../hooks";
 import { useHotkeys } from "../hotkeys";
 import { ErrorBar } from "../components";
 import { useAppData } from "../App";
+import { PageHeader, Segmented } from "../pageHead";
 import "./usage.css";
 
 type Range = "today" | "week" | "all";
 type Group = "session" | "node" | "repo" | "model";
+const GROUP_HEAD: Record<Group, string> = { session: "Session", node: "Node", repo: "Repo", model: "Model" };
 
 function rangeFrom(r: Range): number {
   const now = Date.now() / 1000;
@@ -114,53 +116,66 @@ export default function Usage() {
 
   return (
     <>
-      <div className="stage-head">
-        <span className="t-display">Usage</span>
-        <span className="mono-meta">
-          {rows.length} sessions · {fmtUsd(totals.cost)} lifetime · {fmtUsd(totals.window)} {range === "all" ? "observed" : range === "today" ? "today" : "this week"} · {fmtTokens(totals.input)} in · {fmtTokens(totals.output)} out
-        </span>
-        <span style={{ flex: 1 }} />
-        <span className="ctl-group" role="group" aria-label="range">
-          <span className="ctl-label">range</span>
-          <span className="seg">
-            {(["today", "week", "all"] as Range[]).map((r) => (
-              <button key={r} className={range === r ? "on" : ""} aria-pressed={range === r} onClick={() => setRange(r)}>
-                {r}
-              </button>
-            ))}
-          </span>
-        </span>
-        <span className="ctl-group" role="group" aria-label="group by">
-          <span className="ctl-label">group by</span>
-          <span className="seg">
-            {(["session", "node", "repo", "model"] as Group[]).map((g) => (
-              <button key={g} className={group === g ? "on" : ""} aria-pressed={group === g} onClick={() => setGroup(g)}>
-                {g}
-              </button>
-            ))}
-          </span>
-        </span>
-      </div>
+      <PageHeader
+        className="usage-head"
+        title="Usage"
+        meta={
+          <>
+            {rows.length} sessions · {fmtUsd(totals.cost)} lifetime · {fmtUsd(totals.window)} {range === "all" ? "observed" : range === "today" ? "today" : "this week"} · {fmtTokens(totals.input)} in · {fmtTokens(totals.output)} out
+          </>
+        }
+        actions={
+          <>
+            <span className="usage-ctl">
+              <span className="usage-ctl-label">Range</span>
+              <Segmented<Range>
+                label="Range"
+                value={range}
+                onChange={setRange}
+                items={[
+                  { id: "today", label: "Today", title: "Today (t cycles)" },
+                  { id: "week", label: "Week", title: "The last 7 days (t cycles)" },
+                  { id: "all", label: "All", title: "Everything recorded (t cycles)" },
+                ]}
+              />
+            </span>
+            <span className="usage-ctl">
+              <span className="usage-ctl-label">Group by</span>
+              <Segmented<Group>
+                label="Group by"
+                value={group}
+                onChange={setGroup}
+                items={[
+                  { id: "session", label: "Session", title: "By session (1)" },
+                  { id: "node", label: "Node", title: "By node (2)" },
+                  { id: "repo", label: "Repo", title: "By repo (3)" },
+                  { id: "model", label: "Model", title: "By model (4)" },
+                ]}
+              />
+            </span>
+          </>
+        }
+      />
       <div className="stage-body usage-page">
         <ErrorBar error={poll.error} />
-        <p className="dim usage-note">
+        <p className="page-lede usage-note">
           Lifetime figures come from the runtime: tokens from each transcript (subagents included) and the session cost the runtime reports. The last column is the cost Aspen recorded turn by turn in the chosen range, on every node that was running.
         </p>
-        <div className="usage-table-wrap">
+        <div className="usage-table-wrap usage-card">
           <table className="usage-table">
             <thead>
               <tr>
-                <th>{group}</th>
-                {group !== "model" && <th className="num">sessions</th>}
-                <th className="num">turns</th>
-                <th className="num">calls</th>
-                <th className="num">in</th>
-                <th className="num">cache read</th>
-                <th className="num">cache write</th>
-                <th className="num">out</th>
-                {group !== "model" && <th>models</th>}
-                <th className="num">lifetime</th>
-                <th className="num">{range === "all" ? "observed" : range}</th>
+                <th>{GROUP_HEAD[group]}</th>
+                {group !== "model" && <th className="num">Sessions</th>}
+                <th className="num">Turns</th>
+                <th className="num">Calls</th>
+                <th className="num">In</th>
+                <th className="num">Cache read</th>
+                <th className="num">Cache write</th>
+                <th className="num">Out</th>
+                {group !== "model" && <th>Models</th>}
+                <th className="num">Lifetime</th>
+                <th className="num">{range === "all" ? "Observed" : range === "today" ? "Today" : "Week"}</th>
               </tr>
             </thead>
             <tbody>
@@ -204,7 +219,7 @@ export default function Usage() {
               {aggs.length === 0 && (
                 <tr>
                   <td colSpan={12} className="dim">
-                    {poll.data === null ? "loading…" : "no sessions with transcripts"}
+                    {poll.data === null ? "Loading…" : "No sessions with transcripts."}
                   </td>
                 </tr>
               )}

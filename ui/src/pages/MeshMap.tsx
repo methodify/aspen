@@ -5,7 +5,7 @@
 // "conversations across repos/nodes" made visible. Everything is polled every
 // 2s; color comes only from the Switchboard tokens.
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { Activity, ActivitySession, Channel, Link, MeshInfo, WaitingEdge } from "../api";
@@ -339,7 +339,7 @@ function waitGeom(from: Pt, to: Pt): {
   return { d: `M ${a.x} ${a.y} Q ${c.x} ${c.y} ${b.x} ${b.y}`, label, head };
 }
 
-export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
+export default function MeshMap() {
   const nav = useNavigate();
   const activityPoll = usePoll<Activity>(api.activity, 2000);
   const channelsPoll = usePoll<Channel[]>(api.channels, 2000);
@@ -490,15 +490,15 @@ export default function MeshMap({ toggle }: { toggle?: ReactNode }) {
   return (
     <>
       <style>{MAP_CSS}</style>
-      <div className="stage-head">
-        <span className="t-display">Mesh</span>
-        {toggle}
+      {/* The map's own bar, under the page head (Mesh.tsx): its counts,
+          then connect or what is selected. */}
+      <div className="mesh-map-bar">
         <span className="mono-meta">
           {nodeCount} {nodeCount === 1 ? "node" : "nodes"} · {sessions.length}{" "}
           {sessions.length === 1 ? "agent" : "agents"} · {customCount} custom{" "}
           {customCount === 1 ? "channel" : "channels"}
         </span>
-        <span style={{ flex: 1 }} />
+        <span className="spacer" />
         {selectedLink ? (
           <>
             <span className="mono-meta">

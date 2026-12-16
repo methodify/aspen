@@ -6963,6 +6963,9 @@ async fn post_repo_untrust(State(s): S, Json(b): Json<RepoPathBody>) -> impl Int
 /// the UI can present them differently.
 async fn get_channels(State(s): S) -> impl IntoResponse {
     let mut out: Vec<Value> = Vec::new();
+    // Each channel's last message (Flow folds the quiet ones).
+    let last = s.node.inner.store.channel_last_at().unwrap_or_default();
+    let last_at = |name: &str| last.get(&format!("#{name}")).copied();
 
     // Auto repo channels: group agents by their channel.
     let agents = s.node.inner.store.agents().unwrap_or_default();
@@ -6987,7 +6990,7 @@ async fn get_channels(State(s): S) -> impl IntoResponse {
     for (name, members) in by_channel {
         out.push(json!({
             "name": name, "kind": "repo", "topic": Value::Null,
-            "members": members, "member_count": null,
+            "members": members, "member_count": null, "last_at": last_at(&name),
         }));
     }
 
@@ -7001,6 +7004,7 @@ async fn get_channels(State(s): S) -> impl IntoResponse {
                 .custom_channel_members(&name)
                 .unwrap_or_default();
             out.push(json!({
+                "last_at": last_at(&name),
                 "name": name, "kind": "custom", "topic": topic,
                 "members": members, "member_count": count,
             }));

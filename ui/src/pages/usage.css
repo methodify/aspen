@@ -1,10 +1,15 @@
 /* Usage (USAGE.md) */
 .usage-page { display: flex; flex-direction: column; gap: 12px; }
-.usage-note { max-width: 80ch; margin: 0; font: 400 0.875rem/1.5 var(--font-body); color: var(--text-mid); }
-.usage-table-wrap { overflow-x: auto; }
+.usage-note { margin: 0; }
+.usage-ctl { display: inline-flex; align-items: center; gap: 8px; }
+.usage-ctl-label { font: 500 12px/1 var(--font-body); color: var(--text-dim); }
+/* The table is a card (PROPOSALS-2026-12-D, W6). */
+.usage-card { overflow-x: auto; border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--shadow-card); }
 .usage-table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
-.usage-table th, .usage-table td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; white-space: nowrap; }
-.usage-table th { font: 600 0.75rem/1 var(--font-display); letter-spacing: 0;  color: var(--text-mid); }
+.usage-table th, .usage-table td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; white-space: nowrap; }
+.usage-table tbody tr:last-child td { border-bottom: 0; }
+.usage-table th { font: 600 12.5px/1.2 var(--font-body); letter-spacing: 0; color: var(--text-mid); padding-top: 12px; padding-bottom: 10px; }
+.usage-table tbody tr:hover td { background: var(--bg-strip); }
 .usage-table tr.zero td { color: var(--text-dim); }
 .usage-table .num { text-align: right; }
 .usage-table .cost { color: var(--text-hi); }
@@ -12,4 +17,10 @@
 .usage-table .key-cell a:hover { text-decoration: underline dotted; }
 .usage-table .models-cell { white-space: normal; max-width: 30ch; }
 .usage-title { font-family: var(--font-body); }
-.usage-table .live-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--live); margin-left: 6px; vertical-align: middle; }
+.usage-table .live-dot { display: inline-block; width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--live); margin-left: 6px; vertical-align: middle; }
+
+@media (max-width: 720px) {
+  .usage-ctl-label { display: none; }
+  .usage-head .page-meta { white-space: normal; flex: 1 0 100%; order: 1; }
+  .usage-head .usage-ctl { order: 2; }
+}

@@ -18,3 +18,15 @@
 .kind-exit { color: var(--sig-gate); }
 .kind-bus-gating { color: var(--sig-gate); }
 .kind-bus-notice { color: var(--sig-notice); }
+
+/* The head's controls: the day, the range, the agent (PROPOSALS-2026-12-D, W6). */
+.hist-controls { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.hist-day { display: inline-flex; align-items: center; gap: 2px; }
+.hist-day .ib:disabled { opacity: 0.4; cursor: default; }
+.hist-prev svg { transform: rotate(180deg); }
+.hist-day-label { min-width: 104px; text-align: center; font-size: 13px; color: var(--text-hi); }
+.hist-controls .head-filter { min-width: 180px; width: 200px; }
+@media (max-width: 720px) {
+  .hist-controls { flex: 1 1 100%; }
+  .hist-controls .head-filter { flex: 1 1 100%; width: auto; }
+}

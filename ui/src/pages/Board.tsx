@@ -22,6 +22,9 @@ import View from "./View";
 import { addMember, benchPane, benchSwap, boardPatch, mapTree, panesOf, placeOnBoardId, removePane, stageBench, unbench } from "../boardOps";
 import { useTrustedStart } from "../trust";
 import "./board.css";
+import "./projects.css";
+import { Modal } from "../channels";
+import { PageHeader, Segmented } from "../pageHead";
 
 // ------------------------------------------------------------ layout ops
 
@@ -1057,10 +1060,10 @@ export default function BoardPage() {
           )}
           <BoardMeter bars={st.bars} label={describeStatus(st)} />
           {dynamic && <span className="chip mono" title={JSON.stringify(board.query)}>dynamic · {panes.length}</span>}
-          {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the sidebar, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
+          {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the column, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
         </span>
         <span
-          className="project-views"
+          className="tabs project-views"
           role="tablist"
           aria-label="project view"
           onMouseEnter={() => {
@@ -1594,6 +1597,11 @@ export function BoardsPage() {
   const { agents, waiting } = useAppData();
   const [boards, setBoards] = useState<Board[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  // New project is one dialog, opened from the page head; it makes a blank
+  // project, starts one from a template, makes a dynamic one, or imports JSON.
+  const [newOpen, setNewOpen] = useState(false);
+  const [newKind, setNewKind] = useState<"blank" | "template" | "dynamic" | "import">("blank");
+  const [newErr, setNewErr] = useState<string | null>(null);
   const [preset, setPreset] = useState("1|2");
   const [name, setName] = useState("");
   const [dyn, setDyn] = useState<DynamicQuery>({ state: "live", style: "grid" });
@@ -1644,6 +1652,7 @@ export function BoardsPage() {
       else {
         say("the project was made; the other roles are listed above");
         setPtMade(id);
+        void load();
       }
     } catch (e) {
       say(e instanceof Error ? e.message : "failed");
@@ -1669,10 +1678,9 @@ export function BoardsPage() {
       await api.putBoard(b);
       nav(`/project/${b.id}`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "failed to create");
+      setNewErr(e instanceof Error ? e.message : "failed to create");
     }
   }
-  const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   async function importJson() {
     const text = importText;
@@ -1682,184 +1690,306 @@ export function BoardsPage() {
       b.id = crypto.randomUUID().slice(0, 8);
       b.updated_at = Date.now() / 1000;
       await api.putBoard(b);
-      setImportOpen(false);
+      setNewOpen(false);
       setImportText("");
       await load();
     } catch (e) {
-      setErr(`import: ${e instanceof Error ? e.message : "bad JSON"}`);
+      setNewErr(`import: ${e instanceof Error ? e.message : "bad JSON"}`);
     }
   }
   const nodes = Array.from(new Set(agents.map((a) => a.node))).sort();
   const channels = Array.from(new Set(agents.map((a) => a.channel))).sort();
+  const nActive = boards.filter((b) => projectStatus(b) === "active").length;
+  const nPaused = boards.filter((b) => projectStatus(b) === "paused").length;
+  const nArchived = boards.filter((b) => projectStatus(b) === "archived").length;
+  const openNew = () => {
+    setNewErr(null);
+    setNewOpen(true);
+  };
 
   return (
-    <div className="stage-body boards-page">
-      <h1>Projects</h1>
-      <p className="dim">
-        A project is a place for work: its team (on the desk or the bench), a charter every member reads, your notes, and
-        what happened. Projects live on the nodes and sync across the mesh, so every console shows the same set, in the
-        same order. An agent can be on any number of them.
-      </p>
-      <ErrorBar error={err} />
-      {(() => {
-        const active = boards.filter((b) => projectStatus(b) === "active");
-        const order = (b: Board) => b.rail?.order ?? Number.MAX_SAFE_INTEGER;
-        const inRail = active.filter((b) => b.rail?.shown !== false).sort((x, y) => order(x) - order(y) || x.name.localeCompare(y.name));
-        const groups: [string, string, Board[]][] = [
-          ["in the sidebar", "drag to reorder; every console shows this order", inRail],
-          ["not in the sidebar", "", active.filter((b) => b.rail?.shown === false)],
-          ["paused", "agents stay on the team but get no project updates until you resume it", boards.filter((b) => projectStatus(b) === "paused")],
-          ["archived", "closed: read-only", boards.filter((b) => projectStatus(b) === "archived")],
-        ];
-        const reorder = (fromId: string, toId: string) => {
-          const ids = inRail.map((b) => b.id).filter((x) => x !== fromId);
-          ids.splice(ids.indexOf(toId), 0, fromId);
-          ids.forEach((pid, i) => {
-            const b = inRail.find((x) => x.id === pid)!;
-            if (b.rail?.order !== i) void api.patchBoard(pid, { rail: { ...(b.rail ?? {}), order: i } });
-          });
-          setBoards((cur) => cur.map((b) => (ids.includes(b.id) ? { ...b, rail: { ...(b.rail ?? {}), order: ids.indexOf(b.id) } } : b)));
-        };
-        const card = (b: Board, draggable: boolean) => (
-          <div
-            key={b.id}
-            className={`board-card project-card ${projectStatus(b)}`}
-            draggable={draggable}
-            onDragStart={(e) => {
-              e.dataTransfer.setData("text/aspen-project", b.id);
-              e.dataTransfer.effectAllowed = "move";
-            }}
-            onDragOver={(e) => {
-              if (draggable && e.dataTransfer.types.includes("text/aspen-project")) e.preventDefault();
-            }}
-            onDrop={(e) => {
-              const from = e.dataTransfer.getData("text/aspen-project");
-              if (from && from !== b.id) {
-                e.preventDefault();
-                reorder(from, b.id);
-              }
-            }}
-          >
-            <Link className="project-card-link" to={`/project/${b.id}`}>
-              <span className="board-card-head">
-                <BoardMeter bars={boardStatus(b, agents, waiting).bars} />
-                <span className="board-card-name">{b.name}</span>
-                {boardStatus(b, agents, waiting).waiting > 0 && <span className="rail-wait-pip" aria-label="waiting on you" />}
-              </span>
-              {b.charter && <span className="project-card-charter">{b.charter.split("\n")[0]}</span>}
-              <span className="mono-meta">
-                {b.query ? `dynamic · ${describeQuery(b.query)}` : `${panesOf(b.layout).filter((p) => p.kind === "session").length + (b.bench?.length ?? 0)} members`}
-                {" · "}
-                {describeStatus(boardStatus(b, agents, waiting))}
-              </span>
-            </Link>
-            {projectStatus(b) === "active" && (
-              <label className="mono-meta project-card-rail" title="Show this project in the sidebar, on every console.">
-                <input
-                  type="checkbox"
-                  checked={b.rail?.shown !== false}
-                  onChange={(e) => {
-                    const rail = { ...(b.rail ?? {}), shown: e.target.checked };
-                    setBoards((cur) => cur.map((x) => (x.id === b.id ? { ...x, rail } : x)));
-                    void api.patchBoard(b.id, { rail });
-                  }}
-                />{" "}
-                in sidebar
-              </label>
+    <>
+      <PageHeader
+        title="Projects"
+        meta={
+          <>
+            {boards.length} {boards.length === 1 ? "project" : "projects"} · {nActive} active
+            {nPaused > 0 && ` · ${nPaused} paused`}
+            {nArchived > 0 && ` · ${nArchived} archived`}
+          </>
+        }
+        actions={
+          <button className="btn primary" onClick={openNew}>
+            <Icon name="plus" size={15} />
+            New project
+          </button>
+        }
+      />
+      <div className="stage-body boards-page projects-page">
+        <p className="page-lede">
+          A project is a place for work: its team, on the desk or the bench, a charter every member reads, and your notes. Projects sync across the mesh,
+          so every console shows the same set in the same order. An agent can be on any number of them.
+        </p>
+        <ErrorBar error={err} />
+        {(() => {
+          const active = boards.filter((b) => projectStatus(b) === "active");
+          const order = (b: Board) => b.rail?.order ?? Number.MAX_SAFE_INTEGER;
+          const inRail = active.filter((b) => b.rail?.shown !== false).sort((x, y) => order(x) - order(y) || x.name.localeCompare(y.name));
+          const groups: [string, string, Board[]][] = [
+            ["In the column", "Drag to reorder. Every console shows this order.", inRail],
+            ["Not in the column", "", active.filter((b) => b.rail?.shown === false)],
+            ["Paused", "Agents stay on the team but get no project updates until you resume it.", boards.filter((b) => projectStatus(b) === "paused")],
+            ["Archived", "Closed and read-only.", boards.filter((b) => projectStatus(b) === "archived")],
+          ];
+          const reorder = (fromId: string, toId: string) => {
+            const ids = inRail.map((b) => b.id).filter((x) => x !== fromId);
+            ids.splice(ids.indexOf(toId), 0, fromId);
+            ids.forEach((pid, i) => {
+              const b = inRail.find((x) => x.id === pid)!;
+              if (b.rail?.order !== i) void api.patchBoard(pid, { rail: { ...(b.rail ?? {}), order: i } });
+            });
+            setBoards((cur) => cur.map((b) => (ids.includes(b.id) ? { ...b, rail: { ...(b.rail ?? {}), order: ids.indexOf(b.id) } } : b)));
+          };
+          const card = (b: Board, draggable: boolean) => (
+            <div
+              key={b.id}
+              className={`board-card project-card ${projectStatus(b)}`}
+              draggable={draggable}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/aspen-project", b.id);
+                e.dataTransfer.effectAllowed = "move";
+              }}
+              onDragOver={(e) => {
+                if (draggable && e.dataTransfer.types.includes("text/aspen-project")) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                const from = e.dataTransfer.getData("text/aspen-project");
+                if (from && from !== b.id) {
+                  e.preventDefault();
+                  reorder(from, b.id);
+                }
+              }}
+            >
+              <Link className="project-card-link" to={`/project/${b.id}`}>
+                <span className="board-card-head">
+                  <BoardMeter bars={boardStatus(b, agents, waiting).bars} />
+                  <span className="board-card-name">{b.name}</span>
+                  {boardStatus(b, agents, waiting).waiting > 0 && <span className="rail-wait-pip" aria-label="waiting on you" />}
+                </span>
+                {b.charter && <span className="project-card-charter">{b.charter.split("\n")[0]}</span>}
+                <span className="mono-meta">
+                  {b.query ? `dynamic · ${describeQuery(b.query)}` : `${panesOf(b.layout).filter((p) => p.kind === "session").length + (b.bench?.length ?? 0)} members`}
+                  {" · "}
+                  {describeStatus(boardStatus(b, agents, waiting))}
+                </span>
+              </Link>
+              {projectStatus(b) === "active" && (
+                <label className="project-card-rail" title="Show this project in the working-set column, on every console.">
+                  <input
+                    type="checkbox"
+                    checked={b.rail?.shown !== false}
+                    onChange={(e) => {
+                      const rail = { ...(b.rail ?? {}), shown: e.target.checked };
+                      setBoards((cur) => cur.map((x) => (x.id === b.id ? { ...x, rail } : x)));
+                      void api.patchBoard(b.id, { rail });
+                    }}
+                  />
+                  in the column
+                </label>
+              )}
+            </div>
+          );
+          return groups.map(([title, hint, list], gi) =>
+            list.length === 0 && gi > 0 ? null : (
+              <section key={title} className="project-group">
+                <div className="project-group-head">
+                  <h2 className="project-group-title">{title}</h2>
+                  <span className="project-group-count mono">{list.length}</span>
+                  {hint && <span className="project-group-hint">{hint}</span>}
+                </div>
+                <div className="boards-grid">
+                  {list.map((b) => card(b, gi === 0))}
+                  {gi === 0 && list.length === 0 && (
+                    <div className="dim">
+                      {boards.length === 0 ? (
+                        <>
+                          No projects yet. To make one, use <b>New project</b>.
+                        </>
+                      ) : (
+                        "None in the column."
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            ),
+          );
+        })()}
+      </div>
+      {newOpen && (
+        <Modal title="New project" onClose={() => setNewOpen(false)}>
+          <div className="np-dialog">
+            <Segmented
+              label="Kind of project"
+              value={newKind}
+              onChange={(k) => {
+                setNewErr(null);
+                setNewKind(k);
+              }}
+              items={[
+                { id: "blank" as const, label: "Blank" },
+                ...(ptemplates.length > 0 ? [{ id: "template" as const, label: "From a template" }] : []),
+                { id: "dynamic" as const, label: "Dynamic" },
+                { id: "import" as const, label: "Import JSON" },
+              ]}
+            />
+            <ErrorBar error={newErr} />
+            {newKind === "blank" && (
+              <form
+                className="np-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void create(PRESETS.find((p) => p.key === preset)!.make(), name.trim() || preset);
+                }}
+              >
+                <label className="np-field">
+                  <span className="label">Name</span>
+                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, billing rewrite" autoFocus />
+                </label>
+                <div className="np-field">
+                  <span className="label">Desk layout</span>
+                  <Segmented label="Desk layout" value={preset} onChange={setPreset} items={PRESETS.map((p) => ({ id: p.key, label: <span className="mono">{p.label}</span> }))} />
+                </div>
+                <div className="np-actions">
+                  <button type="button" className="btn ghost" onClick={() => setNewOpen(false)}>Cancel</button>
+                  <button type="submit" className="btn primary">Create project</button>
+                </div>
+              </form>
+            )}
+            {newKind === "template" && (
+              <form
+                className="np-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void fromTemplate();
+                }}
+              >
+                <p className="np-hint">
+                  A saved team: the charter, then each role started in its repo on its node and put on the desk. If a role can't start, you see why, and the
+                  other roles still start.
+                </p>
+                <label className="np-field">
+                  <span className="label">Template</span>
+                  <select value={ptid} onChange={(e) => setPtid(e.target.value)}>
+                    <option value="">choose a template…</option>
+                    {ptemplates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} · {((t.spec as unknown as ProjectTemplateSpec).roles ?? []).length} roles
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="np-field">
+                  <span className="label">Project name</span>
+                  <input value={ptName} onChange={(e) => setPtName(e.target.value)} placeholder="the template's name" />
+                </label>
+                {ptLines.length > 0 && (
+                  <div className="mono-meta project-template-log">
+                    {ptLines.map((l, i) => (
+                      <div key={i}>{l}</div>
+                    ))}
+                    {ptMade && <Link to={`/project/${ptMade}`}>open the project</Link>}
+                  </div>
+                )}
+                <div className="np-actions">
+                  <button type="button" className="btn ghost" onClick={() => setNewOpen(false)}>{ptMade ? "Close" : "Cancel"}</button>
+                  <button type="submit" className="btn primary" disabled={!ptid || ptBusy}>{ptBusy ? "Starting…" : "Start the team"}</button>
+                </div>
+              </form>
+            )}
+            {newKind === "dynamic" && (
+              <form
+                className="np-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void create(emptyPane(), dynName.trim() || describeQuery(dyn), dyn);
+                }}
+              >
+                <p className="np-hint">It shows every agent that matches these filters, laid out automatically. Agents appear and leave as they change state.</p>
+                <label className="np-field">
+                  <span className="label">Name</span>
+                  <input value={dynName} onChange={(e) => setDynName(e.target.value)} placeholder={describeQuery(dyn)} autoFocus />
+                </label>
+                <div className="np-row">
+                  <label className="np-field">
+                    <span className="label">State</span>
+                    <select value={dyn.state ?? "live"} onChange={(e) => setDyn({ ...dyn, state: e.target.value as DynamicQuery["state"] })}>
+                      <option value="busy">busy now</option>
+                      <option value="live">live</option>
+                      <option value="attention">needs attention</option>
+                      <option value="activity">has background activity</option>
+                      <option value="any">any, including stopped</option>
+                    </select>
+                  </label>
+                  <label className="np-field">
+                    <span className="label">Node</span>
+                    <select value={dyn.node ?? ""} onChange={(e) => setDyn({ ...dyn, node: e.target.value || undefined })}>
+                      <option value="">any node</option>
+                      {nodes.map((n) => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                  <label className="np-field">
+                    <span className="label">Repo</span>
+                    <select value={dyn.channel ?? ""} onChange={(e) => setDyn({ ...dyn, channel: e.target.value || undefined })}>
+                      <option value="">any repo</option>
+                      {channels.map((c) => <option key={c} value={c}>#{c}</option>)}
+                    </select>
+                  </label>
+                </div>
+                <label className="np-field">
+                  <span className="label">Agent name contains</span>
+                  <input value={dyn.name ?? ""} onChange={(e) => setDyn({ ...dyn, name: e.target.value || undefined })} spellCheck={false} />
+                </label>
+                <div className="np-field">
+                  <span className="label">Layout</span>
+                  <Segmented
+                    label="Layout"
+                    value={dyn.style ?? "grid"}
+                    onChange={(v) => setDyn({ ...dyn, style: v })}
+                    items={[
+                      { id: "grid" as const, label: "Grid" },
+                      { id: "main" as const, label: "Main + stack" },
+                    ]}
+                  />
+                </div>
+                <div className="np-actions">
+                  <button type="button" className="btn ghost" onClick={() => setNewOpen(false)}>Cancel</button>
+                  <button type="submit" className="btn primary">Create project</button>
+                </div>
+              </form>
+            )}
+            {newKind === "import" && (
+              <form
+                className="np-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void importJson();
+                }}
+              >
+                <label className="np-field">
+                  <span className="label">Project JSON</span>
+                  <textarea className="mono" rows={8} placeholder="Paste a project's JSON, from its export." value={importText} onChange={(e) => setImportText(e.target.value)} autoFocus />
+                </label>
+                <div className="np-actions">
+                  <button type="button" className="btn ghost" onClick={() => setNewOpen(false)}>Cancel</button>
+                  <button type="submit" className="btn primary" disabled={!importText.trim()}>Import project</button>
+                </div>
+              </form>
             )}
           </div>
-        );
-        return groups.map(([title, hint, list], gi) =>
-          list.length === 0 && gi > 0 ? null : (
-            <div key={title} className="project-group">
-              <div className="project-group-head">
-                <span className="label">{title}</span>
-                {hint && <span className="mono-meta">{hint}</span>}
-              </div>
-              <div className="boards-grid">
-                {list.map((b) => card(b, gi === 0))}
-                {gi === 0 && list.length === 0 && <div className="dim">{boards.length === 0 ? "no projects yet" : "none in the sidebar"}</div>}
-              </div>
-            </div>
-          ),
-        );
-      })()}
-      <h2>New project</h2>
-      <div className="boards-new">
-        <input placeholder="name" value={name} onChange={(e) => setName(e.target.value)} />
-        <span className="seg">
-          {PRESETS.map((p) => (
-            <button key={p.key} className={preset === p.key ? "on" : ""} onClick={() => setPreset(p.key)}>{p.label}</button>
-          ))}
-        </span>
-        <button className="btn primary sm" onClick={() => void create(PRESETS.find((p) => p.key === preset)!.make(), name.trim() || preset)}>
-          create
-        </button>
-        <button className="btn sm" onClick={() => setImportOpen((o) => !o)}>import JSON</button>
-      </div>
-      {importOpen && (
-        <div className="boards-new" style={{ marginTop: 8 }}>
-          <textarea className="mono" rows={6} style={{ width: "100%", maxWidth: 720 }} placeholder="paste a project's JSON (from export)" value={importText} onChange={(e) => setImportText(e.target.value)} />
-          <button className="btn primary sm" onClick={() => void importJson()} disabled={!importText.trim()}>import</button>
-        </div>
+        </Modal>
       )}
-      {ptemplates.length > 0 && (
-        <>
-          <h2>New project from a template</h2>
-          <p className="dim">A saved team: the charter, then each role started in its repo on its node and put on the desk. If a role cannot start, you see why, and the other roles still start.</p>
-          <div className="boards-new">
-            <select value={ptid} onChange={(e) => setPtid(e.target.value)} aria-label="project template">
-              <option value="">choose a template…</option>
-              {ptemplates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} · {((t.spec as unknown as ProjectTemplateSpec).roles ?? []).length} roles
-                </option>
-              ))}
-            </select>
-            <input placeholder="project name" value={ptName} onChange={(e) => setPtName(e.target.value)} />
-            <button className="btn primary sm" disabled={!ptid || ptBusy} onClick={() => void fromTemplate()}>
-              {ptBusy ? "starting…" : "start the team"}
-            </button>
-          </div>
-          {ptLines.length > 0 && (
-            <div className="mono-meta project-template-log">
-              {ptLines.map((l, i) => (
-                <div key={i}>{l}</div>
-              ))}
-              {ptMade && <Link to={`/project/${ptMade}`}>open the project</Link>}
-            </div>
-          )}
-        </>
-      )}
-      <h2>New dynamic project</h2>
-      <p className="dim">It shows every agent that matches these filters, laid out automatically. Agents appear and leave as they change state.</p>
-      <div className="boards-new">
-        <input placeholder="name" value={dynName} onChange={(e) => setDynName(e.target.value)} />
-        <select value={dyn.state ?? "live"} onChange={(e) => setDyn({ ...dyn, state: e.target.value as DynamicQuery["state"] })}>
-          <option value="busy">busy now</option>
-          <option value="live">live</option>
-          <option value="attention">needs attention</option>
-          <option value="activity">has background activity</option>
-          <option value="any">any, including stopped</option>
-        </select>
-        <select value={dyn.node ?? ""} onChange={(e) => setDyn({ ...dyn, node: e.target.value || undefined })}>
-          <option value="">any node</option>
-          {nodes.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <select value={dyn.channel ?? ""} onChange={(e) => setDyn({ ...dyn, channel: e.target.value || undefined })}>
-          <option value="">any channel</option>
-          {channels.map((c) => <option key={c} value={c}>#{c}</option>)}
-        </select>
-        <input placeholder="name contains…" value={dyn.name ?? ""} onChange={(e) => setDyn({ ...dyn, name: e.target.value || undefined })} />
-        <span className="seg">
-          <button className={(dyn.style ?? "grid") === "grid" ? "on" : ""} onClick={() => setDyn({ ...dyn, style: "grid" })}>grid</button>
-          <button className={dyn.style === "main" ? "on" : ""} onClick={() => setDyn({ ...dyn, style: "main" })}>main + stack</button>
-        </span>
-        <button className="btn primary sm" onClick={() => void create(emptyPane(), dynName.trim() || describeQuery(dyn), dyn)}>
-          create
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
 

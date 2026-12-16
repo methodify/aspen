@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS messages(
 CREATE INDEX IF NOT EXISTS idx_pending ON messages(recipient, delivered_at);
 CREATE INDEX IF NOT EXISTS idx_ingest ON messages(ingest_uuid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_uuid ON messages(uuid);
+CREATE INDEX IF NOT EXISTS idx_to_display ON messages(to_display, created_at);
 CREATE TABLE IF NOT EXISTS agents(
   name            TEXT PRIMARY KEY,  -- the address: bare@repo-handle
   repo            TEXT NOT NULL,
@@ -827,6 +828,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
              CREATE INDEX IF NOT EXISTS idx_pending ON messages(recipient, delivered_at);
              CREATE INDEX IF NOT EXISTS idx_ingest ON messages(ingest_uuid);
              CREATE UNIQUE INDEX IF NOT EXISTS idx_uuid ON messages(uuid);
+             CREATE INDEX IF NOT EXISTS idx_to_display ON messages(to_display, created_at);
              COMMIT;",
         )?;
     }
@@ -3661,6 +3663,20 @@ impl BusStore {
         Ok(rows)
     }
 
+    /// Each channel's last message time, keyed by its display (`#name`):
+    /// how Flow tells a quiet channel from an active one in one read.
+    pub fn channel_last_at(&self) -> Result<std::collections::HashMap<String, f64>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT to_display, MAX(created_at) FROM messages
+             WHERE to_display LIKE '#%' GROUP BY to_display",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))?
+            .collect::<std::result::Result<std::collections::HashMap<_, _>, _>>()?;
+        Ok(rows)
+    }
+
     /// Direct-message conversations: every counterpart pair that has
     /// exchanged direct (non-channel) traffic, with last-activity ordering.
     /// Returned as (a, b, last_at, message_count) with a<b lexically so a
@@ -3857,6 +3873,26 @@ mod tests {
         s.mark_ingested("wire-uuid-1").unwrap();
         let log = s.log(10).unwrap();
         assert!(log.iter().all(|m| m.ingested_at.is_some()));
+    }
+
+    #[test]
+    fn channel_last_at_is_the_newest_post_per_channel() {
+        let s = BusStore::open_in_memory().unwrap();
+        s.insert_message("a", "b", "#hub", "normal", "one", None, None, None)
+            .unwrap();
+        s.insert_message("a", "c", "#hub", "normal", "two", None, None, None)
+            .unwrap();
+        s.insert_message("a", "b", "@b", "normal", "direct", None, None, None)
+            .unwrap();
+        let last = s.channel_last_at().unwrap();
+        assert_eq!(last.len(), 1, "direct messages are not channels");
+        let newest = s
+            .channel_log("#hub", 10)
+            .unwrap()
+            .last()
+            .unwrap()
+            .created_at;
+        assert_eq!(last.get("#hub").copied(), Some(newest));
     }
 
     #[test]

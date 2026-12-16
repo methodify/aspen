@@ -44,16 +44,26 @@ CI runs it.
 
 ## Controls
 
-- One segmented control (`.seg`): a filled track, with the chosen segment raised. Tabs
-  (`.seg[role=tablist]`, the project views, Plugins' tabs) underline the chosen tab in amber.
+- **Tabs change what a page shows; a segmented control changes how.** Use the components in
+  `ui/src/pageHead.tsx`: `Tabs` (`.tabs`, the chosen tab underlined in amber) and `Segmented`
+  (`.seg`, a filled track with the chosen segment raised; icon-only when every item is an icon).
+- **Creation forms open as dialogs** (`Modal` in `ui/src/channels.tsx`), from the page head's
+  action. A page shows what exists, not the form that makes more.
+- Icons come from `ui/src/icons.tsx`: one 24-unit grid, a 1.6 stroke. Add one there; never draw
+  an SVG inline in a page.
 - On a touch screen, a ghost button keeps a fill, because a phone has no hover. Touch targets are
   at least 40 px.
 - Every control shows focus with `--focus`, and every click target is a button or a link.
 
 ## Layout
 
-- **The shell:** an icon rail and a working-set column, with no title bar. The column collapses
-  to the rail, and a focus mode hides both.
+- **The shell:** an icon rail (56 px) and a working-set column (248 px), with no title bar. The
+  column's head holds the mesh and +; its foot, the fleet's counts and the version; the rail, the
+  bell. `[` collapses the column (remembered; below 1100 px it starts collapsed), and `\`
+  enters focus mode, which hides both (Esc leaves). On a phone: a top bar and a bottom bar of
+  Now, Projects, Flow, Search and More.
+- **Page heads** use `PageHeader`: the title, its tabs, one line of meta, and the page's actions
+  on the right (a filter box, then the primary action).
 - **Heads** (page, pane, panel) share one shape: identity on the left, verbs on the right, one ⋯.
 - **Session controls:** new *actions* go in ⋯ and the palette, never as new buttons. Readouts of
   state can sit where you read them, for example the model and repo in the composer, and open

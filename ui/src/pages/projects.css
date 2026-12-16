@@ -1,0 +1,35 @@
+/* The Projects page (/projects) in the Workbench look (PROPOSALS-2026-12-D, W6):
+   the shared page head, cards on the page surface, and New project as a dialog. */
+.projects-page .project-group { margin-bottom: 24px; }
+.projects-page .project-group-head { display: flex; align-items: baseline; gap: 8px; margin: 4px 0 10px; flex-wrap: wrap; }
+.projects-page .project-group-title { margin: 0; font: 600 13.5px/1.3 var(--font-body); color: var(--text-hi); letter-spacing: 0; text-transform: none; }
+.projects-page .project-group-count { font-size: 11px; color: var(--text-dim); }
+.projects-page .project-group-hint { font-size: 12.5px; color: var(--text-dim); }
+.projects-page .boards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.projects-page .board-card { min-width: 0; padding: 14px 16px 12px; gap: 10px; border: 0; border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--shadow-card); transition: box-shadow var(--dur-fast), background var(--dur-fast); }
+.projects-page .board-card:hover { background: var(--bg-panel); box-shadow: var(--shadow-card), 0 0 0 1px var(--line-hi); }
+.projects-page .board-card:focus-within { box-shadow: var(--shadow-card), 0 0 0 1px var(--line-hi); }
+.projects-page .project-card-link { gap: 6px; min-width: 0; }
+.projects-page .project-card-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: var(--r-xs); }
+.projects-page .board-card-head { min-width: 0; }
+.projects-page .board-card-name { font: 600 14px/1.3 var(--font-body); color: var(--text-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects-page .project-card-charter { font-size: 13px; color: var(--text-mid); }
+.projects-page .project-card-rail { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding-top: 2px; font: 12px/1.2 var(--font-body); color: var(--text-dim); cursor: pointer; }
+.projects-page .project-card.paused, .projects-page .project-card.archived { opacity: 0.75; }
+
+/* The New project dialog */
+.np-dialog { display: grid; gap: 14px; width: 560px; max-width: 100%; }
+.np-dialog > .seg { justify-self: start; }
+.np-form { display: grid; gap: 12px; }
+.np-field { display: grid; gap: 6px; min-width: 0; }
+.np-field input, .np-field select, .np-field textarea { border-radius: var(--r-sm); width: 100%; }
+.np-field > .seg { justify-self: start; flex-wrap: wrap; }
+.np-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.np-hint { margin: 0; color: var(--text-mid); font-size: 13px; line-height: 1.5; }
+.np-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.np-dialog .project-template-log { margin: 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--bg-strip); }
+
+@media (max-width: 720px) {
+  .projects-page .boards-grid { grid-template-columns: 1fr; }
+  .np-dialog > .seg { justify-self: stretch; overflow-x: auto; }
+}

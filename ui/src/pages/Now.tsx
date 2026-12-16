@@ -31,15 +31,14 @@ import {
 } from "../api";
 import { usePoll } from "../hooks";
 import { useAppData } from "../App";
-import { boardStatus, describeStatus, useBoards } from "../boardStatus";
+import { HeadFilter, PageHeader } from "../pageHead";
+import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
 import { useLiveGate, useTrustedStart } from "../trust";
 import { openNewSession } from "../sessionStart";
 import { AdoptionCard, MemoryConflictCard, NodeChip, PermCard, QuestionCard } from "../needs";
 import { UpdateCard } from "../servicing";
 import {
-  BoardMeter,
-  ClassBadge,
   ClassSelect,
   Empty,
   ErrorBar,
@@ -374,33 +373,29 @@ export default function Now() {
 
   return (
     <>
-      <div className="stage-head">
-        <span className="t-display">Now</span>
-        <span className="mono-meta">
-          {busy} busy · {idle} idle · {agents.length - busy - idle} down
-          {needsCount > 0 && (
-            <span style={{ color: "var(--sig-gate)" }}> · {needsCount} need you</span>
-          )}
-        </span>
-        <span style={{ flex: 1 }} />
-        <input
-          id="now-filter"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="filter @name, #repo, title"
-          className="mono"
-          style={{ width: 240 }}
-          aria-label="filter agents"
-        />
-        <button className="btn primary sm" onClick={() => openNewSession()}>
-          + new agent
-        </button>
-      </div>
-
+      <PageHeader
+        title="Now"
+        meta={
+          <>
+            {busy} busy · {idle} idle · {agents.length - busy - idle} down
+            {needsCount > 0 && <span className="now-need-count"> · {needsCount} need you</span>}
+          </>
+        }
+        actions={
+          <>
+            <HeadFilter id="now-filter" value={query} onChange={setQuery} placeholder="Filter @name, #repo, title" />
+            <button className="btn primary sm btn-icon" onClick={() => openNewSession()} title="Start an agent">
+              <Icon name="plus" size={15} /> New agent
+            </button>
+          </>
+        }
+      />
       <div className="stage-body now-page">
         {trust.dialog}
         {liveGate.dialog}
         <ErrorBar error={err} />
+        <div className="now-cols">
+        <div className="now-col">
 
         {/* ─────────────────────────── NEEDS YOU ─────────────────────────── */}
         <section className="now-band">
@@ -450,7 +445,6 @@ export default function Now() {
                 </div>
               ) : (
                 <div className="need-actions">
-                  <ClassBadge urgency={m.urgency} />
                   <span style={{ flex: 1 }} />
                   <button className="btn sm" onClick={() => setReplyTo(m.sender, `${m.node ?? ""}:${m.id}`)}>reply</button>
                   <button className="btn ghost sm" onClick={() => nav(`/session/${encodeURIComponent(m.sender)}`)}>open</button>
@@ -494,11 +488,10 @@ export default function Now() {
           ))}
         </section>
 
+        </div>
+        <div className="now-col">
         {/* ─────────────────────────── ACTIVITY ─────────────────────────── */}
         {(fleetActs.data?.length ?? 0) > 0 && <ActivityBand items={fleetActs.data ?? []} />}
-
-        {/* ─────────────────────────── BOARDS ─────────────────────────────── */}
-        <BoardsBand />
 
         {/* ─────────────────────────── THE FLEET ─────────────────────────── */}
         <section className="now-band">
@@ -559,6 +552,8 @@ export default function Now() {
             </div>
           )}
         </section>
+        </div>
+        </div>
       </div>
     </>
   );
@@ -634,41 +629,6 @@ function ActivityBand({ items }: { items: FleetActivityItem[] }) {
               </div>
             ))}
           </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-/** Every board as one line (BOARDS.md §10): its meter, its name, what its
- *  members are doing, and whether one waits on the operator — the teams
- *  at a glance, above the fleet's cards. */
-function BoardsBand() {
-  const boards = useBoards();
-  const { agents, waiting } = useAppData();
-  const rows = boards
-    .map((b) => ({ b, st: boardStatus(b, agents, waiting) }))
-    .filter(({ st }) => st.bars.length > 0);
-  if (rows.length === 0) return null;
-  // Working boards first, then idle, then quiet.
-  const rank = { busy: 0, idle: 1, off: 2 } as const;
-  rows.sort((x, y) => rank[x.st.presence] - rank[y.st.presence] || x.b.name.localeCompare(y.b.name));
-  return (
-    <section className="now-band">
-      <div className="now-band-head">
-        <span className="label">Projects</span>
-        <span className="mono-meta">{rows.filter((r) => r.st.presence === "busy").length} working · {rows.length} total</span>
-      </div>
-      <div className="now-boards">
-        {rows.map(({ b, st }) => (
-          <Link key={b.id} to={`/project/${b.id}`} className={`now-board ${st.presence}`} title={describeStatus(st)}>
-            <BoardMeter bars={st.bars} label={describeStatus(st)} />
-            <span className="now-board-name">{b.name}</span>
-            <span className="mono-meta">
-              {[st.busy && `${st.busy} busy`, st.idle && `${st.idle} idle`, st.off && `${st.off} down`].filter(Boolean).join(" · ")}
-            </span>
-            {st.waiting > 0 && <span className="rail-wait-pip" title={`${st.waiting} waiting on you`} />}
-          </Link>
         ))}
       </div>
     </section>

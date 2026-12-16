@@ -1,8 +1,9 @@
 // Custom-channel creation: the one dialog for wiring a bus connection
 // between agents/nodes/operator, used from Conversations and the Map.
 
+import { Icon } from "./icons";
 import { createPortal } from "react-dom";
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 
 /** Create a custom channel: a bus connection between any mix of agents
@@ -81,25 +82,36 @@ export function NewChannelDialog({
 }
 
 
-export function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+/** A dialog. With `guard` (a form holding a draft), a click outside it or
+ *  Esc asks before it throws the draft away; × still closes at once. */
+export function Modal({ title, children, onClose, guard = false }: { title: string; children: ReactNode; onClose: () => void; guard?: boolean }) {
+  const [asking, setAsking] = useState(false);
+  const leave = useCallback(() => (guard ? setAsking(true) : onClose()), [guard, onClose]);
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const h = (e: KeyboardEvent) => e.key === "Escape" && leave();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  }, [onClose]);
+  }, [leave]);
   // Portaled to <body>: a modal opened from inside a strip would otherwise
   // be clipped by that strip's stacking context.
   return createPortal(
-    <div
-      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50 }}
-      onClick={onClose}
-    >
-      <div className="strip" style={{ width: "fit-content", minWidth: 480, maxWidth: "90vw", maxHeight: "85vh", overflow: "auto", background: "var(--bg-panel)" }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
-          <span className="t-display">{title}</span>
-          <span style={{ flex: 1 }} />
-          <button className="btn ghost sm" onClick={onClose}>esc</button>
+    <div className="modal-backdrop" onClick={leave} role="presentation">
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <span className="modal-title">{title}</span>
+          <span className="spacer" />
+          <button className="ib" onClick={onClose} title="Close" aria-label="close">
+            <Icon name="x" size={16} />
+          </button>
         </div>
+        {asking && (
+          <div className="modal-ask">
+            <span>Close it and lose what you wrote?</span>
+            <span className="spacer" />
+            <button className="btn ghost sm" onClick={() => setAsking(false)}>keep editing</button>
+            <button className="btn sm" onClick={onClose}>discard</button>
+          </div>
+        )}
         {children}
       </div>
     </div>,

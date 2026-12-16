@@ -1,13 +1,15 @@
-// Conversations — every conversation surface in one place. A left rail
-// (full trail, auto #repo channels, custom channels, direct-message pairs)
-// → a center pane (channel thread / DM thread / filterable trail) → a
-// context pane. Channel posts expand into live per-recipient receipts so
-// the operator can watch a message land.
+// Flow: every conversation surface in one place. A channel list (the
+// inbox, the full trail, auto #repo channels, custom channels, direct-message
+// pairs; quiet ones folded at the foot) → a center pane (inbox / channel
+// thread / DM thread / filterable trail) → a context pane for a channel.
+// Channel posts expand into live per-recipient receipts so the operator can
+// watch a message land. On a phone the list becomes a picker above the pane.
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   api,
+  serverNow,
   type Activity,
   type BusMessage,
   type Channel,
@@ -21,6 +23,8 @@ import { usePoll } from "../hooks";
 import { useAppData } from "../App";
 import { Modal, NewChannelDialog } from "../channels";
 import { Capsule, ClassBadge, ClassSelect, Empty, ErrorBar, MessageRow, relTime } from "../components";
+import { Icon } from "../icons";
+import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./conversations.css";
 
 /* ── Shared delivery-state fragment for a BusMessage ────────────────── */
@@ -39,9 +43,52 @@ function DeliveryState({ m }: { m: BusMessage }) {
   return <span className="dstate">pending</span>;
 }
 
+/** The agent and its repo, without the node; the full address is in the
+ *  row's title. */
 function whoLabel(name: string): ReactNode {
   if (name === "operator") return <span className="who op">@operator</span>;
-  return <span className="who">@{name}</span>;
+  return <span className="who">@{name.split("@").slice(0, 2).join("@")}</span>;
+}
+
+/** A channel with no message in this long folds into "Quiet channels". */
+const QUIET_SECS = 7 * 86400;
+
+/** When each channel last had a message. A node from v0.62 says it in
+ *  `/api/channels` (`last_at`); for an older node, each channel's newest
+ *  post is read once a name appears and every 30 s after. `null` means no
+ *  message yet; a name not in the map has not answered yet. */
+function useLastPosts(channels: Channel[]): Map<string, number | null> {
+  const fromNode = channels.length > 0 && channels.some((c) => c.last_at !== undefined);
+  const key = fromNode ? "" : channels.map((c) => c.name).join("\n");
+  const [polled, setPolled] = useState<Map<string, number | null>>(new Map());
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    const list = key.split("\n");
+    const load = () =>
+      Promise.all(
+        list.map((n) =>
+          api
+            .channelLog(n, 1)
+            .then((p) => [n, p[p.length - 1]?.created_at ?? null] as const)
+            .catch(() => [n, undefined] as const),
+        ),
+      ).then((rows) => {
+        if (!live) return;
+        setPolled((prev) => {
+          const m = new Map(prev);
+          for (const [n, t] of rows) if (t !== undefined) m.set(n, t);
+          return m;
+        });
+      });
+    void load();
+    const t = window.setInterval(load, 30000);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+  }, [key]);
+  return useMemo(() => (fromNode ? new Map(channels.map((c) => [c.name, c.last_at ?? null])) : polled), [fromNode, channels, polled]);
 }
 
 export default function Conversations() {
@@ -54,6 +101,10 @@ export default function Conversations() {
   const dmsPoll = usePoll<DmPair[]>(api.dms, 5000);
   const dms = dmsPoll.data ?? [];
   const [newOpen, setNewOpen] = useState(false);
+  const [quietOpen, setQuietOpen] = useState(false);
+  // On a phone the channel's members sit behind a button.
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const lastPosts = useLastPosts(channels);
 
   const isTrail = params.get("view") === "trail";
   // Every message to the operator (PROPOSALS-2026-11-D §D-3).
@@ -70,90 +121,190 @@ export default function Conversations() {
   const selected = isTrail || isInbox || dmPair ? null : (channel ?? channels[0]?.name ?? null);
   const current = channels.find((c) => c.name === selected) ?? null;
 
-  const repoChannels = channels.filter((c) => c.kind === "repo");
-  const customChannels = channels.filter((c) => c.kind === "custom");
-
   const openChannel = (name: string) => nav(`/flow/${encodeURIComponent(name)}`);
   const openTrail = () => nav("/flow?view=trail");
   const openInbox = () => nav("/flow?view=inbox");
   const openDm = (a: string, b: string) =>
     nav(`/flow?dm=${encodeURIComponent(a)},${encodeURIComponent(b)}`);
 
+  // Quiet: no message in 7 days, or none at all. A channel that has not
+  // answered yet counts as active, so the list does not jump on load.
+  const now = serverNow();
+  const quietAt = (t: number | null | undefined) => t !== undefined && (t === null || now - t > QUIET_SECS);
+  const dmActive = (d: DmPair) =>
+    dmPair !== null && ((dmPair[0] === d.a && dmPair[1] === d.b) || (dmPair[0] === d.b && dmPair[1] === d.a));
+  const chQuiet = (c: Channel) => c.name !== selected && quietAt(lastPosts.get(c.name));
+  const dmQuiet = (d: DmPair) => !dmActive(d) && quietAt(d.last_at);
+
+  const repoChannels = channels.filter((c) => c.kind === "repo");
+  const customChannels = channels.filter((c) => c.kind === "custom");
+  const repoShown = repoChannels.filter((c) => !chQuiet(c));
+  const customShown = customChannels.filter((c) => !chQuiet(c));
+  const dmShown = dms.filter((d) => !dmQuiet(d));
+  const quietChannels = channels.filter(chQuiet);
+  const quietDms = dms.filter(dmQuiet);
+  const quietCount = quietChannels.length + quietDms.length;
+
+  const ageOf = (t: number | null | undefined) => (t === undefined ? "" : t === null ? "—" : relTime(t));
+  const chRow = (c: Channel) => {
+    const t = lastPosts.get(c.name);
+    const members = `${c.members.length} member${c.members.length === 1 ? "" : "s"}`;
+    return (
+      <FlowRow
+        key={`c:${c.name}`}
+        active={c.name === selected}
+        onClick={() => openChannel(c.name)}
+        title={`#${c.name} · ${members} · ${t === undefined ? "" : t === null ? "no message yet" : `last message ${relTime(t)} ago`}`}
+        end={ageOf(t)}
+      >
+        #{c.name}
+      </FlowRow>
+    );
+  };
+  const dmRow = (d: DmPair) => (
+    <FlowRow
+      key={`d:${d.a}|${d.b}`}
+      active={dmActive(d)}
+      onClick={() => openDm(d.a, d.b)}
+      title={`@${d.a} ↔ @${d.b} · ${d.messages} message${d.messages === 1 ? "" : "s"} · last ${relTime(d.last_at)} ago`}
+      end={relTime(d.last_at)}
+    >
+      <span className="dm-pair-label">
+        {whoLabel(d.a)}
+        <span className="link">↔</span>
+        {whoLabel(d.b)}
+      </span>
+    </FlowRow>
+  );
+
+  // A section shows while it has an active row; an empty kind says so.
+  const sections = [
+    { label: "Repos", rows: repoShown.map(chRow), none: repoChannels.length === 0 ? "none" : null },
+    { label: "Custom", rows: customShown.map(chRow), none: customChannels.length === 0 ? "none yet" : null },
+    { label: "Direct", rows: dmShown.map(dmRow), none: dms.length === 0 ? "none yet" : null },
+  ].filter((sec) => sec.rows.length > 0 || sec.none);
+
+  // The phone's picker: one value per place the list can open.
+  const activeDm = dms.find(dmActive);
+  const pickValue = isInbox ? "inbox" : isTrail ? "trail" : dmPair ? `d:${activeDm ? `${activeDm.a},${activeDm.b}` : dmParam}` : selected ? `c:${selected}` : "";
+  const pick = (v: string) => {
+    if (v === "inbox") openInbox();
+    else if (v === "trail") openTrail();
+    else if (v.startsWith("c:")) openChannel(v.slice(2));
+    else if (v.startsWith("d:")) {
+      const [a, b] = v.slice(2).split(",");
+      if (a && b) openDm(a, b);
+    }
+  };
+  const chOption = (c: Channel) => (
+    <option key={c.name} value={`c:${c.name}`}>
+      #{c.name}
+      {lastPosts.get(c.name) ? ` · ${relTime(lastPosts.get(c.name)!)}` : ""}
+    </option>
+  );
+  const dmOption = (d: DmPair) => (
+    <option key={`${d.a}|${d.b}`} value={`d:${d.a},${d.b}`}>
+      @{d.a} ↔ @{d.b} · {relTime(d.last_at)}
+    </option>
+  );
+
+  const meta = isInbox
+    ? "Inbox · every message to you"
+    : isTrail
+      ? "Trail · every message on this node"
+      : dmPair
+        ? `@${dmPair[0]} ↔ @${dmPair[1]} · direct messages`
+        : current
+          ? `#${current.name} · ${current.kind === "repo" ? "repo channel" : "custom channel"}`
+          : selected
+            ? `#${selected}`
+            : null;
+
   return (
-    <>
-      <div className="stage-head">
-        <span className="t-display">Flow</span>
-        {isTrail && <span className="mono-meta">full trail</span>}
-        {isInbox && <span className="mono-meta">inbox · every message to you</span>}
-        {dmPair && <span className="mono-meta">@{dmPair[0]} ↔ @{dmPair[1]}</span>}
-        {current && <span className="mono-meta">#{current.name}</span>}
-        <span style={{ flex: 1 }} />
-        <button className="btn primary sm" onClick={() => setNewOpen(true)}>+ new channel</button>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "220px 1fr 260px", height: "calc(100% - 61px)", minHeight: 0 }}>
-        {/* Rail */}
-        <div style={{ borderRight: "1px solid var(--line)", overflow: "auto", padding: "12px 0" }}>
-          <div
-            className={`nav-item${isInbox ? " active" : ""}`}
-            onClick={openInbox}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === "Enter" && openInbox()}
-            title="every message to you, from every node: unread first, read kept"
-          >
-            <span className="mono">✉ inbox</span>
-            <span style={{ flex: 1 }} />
-            {unreadMail.length > 0 ? <span className="badge-count">{unreadMail.length}</span> : <span className="mono-meta">all read</span>}
-          </div>
-          <div
-            className={`nav-item${isTrail ? " active" : ""}`}
-            onClick={openTrail}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === "Enter" && openTrail()}
-          >
-            <span className="mono">≡ trail</span>
-            <span style={{ flex: 1 }} />
-            <span className="mono-meta">all</span>
-          </div>
+    <div className="flow-page">
+      <PageHeader
+        title="Flow"
+        meta={meta}
+        actions={
+          <button type="button" className="btn sm" onClick={() => setNewOpen(true)}>
+            <Icon name="plus" size={15} />
+            New channel
+          </button>
+        }
+      />
+      <div className={`flow-body${current ? " has-ctx" : ""}${ctxOpen ? " ctx-open" : ""}`}>
+        {/* The channel list */}
+        <nav className="flow-list" aria-label="Channels">
+          <div className="flow-list-scroll">
+            <FlowRow
+              active={isInbox}
+              onClick={openInbox}
+              title="Every message to you, from every node: unread first, read kept"
+              end={unreadMail.length > 0 ? <span className="badge-count">{unreadMail.length}</span> : "all read"}
+            >
+              <span className="flow-ch-word">Inbox</span>
+            </FlowRow>
+            <FlowRow active={isTrail} onClick={openTrail} title="Every message on this node, with filters" end="all">
+              <span className="flow-ch-word">Trail</span>
+            </FlowRow>
 
-          <div className="nav-section label" style={{ marginTop: 12 }}>Repos</div>
-          {repoChannels.length === 0 && <div style={{ padding: "2px 16px" }} className="mono-meta">none</div>}
-          {repoChannels.map((c) => (
-            <ChannelLink key={c.name} c={c} active={c.name === selected} onClick={() => openChannel(c.name)} />
-          ))}
-          <div className="nav-section label" style={{ marginTop: 12 }}>Custom</div>
-          {customChannels.length === 0 && <div style={{ padding: "2px 16px" }} className="mono-meta">none yet</div>}
-          {customChannels.map((c) => (
-            <ChannelLink key={c.name} c={c} active={c.name === selected} onClick={() => openChannel(c.name)} />
-          ))}
-
-          <div className="nav-section label" style={{ marginTop: 12 }}>Direct</div>
-          {dms.length === 0 && <div style={{ padding: "2px 16px" }} className="mono-meta">none yet</div>}
-          {dms.map((d) => {
-            const active =
-              dmPair !== null &&
-              ((dmPair[0] === d.a && dmPair[1] === d.b) || (dmPair[0] === d.b && dmPair[1] === d.a));
-            return (
-              <div
-                key={`${d.a}|${d.b}`}
-                className={`nav-item${active ? " active" : ""}`}
-                onClick={() => openDm(d.a, d.b)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && openDm(d.a, d.b)}
-                title={`last ${relTime(d.last_at)} ago`}
-              >
-                <span className="mono dm-pair-label">
-                  {whoLabel(d.a)}
-                  <span className="link">↔</span>
-                  {whoLabel(d.b)}
-                </span>
-                <span style={{ flex: 1 }} />
-                <span className="mono-meta">{d.messages}</span>
+            {sections.map((sec, i) => (
+              <div key={sec.label} role="group" aria-label={sec.label}>
+                <div className="flow-sec">
+                  <span>{sec.label}</span>
+                  {i === 0 && <span className="mono-meta">last message</span>}
+                </div>
+                {sec.rows}
+                {sec.none && <div className="flow-none mono-meta">{sec.none}</div>}
               </div>
-            );
-          })}
+            ))}
+
+            {quietCount > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`flow-quiet${quietOpen ? " open" : ""}`}
+                  onClick={() => setQuietOpen((o) => !o)}
+                  aria-expanded={quietOpen}
+                >
+                  <Icon name="right" size={14} />
+                  <span>Quiet channels ({quietCount})</span>
+                  <span className="mono-meta">7 days</span>
+                </button>
+                {quietOpen && (
+                  <div className="flow-quiet-list">
+                    {quietChannels.map(chRow)}
+                    {quietDms.map(dmRow)}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {quietCount > 0 && <div className="flow-list-note">A quiet channel has no message in 7 days. It opens again when one arrives.</div>}
+        </nav>
+
+        {/* The phone's picker, in place of the list */}
+        <div className="flow-pick-row">
+          <select className="flow-pick" value={pickValue} onChange={(e) => pick(e.target.value)} aria-label="Channel">
+            <option value="inbox">Inbox{unreadMail.length > 0 ? ` · ${unreadMail.length} unread` : ""}</option>
+            <option value="trail">Trail</option>
+            {selected && !current && <option value={`c:${selected}`}>#{selected}</option>}
+            {dmPair && !activeDm && <option value={`d:${dmParam}`}>@{dmPair[0]} ↔ @{dmPair[1]}</option>}
+            {repoShown.length > 0 && <optgroup label="Repos">{repoShown.map(chOption)}</optgroup>}
+            {customShown.length > 0 && <optgroup label="Custom">{customShown.map(chOption)}</optgroup>}
+            {dmShown.length > 0 && <optgroup label="Direct">{dmShown.map(dmOption)}</optgroup>}
+            {quietCount > 0 && (
+              <optgroup label={`Quiet channels, no message in 7 days (${quietCount})`}>
+                {quietChannels.map(chOption)}
+                {quietDms.map(dmOption)}
+              </optgroup>
+            )}
+          </select>
+          {current && (
+            <button type="button" className="btn sm" onClick={() => setCtxOpen((o) => !o)} aria-expanded={ctxOpen}>
+              Members · {current.members.length}
+            </button>
+          )}
         </div>
 
         {/* Center pane */}
@@ -170,18 +321,7 @@ export default function Conversations() {
         )}
 
         {/* Context */}
-        {current ? (
-          <ContextPane channel={current} onChanged={channelsPoll.refresh} />
-        ) : (
-          <div style={{ borderLeft: "1px solid var(--line)", padding: 16 }}>
-            {isTrail && (
-              <div className="mono-meta">The full bus trail — every message on this node, filterable by sender, recipient, thread, record, class, and body.</div>
-            )}
-            {dmPair && (
-              <div className="mono-meta">Direct traffic between @{dmPair[0]} and @{dmPair[1]}. Delivery and ingestion state shown per message.</div>
-            )}
-          </div>
-        )}
+        {current && <ContextPane channel={current} onChanged={channelsPoll.refresh} />}
       </div>
 
       {newOpen && (
@@ -195,17 +335,16 @@ export default function Conversations() {
           }}
         />
       )}
-    </>
+    </div>
   );
 }
 
-function ChannelLink({ c, active, onClick }: { c: Channel; active: boolean; onClick: () => void }) {
+function FlowRow({ active, onClick, title, end, children }: { active: boolean; onClick: () => void; title?: string; end?: ReactNode; children: ReactNode }) {
   return (
-    <div className={`nav-item${active ? " active" : ""}`} onClick={onClick} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onClick()}>
-      <span className="mono">#{c.name}</span>
-      <span style={{ flex: 1 }} />
-      <span className="mono-meta">{c.members.length}</span>
-    </div>
+    <button type="button" className={`flow-ch${active ? " on" : ""}`} onClick={onClick} title={title} aria-current={active ? "page" : undefined}>
+      <span className="flow-ch-name mono">{children}</span>
+      {end != null && end !== "" && <span className="flow-ch-end mono">{end}</span>}
+    </button>
   );
 }
 
@@ -265,8 +404,8 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-      <div style={{ flex: 1, overflow: "auto", padding: "16px 20px" }}>
+    <div className="flow-main">
+      <div className="flow-scroll">
         <ErrorBar error={poll.error} />
         {posts.length === 0 ? (
           <Empty mark="◇">No messages in #{name} yet. Send the first below.</Empty>
@@ -300,16 +439,15 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
       </div>
 
       {/* Composer */}
-      <div style={{ borderTop: "1px solid var(--line)", padding: "12px 20px", background: "var(--bg-panel)" }}>
+      <div className="flow-composer">
         {notes.length > 0 && (
-          <div className="mono-meta" style={{ marginBottom: 8 }}>
+          <div className="mono-meta flow-notes">
             {notes.map((n, i) => <div key={i}>{n}</div>)}
           </div>
         )}
-        <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+        <div className="flow-compose-row">
           <ClassSelect value={cls} onChange={setCls} />
           <textarea
-            style={{ flex: 1 }}
             rows={2}
             placeholder={`message #${name}`}
             value={body}
@@ -323,7 +461,7 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
           />
           <button className="btn primary" onClick={send} disabled={!body.trim()}>send</button>
         </div>
-        {err && <div className="error-bar" style={{ marginTop: 8 }}>{err}</div>}
+        {err && <div className="error-bar flow-err">{err}</div>}
       </div>
 
       {routePost && (
@@ -402,26 +540,28 @@ function InboxView() {
   const silent = nodes.filter((n) => !n.self && (n.age === null || n.linked === false)).map((n) => n.node);
   const unreadShown = shown.filter((m) => !isRead(m));
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+    <div className="flow-main">
       <div className="inbox-bar">
-        <span className="seg">
-          {(["unread", "all"] as const).map((k) => (
-            <button key={k} type="button" className={state === k ? "on" : ""} aria-pressed={state === k} onClick={() => setState(k)}>
-              {k === "unread" ? `unread · ${mail.filter((m) => !isRead(m)).length}` : `all · ${mail.length}`}
-            </button>
-          ))}
-        </span>
-        <select value={from} onChange={(e) => setFrom(e.target.value)} aria-label="from">
+        <Segmented
+          label="Which messages"
+          value={state}
+          onChange={setState}
+          items={[
+            { id: "unread", label: <>Unread <span className="seg-count mono">{mail.filter((m) => !isRead(m)).length}</span></> },
+            { id: "all", label: <>All <span className="seg-count mono">{mail.length}</span></> },
+          ]}
+        />
+        <select value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From">
           <option value="">from anyone</option>
           {senders.map((x) => (
             <option key={x} value={x}>@{x}</option>
           ))}
         </select>
-        <input className="inbox-search" placeholder="search the text" value={q} onChange={(e) => setQ(e.target.value)} />
-        <span style={{ flex: 1 }} />
+        <HeadFilter value={q} onChange={setQ} placeholder="Search the text" />
+        <span className="spacer" />
         {unreadShown.length > 0 && (
-          <button type="button" className="btn ghost sm" onClick={() => mark(unreadShown, true)}>
-            mark {unreadShown.length} read
+          <button type="button" className="btn sm" onClick={() => mark(unreadShown, true)}>
+            Mark {unreadShown.length} read
           </button>
         )}
       </div>
@@ -429,7 +569,7 @@ function InboxView() {
         {poll.data ? `from ${nodes.length} node${nodes.length === 1 ? "" : "s"}, asked at once` : "asking every node…"}
         {silent.length > 0 && <span className="error-text"> · no answer from {silent.join(", ")} (shown as last known)</span>}
       </div>
-      <div style={{ flex: 1, overflow: "auto", padding: "8px 20px 16px" }}>
+      <div className="flow-scroll">
         <ErrorBar error={err ?? poll.error} />
         {poll.data && shown.length === 0 && (
           <Empty mark="✉">{state === "unread" ? "Nothing unread. To see messages you have read, switch to all." : "No messages to you yet."}</Empty>
@@ -459,14 +599,12 @@ function InboxView() {
                     placeholder={`reply to @${m.sender}`}
                     autoFocus
                     onKeyDown={(e) => e.key === "Enter" && void reply(m)}
-                    style={{ flex: 1 }}
                   />
                   <button className="btn sm" onClick={() => void reply(m)}>send</button>
                   <button className="btn ghost sm" onClick={() => setReplying(null)}>cancel</button>
                 </div>
               ) : (
                 <div className="need-actions">
-                  <span style={{ flex: 1 }} />
                   <button className="btn sm" onClick={() => setReplying(k)}>reply</button>
                   <button className="btn ghost sm" onClick={() => nav(`/session/${encodeURIComponent(m.sender)}`)}>open</button>
                   <Link className="btn ghost sm" to={`/flow?dm=${encodeURIComponent(m.sender)},operator`}>conversation</Link>
@@ -505,8 +643,8 @@ function DmThread({ a, b }: { a: string; b: string }) {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
-      <div style={{ flex: 1, overflow: "auto", padding: "16px 20px" }}>
+    <div className="flow-main">
+      <div className="flow-scroll">
         <ErrorBar error={poll.error} />
         {msgs.length === 0 ? (
           <Empty mark="↔">No direct messages between @{a} and @{b} yet.</Empty>
@@ -530,11 +668,10 @@ function DmThread({ a, b }: { a: string; b: string }) {
       </div>
 
       {other ? (
-        <div style={{ borderTop: "1px solid var(--line)", padding: "12px 20px", background: "var(--bg-panel)" }}>
-          <div style={{ display: "flex", gap: 10, alignItems: "flex-end" }}>
+        <div className="flow-composer">
+          <div className="flow-compose-row">
             <ClassSelect value={cls} onChange={setCls} />
             <textarea
-              style={{ flex: 1 }}
               rows={2}
               placeholder={`message @${other} directly`}
               value={body}
@@ -548,7 +685,7 @@ function DmThread({ a, b }: { a: string; b: string }) {
             />
             <button className="btn primary" onClick={send} disabled={!body.trim()}>send</button>
           </div>
-          {err && <div className="error-bar" style={{ marginTop: 8 }}>{err}</div>}
+          {err && <div className="error-bar flow-err">{err}</div>}
         </div>
       ) : (
         <div className="dm-observer">You are not in this conversation. To join, message either agent directly.</div>
@@ -602,21 +739,21 @@ function FlowState() {
     <div className="flow-state">
       {waiting.map((w) => (
         <div key={`w:${w.agent}:${w.on}`} className="flow-row">
-          <span className="chip mono" style={{ color: "var(--sig-normal)" }}>waiting</span>
+          <span className="chip mono flow-waiting">waiting</span>
           <span className="mono">@{w.agent}</span>
           <span className="dim">→</span>
           <span className="mono">@{w.on}</span>
           <span className="mono-meta">{relTime(w.since)} ago · “{w.snippet}”</span>
-          <span style={{ flex: 1 }} />
+          <span className="spacer" />
           <button className="btn ghost sm" onClick={() => nav(`/session/${encodeURIComponent(w.on)}`)}>open @{w.on.split("@")[0]}</button>
         </div>
       ))}
       {stuck.map(([to, g]) => (
         <div key={`s:${to}`} className="flow-row">
-          <span className="chip mono" style={{ color: "var(--sig-gate)" }}>stuck</span>
+          <span className="chip mono flow-stuck">stuck</span>
           <span className="mono">{g.count} for @{to}</span>
           <span className="mono-meta">{g.why} · oldest {relTime(g.oldest)} ago</span>
-          <span style={{ flex: 1 }} />
+          <span className="spacer" />
           {byName.get(to) && !byName.get(to)!.live && !byName.get(to)!.remote && (
             <button className="btn sm" onClick={() => void api.revive(to)} title={`start @${to} so it receives its messages`}>start again</button>
           )}
@@ -663,7 +800,7 @@ function TrailView() {
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
+    <div className="flow-main">
       <FlowState />
       <div className="trail-filters">
         <input placeholder="sender" value={fSender} onChange={(e) => setFSender(e.target.value)} />
@@ -687,7 +824,7 @@ function TrailView() {
             <div key={m.id} className="trail-row">
               <Capsule urgency={m.urgency} />
               <ClassBadge urgency={m.urgency} />
-              <span className="mono addr" style={{ fontSize: 12 }}>@{m.sender}</span>
+              <span className="mono addr trail-from">@{m.sender}</span>
               <span className="mono-meta addr">→ {m.to_display}</span>
               <span
                 className={`trail-body${open.has(m.id) ? " open" : ""}`}
@@ -737,16 +874,16 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
   const suggestions = agents.map((a) => a.name);
 
   return (
-    <div style={{ borderLeft: "1px solid var(--line)", overflow: "auto", padding: 16 }}>
+    <aside className="flow-ctx" aria-label="Channel details">
       <div className="label">Channel</div>
-      <div className="t-display" style={{ marginBottom: 4 }}>#{channel.name}</div>
-      <div className="mono-meta" style={{ marginBottom: 16 }}>
+      <div className="flow-ctx-name mono">#{channel.name}</div>
+      <div className="mono-meta flow-ctx-kind">
         {channel.kind === "repo" ? "auto · repo channel" : "custom · spans repos & nodes"}
       </div>
-      {channel.topic && <div style={{ marginBottom: 16, fontSize: 13, color: "var(--text-mid)" }}>{channel.topic}</div>}
+      {channel.topic && <div className="flow-ctx-topic">{channel.topic}</div>}
 
-      <div className="label" style={{ marginBottom: 8 }}>Members · {channel.members.length}</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+      <div className="label flow-ctx-label">Members · {channel.members.length}</div>
+      <div className="flow-chips">
         {channel.members.map((m) => (
           <span key={m} className={`chip${m === "operator" ? " op" : ""}`}>
             {m === "operator" ? "@operator" : m.includes("@") ? m : `@${m}`}
@@ -758,10 +895,9 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
 
       {isCustom && (
         <>
-          <div style={{ display: "flex", gap: 6, marginBottom: 8 }}>
+          <div className="flow-ctx-add">
             <input
               list="member-suggestions"
-              style={{ flex: 1 }}
               placeholder="@agent, name@node, @operator"
               value={adding}
               onChange={(e) => setAdding(e.target.value)}
@@ -773,13 +909,13 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
             <option value="@operator" />
             {suggestions.map((s) => <option key={s} value={`@${s}`} />)}
           </datalist>
-          <button className="btn ghost sm danger" onClick={del} style={{ marginTop: 16 }}>delete channel</button>
+          <button className="btn ghost sm danger flow-ctx-del" onClick={del}>delete channel</button>
         </>
       )}
       {!isCustom && (
         <div className="mono-meta">Aspen sets a repo channel's members to the agents running in that repo.</div>
       )}
-    </div>
+    </aside>
   );
 }
 
@@ -817,11 +953,11 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
 
   return (
     <Modal onClose={onClose} title="Forward message">
-      <div className="mono-meta" style={{ marginBottom: 12, whiteSpace: "pre-wrap", background: "var(--bg-well)", padding: 10, border: "1px solid var(--line)" }}>
+      <div className="mono-meta route-quote">
         <ClassBadge urgency={post.urgency} /> @{post.sender}: {post.body.slice(0, 200)}
       </div>
-      <div className="label" style={{ marginBottom: 8 }}>Send to</div>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+      <div className="label flow-ctx-label">Send to</div>
+      <div className="flow-chips">
         {channels.map((c) => (
           <button key={c.name} className={`chip${targets.has(`#${c.name}`) ? " op" : ""}`} onClick={() => toggle(`#${c.name}`)}>#{c.name}</button>
         ))}
@@ -830,16 +966,16 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
         ))}
         <button className={`chip${targets.has("@operator") ? " op" : ""}`} onClick={() => toggle("@operator")}>@operator</button>
       </div>
-      <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 12 }}>
+      <div className="route-as">
         <span className="label">as</span>
         <ClassSelect value={cls} onChange={setCls} />
       </div>
       {err && <div className="error-bar">{err}</div>}
       {result ? (
         <>
-          <div className="mono-meta" style={{ marginBottom: 12 }}>{result.map((n, i) => <div key={i}>{n}</div>)}</div>
+          <div className="mono-meta route-result">{result.map((n, i) => <div key={i}>{n}</div>)}</div>
           {routedChannels.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12, alignItems: "center" }}>
+            <div className="flow-chips route-open">
               <span className="mono-meta">open:</span>
               {routedChannels.map((c) => (
                 <button
@@ -858,7 +994,7 @@ function RouteDialog({ post, channels, onClose }: { post: ChannelPost; channels:
           <button className="btn primary" onClick={onClose}>done</button>
         </>
       ) : (
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <div className="route-actions">
           <button className="btn ghost" onClick={onClose}>cancel</button>
           <button className="btn primary" onClick={route} disabled={targets.size === 0}>forward to {targets.size}</button>
         </div>

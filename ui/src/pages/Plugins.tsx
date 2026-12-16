@@ -3,13 +3,16 @@
 // node's sync state, and session templates. Activation by scope (mesh,
 // node, repo, session) is unchanged: from a plugin, where it is active.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SkillsSection } from "./skillsSection";
 import { useNavigate } from "react-router-dom";
 import { api, isProjectTemplate, type ProjectTemplateSpec, type MarketSource, type PluginRegistry, type PluginRule, type CatalogPlugin, type MeshInfo, type Template, type TemplateSpec, type Board, type NodePluginStatus } from "../api";
 import { useAppData } from "../App";
 import { ErrorBar, relTime } from "../components";
+import { Modal } from "../channels";
+import { Icon } from "../icons";
+import { HeadFilter, PageHeader, Tabs } from "../pageHead";
 import { libraryIndex, pluginKey, PluginFinder, ProvidesChips, searchPlugins, titleOf, whereItLives } from "../pluginLib";
 import "./plugins.css";
 
@@ -36,10 +39,21 @@ export default function Plugins() {
   const [params, setParams] = useSearchParams();
   const [reg, setReg] = useState<PluginRegistry | null>(null);
   const [mesh, setMesh] = useState<MeshInfo | null>(null);
+  const [skillCount, setSkillCount] = useState<number | null>(null);
+  const [templateCount, setTemplateCount] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(params.get("plugin")); // "plugin@market"
-  const tab: Tab = (TABS.find((t) => t.id === params.get("tab"))?.id ?? (params.get("plugin") ? "library" : "library")) as Tab;
+  // Each tab keeps its own filter, typed in the head.
+  const [filters, setFilters] = useState<Record<Tab, string>>({ library: "", browse: "", marketplaces: "", skills: "", templates: "" });
+  // The head's creation actions: the add-marketplace dialog here, and a
+  // count each section watches to open its own editor.
+  const [adding, setAdding] = useState(false);
+  const [ask, setAsk] = useState<string | null>(null); // a just-added marketplace awaiting "store or library?"
+  const [newSkill, setNewSkill] = useState(0);
+  const [importSkill, setImportSkill] = useState(0);
+  const [newTemplate, setNewTemplate] = useState(0);
+  const tab: Tab = (TABS.find((t) => t.id === params.get("tab"))?.id ?? "library") as Tab;
   const setTab = (t: Tab) => {
     const next = new URLSearchParams(params);
     next.set("tab", t);
@@ -56,6 +70,9 @@ export default function Plugins() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : "failed to load");
     }
+    // The Skills and Templates counts in the tabs; each section loads its own list.
+    void api.librarySkills().then((s) => setSkillCount(s.length)).catch(() => {});
+    void api.templates().then((t) => setTemplateCount(t.filter((x) => !x.deleted).length)).catch(() => {});
   }
   useEffect(() => {
     void load();
@@ -89,6 +106,14 @@ export default function Plugins() {
       setErr(`library: ${e instanceof Error ? e.message : "failed"}`);
     }
   }
+  async function setLibrary(name: string, library: "all" | "picked" | null) {
+    try {
+      await api.setMarketplaceLibrary(name, library);
+      await load();
+    } catch (e) {
+      setErr(`library: ${e instanceof Error ? e.message : "failed"}`);
+    }
+  }
 
   const nodes = useMemo(() => {
     const set = new Set<string>();
@@ -111,13 +136,24 @@ export default function Plugins() {
   const lib = useMemo(() => libraryIndex(reg), [reg]);
   const rulesFor = (p: CatalogPlugin) => (reg?.rules ?? []).filter((r) => r.marketplace === p.marketplace && r.plugin === p.name);
   const opened = catalog.find((p) => pluginKey(p.marketplace, p.name) === open);
-  const counts: Record<Tab, string> = {
-    library: `${lib.size}`,
-    browse: `${catalog.length}`,
-    marketplaces: `${reg?.marketplaces.length ?? 0}`,
-    skills: "",
-    templates: "",
+  const counts: Record<Tab, number | null> = {
+    library: reg ? lib.size : null,
+    browse: reg ? catalog.length : null,
+    marketplaces: reg ? reg.marketplaces.length : null,
+    skills: skillCount,
+    templates: templateCount,
   };
+  const q = filters[tab];
+  const setQ = (v: string) => setFilters((f) => ({ ...f, [tab]: v }));
+  const filterHint: Partial<Record<Tab, string>> = {
+    library: "Filter the library",
+    browse: "Search plugins",
+    skills: "Filter skills",
+    templates: "Filter templates",
+  };
+
+  const asked = ask ? reg?.marketplaces.find((m) => m.name === ask) : null;
+  const askCount = ask ? catalog.filter((p) => p.marketplace === ask).length : 0;
 
   const matrix = opened && (
     <Matrix
@@ -132,55 +168,183 @@ export default function Plugins() {
     />
   );
 
-  return (
-    <div className="stage-body plugins-page">
-      <h1>Plugins</h1>
-      <p className="dim">
-        Your <b>library</b> holds the plugins you picked; the <b>marketplaces</b> are where you find them. Turn a
-        plugin on for the mesh, a node, a repo, or one agent. Each node caches the plugins its agents need and starts
-        them with <code>--plugin-dir</code>. A running agent keeps the version it started with.
-      </p>
-      <div className="pl-tabs" role="tablist">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`pl-tab${tab === t.id ? " active" : ""}`} onClick={() => setTab(t.id)}>
-            {t.label}
-            {counts[t.id] && <span className="mono-meta"> {counts[t.id]}</span>}
+  const addMarketplace = (
+    <button className={`btn${tab === "marketplaces" ? " primary" : ""}`} onClick={() => setAdding(true)}>
+      <Icon name="plus" size={15} />
+      Add marketplace
+    </button>
+  );
+  const actions = (
+    <>
+      {filterHint[tab] && <HeadFilter value={q} onChange={setQ} placeholder={filterHint[tab]!} />}
+      {(tab === "library" || tab === "browse" || tab === "marketplaces") && addMarketplace}
+      {tab === "skills" && (
+        <>
+          <button className="btn ghost" onClick={() => setImportSkill((n) => n + 1)} title="Read a SKILL.md file: its name and description come from its frontmatter.">
+            Import SKILL.md
           </button>
-        ))}
-      </div>
-      <ErrorBar error={err} />
-      {note && <div className="mono-meta" style={{ margin: "4px 0 8px" }}>{note}</div>}
+          <button className="btn primary" onClick={() => setNewSkill((n) => n + 1)}>
+            <Icon name="plus" size={15} />
+            New skill
+          </button>
+        </>
+      )}
+      {tab === "templates" && (
+        <button className="btn primary" onClick={() => setNewTemplate((n) => n + 1)}>
+          <Icon name="plus" size={15} />
+          New template
+        </button>
+      )}
+    </>
+  );
 
-      {tab === "library" && (
-        <LibraryTab
-          reg={reg}
-          lib={lib}
-          catalog={catalog}
-          rulesFor={rulesFor}
-          open={open}
-          setOpen={setOpen}
-          matrix={matrix}
-          onRemove={(p) => void shelve(p, false)}
-          onBrowse={() => setTab("browse")}
+  return (
+    <>
+      <PageHeader
+        className="plugins-head"
+        title="Plugins"
+        tabs={<Tabs label="Plugins" items={TABS.map((t) => ({ ...t, count: counts[t.id] }))} value={tab} onChange={setTab} />}
+        actions={actions}
+      />
+      <div className="stage-body plugins-page">
+        {(tab === "library" || tab === "browse" || tab === "marketplaces") && (
+          <p className="page-lede">
+            Your <b>library</b> holds the plugins you picked, and the <b>marketplaces</b> are where you find them. Turn a plugin on for the mesh, a node, a
+            repo, or one agent. Each node caches the plugins its agents need. A running agent keeps the version it started with.
+          </p>
+        )}
+        <ErrorBar error={err} />
+        {note && <div className="mono-meta pl-note">{note}</div>}
+        {asked && askCount > 0 && (
+          <div className="strip pl-ask">
+            <span>
+              <b>{asked.name}</b> offers {askCount} {askCount === 1 ? "plugin" : "plugins"}. How much of it do you want in your library?
+            </span>
+            <span className="pl-ask-actions">
+              <button className={`btn sm${askCount > 24 ? " primary" : ""}`} onClick={() => { void setLibrary(asked.name, "picked"); setAsk(null); }}>
+                browse and pick
+              </button>
+              <button className={`btn sm${askCount <= 24 ? " primary" : ""}`} onClick={() => { void setLibrary(asked.name, "all"); setAsk(null); }}>
+                add all {askCount} to the library
+              </button>
+            </span>
+          </div>
+        )}
+
+        {tab === "library" && (
+          <LibraryTab
+            reg={reg}
+            lib={lib}
+            catalog={catalog}
+            q={filters.library}
+            rulesFor={rulesFor}
+            open={open}
+            setOpen={setOpen}
+            matrix={matrix}
+            onRemove={(p) => void shelve(p, false)}
+            onBrowse={() => setTab("browse")}
+            onAdd={() => setAdding(true)}
+          />
+        )}
+        {tab === "browse" && (
+          <BrowseTab
+            catalog={catalog}
+            lib={lib}
+            q={filters.browse}
+            marketplaces={(reg?.marketplaces ?? []).map((m) => m.name)}
+            open={open}
+            setOpen={setOpen}
+            matrix={matrix}
+            onShelve={shelve}
+            onInspected={load}
+            setErr={setErr}
+          />
+        )}
+        {tab === "marketplaces" && <MarketplacesTab reg={reg} lib={lib} reload={load} setErr={setErr} setLibrary={setLibrary} />}
+        {tab === "skills" && <SkillsSection q={filters.skills} newSkill={newSkill} importSkill={importSkill} onChanged={load} />}
+        {tab === "templates" && <TemplatesSection catalog={catalog} lib={lib} q={filters.templates} newTemplate={newTemplate} editId={params.get("edit")} onChanged={load} />}
+      </div>
+      {adding && (
+        <AddMarketplaceDialog
+          onClose={() => setAdding(false)}
+          onAdded={async (name) => {
+            setAdding(false);
+            setAsk(name);
+            setNote(`added ${name}; syncing…`);
+            window.setTimeout(() => void load(), 3000);
+            window.setTimeout(() => void load(), 10000);
+            await load();
+          }}
         />
       )}
-      {tab === "browse" && (
-        <BrowseTab
-          catalog={catalog}
-          lib={lib}
-          marketplaces={(reg?.marketplaces ?? []).map((m) => m.name)}
-          open={open}
-          setOpen={setOpen}
-          matrix={matrix}
-          onShelve={shelve}
-          onInspected={load}
-          setErr={setErr}
-        />
-      )}
-      {tab === "marketplaces" && <MarketplacesTab reg={reg} lib={lib} reload={load} setErr={setErr} setNote={setNote} />}
-      {tab === "skills" && <SkillsSection />}
-      {tab === "templates" && <TemplatesSection catalog={catalog} lib={lib} editId={params.get("edit")} />}
-    </div>
+    </>
+  );
+}
+
+/** Add a marketplace: its name and where it lives. Once it syncs, the page
+ *  asks how much of it to put in the library. */
+function AddMarketplaceDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string) => Promise<void> }) {
+  const [mName, setMName] = useState("");
+  const [mKind, setMKind] = useState<"github" | "git" | "directory">("github");
+  const [mValue, setMValue] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function add() {
+    const name = mName.trim();
+    const v = mValue.trim();
+    if (!name || !v) return;
+    const source: MarketSource =
+      mKind === "github" ? { source: "github", repo: v } : mKind === "git" ? { source: "git", url: v } : { source: "directory", path: v };
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.putMarketplace(name, source);
+      await onAdded(name);
+    } catch (e) {
+      setErr(`add: ${e instanceof Error ? e.message : "failed"}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Add marketplace" onClose={onClose}>
+      <form
+        className="pl-dialog"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void add();
+        }}
+      >
+        <ErrorBar error={err} />
+        <label className="pl-field">
+          <span className="label">Name</span>
+          <input value={mName} onChange={(e) => setMName(e.target.value)} placeholder="for example, official" spellCheck={false} autoFocus />
+        </label>
+        <label className="pl-field">
+          <span className="label">Where it lives</span>
+          <select value={mKind} onChange={(e) => setMKind(e.target.value as typeof mKind)}>
+            <option value="github">GitHub owner/repo</option>
+            <option value="git">git URL</option>
+            <option value="directory">directory on this node</option>
+          </select>
+        </label>
+        <label className="pl-field">
+          <span className="label">{mKind === "github" ? "Repository" : mKind === "git" ? "URL" : "Path"}</span>
+          <input
+            className="mono"
+            placeholder={mKind === "github" ? "anthropics/claude-plugins-official" : mKind === "git" ? "https://…/marketplace.git" : "/path/to/marketplace"}
+            value={mValue}
+            onChange={(e) => setMValue(e.target.value)}
+            spellCheck={false}
+          />
+          {mKind === "directory" && <span className="mono-meta">A directory exists only on this node. Other nodes need the marketplace as a git repository.</span>}
+        </label>
+        <div className="pl-dialog-actions">
+          <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn primary" disabled={busy || !mName.trim() || !mValue.trim()}>{busy ? "Adding…" : "Add marketplace"}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -189,24 +353,27 @@ function LibraryTab({
   reg,
   lib,
   catalog,
+  q,
   rulesFor,
   open,
   setOpen,
   matrix,
   onRemove,
   onBrowse,
+  onAdd,
 }: {
   reg: PluginRegistry | null;
   lib: Map<string, string>;
   catalog: CatalogPlugin[];
+  q: string;
   rulesFor: (p: CatalogPlugin) => PluginRule[];
   open: string | null;
   setOpen: (k: string | null) => void;
   matrix: React.ReactNode;
   onRemove: (p: CatalogPlugin) => void;
   onBrowse: () => void;
+  onAdd: () => void;
 }) {
-  const [q, setQ] = useState("");
   const rows = catalog
     .filter((p) => lib.has(pluginKey(p.marketplace, p.name)))
     .filter((p) => !q || `${p.name} ${p.display_name ?? ""} ${p.description ?? ""} ${p.marketplace} ${p.author ?? ""}`.toLowerCase().includes(q.toLowerCase()))
@@ -214,17 +381,16 @@ function LibraryTab({
   if (!reg) return <div className="dim">loading…</div>;
   return (
     <>
-      {lib.size > 12 && <input className="plg-search" placeholder="filter your library" value={q} onChange={(e) => setQ(e.target.value)} />}
-      <div className="plg-table-wrap">
+      <div className="plg-table-wrap pl-card-table">
         <table className="plg-table">
           <thead>
             <tr>
-              <th>plugin</th>
-              <th>marketplace</th>
-              <th>version</th>
-              <th>active for</th>
-              <th>in library</th>
-              <th></th>
+              <th>Plugin</th>
+              <th>Marketplace</th>
+              <th>Version</th>
+              <th>Active for</th>
+              <th>In library</th>
+              <th><span className="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -243,7 +409,7 @@ function LibraryTab({
                   <td className="mono-meta">{p.marketplace}</td>
                   <td className="mono-meta" title={p.cached.length ? `cached here: ${p.cached.join(", ")}` : "not cached on this node"}>
                     {p.current}
-                    {p.cached.length ? "" : " · not cached"}
+                    {p.cached.length ? "" : <div>not cached</div>}
                   </td>
                   <td className="mono-meta">
                     {on.length === 0 ? "nowhere" : on.map((r) => (r.scope_kind === "mesh" ? "mesh" : `${r.scope_kind}:${r.scope}`)).join(" · ")}
@@ -263,14 +429,16 @@ function LibraryTab({
               <tr>
                 <td colSpan={6} className="dim">
                   {catalog.length === 0 ? (
-                    "no plugins yet — add a marketplace"
+                    <>
+                      No plugins yet. To find some, <button className="linklike" onClick={onAdd}>add a marketplace</button>.
+                    </>
                   ) : lib.size === 0 ? (
                     <>
-                      your library is empty —{" "}
-                      <button className="linklike" onClick={onBrowse}>browse the marketplaces</button> and add the plugins you want
+                      Your library is empty. To fill it,{" "}
+                      <button className="linklike" onClick={onBrowse}>browse the marketplaces</button> and add the plugins you want.
                     </>
                   ) : (
-                    "nothing in your library matches"
+                    "Nothing in your library matches."
                   )}
                 </td>
               </tr>
@@ -279,7 +447,7 @@ function LibraryTab({
         </table>
       </div>
       {lib.size > 0 && (
-        <p className="mono-meta dim" style={{ marginTop: 8 }}>
+        <p className="pl-foot">
           A plugin stays here while a rule names it. A marketplace with 24 or fewer plugins is here in full, unless you
           change that on the Marketplaces tab.
         </p>
@@ -295,6 +463,7 @@ const PAGE = 40;
 function BrowseTab({
   catalog,
   lib,
+  q,
   marketplaces,
   open,
   setOpen,
@@ -305,6 +474,7 @@ function BrowseTab({
 }: {
   catalog: CatalogPlugin[];
   lib: Map<string, string>;
+  q: string;
   marketplaces: string[];
   open: string | null;
   setOpen: (k: string | null) => void;
@@ -313,7 +483,6 @@ function BrowseTab({
   onInspected: () => Promise<void>;
   setErr: (e: string | null) => void;
 }) {
-  const [q, setQ] = useState("");
   const [cat, setCat] = useState<string | null>(null);
   const [market, setMarket] = useState<string>("");
   const [author, setAuthor] = useState<string>("");
@@ -360,7 +529,6 @@ function BrowseTab({
   return (
     <>
       <div className="pl-browse-bar">
-        <input className="plg-search" type="search" placeholder="search name, description, publisher, category" value={q} onChange={(e) => setQ(e.target.value)} />
         {marketplaces.length > 1 && (
           <select value={market} onChange={(e) => setMarket(e.target.value)} title="marketplace">
             <option value="">every marketplace</option>
@@ -390,7 +558,7 @@ function BrowseTab({
         ))}
       </div>
       {matrix}
-      <div className="mono-meta dim" style={{ margin: "6px 0" }}>
+      <div className="mono-meta dim pl-count">
         {list.length} {list.length === 1 ? "plugin" : "plugins"}
         {q.trim() ? ` matching “${q.trim()}”` : ""}
       </div>
@@ -423,7 +591,7 @@ function BrowseTab({
                 <ProvidesChips p={p.provides} unknown="contents known once fetched" />
               </div>
               <div className="pl-card-actions">
-                {!why && <button className="btn sm primary" onClick={() => void onShelve(p, true)}>add to library</button>}
+                {!why && <button className="btn sm" onClick={() => void onShelve(p, true)}>add to library</button>}
                 {why === "picked" && <button className="btn ghost sm" onClick={() => void onShelve(p, false)}>remove from library</button>}
                 <button className="btn sm" onClick={() => setOpen(open === k ? null : k)} title="choose where it is on: the mesh, nodes, repos, or agents (adds it to your library)">
                   {open === k ? "close" : "activate…"}
@@ -439,36 +607,32 @@ function BrowseTab({
         })}
       </div>
       {list.length > shown && (
-        <div style={{ margin: "10px 0" }}>
+        <div className="pl-more">
           <button className="btn sm" onClick={() => setShown((n) => n + PAGE)}>show {Math.min(PAGE, list.length - shown)} more</button>
           <span className="mono-meta dim"> of {list.length - shown} left</span>
         </div>
       )}
-      {catalog.length === 0 && <div className="dim">no plugins yet — add a marketplace on the Marketplaces tab</div>}
+      {catalog.length === 0 && <div className="dim">No plugins yet. To find some, add a marketplace.</div>}
     </>
   );
 }
 
-/** Marketplaces: each one's library setting and counts, adding one (which
- *  asks how much of it to shelve), and every node's sync state (L-7). */
+/** Marketplaces: each one's library setting and counts, and every node's
+ *  sync state (L-7). Adding one is a dialog from the page head. */
 function MarketplacesTab({
   reg,
   lib,
   reload,
   setErr,
-  setNote,
+  setLibrary,
 }: {
   reg: PluginRegistry | null;
   lib: Map<string, string>;
   reload: () => Promise<void>;
   setErr: (e: string | null) => void;
-  setNote: (n: string | null) => void;
+  setLibrary: (name: string, library: "all" | "picked" | null) => Promise<void>;
 }) {
-  const [mName, setMName] = useState("");
-  const [mKind, setMKind] = useState<"github" | "git" | "directory">("github");
-  const [mValue, setMValue] = useState("");
   const [removeAsk, setRemoveAsk] = useState<string | null>(null);
-  const [ask, setAsk] = useState<string | null>(null); // a just-added marketplace awaiting "store or library?"
   const [status, setStatus] = useState<NodePluginStatus[] | null>(null);
   const [syncing, setSyncing] = useState<string | null>(null); // "mesh" | node
   const [results, setResults] = useState<{ node: string; ok: boolean; error?: string; errors?: Record<string, string> | null }[] | null>(null);
@@ -502,55 +666,11 @@ function MarketplacesTab({
       setSyncing(null);
     }
   }
-  async function addMarketplace() {
-    const name = mName.trim();
-    const v = mValue.trim();
-    if (!name || !v) return;
-    const source: MarketSource =
-      mKind === "github" ? { source: "github", repo: v } : mKind === "git" ? { source: "git", url: v } : { source: "directory", path: v };
-    try {
-      await api.putMarketplace(name, source);
-      setMName("");
-      setMValue("");
-      setAsk(name);
-      setNote(`added ${name}; syncing…`);
-      window.setTimeout(() => void reload(), 3000);
-      window.setTimeout(() => void reload(), 10000);
-      await reload();
-    } catch (e) {
-      setErr(`add: ${e instanceof Error ? e.message : "failed"}`);
-    }
-  }
-  async function setLibrary(name: string, library: "all" | "picked" | null) {
-    try {
-      await api.setMarketplaceLibrary(name, library);
-      await reload();
-    } catch (e) {
-      setErr(`library: ${e instanceof Error ? e.message : "failed"}`);
-    }
-  }
 
-  const asked = ask ? reg?.marketplaces.find((m) => m.name === ask) : null;
-  const askCount = ask ? catalog.filter((p) => p.marketplace === ask).length : 0;
   const nodeStates = status ?? [];
 
   return (
     <>
-      {asked && askCount > 0 && (
-        <div className="strip pl-ask">
-          <span>
-            <b>{asked.name}</b> offers {askCount} {askCount === 1 ? "plugin" : "plugins"}. How much of it do you want in your library?
-          </span>
-          <span className="pl-ask-actions">
-            <button className={`btn sm${askCount > 24 ? " primary" : ""}`} onClick={() => { void setLibrary(asked.name, "picked"); setAsk(null); }}>
-              browse and pick
-            </button>
-            <button className={`btn sm${askCount <= 24 ? " primary" : ""}`} onClick={() => { void setLibrary(asked.name, "all"); setAsk(null); }}>
-              add all {askCount} to the library
-            </button>
-          </span>
-        </div>
-      )}
       <div className="mk-list">
         {(reg?.marketplaces ?? []).map((m) => {
           const at = reg?.catalog.synced_at?.[m.name];
@@ -566,7 +686,7 @@ function MarketplacesTab({
                 {count} offered · {inLib} in library{at ? ` · synced here ${relTime(at)} ago` : " · not synced here yet"}
               </span>
               {e && <span className="error-text mono-meta" title={e}>sync error here: {e}</span>}
-              <span style={{ flex: 1 }} />
+              <span className="spacer" />
               <label className="mono-meta pl-libsel" title="how much of this marketplace is in your library">
                 <select value={m.library ?? ""} onChange={(ev) => void setLibrary(m.name, (ev.target.value || null) as "all" | "picked" | null)}>
                   <option value="">by size ({count === 0 ? "decided once it offers plugins" : whole ? "all — 24 or fewer" : "picked — over 24"})</option>
@@ -586,33 +706,16 @@ function MarketplacesTab({
             </div>
           );
         })}
-        {(reg?.marketplaces ?? []).length === 0 && <div className="dim">no marketplaces yet — add one below</div>}
+        {(reg?.marketplaces ?? []).length === 0 && <div className="dim mk-empty">No marketplaces yet. To add one, use <b>Add marketplace</b>.</div>}
       </div>
-      <div className="mk-add">
-        <input placeholder="name (e.g. official)" value={mName} onChange={(e) => setMName(e.target.value)} />
-        <select value={mKind} onChange={(e) => setMKind(e.target.value as typeof mKind)}>
-          <option value="github">GitHub owner/repo</option>
-          <option value="git">git URL</option>
-          <option value="directory">directory on this node</option>
-        </select>
-        <input
-          className="mono"
-          style={{ minWidth: 0, flex: "1 1 260px" }}
-          placeholder={mKind === "github" ? "anthropics/claude-plugins-official" : mKind === "git" ? "https://…/marketplace.git" : "/path/to/marketplace"}
-          value={mValue}
-          onChange={(e) => setMValue(e.target.value)}
-        />
-        <button className="btn primary sm" disabled={!mName.trim() || !mValue.trim()} onClick={() => void addMarketplace()}>add marketplace</button>
-      </div>
-      {mKind === "directory" && <div className="mono-meta dim" style={{ marginTop: 4 }}>A directory exists only on this node; other nodes need the marketplace as a git repository.</div>}
 
       <h2>On each node</h2>
-      <p className="dim" style={{ marginTop: 0 }}>
+      <p className="page-lede pl-sub">
         Every node keeps its own copy of each marketplace and caches the plugins its agents use. <b>Sync the mesh</b>{" "}
         sends this node's marketplaces and rules to every node, then each one fetches and reports back.
       </p>
-      <div className="mk-add" style={{ marginTop: 0 }}>
-        <button className="btn sm primary" disabled={!!syncing} onClick={() => void syncMesh()}>{syncing === "mesh" ? "syncing every node…" : "sync the mesh"}</button>
+      <div className="mk-add">
+        <button className="btn sm" disabled={!!syncing} onClick={() => void syncMesh()}>{syncing === "mesh" ? "syncing every node…" : "sync the mesh"}</button>
         <button className="btn ghost sm" onClick={() => void loadStatus()}>refresh</button>
       </div>
       {results && (
@@ -637,7 +740,7 @@ function MarketplacesTab({
               <div className="pl-node-head">
                 <span className="mono mk-name">{name}</span>
                 <span className="mono-meta">{n.ok ? (n.status?.version ? `v${n.status.version}` : n.legacy ? "older version" : "") : `unreachable — ${n.error ?? "no answer"}`}</span>
-                <span style={{ flex: 1 }} />
+                <span className="spacer" />
                 {n.ok && name && (
                   <button className="btn ghost sm" disabled={!!syncing} onClick={() => void syncMesh(name)}>{syncing === name ? "syncing…" : "sync this node"}</button>
                 )}
@@ -751,8 +854,8 @@ function Matrix({
         <span className="label">
           {plugin.name}@{plugin.marketplace} — where it is active
         </span>
-        <span style={{ flex: 1 }} />
-        <label className="mono-meta" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+        <span className="spacer" />
+        <label className="mono-meta mx-pin">
           pin new rules to
           <select value={pin} onChange={(e) => setPin(e.target.value)}>
             <option value="">newest cached</option>
@@ -763,7 +866,7 @@ function Matrix({
         </label>
         <button className="btn ghost sm" onClick={onClose}>close</button>
       </div>
-      <p className="dim" style={{ margin: "4px 0 8px" }}>
+      <p className="dim mx-lede">
         When an agent starts, the most specific rule decides: <b>off</b> for one agent beats <b>on</b> for the mesh.
         Repos match by git origin, or by name across nodes.
       </p>
@@ -788,8 +891,23 @@ function Matrix({
 
 
 /** Session templates (PLUGINS.md §templates): named recipes, synced
- *  mesh-wide, spawned from Now's panel, the palette, or the CLI. */
-function TemplatesSection({ catalog, lib, editId }: { catalog: CatalogPlugin[]; lib: Map<string, string>; editId?: string | null }) {
+ *  mesh-wide, spawned from Now's panel, the palette, or the CLI. New and
+ *  edit open the editor as a dialog. */
+function TemplatesSection({
+  catalog,
+  lib,
+  q,
+  newTemplate,
+  editId,
+  onChanged,
+}: {
+  catalog: CatalogPlugin[];
+  lib: Map<string, string>;
+  q: string;
+  newTemplate: number;
+  editId?: string | null;
+  onChanged: () => void;
+}) {
   const nav = useNavigate();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [boards, setBoards] = useState<Board[]>([]);
@@ -821,15 +939,24 @@ function TemplatesSection({ catalog, lib, editId }: { catalog: CatalogPlugin[]; 
     return () => window.clearInterval(t);
   }, []);
   const blank = (): Template => ({ id: `t-${Date.now().toString(36)}`, name: "", spec: { permission: "ask", plugins: [] }, updated_at: 0 });
+  // The head's New template: a press after this section mounted.
+  const seen = useRef(newTemplate);
+  useEffect(() => {
+    if (newTemplate === seen.current) return;
+    seen.current = newTemplate;
+    setEditing(blank());
+  }, [newTemplate]);
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? templates.filter((t) => `${t.name} ${t.spec.repo ?? ""} ${t.spec.model ?? ""} ${t.spec.charter ?? ""}`.toLowerCase().includes(needle)) : templates;
   return (
     <>
-      <h2>Templates</h2>
-      <p className="dim">
-        A template saves how to start an agent: repo, model, permission mode, charter, extra args, plugins, and the project it joins. Start one from the New agent dialog, the command palette, or <code>aspen session new --template</code>. Templates sync across the mesh like projects.
+      <p className="page-lede">
+        A template saves how to start an agent: repo, model, permission mode, charter, extra args, plugins, and the project it joins. To start one, use the
+        New agent dialog, the command palette, or <code>aspen session new --template</code>. Templates sync across the mesh like projects.
       </p>
       <ErrorBar error={err} />
       <div className="mk-list">
-        {templates.map((t) => (
+        {shown.map((t) => (
           <div className="mk-row" key={t.id}>
             <span className="mono mk-name">{t.name}</span>
             {isProjectTemplate(t) ? (
@@ -849,7 +976,7 @@ function TemplatesSection({ catalog, lib, editId }: { catalog: CatalogPlugin[]; 
               {t.spec.node ? ` · on ${t.spec.node} only` : " · any node"}
             </span>
             )}
-            <span style={{ flex: 1 }} />
+            <span className="spacer" />
             {isProjectTemplate(t) ? (
               <button className="btn primary sm" onClick={() => nav("/projects")} title="start the team from New project, on the Projects page">start…</button>
             ) : (
@@ -861,7 +988,7 @@ function TemplatesSection({ catalog, lib, editId }: { catalog: CatalogPlugin[]; 
             {removeAsk === t.id ? (
               <span className="inline-confirm">
                 <span className="mono-meta">remove {t.name}?</span>
-                <button className="btn sm" onClick={async () => { await api.deleteTemplate(t.id).catch(() => {}); setRemoveAsk(null); await load(); }}>yes</button>
+                <button className="btn sm" onClick={async () => { await api.deleteTemplate(t.id).catch(() => {}); setRemoveAsk(null); await load(); onChanged(); }}>yes</button>
                 <button className="btn sm" onClick={() => setRemoveAsk(null)}>no</button>
               </span>
             ) : (
@@ -869,24 +996,24 @@ function TemplatesSection({ catalog, lib, editId }: { catalog: CatalogPlugin[]; 
             )}
           </div>
         ))}
-        {templates.length === 0 && <div className="dim">no templates yet</div>}
+        {templates.length === 0 && <div className="dim mk-empty">No templates yet. To make one, use <b>New template</b>.</div>}
+        {templates.length > 0 && shown.length === 0 && <div className="dim mk-empty">No template matches.</div>}
       </div>
-      {editing ? (
-        <TemplateEditor
-          t={editing}
-          catalog={catalog}
-          lib={lib}
-          boards={boards}
-          onClose={() => setEditing(null)}
-          onSaved={async () => {
-            setEditing(null);
-            await load();
-          }}
-        />
-      ) : (
-        <div className="mk-add">
-          <button className="btn sm" onClick={() => setEditing(blank())}>new template</button>
-        </div>
+      {editing && (
+        <Modal guard title={editing.name ? `Edit ${editing.name}` : "New template"} onClose={() => setEditing(null)}>
+          <TemplateEditor
+            t={editing}
+            catalog={catalog}
+            lib={lib}
+            boards={boards}
+            onClose={() => setEditing(null)}
+            onSaved={async () => {
+              setEditing(null);
+              await load();
+              onChanged();
+            }}
+          />
+        </Modal>
       )}
     </>
   );
@@ -932,43 +1059,38 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
   }
   return (
     <form
-      className="strip tpl-editor"
+      className="tpl-editor"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span className="label">{t.name ? `Edit ${t.name}` : "New template"}</span>
-        <span style={{ flex: 1 }} />
-        <button type="button" className="btn ghost sm" onClick={onClose}>close</button>
-      </div>
       <ErrorBar error={err} />
       <div className="grid cols">
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Template name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, reviewer" />
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Default agent name (optional)</span>
           <input value={spec.name ?? ""} onChange={(e) => set({ name: e.target.value })} placeholder="for example, review" spellCheck={false} />
         </label>
       </div>
       <div className="grid cols">
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Repo (handle, folder name, origin URL, or path; leave blank to ask)</span>
           <input className="mono" value={spec.repo ?? ""} onChange={(e) => set({ repo: e.target.value })} placeholder="hub" spellCheck={false} />
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Model (optional)</span>
           <input value={spec.model ?? ""} onChange={(e) => set({ model: e.target.value })} placeholder="default" spellCheck={false} />
         </label>
       </div>
-      <label style={{ display: "grid", gap: 4 }}>
+      <label className="pl-field">
         <span className="label">Charter (optional)</span>
         <textarea rows={3} value={spec.charter ?? ""} onChange={(e) => set({ charter: e.target.value })} placeholder="what agents from this template are here to do" />
       </label>
-      <label style={{ display: "grid", gap: 4 }}>
+      <label className="pl-field">
         <span className="label">Starter prompt (optional): the agent's first message after it starts</span>
         <textarea
           rows={4}
@@ -979,7 +1101,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
         <span className="mono-meta">{"{{name}} {{node}} {{repo}} {{project}} {{charter}}"} are filled in when it starts</span>
       </label>
       <div className="grid cols">
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Where it can start</span>
           <select value={spec.node ?? ""} onChange={(e) => set({ node: e.target.value || undefined })}>
             <option value="">any node (mesh-wide)</option>
@@ -988,7 +1110,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
             ))}
           </select>
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Effort (Claude)</span>
           <select value={spec.effort ?? ""} onChange={(e) => set({ effort: e.target.value || undefined })}>
             <option value="">default</option>
@@ -999,7 +1121,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
         </label>
       </div>
       <div className="grid cols">
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Runtime</span>
           <select value={spec.harness ?? ""} onChange={(e) => set({ harness: (e.target.value || undefined) as TemplateSpec["harness"] })}>
             <option value="">repo default</option>
@@ -1007,11 +1129,11 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
             <option value="codex">codex</option>
           </select>
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Extra runtime args (optional)</span>
           <input className="mono" value={spec.extra_args ?? ""} onChange={(e) => set({ extra_args: e.target.value })} placeholder="--chrome" spellCheck={false} />
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Permissions</span>
           <select value={spec.permission ?? "ask"} onChange={(e) => set({ permission: e.target.value as "ask" | "skip" })}>
             <option value="ask">ask (route prompts to the console)</option>
@@ -1019,7 +1141,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
           </select>
         </label>
       </div>
-      <div style={{ display: "grid", gap: 4 }}>
+      <div className="pl-field">
         <span className="label">Plugins (turned on for each agent this template starts)</span>
         <div className="tpl-plugins">
           {catalog.length === 0 && <span className="dim">no plugins yet</span>}
@@ -1037,7 +1159,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
         )}
       </div>
       <div className="grid cols">
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Project (optional)</span>
           <select value={spec.board?.id ?? ""} onChange={(e) => set({ board: e.target.value ? { id: e.target.value, mode: spec.board?.mode ?? "fill" } : null })}>
             <option value="">— none —</option>
@@ -1046,7 +1168,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
             ))}
           </select>
         </label>
-        <label style={{ display: "grid", gap: 4 }}>
+        <label className="pl-field">
           <span className="label">Placement</span>
           <select value={spec.board?.mode ?? "fill"} onChange={(e) => set({ board: spec.board ? { ...spec.board, mode: e.target.value as "fill" | "right" | "down" } : null })} disabled={!spec.board}>
             <option value="fill">first empty pane, or a new pane on the right</option>
@@ -1055,9 +1177,9 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
           </select>
         </label>
       </div>
-      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>cancel</button>
-        <button type="submit" className="btn primary" disabled={busy}>{busy ? "saving…" : "save template"}</button>
+      <div className="pl-dialog-actions">
+        <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn primary" disabled={busy}>{busy ? "Saving…" : "Save template"}</button>
       </div>
     </form>
   );

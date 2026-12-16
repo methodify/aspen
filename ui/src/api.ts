@@ -1344,6 +1344,9 @@ export interface Channel {
   /** member addresses (bare names, `name@node`, or `operator`) */
   members: string[];
   member_count: number | null;
+  /** The channel's last message, unix seconds (v0.62); absent from older
+   *  nodes and for a channel with no message. */
+  last_at?: number | null;
 }
 
 /** One logical channel post — a fan-out collapsed to a single entry. */

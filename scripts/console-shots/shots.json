@@ -51,7 +51,7 @@
   "name": "d-mesh",
   "path": "/mesh",
   "dark": true,
-  "wait": 6000,
+  "wait": 12000,
   "w": 1440,
   "h": 900
  },
@@ -59,7 +59,7 @@
   "name": "l-mesh",
   "path": "/mesh",
   "dark": false,
-  "wait": 6000,
+  "wait": 12000,
   "w": 1440,
   "h": 900
  },
@@ -78,6 +78,59 @@
   "wait": 6000,
   "w": 1440,
   "h": 900
+ },
+ {
+  "name": "d-mesh-setup",
+  "path": "/mesh?view=setup",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-mesh-setup",
+  "path": "/mesh?view=setup",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "d-mesh-add",
+  "path": "/mesh",
+  "dark": true,
+  "wait": 12000,
+  "w": 1440,
+  "h": 900,
+  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Add repository')?.click();"
+ },
+ {
+  "name": "l-mesh-import",
+  "path": "/mesh",
+  "dark": false,
+  "wait": 12000,
+  "w": 1440,
+  "h": 900,
+  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Import')?.click();"
+ },
+ {
+  "name": "d-mesh-row",
+  "path": "/mesh",
+  "dark": true,
+  "wait": 20000,
+  "w": 1440,
+  "h": 900,
+  "js": "document.querySelector('.mesh-repo-chev')?.click();",
+  "after": 4000
+ },
+ {
+  "name": "l-mesh-menu",
+  "path": "/mesh",
+  "dark": false,
+  "wait": 12000,
+  "w": 1440,
+  "h": 900,
+  "js": "document.querySelector('.mesh-repo-row [aria-haspopup=menu]')?.click();"
  },
  {
   "name": "d-history",
@@ -347,6 +400,15 @@
  {
   "name": "p-mesh",
   "path": "/mesh",
+  "dark": true,
+  "wait": 12000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-mesh-setup",
+  "path": "/mesh?view=setup",
   "dark": true,
   "wait": 6000,
   "w": 390,
