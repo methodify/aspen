@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-16: the console redesign, Workbench (v0.62.0, queued)
+## Shipped — 2026-12-16: the console redesign, Workbench (v0.62.0)
 
 Proposal 2026-12-D (PROPOSALS-2026-12-D.md), milestones W0 to W6; the current rules are in `docs/CONSOLE_STYLE.md`, which supersedes PROPOSALS-2026-09-L's principles.
 - **The look:** one `light-dark()` token block with higher contrast and a split amber (fill, text); Plex Sans in sentence case for interface text, Chakra only on the wordmark and class plates; a radius scale; buttons and chips as fills, pill badges; one tab style and one segmented control; `scripts/check-style` in CI.
@@ -58,7 +58,7 @@ Proposal 2026-12-D (PROPOSALS-2026-12-D.md), milestones W0 to W6; the current ru
 - **Node:** `/api/channels` carries each channel's `last_at`.
 - `scripts/console-shots/` takes the before-and-after set (both themes, phone width).
 
-## Shipped — 2026-12-08: linked folder form in plain words (v0.61.1, queued)
+## Shipped — 2026-12-08: linked folder form in plain words (v0.62.0)
 
 - The **link a folder** form's *in the project at* and *called* were unclear (the operator asked what they meant). Now **project folder** and **display name**, each with a line that shows the result: where the files appear in the project and in each agent's repo, and how the page and file history name the folder.
 
