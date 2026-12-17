@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-16: the new console reload button reloads (v0.62.2, queued)
+
+- On a desktop browser, **new console — reload** at the foot of the column could do nothing. It waited for the new service worker to take over, and no takeover came when another tab had already taken the new build. The button now asks the waiting worker to take over, reloads when it does, and reloads anyway after a moment and a half.
+
 ## Shipped — 2026-12-16: a parent agent no longer opens on a subagent's transcript (v0.62.1)
 
 - After you opened a subagent's or workflow agent's transcript and left it, the parent agent's page could open on the subagent's lines, as if they were its own, and stay that way across reloads. Leaving the subagent's read-only view saved what it showed under the parent's name, in memory and in the copy the browser keeps across reloads. The subagent's view now saves nothing.

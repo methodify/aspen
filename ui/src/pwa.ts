@@ -8,7 +8,6 @@ type Listener = () => void;
 const listeners = new Set<Listener>();
 let needRefresh = false;
 let installPrompt: (Event & { prompt: () => Promise<void> }) | null = null;
-let update: ((reload?: boolean) => Promise<void>) | null = null;
 
 function emit() {
   for (const l of listeners) l();
@@ -21,10 +20,24 @@ export const pwa = {
   get canInstall() {
     return installPrompt !== null;
   },
-  /** Take the new build now. */
+  /** Take the new build now: tell the waiting worker to take over, and
+   *  reload when it does. The page reloads in any case after a moment:
+   *  the worker may already be in charge (another tab took it) or gone,
+   *  and then no takeover ever comes (the button did nothing). */
   reload() {
-    if (update) void update(true);
-    else window.location.reload();
+    let done = false;
+    const hard = () => {
+      if (done) return;
+      done = true;
+      window.location.reload();
+    };
+    if (!("serviceWorker" in navigator)) return hard();
+    navigator.serviceWorker.addEventListener("controllerchange", hard, { once: true });
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.waiting?.postMessage({ type: "SKIP_WAITING" }))
+      .catch(() => {})
+      .finally(() => window.setTimeout(hard, 1500));
   },
   /** Ask the worker for a newer build, then reload either way (the More
    *  sheet's version row): a stale installed app gets unstuck by hand. */
@@ -52,7 +65,7 @@ export const pwa = {
   },
   start() {
     if (!("serviceWorker" in navigator)) return;
-    update = registerSW({
+    registerSW({
       onNeedRefresh() {
         needRefresh = true;
         emit();
