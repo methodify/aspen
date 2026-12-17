@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-17: pins open on a Windows node (v0.64.1, queued)
+## Shipped — 2026-12-17: pins open on a Windows node (v0.64.1)
 
 - A pin made on a Windows node said "no agent of this repo" and didn't open. It recorded the repo as `\\?\C:\…` (std's canonical form, from the agent's file space), and the members' repos are kept as `C:\…`, so no member matched. Paths are now compared without that prefix, on the node and in the console, and new pins store the plain form. A pin that can't open says why when you select it.
 
