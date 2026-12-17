@@ -112,6 +112,7 @@ import {
   type ContextSummary,
   type RenderMode,
   type SlashCommand,
+  meterMax,
 } from "./sessionExtras";
 import "./session.css";
 import { RepoMenu, type TeamVerbs } from "../repoMenu";
@@ -2951,22 +2952,34 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   }
   const lastTool = localLastTool ?? agent?.last_tool ?? null;
 
-  const ctxPct = ctx?.percent !== null && ctx?.percent !== undefined ? Math.round(ctx.percent) : null;
+  // 100% is where the agent compacts when Claude says (its own reading
+  // names the point), else the model's window.
+  const ctxCompact = ctx?.autoCompactThreshold ?? null;
+  const ctxPct =
+    ctx && ctxCompact && ctx.usedTokens !== null
+      ? Math.min(100, Math.round((ctx.usedTokens / ctxCompact) * 100))
+      : ctx?.percent !== null && ctx?.percent !== undefined
+        ? Math.round(ctx.percent)
+        : null;
   // The menu's context reading, always present (2026-10-08): the harness's
   // own account when the page has it (the bar's meter), else the node's
   // reading of the last request, else why there is none.
   const menuCtx = (() => {
     if (ctxPct !== null) {
-      return { pct: ctxPct, used: ctx?.usedTokens ?? null, max: ctx?.maxTokens ?? null, source: "the runtime's own count" };
+      return { pct: ctxPct, used: ctx?.usedTokens ?? null, max: ctxCompact ?? ctx?.maxTokens ?? null, source: ctxCompact ? "the runtime's own count, against where it compacts" : "the runtime's own count" };
     }
     const sm = agent?.summary;
     if (sm?.context_tokens) {
-      const max = sm.context_window ?? (sm.context_tokens > 200000 ? 1000000 : 200000);
+      const { max, compacts } = meterMax(sm);
       return {
         pct: Math.min(100, Math.round((sm.context_tokens / max) * 100)),
         used: sm.context_tokens,
         max,
-        source: sm.context_window ? "the last request the node saw" : "the last request the node saw; window assumed",
+        source: compacts
+          ? "the last request the node saw, against where the agent compacts"
+          : sm.context_window
+            ? "the last request the node saw"
+            : "the last request the node saw; window assumed",
       };
     }
     return null;
@@ -3112,7 +3125,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           <div
             className="ctx-meter"
             onClick={() => setCtxOpen((o) => !o)}
-            title="context usage — click for breakdown"
+            title={ctxCompact ? `context used, against where the agent compacts (${fmtTokens(ctxCompact)}); click for the breakdown` : "context used; click for the breakdown"}
           >
             <span className="ctl-label">ctx</span>
             {ctxPct !== null && (

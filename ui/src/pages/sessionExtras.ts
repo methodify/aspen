@@ -515,3 +515,14 @@ export function fmtAgo(ms: number, now = Date.now()): string {
   if (h < 24) return `${h}h ${m % 60}m`;
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
+
+/** The meter's 100% for a fleet summary: where the agent compacts when
+ *  the node knows it, else the model's window, else a guess (a session
+ *  past 200k tokens is on a 1M-context model). */
+export function meterMax(s: { context_tokens: number | null; context_window: number | null; compact_window?: number | null }): {
+  max: number;
+  compacts: boolean;
+} {
+  if (s.compact_window) return { max: s.compact_window, compacts: true };
+  return { max: s.context_window ?? ((s.context_tokens ?? 0) > 200000 ? 1000000 : 200000), compacts: false };
+}

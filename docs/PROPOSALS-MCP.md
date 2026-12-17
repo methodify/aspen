@@ -213,7 +213,9 @@ Follow SYNC.md §4 exactly — rows, a digest in the roster, a pull op,
 newest-wins by HLC — the same fifty lines boards and templates use:
 
 ```
-harness_defaults(scope TEXT, harness TEXT, args TEXT, updated_at REAL, deleted INTEGER, PRIMARY KEY(scope, harness))
+harness_defaults(scope TEXT, harness TEXT, args TEXT, updated_at REAL, deleted INTEGER,
+                 compact_window INTEGER, -- v0.63.0: Claude's compact point, passed as CLAUDE_CODE_AUTO_COMPACT_WINDOW
+                 PRIMARY KEY(scope, harness))
 ```
 
 - `scope` is `mesh` (every node) or `node:<name>` (one node's override).

@@ -49,7 +49,7 @@ import {
 } from "../components";
 import "./command.css";
 import "./now.css";
-import { fmtElapsed } from "./sessionExtras";
+import { fmtElapsed, fmtTokens, meterMax } from "./sessionExtras";
 
 const FINISHED_WINDOW_S = 30 * 60;
 const LONG_IDLE_S = 2 * 60 * 60;
@@ -64,10 +64,18 @@ function fmtDur(s: number): string {
 function ctxPct(a: Agent): number | null {
   const s = a.summary;
   if (!s?.context_tokens) return null;
-  // The node reports the window once a turn has ended; before that, a
-  // session past 200k tokens is on a 1M-context model, not "100%".
-  const win = s.context_window ?? (s.context_tokens > 200000 ? 1000000 : 200000);
-  return Math.min(100, Math.round((s.context_tokens / win) * 100));
+  // Against where the agent compacts when known (100% = it compacts
+  // now), else the model's window.
+  const { max } = meterMax(s);
+  return Math.min(100, Math.round((s.context_tokens / max) * 100));
+}
+
+function ctxTitle(s: NonNullable<Agent["summary"]>): string {
+  const { max, compacts } = meterMax(s);
+  const used = `about ${fmtTokens(s.context_tokens ?? 0)} tokens in the last request`;
+  return compacts
+    ? `${used}; it compacts at ${fmtTokens(max)}${s.context_window ? ` (the model holds ${fmtTokens(s.context_window)})` : ""}`
+    : `${used} of the model's ${fmtTokens(max)}`;
 }
 
 /** Derived cue: finished the last ask and went idle recently, with no
@@ -176,7 +184,7 @@ function WorkCard({
       <div className="wc-stats">
         <span title="turns since it started">{s?.turns ?? 0} turns</span>
         {pct !== null && (
-          <span title={`~${s?.context_tokens?.toLocaleString()} tokens in last request`}>
+          <span title={s ? ctxTitle(s) : undefined}>
             <span className="ctx-bar" aria-hidden>
               <span style={{ width: `${pct}%` }} />
             </span>

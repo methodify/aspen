@@ -157,10 +157,12 @@ export interface HarnessDefaultRow {
   harness: string;
   args: string;
   updated_at: number;
+  /** Claude: where agents compact, in tokens. */
+  compact_window?: number | null;
 }
 export interface HarnessDefaultsView {
   rows: HarnessDefaultRow[];
-  effective: { node: string; harness: string; args: string; source: string | null }[];
+  effective: { node: string; harness: string; args: string; source: string | null; compact_window?: number | null; compact_source?: string | null }[];
   nodes: string[];
   harnesses_here: string[];
   me: string;
@@ -1020,6 +1022,11 @@ export interface WorkSummary {
   cost_usd: number | null;
   context_tokens: number | null;
   context_window: number | null;
+  /** Where the runtime compacts, when known, and how the node knows:
+   *  Claude's own reading, the runtime default Aspen passed, or Claude's
+   *  settings files. */
+  compact_window?: number | null;
+  compact_source?: "claude" | "aspen" | "settings" | null;
   files_touched: number;
   files: string[];
   tool_calls: number;
@@ -1976,8 +1983,8 @@ export const api = {
   mcpAdd: (name: string, server: string, config: Record<string, unknown>) =>
     post<{ ok: boolean; servers: McpServerState[] }>(`/api/agents/${enc(name)}/mcp`, { name: server, config }),
   harnessDefaults: () => request<HarnessDefaultsView>("/api/harness-defaults"),
-  putHarnessDefault: (scope: string, harness: string, args: string) =>
-    request<{ ok: boolean }>("/api/harness-defaults", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, harness, args }) }),
+  putHarnessDefault: (scope: string, harness: string, args: string, compactWindow?: number | null) =>
+    request<{ ok: boolean }>("/api/harness-defaults", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, harness, args, compact_window: compactWindow ?? null }) }),
   deleteHarnessDefault: (scope: string, harness: string) =>
     request<{ ok: boolean }>("/api/harness-defaults", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, harness }) }),
   fleetActivities: () => request<FleetActivityItem[]>("/api/activities"),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmtAgo, fmtMessageTime, summarizeContext } from "./sessionExtras";
+import { fmtAgo, fmtMessageTime, summarizeContext, meterMax } from "./sessionExtras";
 
 describe("summarizeContext", () => {
   it("reads a 1% session as 1%, not 100%", () => {
@@ -30,5 +30,16 @@ describe("message times", () => {
     expect(fmtAgo(now - 12 * 60_000, now)).toBe("12m");
     expect(fmtAgo(now - (2 * 60 + 14) * 60_000, now)).toBe("2h 14m");
     expect(fmtAgo(now - 27 * 3600_000, now)).toBe("1d 3h");
+  });
+});
+
+describe("meterMax", () => {
+  it("measures against the compact point when the node knows it", () => {
+    expect(meterMax({ context_tokens: 200000, context_window: 1000000, compact_window: 400000 })).toEqual({ max: 400000, compacts: true });
+  });
+  it("falls back to the model's window, then to a guess", () => {
+    expect(meterMax({ context_tokens: 50000, context_window: 1000000 })).toEqual({ max: 1000000, compacts: false });
+    expect(meterMax({ context_tokens: 300000, context_window: null })).toEqual({ max: 1000000, compacts: false });
+    expect(meterMax({ context_tokens: 50000, context_window: null, compact_window: null })).toEqual({ max: 200000, compacts: false });
   });
 });

@@ -5763,7 +5763,13 @@ async fn get_harness_defaults(State(s): S) -> impl IntoResponse {
                         .map(|r| (r.args.clone(), "mesh".to_owned()))
                 })
                 .unwrap_or_default();
-            effective.push(json!({ "node": n, "harness": h, "args": args, "source": if source.is_empty() { Value::Null } else { json!(source) } }));
+            let compact = s.node.inner.store.effective_compact_window(n, h);
+            effective.push(json!({
+                "node": n, "harness": h, "args": args,
+                "source": if source.is_empty() { Value::Null } else { json!(source) },
+                "compact_window": compact.as_ref().map(|c| c.0),
+                "compact_source": compact.map(|c| c.1),
+            }));
         }
     }
     Json(json!({ "rows": rows, "effective": effective, "nodes": nodes, "harnesses_here": harnesses, "me": me })).into_response()
@@ -5775,7 +5781,14 @@ struct HarnessDefaultBody {
     scope: String,
     harness: String,
     args: String,
+    /// Claude: where agents compact, in tokens (at least 100,000); absent
+    /// or null leaves it to Claude's own settings.
+    #[serde(default)]
+    compact_window: Option<u64>,
 }
+
+/// Claude refuses a compact window below this (its `autoCompactWindow`).
+const MIN_COMPACT_WINDOW: u64 = 100_000;
 
 fn default_scope(scope: &str) -> String {
     let t = scope.trim();
@@ -5800,12 +5813,22 @@ async fn put_harness_default(State(s): S, Json(b): Json<HarnessDefaultBody>) -> 
     if let Err(e) = aspen_node::settings::split_args(b.args.trim(), None) {
         return err(StatusCode::BAD_REQUEST, e).into_response();
     }
+    if let Some(w) = b.compact_window {
+        if w < MIN_COMPACT_WINDOW {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!("the compact point must be at least {MIN_COMPACT_WINDOW} tokens; Claude ignores a smaller one"),
+            )
+            .into_response();
+        }
+    }
     let d = aspen_node::store::HarnessDefault {
         scope: default_scope(&b.scope),
         harness: b.harness.trim().to_lowercase(),
         args: b.args.trim().to_owned(),
         updated_at: s.node.inner.store.hlc_now(),
         deleted: false,
+        compact_window: b.compact_window,
     };
     match s.node.inner.store.upsert_harness_default(&d) {
         Ok(changed) => {
@@ -5832,6 +5855,7 @@ async fn delete_harness_default(
         args: String::new(),
         updated_at: s.node.inner.store.hlc_now(),
         deleted: true,
+        compact_window: None,
     };
     match s.node.inner.store.upsert_harness_default(&d) {
         Ok(_) => {

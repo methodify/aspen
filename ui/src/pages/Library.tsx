@@ -250,6 +250,8 @@ function HarnessDefaults() {
   const [scope, setScope] = useState("mesh");
   const [harness, setHarness] = useState<"claude" | "codex">("claude");
   const [args, setArgs] = useState("");
+  /** Claude's compact point, in thousands of tokens; empty = Claude decides. */
+  const [compactK, setCompactK] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +265,9 @@ function HarnessDefaults() {
   useEffect(() => {
     if (!view) return;
     const sc = scope === "mesh" ? "mesh" : `node:${scope}`;
-    setArgs(view.rows.find((r) => r.scope === sc && r.harness === harness)?.args ?? "");
+    const row = view.rows.find((r) => r.scope === sc && r.harness === harness);
+    setArgs(row?.args ?? "");
+    setCompactK(row?.compact_window ? String(Math.round(row.compact_window / 1000)) : "");
     setSaved(false);
   }, [view, scope, harness]);
   const hasRow = view?.rows.some((r) => r.scope === (scope === "mesh" ? "mesh" : `node:${scope}`) && r.harness === harness) ?? false;
@@ -272,9 +276,19 @@ function HarnessDefaults() {
     if (busy) return;
     setError(null);
     setSaved(false);
+    const k = compactK.trim();
+    let compact: number | null = null;
+    if (harness === "claude" && k !== "") {
+      const n = Number(k);
+      if (!Number.isFinite(n) || n < 100) {
+        setError("The compact point must be a number of thousands of tokens, at least 100 (Claude ignores a smaller one).");
+        return;
+      }
+      compact = Math.round(n) * 1000;
+    }
     setBusy(true);
     try {
-      await api.putHarnessDefault(scope, harness, args.trim());
+      await api.putHarnessDefault(scope, harness, args.trim(), compact);
       setSaved(true);
       load();
     } catch (e) {
@@ -309,6 +323,11 @@ function HarnessDefaults() {
       <p className="mesh-form-help">
         Extra command-line arguments that every agent of a runtime starts with, for all nodes or for one node. They sync to every node, like templates. An agent's own arguments come after these.
       </p>
+      {harness === "claude" && (
+        <p className="mesh-form-help">
+          To set where Claude agents compact their context, enter a number of thousands of tokens, for example 400. Leave it empty to let each machine's Claude settings decide. It applies to agents as they start; to apply it to a running agent, start it again.
+        </p>
+      )}
       <div className="mesh-form-row">
         <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="All nodes, or one node's override">
           <option value="mesh">all nodes</option>
@@ -332,6 +351,25 @@ function HarnessDefaults() {
           spellCheck={false}
           aria-label="default arguments"
         />
+        {harness === "claude" && (
+          <label className="mesh-compact" title="Where Claude agents compact their context, in thousands of tokens (CLAUDE_CODE_AUTO_COMPACT_WINDOW). Empty: each machine's Claude settings decide.">
+            <span>compact at</span>
+            <input
+              value={compactK}
+              disabled={!view}
+              inputMode="numeric"
+              onChange={(e) => {
+                setCompactK(e.target.value.replace(/[^0-9]/g, ""));
+                setSaved(false);
+              }}
+              placeholder="auto"
+              className="mono"
+              size={5}
+              aria-label="compact at, thousands of tokens"
+            />
+            <span>k</span>
+          </label>
+        )}
         <button type="submit" className="btn sm" disabled={busy || !view}>
           {busy ? "saving…" : saved ? "saved" : "save"}
         </button>
@@ -348,6 +386,7 @@ function HarnessDefaults() {
               <th>node</th>
               <th>runtime</th>
               <th>starts with</th>
+              <th>compacts at</th>
               <th>from</th>
             </tr>
           </thead>
@@ -357,6 +396,9 @@ function HarnessDefaults() {
                 <td className="mono">{e.node}</td>
                 <td className="mono">{e.harness}</td>
                 <td className="mono">{e.args || <span className="dim">—</span>}</td>
+                <td className="mono">
+                  {e.harness !== "claude" ? <span className="dim">—</span> : e.compact_window ? `${Math.round(e.compact_window / 1000)}k` : <span className="dim">Claude settings</span>}
+                </td>
                 <td className="dim">{e.source === "mesh" ? "all nodes" : e.source ? "this node's override" : ""}</td>
               </tr>
             ))}

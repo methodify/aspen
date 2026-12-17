@@ -583,6 +583,11 @@ pub struct HarnessDefault {
     pub updated_at: f64,
     #[serde(default)]
     pub deleted: bool,
+    /// Claude: where the agents compact, in tokens (passed as
+    /// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at start). None: Claude's own
+    /// settings decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_window: Option<u64>,
 }
 
 /// The last content both sides of a memory sync agreed on (MEMORY.md).
@@ -767,6 +772,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN decisions TEXT",
         "ALTER TABLE boards ADD COLUMN roots TEXT",
         "ALTER TABLE boards ADD COLUMN links TEXT",
+        "ALTER TABLE harness_defaults ADD COLUMN compact_window INTEGER",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -1379,7 +1385,7 @@ impl BusStore {
 
     pub fn harness_defaults(&self, with_deleted: bool) -> Result<Vec<HarnessDefault>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT scope, harness, args, updated_at, deleted FROM harness_defaults ORDER BY scope, harness")?;
+        let mut stmt = conn.prepare("SELECT scope, harness, args, updated_at, deleted, compact_window FROM harness_defaults ORDER BY scope, harness")?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(HarnessDefault {
@@ -1388,6 +1394,7 @@ impl BusStore {
                     args: r.get(2)?,
                     updated_at: r.get(3)?,
                     deleted: r.get::<_, i64>(4)? != 0,
+                    compact_window: r.get::<_, Option<i64>>(5)?.map(|w| w.max(0) as u64),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1412,9 +1419,9 @@ impl BusStore {
             return Ok(false);
         }
         conn.execute(
-            "INSERT INTO harness_defaults(scope, harness, args, updated_at, deleted) VALUES(?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(scope, harness) DO UPDATE SET args=?3, updated_at=?4, deleted=?5",
-            params![d.scope, d.harness, d.args, d.updated_at, d.deleted as i64],
+            "INSERT INTO harness_defaults(scope, harness, args, updated_at, deleted, compact_window) VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(scope, harness) DO UPDATE SET args=?3, updated_at=?4, deleted=?5, compact_window=?6",
+            params![d.scope, d.harness, d.args, d.updated_at, d.deleted as i64, d.compact_window.map(|w| w as i64)],
         )?;
         Ok(true)
     }
@@ -1430,6 +1437,23 @@ impl BusStore {
         rows.iter()
             .find(|r| r.scope == "mesh" && r.harness == harness)
             .map(|r| (r.args.clone(), "mesh".to_owned()))
+    }
+
+    /// Where this node's agents of a runtime compact: the node's own row
+    /// when it sets one, else the mesh row's, else none.
+    pub fn effective_compact_window(&self, node: &str, harness: &str) -> Option<(u64, String)> {
+        let rows = self.harness_defaults(false).ok()?;
+        let me = format!("node:{node}");
+        for scope in [me.as_str(), "mesh"] {
+            if let Some(w) = rows
+                .iter()
+                .find(|r| r.scope == scope && r.harness == harness)
+                .and_then(|r| r.compact_window)
+            {
+                return Some((w, scope.to_owned()));
+            }
+        }
+        None
     }
 
     pub fn harness_defaults_digest(&self) -> String {

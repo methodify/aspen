@@ -137,3 +137,7 @@
 .mach-top { gap: 4px 14px; }
 .mach-prog { white-space: nowrap; }
 .mach-prog-pct { color: var(--text-hi); }
+
+/* Runtime defaults: Claude's compact point beside the arguments. */
+.mesh-compact { display: inline-flex; align-items: center; gap: 6px; color: var(--text-mid); font-size: 13px; white-space: nowrap; }
+.mesh-compact input { width: 5.5em; text-align: right; }

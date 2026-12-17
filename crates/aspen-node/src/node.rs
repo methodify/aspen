@@ -48,6 +48,12 @@ pub struct WorkSummary {
     /// request) and the model's window when reported.
     pub context_tokens: Option<u64>,
     pub context_window: Option<u64>,
+    /// Where the runtime compacts, when known: "claude" (Claude's own
+    /// context reading said), "aspen" (the runtime default Aspen passed
+    /// at start) or "settings" (Claude's settings files name a number).
+    /// None: unknown (the runtime's "auto").
+    pub compact_window: Option<u64>,
+    pub compact_source: Option<&'static str>,
     /// The model named in the latest assistant message — what the
     /// session is actually running on, whatever the select says.
     pub model: Option<String>,
@@ -130,6 +136,8 @@ struct Installed {
     fork_from: Option<(String, Option<String>)>,
     spawn_note: Option<String>,
     spawned_at: f64,
+    /// The compact point passed at start (Claude), if any.
+    compact: Option<u64>,
 }
 
 /// The file `aspen down --stop-agents` leaves for the node's shutdown.
@@ -1444,10 +1452,80 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "model": w.model,
         "context_tokens": w.context_tokens,
         "context_window": w.context_window,
+        "compact_window": w.compact_window,
+        "compact_source": w.compact_source,
         "files_touched": files.len(),
         "files": files.iter().rev().take(8).collect::<Vec<_>>(),
         "tool_calls": w.tool_calls,
     })
+}
+
+/// A model name as Claude keys its per-model settings: no `[1m]`-style
+/// suffix, no trailing date, lower case.
+fn canonical_model(m: &str) -> String {
+    let m = m.split('[').next().unwrap_or(m).trim().to_lowercase();
+    match m.rsplit_once('-') {
+        Some((head, tail)) if tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_digit()) => {
+            head.to_owned()
+        }
+        _ => m,
+    }
+}
+
+/// Where Claude compacts for `model` in `repo`, as its settings files say
+/// (`autoCompactWindow`, top level or under `modelSettings`): the
+/// project's local file, then the project's, then the user's, a
+/// per-model value before the file's top-level one. None for "auto" (the
+/// runtime's own choice, which Aspen cannot see) or when none says.
+pub fn claude_settings_compact(repo: &Path, model: &str) -> Option<u64> {
+    let home = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(|h| PathBuf::from(h).join(".claude"))
+        });
+    let mut files = vec![
+        repo.join(".claude").join("settings.local.json"),
+        repo.join(".claude").join("settings.json"),
+    ];
+    if let Some(h) = home {
+        files.push(h.join("settings.json"));
+    }
+    let docs: Vec<serde_json::Value> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .filter_map(|t| serde_json::from_str(&t).ok())
+        .collect();
+    compact_from_settings(&docs, model)
+}
+
+/// The rule of `claude_settings_compact` over parsed files, highest
+/// priority first.
+fn compact_from_settings(docs: &[serde_json::Value], model: &str) -> Option<u64> {
+    let want = canonical_model(model);
+    for d in docs {
+        let mut per_model: Option<&serde_json::Value> = None;
+        if let Some(ms) = d.get("modelSettings").and_then(|m| m.as_object()) {
+            for (k, v) in ms {
+                let Some(w) = v.get("autoCompactWindow") else {
+                    continue;
+                };
+                if canonical_model(k) != want {
+                    continue;
+                }
+                if k.eq_ignore_ascii_case(&want) {
+                    per_model = Some(w);
+                    break;
+                }
+                per_model.get_or_insert(w);
+            }
+        }
+        if let Some(w) = per_model.or_else(|| d.get("autoCompactWindow")) {
+            return w.as_u64();
+        }
+    }
+    None
 }
 
 /// First line-ish of a text, trimmed to `n` chars, for cards.
@@ -1634,6 +1712,7 @@ impl Node {
                             args: cfg.args.trim().to_owned(),
                             updated_at: inner.store.hlc_now(),
                             deleted: false,
+                            compact_window: None,
                         });
                 }
             }
@@ -1839,6 +1918,14 @@ impl Node {
             })
             .unwrap_or_default();
         let mut extra_args = crate::settings::split_args(&defaults, opts.extra_args.as_deref())?;
+        let compact = match harness {
+            Harness::Claude => self
+                .inner
+                .store
+                .effective_compact_window(&self.inner.node_name(), harness.as_str())
+                .map(|(w, _)| w),
+            _ => None,
+        };
         // The operator's effort for this agent (A-10), after the runtime's
         // defaults so it wins.
         let effort = self.inner.store.agent_effort(name);
@@ -1953,6 +2040,11 @@ impl Node {
                 if let Some(t) = &bridge_token {
                     env.push(("ASPEN_NODE_TOKEN".to_owned(), t.clone()));
                 }
+                // The runtime default's compact point (Mesh → Setup):
+                // Claude reads it before its settings files.
+                if let Some(w) = compact {
+                    env.push(("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_owned(), w.to_string()));
+                }
                 env
             },
         };
@@ -2020,6 +2112,7 @@ impl Node {
                 serde_json::json!({
                     "version": env!("CARGO_PKG_VERSION"),
                     "session": session_id.to_string(),
+                    "compact_window": compact,
                     "interactive": opts.interactive,
                     "allow_all": opts.allow_all,
                     "spawned_at": spawned_at,
@@ -2041,6 +2134,7 @@ impl Node {
             fork_from,
             spawn_note,
             spawned_at,
+            compact,
         })
     }
 
@@ -2100,6 +2194,8 @@ impl Node {
             spawn_note: Mutex::new(i.spawn_note),
             summary: Mutex::new(WorkSummary {
                 idle_since: Some(crate::store::now_epoch()),
+                compact_window: i.compact,
+                compact_source: i.compact.map(|_| "aspen"),
                 ..Default::default()
             }),
         });
@@ -2343,6 +2439,7 @@ impl Node {
             fork_from,
             spawn_note: None,
             spawned_at,
+            compact: nm.get("compact_window").and_then(|w| w.as_u64()),
         })?;
         if let Some(t) = busy_since {
             *managed.turn_state.lock().unwrap() = TurnState::Busy;
@@ -4020,7 +4117,20 @@ impl Node {
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
-        sess.handle.context_usage().await
+        let v = sess.handle.context_usage().await?;
+        // Claude's own answer names where it compacts: the best source
+        // there is, kept for the fleet views' meters.
+        if let Some(t) = v
+            .get("autoCompactThreshold")
+            .or_else(|| v.get("auto_compact_threshold"))
+            .and_then(|t| t.as_f64())
+            .filter(|t| *t > 0.0)
+        {
+            let mut w = sess.summary.lock().unwrap();
+            w.compact_window = Some(t as u64);
+            w.compact_source = Some("claude");
+        }
+        Ok(v)
     }
 
     /// Switch a session's model (takes effect next turn).
@@ -4740,6 +4850,17 @@ async fn pump(
                             s.context_window = Some(w);
                         }
                     }
+                    // Not set by Aspen: what Claude's settings files say,
+                    // for this model (read at each turn end; a few small
+                    // files).
+                    if !matches!(s.compact_source, Some("aspen" | "claude")) {
+                        let found = s
+                            .model
+                            .as_deref()
+                            .and_then(|m| claude_settings_compact(&sess.repo, m));
+                        s.compact_window = found;
+                        s.compact_source = found.map(|_| "settings");
+                    }
                 }
                 // Notices (NOTIFICATIONS.md): the turn ended; anything that
                 // was running at the last boundary and is gone now settled.
@@ -5290,6 +5411,42 @@ mod title_tests {
         assert_eq!(
             clean_title("<system-reminder>x</system-reminder> hello  there"),
             "x hello there"
+        );
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+
+    #[test]
+    fn the_compact_point_follows_claudes_settings_order() {
+        use serde_json::json;
+        let local =
+            json!({ "modelSettings": { "claude-opus-5-5": { "autoCompactWindow": 300000 } } });
+        let project = json!({ "autoCompactWindow": 500000 });
+        let user =
+            json!({ "modelSettings": { "claude-opus-5-5[1m]": { "autoCompactWindow": 400000 } } });
+        let m = "claude-opus-5-5";
+        assert_eq!(
+            compact_from_settings(&[local, project.clone(), user.clone()], m),
+            Some(300000)
+        );
+        assert_eq!(
+            compact_from_settings(&[project.clone(), user.clone()], m),
+            Some(500000)
+        );
+        assert_eq!(
+            compact_from_settings(std::slice::from_ref(&user), m),
+            Some(400000)
+        );
+        assert_eq!(compact_from_settings(&[user], "claude-sonnet-5-5"), None);
+        // "auto" ends the search: the runtime decides.
+        let auto = json!({ "autoCompactWindow": "auto" });
+        assert_eq!(compact_from_settings(&[auto, project], m), None);
+        assert_eq!(
+            canonical_model("claude-opus-5-5-20261101"),
+            "claude-opus-5-5"
         );
     }
 }
