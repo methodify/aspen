@@ -47,20 +47,20 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-16: Claude's compact point, set from Aspen and shown in the meters (v0.63.0, queued)
+## Shipped — 2026-12-16: Claude's compact point, set from Aspen and shown in the meters (v0.63.0)
 
 - Mesh → Setup → **Runtime defaults** gets a **compact at** field for Claude, in thousands of tokens, for all nodes or one node (at least 100). An agent that starts afterwards gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which Claude reads before its settings files; a running agent keeps its point until it starts again, and an agent under a host keeps it across node restarts (the host memo carries it). Empty leaves it to each machine's Claude settings. The table shows each node's point. The value rides the synced `harness_defaults` row (a new `compact_window` column).
 - Each agent's summary carries `compact_window` and `compact_source`: `claude` once Claude's own context reading names its `autoCompactThreshold`, else `aspen` when Aspen passed one, else `settings` when Claude's settings files name a number for the model (the project's local file, the project's, then the user's; a `modelSettings` entry before the top-level `autoCompactWindow`). "auto" stays unknown: the runtime picks it and does not say.
 - The meters (the session bar, its ⋯ reading, Now's cards) measure against the compact point when it is known, so 100% means the agent compacts now; else against the model's window, as before. Their titles say which.
 - Found on the rig: with 400,000 passed, Claude reports `maxTokens` 400,000 and `autoCompactThreshold` 367,000, so a session that still reports a 1M window is running with a 1M compact window.
 
-## Shipped — 2026-12-16: machine stats on Mesh → Machines (v0.63.0, queued)
+## Shipped — 2026-12-16: machine stats on Mesh → Machines (v0.63.0)
 
 - Every node reads its machine every 10 seconds (CPU, load average, memory, swap, uptime, and the three busiest programs with processes of one name folded together) and sends the newest reading in the roster its peers already get, about 300 bytes more. Each node keeps 15 minutes of readings for itself and every peer, at `GET /api/mesh/hosts` (SERVICING.md §8b).
 - Mesh gets a **Machines** tab: a card per node with CPU now and its trend (memory as a line), memory and swap bars, load against the core count, the busiest programs, and uptime; green, amber at 60%, red at 85%. A node on an older version says it sends no readings; a node with no link keeps its last reading, dimmed.
 - Readings use the `sysinfo` crate: no child processes on any platform, off the runtime workers.
 
-## Shipped — 2026-12-16: the new console reload button reloads (v0.63.0, queued)
+## Shipped — 2026-12-16: the new console reload button reloads (v0.63.0)
 
 - On a desktop browser, **new console — reload** at the foot of the column could do nothing. It waited for the new service worker to take over, and no takeover came when another tab had already taken the new build. The button now asks the waiting worker to take over, reloads when it does, and reloads anyway after a moment and a half.
 
