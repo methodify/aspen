@@ -982,6 +982,9 @@ export function prependHistory(state: TranscriptState, history: HistoryItem[], e
 
 const DB_NAME = "aspen";
 const STORE = "transcripts";
+/** The saved copy's format. 2: only a session's own view saves its copy
+ *  (v0.62.1); earlier copies are not read. */
+const PERSIST_VERSION = 2;
 // No size cap: the browser's storage quota is the only real limit, and it
 // reports itself as a failed write. On that, the copy is retried without
 // image data (images refetch with the tail); if even that fails, the
@@ -1010,8 +1013,10 @@ export async function loadPersistedTranscript(name: string): Promise<TranscriptS
       const tx = db.transaction(STORE, "readonly");
       const req = tx.objectStore(STORE).get(transcriptKey(name));
       req.onsuccess = () => {
-        const v = req.result as { state?: TranscriptState } | undefined;
-        resolve(v?.state && Array.isArray(v.state.items) ? v.state : undefined);
+        const v = req.result as { state?: TranscriptState; v?: number } | undefined;
+        // An unstamped copy may hold a subagent's lines saved under the
+        // parent's name (before v0.62.1): refetch instead.
+        resolve(v?.v === PERSIST_VERSION && v.state && Array.isArray(v.state.items) ? v.state : undefined);
       };
       req.onerror = () => resolve(undefined);
     } catch {
@@ -1031,7 +1036,7 @@ export function persistTranscript(name: string, state: TranscriptState, now = fa
       new Promise<boolean>((resolve) => {
         try {
           const tx = db.transaction(STORE, "readwrite");
-          const req = tx.objectStore(STORE).put({ state: toSave, savedAt: Date.now() }, transcriptKey(name));
+          const req = tx.objectStore(STORE).put({ state: toSave, savedAt: Date.now(), v: PERSIST_VERSION }, transcriptKey(name));
           req.onsuccess = () => resolve(true);
           req.onerror = () => resolve(false);
           tx.onabort = () => resolve(false);

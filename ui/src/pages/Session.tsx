@@ -1320,6 +1320,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   const transcriptRef = useRef(transcript);
   transcriptRef.current = transcript;
   useEffect(() => {
+    // A subagent's view shows another transcript under the parent's name:
+    // it keeps nothing, or the parent's page would open on the subagent's
+    // lines (and stay there across reloads).
+    if (subagent) return;
     // A page unload skips React's cleanup; save what we have first.
     const onHide = () => {
       if (transcriptRef.current.items.length) persistTranscript(name, transcriptRef.current, true);
@@ -1332,7 +1336,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         persistTranscript(name, transcriptRef.current);
       }
     };
-  }, [name]);
+  }, [name, subagent]);
   const [wsState, setWsState] = useState<WsState>("connecting");
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);

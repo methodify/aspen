@@ -47,6 +47,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-16: a parent agent no longer opens on a subagent's transcript (v0.62.1, queued)
+
+- After you opened a subagent's or workflow agent's transcript and left it, the parent agent's page could open on the subagent's lines, as if they were its own, and stay that way across reloads. Leaving the subagent's read-only view saved what it showed under the parent's name, in memory and in the copy the browser keeps across reloads. The subagent's view now saves nothing.
+- Saved transcripts carry a format stamp, and a copy without one is not read, so a copy saved wrongly before this release is dropped: each session refetches its history once after the update.
+
 ## Shipped — 2026-12-16: the console redesign, Workbench (v0.62.0)
 
 Proposal 2026-12-D (PROPOSALS-2026-12-D.md), milestones W0 to W6; the current rules are in `docs/CONSOLE_STYLE.md`, which supersedes PROPOSALS-2026-09-L's principles.
