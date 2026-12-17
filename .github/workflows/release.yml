@@ -28,11 +28,15 @@ jobs:
             zig: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          # macOS builds are paused until the mac is in scope (they bill at
-          # 10x on the private plan). Re-enable by uncommenting:
-          # - os: macos-latest
-          #   target: aarch64-apple-darwin
+          # macOS: Apple silicon. Its minutes bill at 10x on the private
+          # plan; back in scope 2026-12-16.
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            # Not built in CI, so a macOS-only break is first seen here:
+            # it must not hold back the other platforms' release.
+            optional: true
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
