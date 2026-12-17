@@ -273,8 +273,8 @@ function PinnedPlace({
               <button
                 type="button"
                 className="link mono project-file-path"
-                disabled={p.state !== "ok"}
                 onClick={() => {
+                  if (p.state !== "ok") return setErr(`${title}: ${p.error ?? STATE_TEXT[p.state ?? ""] ?? "can't open it now"}`);
                   if (p.kind === "dir") return onOpenDir(p);
                   setOpen(isOpen || !p.abs ? null : { id: p.id, path: p.abs });
                   markSeen(p.id, p.mtime);

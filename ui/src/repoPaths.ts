@@ -1,9 +1,11 @@
 // Paths in an agent's repo, as a console reads them: either separator,
 // a Windows drive compared without case (PROPOSALS-2026-12-E).
 
-/** `/`-separated, no trailing separator: for comparing paths. */
+/** `/`-separated, no trailing separator, without Windows' verbatim
+ *  prefix (`\\?\C:\…` names the same folder as `C:\…`): for comparing. */
 export function normPath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const plain = p.startsWith("\\\\?\\UNC\\") ? `\\\\${p.slice(8)}` : p.startsWith("\\\\?\\") ? p.slice(4) : p;
+  return plain.replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
 export function sepOf(p: string): string {

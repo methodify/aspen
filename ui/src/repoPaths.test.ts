@@ -7,6 +7,9 @@ describe("repo paths", () => {
     expect(relOf("/r/", "/r")).toBe("");
     expect(relOf("/r", "/rx/a")).toBeNull();
     expect(relOf("C:\\Repo", "c:\\repo\\docs\\x.md")).toBe("docs/x.md");
+    // Windows' verbatim form names the same folder.
+    expect(relOf("\\\\?\\C:\\p\\sqlworks", "C:\\p\\sqlworks\\docs\\a.md")).toBe("docs/a.md");
+    expect(relOf("C:\\p", "\\\\?\\C:\\p")).toBe("");
   });
   it("resolves a link against the file's folder", () => {
     expect(resolveRel("/r/docs/a.md", "b.md")).toBe("/r/docs/b.md");

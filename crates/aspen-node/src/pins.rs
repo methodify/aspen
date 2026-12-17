@@ -69,9 +69,22 @@ pub fn join(dir: &str, rel: &str) -> String {
     }
 }
 
+/// A Windows path without its verbatim prefix (`\\?\C:\…` → `C:\…`,
+/// `\\?\UNC\host\…` → `\\host\…`): std's canonicalize adds it, dunce's
+/// does not, and both name the same folder.
+pub fn plain(p: &str) -> String {
+    if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = p.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        p.to_owned()
+    }
+}
+
 /// `abs` relative to `root` as a `/` path, when it is inside it.
 pub fn relative(root: &str, abs: &str) -> Option<String> {
-    let norm = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_owned();
+    let norm = |p: &str| plain(p).replace('\\', "/").trim_end_matches('/').to_owned();
     let (r, a) = (norm(root), norm(abs));
     let fold = |p: &str| {
         if cfg!(windows) || r.contains(':') {
@@ -392,8 +405,8 @@ pub async fn add(
         .flatten()
         .find(|r| r.get("label").and_then(|l| l.as_str()) == Some("repo"))
         .and_then(|r| r.get("path").and_then(|p| p.as_str()))
-        .ok_or_else(|| anyhow!("{agent} has no repo"))?
-        .to_owned();
+        .map(plain)
+        .ok_or_else(|| anyhow!("{agent} has no repo"))?;
     let target = if path.trim().is_empty() {
         repo.clone()
     } else if std::path::Path::new(path.trim()).is_absolute()
