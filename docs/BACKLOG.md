@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-17: double-click Desk to pin the tab strip (queued)
+
+- The ask: "I'd like to be able to double click the tab (Desk) to pin/unpin the tab row (we can leave the pin icon/interaction, I just also want this -- I keep reaching for it)". In tabs view, double-clicking Desk pins or unpins the tab strip, as its pin does; the pin stays, and Desk's tooltip says so.
+
 ## Shipped — 2026-12-17: a release isn't held by macOS, and carries console.zip (queued)
 
 - The v0.64.1 release waited on a macOS runner GitHub never gave it ("due to capacity constraints"); the job was cancelled, and a cancelled matrix job held back the publish even with `continue-on-error`. macOS now builds in its own job after the release is published and adds its binaries and checksums to it; to retry, re-run that job.

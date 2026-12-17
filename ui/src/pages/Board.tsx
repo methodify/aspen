@@ -1092,7 +1092,20 @@ export default function BoardPage() {
                 else setView(k);
               }}
               onFocus={() => k === "desk" && view === "desk" && tabsMode && !stripPinned && setStripShown(true)}
-              title={k === "desk" && tabsMode && !stripPinned ? "The desk. The tab strip is unpinned: to show it, hover or select Desk." : undefined}
+              // Double-click Desk to pin or unpin the tab strip, like its pin.
+              onDoubleClick={() => {
+                if (k !== "desk" || !tabsMode) return;
+                setView("desk");
+                setStripShown(false);
+                pinStrip(!stripPinned);
+              }}
+              title={
+                k === "desk" && tabsMode
+                  ? stripPinned
+                    ? "The desk. To unpin the tab strip, double-click Desk."
+                    : "The desk. The tab strip is unpinned: to show it, hover or select Desk. To pin it, double-click Desk."
+                  : undefined
+              }
             >
               {label}
               {k === "files" && fileCount != null && fileCount > 0 && <span className="tab-count mono">{fileCount}</span>}
