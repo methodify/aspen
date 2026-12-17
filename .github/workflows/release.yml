@@ -28,15 +28,7 @@ jobs:
             zig: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          # macOS: Apple silicon. Its minutes bill at 10x on the private
-          # plan; back in scope 2026-12-16.
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            # Not built in CI, so a macOS-only break is first seen here:
-            # it must not hold back the other platforms' release.
-            optional: true
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.optional == true }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -107,9 +99,54 @@ jobs:
             --generate-notes \
             dist/*
 
+  # macOS (Apple silicon), added to the release after it is published.
+  # Its own job, not in the matrix: a macOS runner can wait in GitHub's
+  # queue and be cancelled without starting (v0.64.1), and a cancelled
+  # matrix job held back the publish even with continue-on-error. Not
+  # built in CI, so a macOS-only break is first seen here; to retry,
+  # re-run this job. Its minutes bill at 10x on the private plan.
+  macos:
+    needs: publish
+    runs-on: macos-latest
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: build console
+        run: npm ci && npm run build
+        working-directory: ui
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-aarch64-apple-darwin
+          save-if: false
+      - name: build binaries (console embedded)
+        run: cargo build --release --target "$TARGET" -p aspen -p aspen-relay
+      - name: add to the release, with its checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist && cd dist
+          cp "../target/$TARGET/release/aspen" "aspen-$TARGET"
+          cp "../target/$TARGET/release/aspen-relay" "aspen-relay-$TARGET"
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" -p SHA256SUMS
+          grep -v -- "-$TARGET\$" SHA256SUMS > sums || true
+          shasum -a 256 "aspen-$TARGET" "aspen-relay-$TARGET" >> sums
+          mv sums SHA256SUMS
+          gh release upload "${{ github.ref_name }}" --repo "${{ github.repository }}" --clobber \
+            "aspen-$TARGET" "aspen-relay-$TARGET" SHA256SUMS
+
   # The hosted console (docs/CONSOLE_APP.md), zipped into the release for
   # anyone who hosts it themselves. The Pages deployment is pages.yml.
   console:
+    needs: publish
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -126,11 +163,7 @@ jobs:
       - name: attach console.zip to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in 1 2 3 4 5 6; do
-            gh release upload "${{ github.ref_name }}" console.zip --repo "${{ github.repository }}" --clobber && break
-            sleep 30
-          done
+        run: gh release upload "${{ github.ref_name }}" console.zip --repo "${{ github.repository }}" --clobber
       # Pages deploys from main only (environment rule); main is this tag's
       # commit at release time.
       - name: deploy the hosted console
