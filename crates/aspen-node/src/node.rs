@@ -3371,6 +3371,27 @@ impl Node {
         }))
     }
 
+    /// Go to file (PROPOSALS-2026-12-E §E-3): files under `root` (one of
+    /// the agent's served folders; the repo by default) matching `q`.
+    pub fn file_find(
+        &self,
+        name: &str,
+        q: &str,
+        root: Option<&str>,
+        limit: usize,
+    ) -> Result<serde_json::Value> {
+        let row = self.agent_row(name)?;
+        let base = match root.map(str::trim).filter(|r| !r.is_empty()) {
+            Some(r) => self.agent_file(name, r)?,
+            None => row.repo.clone(),
+        };
+        if !base.is_dir() {
+            return Err(anyhow!("{}: not a folder", base.display()));
+        }
+        let files = crate::artifacts::find_files(&base, q, limit.clamp(1, 200));
+        Ok(serde_json::json!({ "root": base.to_string_lossy(), "files": files }))
+    }
+
     /// One chunk of a served file, base64 on the wire.
     pub fn file_read(
         &self,

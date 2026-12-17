@@ -5,13 +5,15 @@
  * in the repo however they were written. A file opens in the viewer;
  * each row can be downloaded, copied, shared, or dragged into a composer. */
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type FileEntry, type FileListing, type RecentFile } from "../api";
 import { useAppData } from "../App";
 import { ErrorBar, relTime } from "../components";
 import { canShareFiles, copyFile, onFileDragStart, qualifiedAgent, shareFile, TapAgain, type AspenFileRef } from "../fileActions";
 import { viewHref } from "../pathLinks";
+import { GoToFile } from "../goToFile";
 import { PathPicker } from "../pathPicker";
+import { PinToProject } from "./projectRepos";
 import { removeProjectRoot, ServeFolder } from "../serveFolder";
 import { fmtBytes } from "./sessionExtras";
 import "./files.css";
@@ -46,6 +48,7 @@ function joinPath(dir: string, name: string): string {
 export default function Files() {
   const { name = "" } = useParams<{ name: string }>();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const { agents } = useAppData();
   const agent = agents.find((a) => a.name === name);
   const node = agent?.node ?? null;
@@ -201,6 +204,7 @@ export default function Files() {
       <button className="btn ghost sm" onClick={() => void doCopyPath(r.path)} title="copy the path">
         path
       </button>
+      <PinToProject agent={name} path={r.path} onNote={setNote} />
     </span>
   );
 
@@ -275,7 +279,9 @@ export default function Files() {
                 </span>
               ))}
             </span>
+            {listing?.dir && crumbs.length > 1 && <PinToProject agent={name} path={listing.dir} onNote={setNote} />}
             <span style={{ flex: 1 }} />
+            {repoRoot && <GoToFile agent={name} root={listing?.root ?? undefined} onPick={(f) => navigate(viewHref(name, f.path))} />}
             <input className="fl-filter" type="search" placeholder="filter" value={q} onChange={(e) => setQ(e.target.value)} spellCheck={false} />
             {hiddenCount > 0 && (
               <label className="mono-meta fl-check">

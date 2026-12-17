@@ -806,6 +806,35 @@ export interface ProjectFiles {
   /** The folder on the console's node, when a member is there. */
   folder: string | null;
 }
+/** A file or folder in a member's repo, pinned to a project
+ *  (PROPOSALS-2026-12-E §E-1). `path` is relative to `repo` on `node`. */
+export interface ProjectPin {
+  id: string;
+  node: string;
+  repo: string;
+  repo_name: string;
+  path: string;
+  kind: "file" | "dir";
+  label?: string;
+  by: string;
+  at: number;
+  removed?: boolean;
+  /** From GET /pins: where it stands now. */
+  state?: "ok" | "missing" | "away" | "refused" | "no_member";
+  /** The member it opens through, and its full path on that node. */
+  via?: string | null;
+  abs?: string;
+  size?: number | null;
+  mtime?: number | null;
+  error?: string;
+}
+/** One go-to-file match (PROPOSALS-2026-12-E §E-3). */
+export interface FoundFile {
+  path: string;
+  rel: string;
+  size: number | null;
+  mtime: number | null;
+}
 /** A folder on one node kept in sync with a project's files under a
  *  prefix (PROPOSALS-2026-12-C), with what its node says of it. */
 export interface ProjectLink {
@@ -859,6 +888,9 @@ export interface Board {
   roots?: { node: string; path: string }[] | null;
   /** Linked folders (PROPOSALS-2026-12-C); changed only through `/links`. */
   links?: ProjectLink[] | null;
+  /** Pinned files and folders in the members' repos (PROPOSALS-2026-12-E);
+   *  changed only through `/pins`. */
+  pins?: ProjectPin[] | null;
   /** A dynamic board: panes are whatever matches. */
   query?: { node?: string; channel?: string; state?: "busy" | "live" | "attention" | "activity" | "any"; name?: string; style?: "grid" | "main" };
   updated_at: number;
@@ -2047,6 +2079,11 @@ export const api = {
   projectDecisionPin: (id: string, did: string, pinned: boolean) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, { pinned }),
   projectFiles: (id: string) => request<ProjectFiles>(`/api/boards/${enc(id)}/files`),
+  projectPins: (id: string) => request<{ pins: ProjectPin[] }>(`/api/boards/${enc(id)}/pins`),
+  projectPinAdd: (id: string, agent: string, path: string, label?: string) =>
+    post<{ ok: boolean; pin: ProjectPin }>(`/api/boards/${enc(id)}/pins`, { agent, path, label }),
+  projectPinRemove: (id: string, pin: string) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/pins/${enc(pin)}`, { method: "DELETE" }),
   projectLinks: (id: string) => request<{ links: ProjectLink[] }>(`/api/boards/${enc(id)}/links`),
   projectLinkAdd: (id: string, spec: { node: string; path: string; prefix?: string; label?: string; mirror_deletes?: boolean; cap_mb?: number }) =>
     post<{ ok: boolean; link: ProjectLink }>(`/api/boards/${enc(id)}/links`, spec),
@@ -2148,6 +2185,11 @@ export const api = {
     post<{ ok: boolean }>(`/api/agents/${enc(name)}/roots`, { path, scope }),
   removeRoot: (name: string, path: string, scope: string) =>
     request<{ ok: boolean }>(`/api/agents/${enc(name)}/roots`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ path, scope }) }),
+  /** Go to file: paths under `root` (the repo by default) matching `q`. */
+  filesFind: (name: string, q: string, root?: string, limit = 50) =>
+    request<{ root: string; files: FoundFile[] }>(
+      `/api/agents/${enc(name)}/files/find?q=${enc(q)}${root ? `&root=${enc(root)}` : ""}&limit=${limit}`,
+    ),
   filesRecent: (name: string, limit = 50) =>
     request<{ repo: string; files: RecentFile[] }>(`/api/agents/${enc(name)}/files/recent?limit=${limit}`),
   reloadAgent: (name: string) =>

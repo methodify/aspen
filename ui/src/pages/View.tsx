@@ -15,6 +15,7 @@ import { canShareFiles, copyFile, prepareFile, qualifiedAgent, shareFile, TapAga
 import "./view.css";
 import { fmtBytes } from "./sessionExtras";
 import { hasModes, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
+import { PinToProject } from "./projectRepos";
 
 type Mode = "rendered" | "source";
 
@@ -247,6 +248,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
                 share
               </button>
             )}
+            <PinToProject agent={name} path={path} onNote={setCopied} />
             {!embedded && (
               <Link className="btn ghost sm" to={`/session/${encodeURIComponent(name)}/files${/[\\/]/.test(path) ? `?dir=${encodeURIComponent(path.replace(/[\\/][^\\/]*$/, ""))}` : ""}`} title="this file's folder in Files">
                 folder

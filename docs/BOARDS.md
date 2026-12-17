@@ -298,7 +298,11 @@ A board is now a **project**: a place for work, its layout the **desk**.
 - **Agent tools** (beside the bus tools, both harnesses): `project_list`, `project_get` (charter,
   team with roles, nodes and states, decisions, the folder), `project_post` (one post to every other
   member on thread `project:<id>`, `normal` or `notice`; `kind: "decision"` also pins it),
-  `project_files`, `project_read`, `project_write`, `project_delete`. A project is named by id or
+  `project_files`, `project_read`, `project_write`, `project_delete`, and since v0.64
+  `project_pin` / `project_unpin` (a file or folder in the agent's own repo). `project_get` lists
+  the pins; `project_read 'pin:<id>[/sub/path]'` reads through one from any node: through a member
+  of that repo on its node, by the `file_stat` / `file_list` / `file_read` ops, so a pin serves only
+  what that member's file space does (PROPOSALS-2026-12-E). A project is named by id or
   name; an agent on one project may leave it out. `bus_status` and the spawn instructions name the
   folder.
 - **The team thread** shows in Flow, on the project's thread, gathered from every reachable node (a

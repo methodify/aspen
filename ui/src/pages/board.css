@@ -280,3 +280,43 @@
   .brief-member { flex-wrap: wrap; }
   .brief-member-who { flex-basis: calc(100% - 40px); }
 }
+
+/* A project's Files tab: places beside what they hold (PROPOSALS-2026-12-E). */
+.pfiles { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.pfiles-places { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; }
+.pfiles-place { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 6px; align-items: baseline; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: none; color: var(--text-mid); text-align: left; cursor: pointer; min-width: 0; }
+.pfiles-place:hover { background: var(--bg-strip); color: var(--text-hi); }
+.pfiles-place.on { background: var(--accent-dim); border-color: var(--accent); color: var(--text-hi); }
+.pfiles-ico { color: var(--text-dim); text-align: center; }
+.pfiles-place.on .pfiles-ico { color: var(--accent); }
+.pfiles-repo-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pfiles-repo-sub { grid-column: 2 / 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pfiles-group { padding: 10px 8px 2px; }
+.pfiles-main { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pfiles-main .project-files { max-width: none; }
+.pfiles-star { color: var(--accent); }
+.pfiles-pin { background: none; border: none; padding: 0 2px; cursor: pointer; color: var(--text-dim); font-size: 0.95rem; line-height: 1; }
+.pfiles-pin:hover, .pfiles-pin.on { color: var(--accent); }
+.pfiles-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); align-self: center; }
+.pfiles-list .fl-row { grid-template-columns: 22px minmax(0, 1fr) 80px 90px; }
+.pfiles-list .fl-row.on { background: var(--accent-dim); }
+.pfiles-crumb-pin { margin-left: 8px; }
+.pfiles-open-path { overflow-wrap: anywhere; min-width: 0; }
+.pfiles-pinto { position: relative; display: inline-flex; }
+.pfiles-pinto-menu { position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); display: flex; flex-direction: column; align-items: stretch; background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: var(--r-sm); padding: 4px; min-width: 160px; }
+.project-file-path:disabled { color: var(--text-dim); cursor: default; }
+@media (max-width: 760px) {
+  .pfiles { grid-template-columns: minmax(0, 1fr); }
+  .pfiles-places { position: static; flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .pfiles-place { grid-template-columns: auto auto auto; border-color: var(--line); }
+  .pfiles-repo-sub, .pfiles-group { display: none; }
+}
+.pfiles a.btn { text-decoration: none; }
+.pfiles-repo-view .project-text-head { flex-wrap: wrap; row-gap: 6px; }
+@media (max-width: 760px) {
+  .pfiles-repo-view .project-text-head > .mono-meta { flex-basis: 100%; order: 1; }
+  .pfiles-repo-view .project-text-head > span[style] { display: none; }
+  .pfiles-repo-view .project-text-head .gtf { flex: 1 1 160px; order: 2; }
+  .pfiles-repo-view .project-text-head .gtf-input { width: 100%; }
+  .pfiles-repo-view .project-text-head > a.btn { order: 3; }
+}

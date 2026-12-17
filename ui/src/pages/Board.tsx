@@ -13,7 +13,8 @@ import { useHotkeys } from "../hotkeys";
 import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components";
 import { scoped } from "../profiles";
 import { boardStatus, describeStatus, matchQuery, projectStatus, type DynamicQuery } from "../boardStatus";
-import { BriefView, FilesView, SearchView, type TeamMember } from "./projectViews";
+import { BriefView, SearchView, type TeamMember } from "./projectViews";
+import { ProjectFilesTab } from "./projectRepos";
 import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
 import { findAgent } from "../agentAddr";
@@ -1246,7 +1247,7 @@ export default function BoardPage() {
         </div>
       ) : view === "files" ? (
         <div className="project-view">
-          <FilesView board={board} readOnly={archived} />
+          <ProjectFilesTab board={board} readOnly={archived} />
         </div>
       ) : view === "search" ? (
         <div className="project-view">

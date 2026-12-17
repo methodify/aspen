@@ -173,6 +173,7 @@ pub async fn serve(
             post(post_agent_root).delete(delete_agent_root),
         )
         .route("/agents/{name}/files/recent", get(get_agent_files_recent))
+        .route("/agents/{name}/files/find", get(get_agent_files_find))
         .route("/agents/{name}/branch", post(post_branch))
         .route("/agents/{name}/branch/undo", post(post_branch_undo))
         .route("/agents/{name}/move-to", post(post_move_to))
@@ -290,6 +291,12 @@ pub async fn serve(
             "/boards/{id}/decisions/{did}",
             post(post_project_decision_pin),
         )
+        // Pinned files in the members' repos (PROPOSALS-2026-12-E §E-1).
+        .route(
+            "/boards/{id}/pins",
+            get(get_project_pins).post(post_project_pin),
+        )
+        .route("/boards/{id}/pins/{pid}", delete(delete_project_pin))
         .route(
             "/boards/{id}/files",
             get(get_project_files)
@@ -3249,6 +3256,67 @@ struct DecisionBody {
     text: String,
 }
 
+/// GET /api/boards/{id}/pins — the project's pins, each with where it
+/// stands: `state` (ok, missing, away, refused, no_member), the member it
+/// opens through (`via`), its full path (`abs`), size and mtime.
+async fn get_project_pins(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let pins = aspen_node::pins::report(&s.node.inner, &board).await;
+    Json(json!({ "pins": pins })).into_response()
+}
+
+#[derive(Deserialize)]
+struct ProjectPinBody {
+    /// The member it is pinned through (its repo is the pin's repo).
+    agent: String,
+    /// Absolute, or relative to that agent's repo.
+    path: String,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+/// POST /api/boards/{id}/pins `{agent, path, label?}` — pin a file or a
+/// folder in a member's repo. A path already pinned returns that pin.
+async fn post_project_pin(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<ProjectPinBody>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let agent = fold_self(&s, &b.agent);
+    match aspen_node::pins::add(
+        &s.node.inner,
+        &board,
+        &agent,
+        &b.path,
+        b.label.as_deref(),
+        "operator",
+    )
+    .await
+    {
+        Ok(p) => Json(json!({ "ok": true, "pin": p })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// DELETE /api/boards/{id}/pins/{pid} — unpin.
+async fn delete_project_pin(
+    State(s): S,
+    Path((id, pid)): Path<(String, String)>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::pins::remove(&s.node.inner, &board, &pid) {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+    }
+}
+
 /// POST /api/boards/{id}/decisions — the operator pins a decision.
 async fn post_project_decision(
     State(s): S,
@@ -3765,8 +3833,9 @@ async fn put_board(
     o.insert("id".into(), json!(id));
     // The node's clock decides; a console's stamps or deleted flag are not
     // its to set (delete is DELETE). Linked folders change only through
-    // their node (`/links`, PROPOSALS-2026-12-C §C-4).
-    for k in ["updated_at", "stamps", "deleted", "links"] {
+    // their node (`/links`, PROPOSALS-2026-12-C §C-4), pins through `/pins`
+    // (PROPOSALS-2026-12-E), which checks the path.
+    for k in ["updated_at", "stamps", "deleted", "links", "pins"] {
         o.remove(k);
     }
     match aspen_node::boards::patch_and_notify(&s.node.inner, &b) {
@@ -4442,6 +4511,41 @@ async fn agent_root(s: &AppState, name: &str, b: RootBody, add: bool) -> axum::r
     match s.node.set_served_root(name, &b.path, &scope, add) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct FindQuery {
+    q: String,
+    root: Option<String>,
+    limit: Option<usize>,
+}
+
+/// GET /api/agents/{name}/files/find?q=&root=&limit= — go to file
+/// (PROPOSALS-2026-12-E §E-3), local or over the mesh.
+async fn get_agent_files_find(
+    State(s): S,
+    AgentName(name): AgentName,
+    axum::extract::Query(q): axum::extract::Query<FindQuery>,
+) -> impl IntoResponse {
+    let limit = q.limit.unwrap_or(50);
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(
+            &s,
+            &node,
+            "file_find",
+            &bare,
+            json!({ "q": q.q, "root": q.root, "limit": limit }),
+        )
+        .await;
+    }
+    let node = s.node.clone();
+    match tokio::task::spawn_blocking(move || node.file_find(&name, &q.q, q.root.as_deref(), limit))
+        .await
+    {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => err(StatusCode::FORBIDDEN, format!("{e:#}")).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 

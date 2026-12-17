@@ -23,6 +23,7 @@ pub mod node;
 pub mod notify;
 pub mod pending;
 pub mod permit;
+pub mod pins;
 pub mod plugins;
 pub mod procs;
 pub mod projects;

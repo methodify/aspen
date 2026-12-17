@@ -706,6 +706,126 @@ fn git_ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String
 /// The newest-modified files in the repo (R-1 "recent"): what an agent made
 /// however it wrote it. Skips `.git`, dependency and build trees; walks at
 /// most 50,000 entries.
+/// Files under `root` whose path matches `q` (PROPOSALS-2026-12-E §E-3):
+/// every word of `q` in the path, any case. In a git work tree the
+/// candidates are `git ls-files` (tracked, and untracked but not
+/// ignored); elsewhere a walk that skips dotfolders and build output.
+/// Best first: the whole query in the name, then a name starting with it,
+/// then shorter paths. Paths are relative, `/`-separated.
+pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
+    let root = canon(root);
+    let words: Vec<String> = q
+        .split_whitespace()
+        .map(|w| w.to_lowercase().replace('\\', "/"))
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let all = git_files(&root).unwrap_or_else(|| walk_files(&root));
+    let whole = words.join(" ");
+    let mut hits: Vec<(u8, usize, String)> = all
+        .into_iter()
+        .filter_map(|rel| {
+            let low = rel.to_lowercase();
+            if !words.iter().all(|w| low.contains(w.as_str())) {
+                return None;
+            }
+            let name = low.rsplit('/').next().unwrap_or(&low);
+            let rank = if name == whole || name.split('.').next() == Some(whole.as_str()) {
+                0
+            } else if name.starts_with(&whole) {
+                1
+            } else if name.contains(&whole) {
+                2
+            } else {
+                3
+            };
+            Some((rank, rel.len(), rel))
+        })
+        .collect();
+    hits.sort();
+    hits.into_iter()
+        .take(limit)
+        .map(|(_, _, rel)| {
+            let full = root.join(&rel);
+            let st = std::fs::metadata(&full).ok();
+            serde_json::json!({
+                "path": full.to_string_lossy(),
+                "rel": rel,
+                "size": st.as_ref().map(|m| m.len()),
+                "mtime": st
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs_f64()),
+            })
+        })
+        .collect()
+}
+
+const FIND_CAP: usize = 200_000;
+
+fn git_files(root: &Path) -> Option<Vec<String>> {
+    let out = crate::gitstate::quiet_command("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut v: Vec<String> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .take(FIND_CAP)
+        .map(|s| String::from_utf8_lossy(s).into_owned())
+        .collect();
+    v.sort();
+    v.dedup();
+    Some(v)
+}
+
+fn walk_files(root: &Path) -> Vec<String> {
+    const SKIP: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            if out.len() >= FIND_CAP {
+                return out;
+            }
+            let name = e.file_name();
+            let n = name.to_string_lossy();
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                if !n.starts_with('.') && !SKIP.contains(&n.as_ref()) {
+                    stack.push(e.path());
+                }
+                continue;
+            }
+            if let Ok(rel) = e.path().strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out
+}
+
 pub fn recent_files(repo: &Path, limit: usize) -> Vec<Value> {
     const SKIP: [&str; 6] = [
         ".git",
@@ -1171,5 +1291,29 @@ mod list_tests {
         let r = recent_files(repo, 10);
         let names: Vec<&str> = r.iter().map(|e| e["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["new.md", "old.md"]);
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn finds_by_name_first() {
+        let d = std::env::temp_dir().join(format!("aspen-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("docs/old")).unwrap();
+        std::fs::create_dir_all(d.join(".hidden")).unwrap();
+        std::fs::write(d.join("docs/BACKLOG.md"), "x").unwrap();
+        std::fs::write(d.join("docs/old/backlog-2025.md"), "x").unwrap();
+        std::fs::write(d.join("docs/api.md"), "x").unwrap();
+        std::fs::write(d.join(".hidden/backlog.md"), "x").unwrap();
+        let hits = find_files(&d, "backlog", 10);
+        let rels: Vec<&str> = hits.iter().map(|h| h["rel"].as_str().unwrap()).collect();
+        assert_eq!(rels, ["docs/BACKLOG.md", "docs/old/backlog-2025.md"]);
+        let hits = find_files(&d, "docs api", 10);
+        assert_eq!(hits.len(), 1);
+        assert!(find_files(&d, "  ", 10).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

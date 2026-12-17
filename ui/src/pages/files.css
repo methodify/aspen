@@ -38,3 +38,13 @@ button.fl-name { background: none; border: none; padding: 0; cursor: pointer; }
 .fl-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 0 8px; }
 .fl-add > input { flex: 1 1 260px; min-width: 0; }
 .fl-add .serve-folder { padding: 0; flex-basis: 100%; }
+
+/* Go to file (PROPOSALS-2026-12-E §E-3). */
+.gtf { position: relative; }
+.gtf-input { width: 220px; }
+.gtf-list { position: absolute; z-index: 30; right: 0; top: calc(100% + 4px); width: min(520px, 90vw); max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: var(--r-sm); box-shadow: 0 8px 24px rgb(0 0 0 / 0.25); }
+.gtf-hit { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; background: none; border: none; text-align: left; cursor: pointer; color: var(--text-hi); min-width: 0; }
+.gtf-hit.on { background: var(--accent-dim); }
+.gtf-name { white-space: nowrap; }
+.gtf-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gtf-empty { padding: 8px 10px; }

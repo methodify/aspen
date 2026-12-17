@@ -36,7 +36,8 @@ of work; its charter (in your instructions too) says what it is for.";
 const PROJECT_GET_DESC: &str =
     "One of your projects in full: its charter, the team (each member's \
 role from its own charter, node and state: running, idle, stopped or benched), the decisions \
-pinned so far, where its shared files are, and its files.";
+pinned so far, where its shared files are, its files, and its pins: files and folders in the \
+members' repos that the team refers to often (project_read 'pin:<id>' reads one, from any node).";
 const PROJECT_POST_DESC: &str = "Post once to everyone else on a project, on the project's thread \
 (instead of messaging each member). Delivered like bus_send: 'normal' (default) wakes an idle \
 member, 'notice' rides along with their next delivery. kind 'decision' also pins the post as a \
@@ -46,7 +47,14 @@ const PROJECT_FILES_DESC: &str = "List a project's shared files: path, size, who
 The same files are a folder linked into your repo (.aspen/projects/<name>/, kept out of git); \
 your own file tools work there too, and what you change there is shared within seconds.";
 const PROJECT_READ_DESC: &str = "Read a project's shared file (text). `version` reads an earlier \
-version by its sha (project_get lists none; the operator's console shows a file's history).";
+version by its sha (project_get lists none; the operator's console shows a file's history). \
+A path 'pin:<id>' reads a pinned file in a member's repo, on whichever node it is; for a pinned \
+folder, 'pin:<id>' lists it and 'pin:<id>/sub/file.md' reads a file in it (up to 1 MB of text).";
+const PROJECT_PIN_DESC: &str = "Pin a file or folder in your own repo to a project, so the \
+operator finds it in the project's Files tab and every member can read it with project_read \
+'pin:<id>' from any node. Pin what the team keeps coming back to (a spec, a backlog, an API \
+reference), not every file you write. The file stays in your repo; nothing is copied.";
+const PROJECT_UNPIN_DESC: &str = "Remove a pin from a project (project_get lists the pins).";
 const PROJECT_WRITE_DESC: &str = "Write (create or replace) a project's shared file, text. Every \
 member's node gets it, and the others are told (without being woken). Two writes to one path \
 made apart are both kept: the later one keeps the name, the other becomes `name (from @x).ext`.";
@@ -157,6 +165,28 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "project_pin",
+                description: PROJECT_PIN_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "path": { "type": "string", "description": "Relative to your repo (e.g. 'docs/BACKLOG.md'), or absolute inside it. A folder pins the folder." },
+                        "label": { "type": "string", "description": "Optional short name to show instead of the path." }
+                    },
+                    "required": ["path"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "project_unpin",
+                description: PROJECT_UNPIN_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "pin": { "type": "string", "description": "The pin's id, as in 'pin:<id>'." } },
+                    "required": ["pin"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -215,6 +245,33 @@ impl aspen_core::ToolProvider for BusTools {
                     .map_err(|e| e.to_string())?;
                 crate::federation::broadcast_roster(&self.inner);
                 Ok(format!("Deleted {path} in \u{201c}{}\u{201d}.", b.name))
+            }
+            "project_pin" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                let path = str_arg(&args, "path")?;
+                let label = args.get("label").and_then(|v| v.as_str());
+                let p = crate::pins::block(crate::pins::add(
+                    &self.inner,
+                    &b,
+                    &self.me,
+                    path,
+                    label,
+                    &self.me,
+                ))
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{e:#}"))?;
+                Ok(format!(
+                    "Pinned in \u{201c}{}\u{201d}: {}",
+                    b.name,
+                    crate::pins::describe(&p)
+                ))
+            }
+            "project_unpin" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                let id = str_arg(&args, "pin")?;
+                let id = id.trim().trim_start_matches("pin:");
+                crate::pins::remove(&self.inner, &b, id).map_err(|e| format!("{e:#}"))?;
+                Ok(format!("Unpinned pin:{id} in \u{201c}{}\u{201d}.", b.name))
             }
             other => Err(format!("unknown tool {other:?}")),
         }
@@ -322,6 +379,13 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             files.len()
         ));
     }
+    let pins = crate::pins::live(&b);
+    if !pins.is_empty() {
+        out.push("\nPinned (project_read 'pin:<id>' reads one):".into());
+        for p in &pins {
+            out.push(format!("- {}", crate::pins::describe(p)));
+        }
+    }
     Ok(out.join("\n"))
 }
 
@@ -353,6 +417,12 @@ fn project_files(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<Strin
 
 fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
     let b = pick(inner, me, args)?;
+    let raw = str_arg(args, "path")?.trim();
+    if raw.starts_with("pin:") {
+        return crate::pins::block(crate::pins::read_for_agent(inner, &b, raw))
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"));
+    }
     let path = crate::projfiles::clean_path(str_arg(args, "path")?).map_err(|e| e.to_string())?;
     let e = inner
         .store

@@ -47,6 +47,15 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-16: pinned files and the members' repos in project Files (v0.64.0, queued)
+
+- The ask: "it would be interesting (a) to be able to pin or otherwise make files available in a special area or folder of the files section of a project so I can get to them quickly; and (b) … make it also able to browse into all of the repos comprised by the constituent agents' repos". Design: PROPOSALS-2026-12-E.
+- **Pins.** A project keeps pinned files and folders in its members' repos (`Board.pins`, a set merged by id like the decisions). A pin is a node, a repo folder and a path in it, so it outlives the agent that pinned it; it opens through a member of that repo on that node, by the agent file ops, and says why when it can't (missing, node away, not served, no agent of this repo).
+- **The Files tab** gets a column of places: Pinned (a dot marks a file changed since you last opened it there), Project (the project's own files, as before), and one entry per repo the members work in. A repo opens read-only, like an agent's Files page; a file opens in place with the shared renderer, its relative links followed, with pin, copy to project, open in viewer, and download.
+- **Go to file** (`/api/agents/{name}/files/find`, op `file_find`): part of a name or path, matched against `git ls-files`, in each repo view and on the agent's Files page.
+- **Pin from anywhere:** the agent's Files page (each file, and the folder you're in) and the file viewer.
+- **Agents:** `project_get` lists the pins; `project_read 'pin:<id>'` reads a pinned file, or lists a pinned folder and reads files in it, from any node (up to 1 MB of text); `project_pin` / `project_unpin` pin files in the agent's own repo.
+
 ## Shipped — 2026-12-16: Claude's compact point, set from Aspen and shown in the meters (v0.63.0)
 
 - Mesh → Setup → **Runtime defaults** gets a **compact at** field for Claude, in thousands of tokens, for all nodes or one node (at least 100). An agent that starts afterwards gets `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which Claude reads before its settings files; a running agent keeps its point until it starts again, and an agent under a host keeps it across node restarts (the host memo carries it). Empty leaves it to each machine's Claude settings. The table shows each node's point. The value rides the synced `harness_defaults` row (a new `compact_window` column).

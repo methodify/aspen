@@ -143,6 +143,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "file_stat"
         | "file_read"
         | "file_list"
+        | "file_find"
         | "file_recent"
         | "runtime"
         | "context"
@@ -2654,6 +2655,12 @@ async fn serve_api_req(
             body.get("path").and_then(|p| p.as_str()).unwrap_or(""),
         ),
         "file_list" => node.file_list(agent, body.get("dir").and_then(|p| p.as_str())),
+        "file_find" => node.file_find(
+            agent,
+            body.get("q").and_then(|p| p.as_str()).unwrap_or(""),
+            body.get("root").and_then(|p| p.as_str()),
+            body.get("limit").and_then(|l| l.as_u64()).unwrap_or(50) as usize,
+        ),
         "served_root" => node
             .set_served_root(
                 agent,
