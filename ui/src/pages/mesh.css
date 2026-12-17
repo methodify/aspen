@@ -99,3 +99,41 @@
   .mesh-grow { min-width: 0; }
   .mesh-table { font-size: 12px; }
 }
+
+/* ── Machines ────────────────────────────────────────────────────────── */
+.mach-wrap { display: flex; flex-direction: column; gap: var(--sp-4); }
+.mach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: var(--sp-4); }
+.mach { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--shadow-card); border-top: 3px solid var(--live); }
+.mach-warm { border-top-color: var(--sig-normal); }
+.mach-busy { border-top-color: var(--sig-gate); }
+.mach-none, .mach-stale { border-top-color: var(--line-strong); }
+.mach-stale .mach-body, .mach-stale .mach-facts { opacity: 0.55; }
+.mach-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mach-head .spacer { flex: 1; }
+.mach-name { font-weight: 600; font-size: 14px; color: var(--text-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mach-note { margin: 0; color: var(--text-mid); font-size: 13px; }
+.mach-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; }
+.mach-cpu-now { display: flex; flex-direction: column; min-width: 96px; }
+.mach-big { font: 600 34px/1 var(--font-body); font-variant-numeric: tabular-nums; color: var(--live); }
+.mach-warm .mach-big { color: var(--sig-normal); }
+.mach-busy .mach-big { color: var(--sig-gate); }
+.mach-trend-box { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 0; }
+.mach-trend { width: 100%; height: 56px; display: block; }
+.mach-span { font-size: 11px; }
+.mach-trend-empty { display: flex; align-items: center; height: 56px; }
+.mach-trend .mach-mid { stroke: var(--line); stroke-dasharray: 2 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.mach-trend .mach-cpu { fill: var(--sig-busy-dim); stroke: var(--live); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.mach-warm .mach-trend .mach-cpu { fill: var(--sig-normal-dim); stroke: var(--sig-normal); }
+.mach-busy .mach-trend .mach-cpu { fill: var(--sig-gate-dim); stroke: var(--sig-gate); }
+.mach-trend .mach-mem { fill: none; stroke: var(--sig-info); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.mach-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+.mach-facts dt { color: var(--text-dim); }
+.mach-facts dd { margin: 0; color: var(--text-mid); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; font-variant-numeric: tabular-nums; }
+.mach-bar { flex: none; width: 90px; height: 6px; border-radius: var(--r-pill); background: var(--bg-strip-2); overflow: hidden; }
+.mach-bar i { display: block; height: 100%; background: var(--sig-info); }
+.mach-bar i.lv-warm { background: var(--sig-normal); }
+.mach-bar i.lv-busy { background: var(--sig-gate); }
+.mach-over { color: var(--sig-gate); font-weight: 600; }
+.mach-top { gap: 4px 14px; }
+.mach-prog { white-space: nowrap; }
+.mach-prog-pct { color: var(--text-hi); }

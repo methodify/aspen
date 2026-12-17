@@ -1166,6 +1166,8 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         .is_some();
     json!({
         "t": "roster", "agents": list, "version": version, "sha": sha,
+        // The machine under this node, its newest reading (hoststats.rs).
+        "host": inner.host.latest(&inner.node_name()),
         "servicing": inner.servicing.roster_json(mode),
         "has_root": has_root,
         "advertised": advertised(inner),
@@ -1666,6 +1668,11 @@ async fn link_loop(
                     .unwrap_or_default();
                 let names: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
                 mesh.remote.lock().unwrap().insert(peer.to_owned(), agents);
+                if let Some(h) = payload.get("host").and_then(|h| {
+                    serde_json::from_value::<crate::hoststats::HostSample>(h.clone()).ok()
+                }) {
+                    inner.host.record(peer, h);
+                }
                 {
                     let v = payload
                         .get("version")

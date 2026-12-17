@@ -258,6 +258,8 @@ pub struct NodeInner {
     pub shutting_down: std::sync::atomic::AtomicBool,
     /// Self-update state, inventory, rollout (servicing.rs).
     pub servicing: crate::servicing::Servicing,
+    /// This machine's and peers' CPU, load and memory (hoststats.rs).
+    pub host: crate::hoststats::HostStats,
     /// What the replication target has acknowledged (replicate.rs).
     pub replication: Mutex<crate::replicate::SourceState>,
     /// Dispatch an HTTP request into this node's own router — the `http`
@@ -1587,6 +1589,7 @@ impl Node {
             self_relay: std::sync::OnceLock::new(),
             tls: crate::tls::TlsState::default(),
             console_tokens: Mutex::new(HashMap::new()),
+            host: Default::default(),
             servicing: crate::servicing::Servicing::new(
                 crate::federation::VERSION
                     .get()

@@ -719,6 +719,41 @@ export interface PluginUpdate {
 }
 
 /** Boards (PROPOSALS §6): a split tree of panes. */
+/** A program (all processes of one name) in a machine sample. */
+export interface HostProgram {
+  name: string;
+  count: number;
+  /** Share of the whole machine, 0–100. */
+  cpu: number;
+  mem: number;
+}
+/** One reading of a node's machine (hoststats.rs). */
+export interface HostSample {
+  at: number;
+  cpu: number;
+  cores: number;
+  /** 1, 5 and 15 minute load averages; none on Windows. */
+  load?: [number, number, number];
+  mem_used: number;
+  mem_total: number;
+  swap_used: number;
+  swap_total: number;
+  uptime: number;
+  top: HostProgram[];
+}
+export interface MeshHostNode {
+  node: string;
+  self: boolean;
+  /** Null for this node. */
+  link_up: boolean | null;
+  version: string | null;
+  samples: HostSample[];
+}
+export interface MeshHosts {
+  node: string;
+  every_secs: number;
+  nodes: MeshHostNode[];
+}
 export interface BoardPane {
   kind: "session" | "view" | "empty";
   id: string;
@@ -2117,6 +2152,9 @@ export const api = {
   discoverRepos: (node?: string) =>
     post<{ found: DiscoveredRepo[] }>("/api/repos/discover", node ? { node } : {}),
   meshRepos: () => request<{ nodes: MeshRepoNode[] }>("/api/mesh/repos"),
+  /** Each node's machine: CPU, load, memory and busiest programs, the
+   *  last 15 minutes (`GET /api/mesh/hosts`). */
+  meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
   history: (from: number, to: number, agent?: string) =>
     request<History>(
       `/api/history?from=${from}&to=${to}${agent ? `&agent=${enc(agent)}` : ""}`,

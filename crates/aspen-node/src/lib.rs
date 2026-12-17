@@ -14,6 +14,7 @@ pub mod boards;
 pub mod delivery;
 pub mod federation;
 pub mod gitstate;
+pub mod hoststats;
 pub mod mcc;
 pub mod memory;
 pub mod mesh;

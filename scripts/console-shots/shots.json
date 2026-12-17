@@ -96,6 +96,22 @@
   "h": 900
  },
  {
+  "name": "d-mesh-machines",
+  "path": "/mesh?view=machines",
+  "dark": true,
+  "wait": 8000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-mesh-machines",
+  "path": "/mesh?view=machines",
+  "dark": false,
+  "wait": 8000,
+  "w": 1440,
+  "h": 900
+ },
+ {
   "name": "d-mesh-add",
   "path": "/mesh",
   "dark": true,
@@ -411,6 +427,15 @@
   "path": "/mesh?view=setup",
   "dark": true,
   "wait": 6000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-mesh-machines",
+  "path": "/mesh?view=machines",
+  "dark": true,
+  "wait": 8000,
   "w": 390,
   "h": 844,
   "mobile": true

@@ -217,6 +217,33 @@ and skew *there* changes behavior across the fleet silently. Uptime is
 `started_at`. The console's node rows show version, harness version, state,
 uptime; skew in either version is flagged.
 
+## 8b. Machine stats (v0.63.0)
+
+A node that answers slowly is often a busy machine: a compile or a test
+run holding every core. So that you can see this without going to the
+machine, every node reads its machine every 10 seconds and sends the
+newest reading in its roster:
+
+```
+host { at, cpu, cores, load?[1m,5m,15m], mem_used, mem_total,
+       swap_used, swap_total, uptime, top[{name, count, cpu, mem}] }
+```
+
+- `cpu` is the whole machine's use, 0–100. `load` is absent on Windows,
+  which has no load average.
+- `top` is the three busiest programs: every process of one name folded
+  together (so a build reads as `rustc ×6`), with CPU as a share of the
+  whole machine. Threads are not counted as programs.
+- The reading is one CPU, memory and process-table read, off the runtime
+  workers, with no child processes on any platform (the `sysinfo`
+  crate). It adds about 300 bytes to each roster.
+
+Each node keeps the last 15 minutes of readings, its own and every
+peer's, and serves them at `GET /api/mesh/hosts`. The console draws them
+on Mesh → Machines: CPU now and its trend, memory, swap, load, the busiest
+programs, and uptime. A peer on an older version sends no readings and
+says so; a peer with no link keeps its last reading, dimmed.
+
 ## 9. Version skew and compatibility
 
 During a rollout the mesh runs mixed versions for hours; that is normal

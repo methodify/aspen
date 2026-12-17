@@ -44,6 +44,7 @@ tar = "0.4.46"
 flate2 = "1.1.10"
 scrypt = { version = "0.12.0", default-features = false }
 chacha20poly1305 = "0.10"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

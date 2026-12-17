@@ -240,6 +240,7 @@ pub async fn serve(
         .route("/mesh", get(get_mesh))
         .route("/repos/discover", post(post_repos_discover))
         .route("/repos/rename", post(post_repo_rename))
+        .route("/mesh/hosts", get(get_mesh_hosts))
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
         .route("/mesh/inspect", post(post_mesh_inspect))
@@ -6961,6 +6962,55 @@ async fn post_repo_untrust(State(s): S, Json(b): Json<RepoPathBody>) -> impl Int
 /// (derived from where agents live) and custom channels (explicit
 /// membership, may span repos/nodes). Auto and custom are distinguished so
 /// the UI can present them differently.
+/// The machines under this node and its peers: each node's samples of
+/// CPU, load, memory and its busiest programs, oldest first, for the last
+/// 15 minutes (hoststats.rs). A peer on an older version sends none.
+async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
+    let inner = &s.node.inner;
+    let me = inner.node_name();
+    let mut all = inner.host.all();
+    let mut nodes: Vec<Value> = Vec::new();
+    let mut push = |name: String,
+                    own: bool,
+                    link_up: Option<bool>,
+                    version: Option<String>,
+                    all: &mut std::collections::HashMap<
+        String,
+        Vec<aspen_node::hoststats::HostSample>,
+    >| {
+        let samples = all.remove(&name).unwrap_or_default();
+        nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "samples": samples }));
+    };
+    let (version, _) = aspen_node::federation::VERSION
+        .get()
+        .cloned()
+        .unwrap_or_default();
+    push(me.clone(), true, None, Some(version), &mut all);
+    if let Some(mesh) = inner.mesh() {
+        let peers: Vec<String> = mesh
+            .peers()
+            .iter()
+            .map(|p| p.cert.node.clone())
+            .filter(|n| !n.starts_with("console-") && *n != me)
+            .collect();
+        let up: std::collections::HashSet<String> =
+            mesh.links.lock().unwrap().keys().cloned().collect();
+        let versions: std::collections::HashMap<String, Option<String>> = {
+            let h = mesh.health.lock().unwrap();
+            peers
+                .iter()
+                .map(|p| (p.clone(), h.get(p).and_then(|x| x.version.clone())))
+                .collect()
+        };
+        for p in peers {
+            let v = versions.get(&p).cloned().flatten();
+            let l = up.contains(&p);
+            push(p, false, Some(l), v, &mut all);
+        }
+    }
+    Json(json!({ "node": me, "every_secs": aspen_node::hoststats::SAMPLE_SECS, "nodes": nodes }))
+}
+
 async fn get_channels(State(s): S) -> impl IntoResponse {
     let mut out: Vec<Value> = Vec::new();
     // Each channel's last message (Flow folds the quiet ones).

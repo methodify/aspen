@@ -82,6 +82,7 @@ whoever messaged you are always allowed.
 | `GET /api/links` | — | `Link[]` | declared links: `{ id, src, dst, two_way, purpose, urgency }`; endpoints are `agent:name@repo[@node]`, `repo:handle[@node]`, `node:name`, `operator` |
 | `POST /api/links` | `{ from, to, two_way?, purpose?, urgency? }` | `{ ok, id }` | declare a link (bare `@x` / `#x` accepted); mirrored to any peer node hosting an endpoint |
 | `DELETE /api/links/{id}` | — | `{ ok }` | remove a link (mirrored) |
+| `GET /api/mesh/hosts` | — | `{ node, every_secs, nodes: [{node, self, link_up, version, samples: [{at, cpu, cores, load?, mem_used, mem_total, swap_used, swap_total, uptime, top: [{name, count, cpu, mem}]}]}] }` | each node's machine readings, oldest first, the last 15 minutes (SERVICING.md §8b); this node first; a peer on a version before 0.63.0 has none |
 | `GET /api/mesh/repos` | — | `{ nodes: [{node, self, reachable, repos}] }` | mesh-wide repo registry grouped by node (this node + each peer); an unreachable peer lists no repos |
 | `GET /api/settings` | — | `Settings` | node settings: per-harness default CLI args, daemon defaults, topology, `update` policy |
 | `PUT /api/settings` | partial `Settings` | `{ ok }` | **merge**: only the top-level keys present change; arg strings and the update policy are validated |

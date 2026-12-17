@@ -47,7 +47,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-16: the new console reload button reloads (v0.62.2, queued)
+## Shipped — 2026-12-16: machine stats on Mesh → Machines (v0.63.0, queued)
+
+- Every node reads its machine every 10 seconds (CPU, load average, memory, swap, uptime, and the three busiest programs with processes of one name folded together) and sends the newest reading in the roster its peers already get, about 300 bytes more. Each node keeps 15 minutes of readings for itself and every peer, at `GET /api/mesh/hosts` (SERVICING.md §8b).
+- Mesh gets a **Machines** tab: a card per node with CPU now and its trend (memory as a line), memory and swap bars, load against the core count, the busiest programs, and uptime; green, amber at 60%, red at 85%. A node on an older version says it sends no readings; a node with no link keeps its last reading, dimmed.
+- Readings use the `sysinfo` crate: no child processes on any platform, off the runtime workers.
+
+## Shipped — 2026-12-16: the new console reload button reloads (v0.63.0, queued)
 
 - On a desktop browser, **new console — reload** at the foot of the column could do nothing. It waited for the new service worker to take over, and no takeover came when another tab had already taken the new build. The button now asks the waiting worker to take over, reloads when it does, and reloads anyway after a moment and a half.
 

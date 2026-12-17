@@ -1,0 +1,166 @@
+// Mesh → Machines: what the machine under each node is doing (CPU, load,
+// memory, the busiest programs), from the samples every node sends its
+// peers with its roster (hoststats.rs). For "why is that node slow?"
+// without going to it.
+
+import { api, type HostSample, type MeshHostNode } from "../api";
+import { relTime } from "../components";
+import { usePoll } from "../hooks";
+import { fmtBytes } from "./sessionExtras";
+
+/** The release that first sends machine stats. */
+const FIRST = [0, 63, 0];
+
+function older(v: string | null): boolean {
+  if (!v) return false;
+  const p = v.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((p[i] ?? 0) !== FIRST[i]) return (p[i] ?? 0) < FIRST[i]!;
+  }
+  return false;
+}
+
+/** busy ≥ 85%, warm ≥ 60%, else calm. */
+function level(pct: number): "busy" | "warm" | "calm" {
+  return pct >= 85 ? "busy" : pct >= 60 ? "warm" : "calm";
+}
+
+function uptime(s: number): string {
+  if (s >= 86400) return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+  if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return `${Math.floor(s / 60)}m`;
+}
+
+/** CPU (filled) and memory (line) over the window, 0–100 on the y axis. */
+function Trend({ samples }: { samples: HostSample[] }) {
+  const W = 300;
+  const H = 56;
+  if (samples.length < 2) return <div className="mach-trend mach-trend-empty mono-meta">the trend fills in over the next minutes</div>;
+  const end = samples[samples.length - 1]!.at;
+  // The readings held, up to 15 minutes (a node that just started, or
+  // just linked, has fewer): drawn across the whole width.
+  const span = Math.max(60, end - samples[0]!.at);
+  const x = (at: number) => W - ((end - at) / span) * W;
+  const y = (pct: number) => H - (Math.min(100, Math.max(0, pct)) / 100) * H;
+  const cpu = samples.map((s) => `${x(s.at).toFixed(1)},${y(s.cpu).toFixed(1)}`);
+  const area = `M${x(samples[0]!.at).toFixed(1)},${H} L${cpu.join(" L")} L${W},${H} Z`;
+  const mem = samples.map((s) => `${x(s.at).toFixed(1)},${y(s.mem_total ? (100 * s.mem_used) / s.mem_total : 0).toFixed(1)}`).join(" ");
+  return (
+    <div className="mach-trend-box">
+      <svg className="mach-trend" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`CPU and memory over the last ${Math.round(span / 60)} minutes`}>
+        <line className="mach-mid" x1="0" x2={W} y1={y(50)} y2={y(50)} />
+        <path className="mach-cpu" d={area} />
+        <polyline className="mach-mem" points={mem} />
+      </svg>
+      <span className="mono-meta mach-span">last {Math.round(span / 60)} min</span>
+    </div>
+  );
+}
+
+function Machine({ n, every }: { n: MeshHostNode; every: number }) {
+  const last = n.samples[n.samples.length - 1];
+  const stale = last ? Date.now() / 1000 - last.at > every * 4 : false;
+  const name = (
+    <div className="mach-head">
+      <span className="mach-name mono">{n.node}</span>
+      {n.self && <span className="chip">this node</span>}
+      {n.link_up === false && <span className="chip chip-error" title="No link to this node now">no link</span>}
+      <span className="spacer" />
+      {last && <span className="mono-meta" title="when this reading was taken">{stale ? `last reading ${relTime(last.at)} ago` : `${relTime(last.at)} ago`}</span>}
+    </div>
+  );
+  if (!last) {
+    return (
+      <section className="mach mach-none">
+        {name}
+        <p className="mach-note">
+          {older(n.version)
+            ? `This node runs v${n.version}. Nodes send machine stats from v0.63.0; to see this one, update it.`
+            : n.link_up === false
+              ? "No readings: there is no link to this node."
+              : "No readings yet. The first arrives within about 20 seconds."}
+        </p>
+      </section>
+    );
+  }
+  const memPct = last.mem_total ? (100 * last.mem_used) / last.mem_total : 0;
+  const swapPct = last.swap_total ? (100 * last.swap_used) / last.swap_total : 0;
+  const lv = level(last.cpu);
+  return (
+    <section className={`mach mach-${lv}${stale ? " mach-stale" : ""}`}>
+      {name}
+      <div className="mach-body">
+        <div className="mach-cpu-now" title={`CPU across ${last.cores} cores`}>
+          <span className="mach-big">{Math.round(last.cpu)}%</span>
+          <span className="mono-meta">CPU · {last.cores} cores</span>
+        </div>
+        <Trend samples={n.samples} />
+      </div>
+      <dl className="mach-facts">
+        <dt>Memory</dt>
+        <dd>
+          <span className="mach-bar" aria-hidden>
+            <i className={`lv-${level(memPct)}`} style={{ width: `${memPct}%` }} />
+          </span>
+          {fmtBytes(last.mem_used)} of {fmtBytes(last.mem_total)}
+        </dd>
+        {last.swap_total > 0 && (
+          <>
+            <dt>Swap</dt>
+            <dd>
+              <span className="mach-bar" aria-hidden>
+                <i className={`lv-${level(swapPct)}`} style={{ width: `${swapPct}%` }} />
+              </span>
+              {fmtBytes(last.swap_used)} of {fmtBytes(last.swap_total)}
+            </dd>
+          </>
+        )}
+        {last.load && (
+          <>
+            <dt>Load</dt>
+            <dd title="1, 5 and 15 minute averages; above the core count, work is waiting for a core">
+              <span>
+                <span className={last.load[0] > last.cores ? "mach-over" : undefined}>{last.load[0].toFixed(2)}</span> · {last.load[1].toFixed(2)} · {last.load[2].toFixed(2)}
+              </span>
+            </dd>
+          </>
+        )}
+        <dt>Busiest</dt>
+        <dd className="mach-top">
+          {last.top.length === 0
+            ? <span className="mono-meta">nothing above 1%</span>
+            : last.top.map((p) => (
+                <span key={p.name} className="mach-prog" title={`${p.count} process${p.count === 1 ? "" : "es"} · ${fmtBytes(p.mem)} memory`}>
+                  <span className="mono">{p.name}</span>
+                  {p.count > 1 && <span className="mono-meta"> ×{p.count}</span>}
+                  <span className="mach-prog-pct"> {Math.round(p.cpu)}%</span>
+                </span>
+              ))}
+        </dd>
+        <dt>Up</dt>
+        <dd className="mono-meta">{uptime(last.uptime)}</dd>
+      </dl>
+    </section>
+  );
+}
+
+export default function MeshMachines() {
+  const poll = usePoll(api.meshHosts, 10000);
+  const data = poll.data;
+  if (!data) {
+    return <div className="stage-body mach-wrap">{poll.error ? <div className="error-inline">machines: {String(poll.error)}</div> : <div className="mono-meta">reading the machines…</div>}</div>;
+  }
+  const nodes = [...data.nodes].sort((a, b) => (a.self === b.self ? a.node.localeCompare(b.node) : a.self ? -1 : 1));
+  return (
+    <div className="stage-body mach-wrap">
+      <p className="page-lede">
+        What the machine under each node is doing, from a reading every {data.every_secs} seconds. The trend covers up to the last 15 minutes: CPU is the fill, memory the line.
+      </p>
+      <div className="mach-grid">
+        {nodes.map((n) => (
+          <Machine key={n.node} n={n} every={data.every_secs} />
+        ))}
+      </div>
+    </div>
+  );
+}
