@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-18: a phone's console reconnects after being away (queued)
+## Shipped — 2026-12-18: a phone's console reconnects after being away (v0.64.2)
 
 - Reported: on the phone, after switching to another app for a few minutes, the console came back with "tunnel is not up" and stayed that way until reloaded from the ⋯ menu.
 - Four causes in the console's relay link (tunnel.ts), fixed together:
@@ -61,11 +61,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 - Reported: on the operator's Windows 11 machine (Chrome) every working meter was still, while on the MacBook they animated, with Windows' Animation effects on. The meters are CSS only, stopped only by `prefers-reduced-motion: reduce` (styles.css, unchanged since 2026-08-30). Turning Animation effects off and on again started them: the setting shown and the value Chrome reads had drifted apart. If it comes back, do the same. A console setting to animate them regardless (follow the system, always, never) stays an option if it recurs often.
 
-## Shipped — 2026-12-17: double-click Desk to pin the tab strip (queued)
+## Shipped — 2026-12-17: double-click Desk to pin the tab strip (v0.64.2)
 
 - The ask: "I'd like to be able to double click the tab (Desk) to pin/unpin the tab row (we can leave the pin icon/interaction, I just also want this -- I keep reaching for it)". In tabs view, double-clicking Desk pins or unpins the tab strip, as its pin does; the pin stays, and Desk's tooltip says so.
 
-## Shipped — 2026-12-17: a release isn't held by macOS, and carries console.zip (queued)
+## Shipped — 2026-12-17: a release isn't held by macOS, and carries console.zip (v0.64.2)
 
 - The v0.64.1 release waited on a macOS runner GitHub never gave it ("due to capacity constraints"); the job was cancelled, and a cancelled matrix job held back the publish even with `continue-on-error`. macOS now builds in its own job after the release is published and adds its binaries and checksums to it; to retry, re-run that job.
 - `console.zip` (the hosted console, for anyone who hosts it) had been missing from releases since at least v0.45.0: its upload retried for three minutes, the binaries took longer, and the loop's failure didn't fail the job. The console job now waits for the publish. Attached to v0.64.1 by hand.
