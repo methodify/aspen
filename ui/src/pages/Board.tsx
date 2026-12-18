@@ -446,13 +446,17 @@ export default function BoardPage() {
   const [selectAgent, setSelectAgent] = useState<string | null>(null);
   useEffect(() => {
     if (!selectAgent) return;
-    const t = tabs.find((x) => x.agent === selectAgent);
+    // The column names a member as the fleet does (`a@repo` for this
+    // node's own), the layout as it was written (often `a@repo@node`):
+    // match them as the same agent.
+    const want = agentOf(selectAgent)?.name ?? selectAgent;
+    const t = tabs.find((x) => x.agent === selectAgent || (!!x.agent && (agentOf(x.agent)?.name ?? x.agent) === want));
     if (t) {
       selectTab(t.key);
       setSelectAgent(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectAgent, tabs.map((t) => t.key).join(",")]);
+  }, [selectAgent, tabs.map((t) => t.key).join(","), agents]);
   // The working-set column links a member as `?agent=` (W3): select it.
   const agentParam = params.get("agent");
   useEffect(() => {
@@ -466,7 +470,8 @@ export default function BoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam]);
   // The column marks the focused member.
-  const focusedAgent = tabs.find((t) => t.pane?.id === focus || t.key === focus)?.agent ?? null;
+  const focusedTab = tabs.find((t) => t.pane?.id === focus || t.key === focus)?.agent ?? null;
+  const focusedAgent = focusedTab ? (agentOf(focusedTab)?.name ?? focusedTab) : null;
   useEffect(() => {
     window.dispatchEvent(new CustomEvent("aspen:board-focus", { detail: { id, agent: focusedAgent } }));
   }, [id, focusedAgent]);
