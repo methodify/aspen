@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { fragmentFrame } from "./tunnel";
+import { describe, expect, it, vi } from "vitest";
+import { fragmentFrame, Tunnel } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -15,5 +15,47 @@ describe("fragmentFrame", () => {
     expect(new Set(parts.map((f) => f.id)).size).toBe(1);
     expect(parts.every((f, i) => f.i === i && f.n === pieces.length)).toBe(true);
     expect(parts.map((f) => f.d).join("")).toBe(frame);
+  });
+});
+
+describe("waiting for the link", () => {
+  // The tunnel's private steps, as the socket handlers drive them.
+  type Inner = { set(s: string): void; readyResolve: (() => void) | null; waitUp(): Promise<void>; stopped: boolean };
+  const up = (t: Inner) => {
+    t.set("up");
+    t.readyResolve?.();
+  };
+
+  it("waits for the next link after a drop, instead of failing at once", async () => {
+    vi.stubGlobal("window", globalThis);
+    const t = new Tunnel() as unknown as Inner;
+    t.set("connecting");
+    up(t);
+    await t.waitUp();
+    t.set("down");
+    let done = false;
+    const p = t.waitUp().then(() => (done = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(done).toBe(false);
+    up(t);
+    await p;
+    expect(done).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("gives up after a while with the reason", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    const t = new Tunnel() as unknown as Inner;
+    t.set("connecting");
+    up(t);
+    t.set("down");
+    const p = t.waitUp();
+    const check = expect(p).rejects.toThrow(/tunnel is not up/);
+    await vi.advanceTimersByTimeAsync(21000);
+    await check;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 });

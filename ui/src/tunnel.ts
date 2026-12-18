@@ -269,6 +269,10 @@ export class Tunnel {
   private listeners = new Set<() => void>();
   private ready: Promise<void> | null = null;
   private readyResolve: (() => void) | null = null;
+  /** The last frame from the relay (any), for the check on coming back. */
+  private lastRx = 0;
+  private resumeTimer = 0;
+  private resumeArmed = false;
   private myNonce = "";
   private pingTimer = 0;
   private retryTimer = 0;
@@ -486,10 +490,54 @@ export class Tunnel {
     for (const f of this.listeners) f();
   }
   private set(state: TunnelState, error: string | null = null) {
+    if (state !== "up") this.unready();
     this.state = state;
     this.error = error;
     this.emit();
     if (this.role === "leader") this.post({ t: "state", state, error, present: this.present });
+  }
+
+  /** Not up: what asks from now on waits for the next "up". Before, the
+   *  promise of the first link stayed resolved, so after a drop every
+   *  request failed at once with "tunnel is not up" (2026-12-18). */
+  private unready() {
+    if (this.state !== "up" && this.ready) return;
+    this.ready = new Promise<void>((res) => {
+      this.readyResolve = res;
+    });
+  }
+
+  /** Coming back to the app (a phone resumes it after minutes away): its
+   *  socket may have died while it was suspended, without a close. Redial
+   *  what is down now, and test what says it is up: no frame back within
+   *  a few seconds means the socket is dead, so redial. */
+  private armResume() {
+    if (this.resumeArmed || typeof document === "undefined") return;
+    this.resumeArmed = true;
+    const back = () => {
+      if (this.stopped || document.visibilityState !== "visible") return;
+      if (this.role === "follower") return;
+      const ws = this.ws;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        this.reconnect();
+        return;
+      }
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const sent = Date.now();
+      try {
+        ws.send("ping");
+      } catch {
+        this.reconnect();
+        return;
+      }
+      window.clearTimeout(this.resumeTimer);
+      this.resumeTimer = window.setTimeout(() => {
+        if (!this.stopped && this.ws === ws && this.lastRx < sent) this.reconnect();
+      }, 4000);
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("pageshow", back);
+    window.addEventListener("online", back);
   }
 
   private post(msg: Record<string, unknown>) {
@@ -520,6 +568,7 @@ export class Tunnel {
     this.ready = new Promise<void>((res) => {
       this.readyResolve = res;
     });
+    this.armResume();
     const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
     if (!locks || typeof BroadcastChannel === "undefined") {
       this.role = "leader";
@@ -609,6 +658,7 @@ export class Tunnel {
       case "state": {
         const st = m["state"] as TunnelState;
         this.present = Array.isArray(m["present"]) ? (m["present"] as string[]) : this.present;
+        if (st !== "up") this.unready();
         this.state = st;
         this.error = (m["error"] as string | null) ?? null;
         this.emit();
@@ -641,6 +691,7 @@ export class Tunnel {
       case "leader_gone": {
         // The lock is passing; whoever gets it dials. Until then nothing
         // answers: fail what is in flight so callers retry.
+        this.unready();
         this.state = "connecting";
         this.error = null;
         this.emit();
@@ -678,6 +729,7 @@ export class Tunnel {
     this.bc = null;
     this.role = "none";
     window.clearTimeout(this.retryTimer);
+    window.clearTimeout(this.resumeTimer);
     window.clearInterval(this.pingTimer);
     if (this.ws) {
       this.ws.onclose = null;
@@ -708,6 +760,9 @@ export class Tunnel {
     this.ws = ws;
     let phase: "challenge" | "welcome" | "hello" | "auth" | "up" = "challenge";
     ws.onmessage = (m: MessageEvent) => {
+      // A socket this tunnel has moved on from says nothing.
+      if (this.ws !== ws) return;
+      this.lastRx = Date.now();
       const text = String(m.data);
       if (text === "ping") {
         ws.send("pong");
@@ -840,6 +895,10 @@ export class Tunnel {
       }
     };
     ws.onclose = (ev) => {
+      // An old socket's close (a phone delivers it late, after resuming
+      // and dialing anew) must not take down the new link: it did, and
+      // the redial made the relay close the new socket as "replaced".
+      if (this.ws !== ws) return;
       window.clearInterval(this.pingTimer);
       this.dropLink();
       if (this.stopped) return;
@@ -889,16 +948,26 @@ export class Tunnel {
    *  never fight over the relay's single socket. */
   private retryWhenVisible() {
     window.clearTimeout(this.retryTimer);
-    const arm = () => {
-      if (this.stopped) return;
-      if (document.visibilityState === "visible" && document.hasFocus()) {
-        window.removeEventListener("focus", arm);
-        document.removeEventListener("visibilitychange", arm);
-        this.connect();
+    // Looked at: visible and focused, or touched (an installed app on a
+    // phone that is already in front gets no focus event, and stayed
+    // down until reloaded).
+    const arm = (ev?: Event) => {
+      if (this.stopped) return done();
+      if (document.visibilityState === "visible" && (document.hasFocus() || ev?.type === "pointerdown" || ev?.type === "keydown")) {
+        done();
+        if (this.ws === null || this.ws.readyState !== WebSocket.OPEN) this.connect();
       }
+    };
+    const done = () => {
+      window.removeEventListener("focus", arm);
+      document.removeEventListener("visibilitychange", arm);
+      window.removeEventListener("pointerdown", arm, true);
+      window.removeEventListener("keydown", arm, true);
     };
     window.addEventListener("focus", arm);
     document.addEventListener("visibilitychange", arm);
+    window.addEventListener("pointerdown", arm, true);
+    window.addEventListener("keydown", arm, true);
   }
 
   /** The operator's own "reconnect now" (the tab holding the connection;
@@ -949,15 +1018,29 @@ export class Tunnel {
     }
   }
 
+  /** Wait for the link, up to a while: a request made while it redials
+   *  is answered once it is back, not failed. */
   private async waitUp(): Promise<void> {
     if (this.state === "up") return;
     if (!this.ready) throw new Error("tunnel not started");
-    await this.ready;
+    let timer = 0;
+    try {
+      await Promise.race([
+        this.ready,
+        new Promise<void>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error(`tunnel is not up${this.error ? ` (${this.error})` : ""}; it keeps trying`)), 20000);
+        }),
+      ]);
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
 
   /** One request through the node's own router. */
   async http(method: string, path: string, body?: string, headers?: Record<string, string>): Promise<HttpResult> {
-    await this.waitUp();
+    // A direct path answers without the relay; anything else waits for it.
+    const viaDirect = this.role === "leader" && !!this.direct.get(this.nodeOfPath(path))?.token;
+    if (!viaDirect) await this.waitUp();
     if (this.role === "follower") {
       const id = crypto.randomUUID();
       const p = new Promise<unknown>((resolve, reject) => {
@@ -998,6 +1081,8 @@ export class Tunnel {
         this.directDown(node);
       }
     }
+    // The direct path failed or there was none: the relay answers, once up.
+    if (viaDirect) await this.waitUp();
     const id = crypto.randomUUID();
     const p = new Promise<unknown>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -1011,7 +1096,12 @@ export class Tunnel {
         }
       }, 20000);
     });
-    this.sendSealed({ t: "api_req", id, op: "http", agent: "", body: { method, path, body: body ?? null, headers: headers ?? {} } });
+    try {
+      this.sendSealed({ t: "api_req", id, op: "http", agent: "", body: { method, path, body: body ?? null, headers: headers ?? {} } });
+    } catch (e) {
+      this.pending.delete(id);
+      throw e;
+    }
     return (await p) as HttpResult;
   }
 

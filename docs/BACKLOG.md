@@ -47,6 +47,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-18: a phone's console reconnects after being away (queued)
+
+- Reported: on the phone, after switching to another app for a few minutes, the console came back with "tunnel is not up" and stayed that way until reloaded from the ⋯ menu.
+- Four causes in the console's relay link (tunnel.ts), fixed together:
+  - A request made while the link redials now waits for it (up to 20 seconds), instead of failing at once: the wait was on the first link's promise, already resolved.
+  - A socket the console has moved on from no longer acts: a phone delivers the old socket's close late, after resuming and dialing anew, and that close took down the new link; the redial then made the relay close it as "replaced".
+  - After a "replaced" close, a tap or a key in the app counts as coming back to it: an installed app already in front gets no focus event, so it never redialed.
+  - Coming back to the app (visible again, page shown, back online) redials a closed socket at once and tests an open one: no frame back within 4 seconds means it died while suspended, so it redials.
+- With a direct path, a request doesn't wait for the relay; if the direct path fails, it waits for the relay.
+
 ## Closed — 2026-12-17: working meters still on a Windows machine (no change)
 
 - Reported: on the operator's Windows 11 machine (Chrome) every working meter was still, while on the MacBook they animated, with Windows' Animation effects on. The meters are CSS only, stopped only by `prefers-reduced-motion: reduce` (styles.css, unchanged since 2026-08-30). Turning Animation effects off and on again started them: the setting shown and the value Chrome reads had drifted apart. If it comes back, do the same. A console setting to animate them regardless (follow the system, always, never) stays an option if it recurs often.
