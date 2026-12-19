@@ -47,31 +47,31 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
-## Shipped — 2026-12-19: a runaway log, trimmed (queued)
+## Shipped — 2026-12-19: a runaway log, trimmed (v0.65.0)
 
 - Asked for: `~/.aspen` reached 49 GB, 19 GB of it `aspen.log`. A project folder far over the project's 64 MB limit made each scan (every 3 seconds) read and hash every file it could not take, and log a warning for each one: about 5 GB of log a day. The scan now stops reading once a project or link is full; files past that point cost one stat each and are left out, and one warning gives the count when it changes. A linked folder's status shows the count ("N files left out"). The node keeps `aspen.log` under 64 MB: past that, its newest 16 MB go to `aspen.log.1` and it starts empty, checked at start and every ten minutes. The console's log view and `aspen logs` read only the end of the file (they read all of it before).
 
-## Shipped — 2026-12-19: an optional worktree at start (queued)
+## Shipped — 2026-12-19: an optional worktree at start (v0.65.0)
 
 - Proposal 2026-12-F §F5. **in a new worktree** in the start dialog, with a branch name (default `aspen/<name>`), makes a worktree beside the repo (`<repo>-worktrees/<repo>-<name>`) and starts the agent there, so its edits stay off your checkout. The worktree is a repo of its own (handle `<repo>-<name>`) and inherits the parent's trust. **Remove worktree…** on its repo menu deletes the folder and forgets it, keeping the branch; refused while agents run there or it has uncommitted changes. Ops `worktree_add` and `worktree_remove` (trust). Checked on the rig.
 
-## Shipped — 2026-12-19: Changes, a read-only view of an agent's repo changes (queued)
+## Shipped — 2026-12-19: Changes, a read-only view of an agent's repo changes (v0.65.0)
 
 - Proposal 2026-12-F §F4. **Changes** (the agent's ⋯ menu, the palette, Files, and a `±N` readout in the composer when the repo has uncommitted changes) lists the repo's changes as git sees them: **uncommitted** (against HEAD, new files included) or **branch** (against the merge base with origin's HEAD, `main` or `master`). **this session** narrows to files the agent edited since it started. A file's diff loads when it is opened, capped at 512 KB; tap a line, then shift-tap or tap another, and **quote in the composer** puts the lines in the agent's draft as a fenced diff with the file and line numbers. Read-only: nothing is staged, committed or reverted. Ops `changes` and `changes_diff` (read), so it works for an agent on any node. Checked on the rig.
 
-## Shipped — 2026-12-19: queue a message for after the agent's turn (queued)
+## Shipped — 2026-12-19: queue a message for after the agent's turn (v0.65.0)
 
 - Proposal 2026-12-F §F3; closes H-5 and starts N-2. While an agent works, **queue** (or Alt+Enter) holds a message on the agent's node instead of sending it into the running turn. Queued messages show above the composer, from any device, with **edit**, **↑ ↓**, **send now** (into the running turn) and **×**. When the turn ends and the agent stays idle, the node sends the first queued message as its own turn, then the next, one per turn. It waits until Claude holds nothing written during the turn (Claude takes that up on its own when the turn ends, and a queued message sent then joined that turn; seen on the rig), and a paused agent holds its queue. The fleet's summary carries the count (`queued`); ops `queue_list` (read) and `queue` (control). Checked on the rig: a message queued during a 12-second turn went out 2.5 seconds after it ended, as its own turn.
 
-## Shipped — 2026-12-19: replies-only render mode (queued)
+## Shipped — 2026-12-19: replies-only render mode (v0.65.0)
 
 - Proposal 2026-12-F §F2. A fourth render mode, **replies**: your messages, peers' messages, the agent's replies without thinking, prompts waiting on you, and compaction marks. Between two of them, one line says what was left out ("12 tool calls · 1 background report") and opens it in chat.
 
-## Shipped — 2026-12-19: a usage limit pauses agents until the reset, and can continue them (queued)
+## Shipped — 2026-12-19: a usage limit pauses agents until the reset, and can continue them (v0.65.0)
 
 - Proposal 2026-12-F §F1. When a Claude or Codex usage limit stops an agent, the node marks it **paused**: which limit, when it resets, and whether it was in the middle of work. Its status line reads `paused · Claude's 5-hour limit · resets 4:00 PM`, with **continue at 4:00 PM** and **continue now**; Now, the project column, Brief and the tabs show it paused. One notice names every agent the same limit stopped (new notice kind `usage_limit`, pushed by default to new push subscriptions). A project setting, **Continue at the reset** (project ⋯ menu, off by default), continues members that were mid-work; at the reset plus a minute the node tells the agent to continue, only if it is still paused and idle. The pause clears on a real reply, when the runtime says the limit allows again, or on any message from the operator. Claude's `rate_limit_event` and blocked replies, and Codex's `usageLimitExceeded` turn error with its rate-limit windows, become one neutral `UsageLimit` event. Boards gain a `settings` field. Not yet seen against a real limit; a node restart forgets a pause (the agent keeps running).
 
-## Shipped — 2026-12-19: free disk space on Mesh → Machines (queued)
+## Shipped — 2026-12-19: free disk space on Mesh → Machines (v0.65.0)
 
 - Asked for: disks keep filling up. Each machine reading now carries the disks the node uses (under its home, its data folder and its repos), each once, read every minute. Machines shows each one's free space with a bar, and what it holds on hover; a disk below 10% or 10 GB free turns red and puts **disk low** in the machine's head. Nodes before this release send no disks.
 
