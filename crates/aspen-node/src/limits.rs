@@ -89,7 +89,10 @@ pub fn on_event(
     resets_at: Option<f64>,
 ) {
     if !blocked {
-        clear(sess);
+        if clear(sess) {
+            crate::federation::broadcast_roster(inner);
+            crate::queue::after_turn(inner.clone(), sess.clone());
+        }
         return;
     }
     let now = crate::store::now_epoch();

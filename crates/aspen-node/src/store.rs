@@ -714,6 +714,15 @@ pub struct Bookmark {
     pub created_at: f64,
 }
 
+/// A message waiting for the agent's next turn (PROPOSALS-2026-12-F §F3).
+#[derive(Debug, Clone, serde::Serialize, PartialEq)]
+pub struct QueuedInput {
+    pub id: String,
+    pub text: String,
+    pub at: f64,
+    pub ord: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentRow {
     pub name: String,
@@ -809,7 +818,10 @@ fn additive_columns(conn: &Connection) -> Result<()> {
            PRIMARY KEY(project, path));
          CREATE TABLE IF NOT EXISTS link_pending(
            link TEXT NOT NULL, path TEXT NOT NULL, sha TEXT NOT NULL, at REAL NOT NULL,
-           PRIMARY KEY(link, path));",
+           PRIMARY KEY(link, path));
+         CREATE TABLE IF NOT EXISTS queued_inputs(
+           id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
+           at REAL NOT NULL, ord REAL NOT NULL);",
     )?;
     // Ambient notices (PROPOSALS-2026-11-A §A-3): the urgency CHECK cannot
     // be altered in place, so a store made before v0.53 rebuilds the
@@ -1813,6 +1825,95 @@ impl BusStore {
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    // ------------------------------------------------------------ queue
+
+    /// An agent's queued messages, in order (PROPOSALS-2026-12-F §F3).
+    pub fn queue(&self, agent: &str) -> Result<Vec<QueuedInput>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, text, at, ord FROM queued_inputs WHERE agent=?1 ORDER BY ord, at",
+        )?;
+        let rows = stmt
+            .query_map([agent], |r| {
+                Ok(QueuedInput {
+                    id: r.get(0)?,
+                    text: r.get(1)?,
+                    at: r.get(2)?,
+                    ord: r.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Queue a message last.
+    pub fn queue_add(&self, agent: &str, text: &str) -> Result<QueuedInput> {
+        let conn = self.conn.lock().unwrap();
+        let at = now_epoch();
+        let ord: f64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(ord), 0) FROM queued_inputs WHERE agent=?1",
+                [agent],
+                |r| r.get(0),
+            )
+            .unwrap_or(0.0)
+            + 1.0;
+        let id = format!("q{}", uuid::Uuid::new_v4().simple());
+        conn.execute(
+            "INSERT INTO queued_inputs(id, agent, text, at, ord) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![id, agent, text, at, ord],
+        )?;
+        Ok(QueuedInput {
+            id,
+            text: text.to_owned(),
+            at,
+            ord,
+        })
+    }
+
+    pub fn queue_edit(&self, agent: &str, id: &str, text: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE queued_inputs SET text=?3 WHERE agent=?1 AND id=?2",
+            params![agent, id, text],
+        )? > 0)
+    }
+
+    pub fn queue_remove(&self, agent: &str, id: &str) -> Result<Option<QueuedInput>> {
+        let item = self.queue(agent)?.into_iter().find(|q| q.id == id);
+        if item.is_some() {
+            let conn = self.conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM queued_inputs WHERE agent=?1 AND id=?2",
+                params![agent, id],
+            )?;
+        }
+        Ok(item)
+    }
+
+    /// Move a queued message one place up (`-1`) or down (`1`).
+    pub fn queue_move(&self, agent: &str, id: &str, by: i32) -> Result<bool> {
+        let items = self.queue(agent)?;
+        let Some(i) = items.iter().position(|q| q.id == id) else {
+            return Ok(false);
+        };
+        let j = i as i64 + by.signum() as i64;
+        if j < 0 || j as usize >= items.len() {
+            return Ok(false);
+        }
+        let (a, b) = (&items[i], &items[j as usize]);
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE queued_inputs SET ord=?2 WHERE id=?1",
+            params![a.id, b.ord],
+        )?;
+        conn.execute(
+            "UPDATE queued_inputs SET ord=?2 WHERE id=?1",
+            params![b.id, a.ord],
+        )?;
+        Ok(true)
     }
 
     pub fn add_notice(
@@ -3088,6 +3189,7 @@ impl BusStore {
             ("lineage", "agent"),
             ("notices", "agent"),
             ("inputs", "agent"),
+            ("queued_inputs", "agent"),
             ("replicas", "agent"),
             ("adoptions", "of_agent"),
             ("adoptions", "resolved_as"),
@@ -3886,6 +3988,37 @@ mod hlc_tests {
         assert!(c > far && c < far + 0.01);
         let d = st.hlc_now();
         assert!(d > c);
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn a_queue_keeps_order_moves_and_edits() {
+        let st = BusStore::open_in_memory().unwrap();
+        let a = st.queue_add("x@r", "first").unwrap();
+        let b = st.queue_add("x@r", "second").unwrap();
+        st.queue_add("y@r", "other").unwrap();
+        let texts = |st: &BusStore| {
+            st.queue("x@r")
+                .unwrap()
+                .into_iter()
+                .map(|q| q.text)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&st), ["first", "second"]);
+        assert!(st.queue_move("x@r", &b.id, -1).unwrap());
+        assert_eq!(texts(&st), ["second", "first"]);
+        assert!(!st.queue_move("x@r", &b.id, -1).unwrap());
+        assert!(st.queue_edit("x@r", &a.id, "first, edited").unwrap());
+        assert_eq!(
+            st.queue_remove("x@r", &b.id).unwrap().unwrap().text,
+            "second"
+        );
+        assert_eq!(texts(&st), ["first, edited"]);
+        assert!(st.queue_remove("x@r", &b.id).unwrap().is_none());
     }
 }
 

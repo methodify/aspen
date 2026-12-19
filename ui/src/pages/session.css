@@ -707,3 +707,14 @@
 /* Replies only: what was left out between two messages (F2). */
 .replies-gap { display: block; margin: 2px auto 10px; background: none; border: 0; border-top: 1px dashed var(--line); padding: 4px 12px 0; color: var(--text-dim); cursor: pointer; font: inherit; font-size: 12px; }
 .replies-gap:hover { color: var(--text-mid); }
+
+/* Queued messages above the composer (F3). */
+.queue-panel { border: 1px solid var(--line); border-radius: var(--r-md); margin: 0 0 6px; padding: 4px 8px; display: grid; gap: 2px; background: var(--bg-panel); }
+.queue-head { padding: 2px 0 4px; }
+.queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.queue-n { flex: none; width: 1.2em; text-align: right; }
+.queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-mid); font-size: 13px; }
+.queue-acts { flex: none; display: inline-flex; gap: 2px; }
+.queue-acts .btn { padding: 0 6px; }
+.queue-edit { flex: 1; min-width: 0; min-height: 2.6em; font: inherit; font-size: 13px; background: var(--bg-well); color: var(--text-hi); border: 1px solid var(--line); border-radius: var(--r-xs); padding: 4px 6px; resize: vertical; }
+.ct-queue { color: var(--text-mid); }

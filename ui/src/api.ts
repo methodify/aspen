@@ -1081,7 +1081,23 @@ export interface WorkSummary {
   model?: string | null;
   /** Paused by a usage limit (PROPOSALS-2026-12-F §F1); none before v0.65.0. */
   limit?: UsageLimitState | null;
+  /** Messages queued for its next turns (F3); none before v0.65.0. */
+  queued?: number;
 }
+
+/** A message waiting for the agent's next turn (PROPOSALS-2026-12-F §F3). */
+export interface QueuedInput {
+  id: string;
+  text: string;
+  at: number;
+  ord: number;
+}
+export type QueueAction =
+  | { action: "add"; text: string }
+  | { action: "edit"; id: string; text: string }
+  | { action: "remove"; id: string }
+  | { action: "move"; id: string; by: -1 | 1 }
+  | { action: "send"; id: string };
 
 /** An agent a usage limit stopped. */
 export interface UsageLimitState {
@@ -2003,6 +2019,9 @@ export const api = {
     }),
   interrupt: (name: string) =>
     post<Record<string, never>>(`/api/agents/${enc(name)}/interrupt`),
+  /** The agent's queued messages, in order. */
+  queue: (name: string) => request<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`),
+  queueAct: (name: string, act: QueueAction) => post<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`, act),
   /** Continue at the usage limit's reset, or not, for this pause. */
   limitContinue: (name: string, on: boolean) =>
     post<{ limit: UsageLimitState }>(`/api/agents/${enc(name)}/limit/continue`, { on }),

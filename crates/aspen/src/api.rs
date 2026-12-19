@@ -98,6 +98,7 @@ pub async fn serve(
         )
         .route("/agents/{name}/interrupt", post(post_interrupt))
         .route("/agents/{name}/limit/continue", post(post_limit_continue))
+        .route("/agents/{name}/queue", get(get_queue).post(post_queue))
         .route(
             "/agents/{name}/permission/{request_id}",
             post(post_permission),
@@ -2606,6 +2607,33 @@ async fn post_interrupt(State(s): S, AgentName(name): AgentName) -> impl IntoRes
     match s.node.interrupt(&name).await {
         Ok(()) => Json(json!({})).into_response(),
         Err(e) => err(StatusCode::NOT_FOUND, e).into_response(),
+    }
+}
+
+/// An agent's queued messages (PROPOSALS-2026-12-F §F3).
+async fn get_queue(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "queue_list", &bare, json!({})).await;
+    }
+    match s.node.inner.store.queue(&name) {
+        Ok(q) => Json(json!({ "queue": q })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// Add, edit, remove, move or send a queued message:
+/// `{action, id?, text?, by?}`.
+async fn post_queue(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "queue", &bare, body).await;
+    }
+    match aspen_node::queue::act(&s.node.inner, &name, &body).await {
+        Ok(q) => Json(json!({ "queue": q })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
 

@@ -62,6 +62,8 @@ pub struct WorkSummary {
     pub tool_calls: u32,
     /// Paused by a usage limit (PROPOSALS-2026-12-F §F1).
     pub limit: Option<crate::limits::LimitState>,
+    /// Messages queued for its next turns (PROPOSALS-2026-12-F §F3).
+    pub queued: usize,
 }
 
 pub struct ManagedSession {
@@ -259,6 +261,8 @@ pub struct NodeInner {
     /// Usage limits already announced (`harness:limit:reset`), so a limit
     /// that stops many agents raises one notice (limits.rs).
     pub limit_notices: Mutex<std::collections::HashSet<String>>,
+    /// Agents whose next queued message is being sent now (queue.rs).
+    pub queue_sending: Mutex<std::collections::HashSet<String>>,
     pub delivery_tx: mpsc::UnboundedSender<String>,
     /// Present when this node has joined a mesh (identity + cert on disk).
     /// Swappable so a node that started outside any mesh can join one
@@ -1526,6 +1530,7 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "files": files.iter().rev().take(8).collect::<Vec<_>>(),
         "tool_calls": w.tool_calls,
         "limit": w.limit,
+        "queued": w.queued,
     })
 }
 
@@ -1728,6 +1733,7 @@ impl Node {
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(std::collections::HashSet::new()),
             limit_notices: Mutex::new(std::collections::HashSet::new()),
+            queue_sending: Mutex::new(std::collections::HashSet::new()),
             delivery_tx,
             mesh: std::sync::RwLock::new(mesh),
             data_dir,
@@ -2304,6 +2310,9 @@ impl Node {
         // Anything held for this agent while it was down delivers at session
         // start (plumb's "next session start" rule).
         self.inner.tick_delivery(name);
+        // So does what the operator queued for it.
+        crate::queue::recount(&self.inner, &managed);
+        crate::queue::after_turn(self.inner.clone(), managed.clone());
         crate::federation::broadcast_roster(&self.inner);
         Ok(managed)
     }
@@ -5008,6 +5017,8 @@ async fn pump(
                 // A boundary is a delivery opportunity for anything that
                 // arrived for us while nothing could be written.
                 inner.tick_delivery(&sess.name);
+                // And for the next message the operator queued.
+                crate::queue::after_turn(inner.clone(), sess.clone());
             }
             SessionEvent::TextDelta { .. } => {
                 sess.mark_busy();

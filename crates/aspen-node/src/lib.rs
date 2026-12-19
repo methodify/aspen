@@ -30,6 +30,7 @@ pub mod procs;
 pub mod projects;
 pub mod projfiles;
 pub mod push;
+pub mod queue;
 pub mod release;
 pub mod replicate;
 pub mod repobundle;

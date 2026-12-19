@@ -185,6 +185,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "search"
         | "sub"
         | "project_links"
+        | "queue_list"
         | "http" => Capability::Observe,
         "spawn" | "template_spawn" => Capability::Spawn,
         "adoption"
@@ -2214,6 +2215,11 @@ async fn serve_api_req(
         "interrupt" => {
             node.interrupt(agent).await?;
             Ok(json!({}))
+        }
+        "queue_list" => Ok(json!({ "queue": node.inner.store.queue(agent)? })),
+        "queue" => {
+            let q = crate::queue::act(&node.inner, agent, &body).await?;
+            Ok(json!({ "queue": q }))
         }
         "limit_continue" => {
             let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(true);

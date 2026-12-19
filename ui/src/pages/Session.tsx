@@ -1,3 +1,4 @@
+import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { scoped } from "../profiles";
 import {
@@ -1589,6 +1590,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   const [ctx, setCtx] = useState<ContextSummary | null>(null);
   const [ctxOpen, setCtxOpen] = useState(false);
   const [renderMode, setRenderMode] = useState<RenderMode>(loadRenderMode);
+  const [queue, setQueue] = useQueue(name, agent?.summary?.queued);
   const [showTimes, setShowTimes] = useState<boolean>(loadShowTimes);
   const [modelValue, setModelValue] = useState("default");
   const [modeValue, setModeValue] = useState("default");
@@ -2231,6 +2233,23 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     const el = scrollRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [transcript.items]);
+
+  /** Queue the draft on the node for the agent's next turn (F3). */
+  async function queueDraft() {
+    const text = draft.trim();
+    if (!text || exited) return;
+    if (attachments.length > 0) {
+      setActionError("a queued message can't carry attachments; send it now instead");
+      return;
+    }
+    try {
+      const r = await api.queueAct(name, { action: "add", text });
+      setQueue(r.queue);
+      setDraft("");
+    } catch (e) {
+      setActionError(`queue: ${errText(e)}`);
+    }
+  }
 
   /** Send the draft, or `fixed` text (a button's message: the draft and
    *  attachments stay as they are). */
@@ -2982,6 +3001,12 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         setAcDismissed(true);
         return;
       }
+    }
+    // Alt+Enter while the agent works: queue it for after this turn (F3).
+    if (e.key === "Enter" && e.altKey && busy && draft.trim()) {
+      e.preventDefault();
+      void queueDraft();
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -3927,6 +3952,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             {attachOver && <span className="error-text mono-meta">too large: the limit is 8 MB per file and 24 MB in total</span>}
           </div>
         )}
+        <QueuePanel name={name} items={queue} setItems={setQueue} paused={!!agent?.summary?.limit} />
         <div className="composer-box">
         <textarea
           ref={composerRef}
@@ -3941,8 +3967,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               ? "agent stopped"
               : busy
                 ? agent?.harness === "codex"
-                  ? "working… Enter steers this turn, Shift+Enter for a newline"
-                  : "working… Enter queues for the next turn, Shift+Enter for a newline"
+                  ? "working… Enter steers this turn, Alt+Enter queues for after it"
+                  : "working… Enter sends now, Alt+Enter queues for after this turn"
                 : window.matchMedia("(max-width: 720px)").matches
                   ? `message @${bareName} — / for commands`
                   : `message @${name} — Enter sends, Shift+Enter for a newline, / for commands`
@@ -3971,6 +3997,17 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             </button>
           )}
           <span className="spacer" />
+          {busy && (
+            <button
+              type="button"
+              className="ct-btn ct-queue"
+              onClick={() => void queueDraft()}
+              disabled={composerDisabled || !draft.trim()}
+              title="Queue it for after this turn (Alt+Enter). Queued messages wait on the node and go one per turn."
+            >
+              queue
+            </button>
+          )}
           <button
             type="button"
             className="ct-send"
