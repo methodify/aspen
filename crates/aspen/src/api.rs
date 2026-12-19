@@ -176,6 +176,8 @@ pub async fn serve(
         )
         .route("/agents/{name}/files/recent", get(get_agent_files_recent))
         .route("/agents/{name}/files/find", get(get_agent_files_find))
+        .route("/agents/{name}/changes", get(get_changes))
+        .route("/agents/{name}/changes/diff", get(get_changes_diff))
         .route("/agents/{name}/branch", post(post_branch))
         .route("/agents/{name}/branch/undo", post(post_branch_undo))
         .route("/agents/{name}/move-to", post(post_move_to))
@@ -4572,6 +4574,56 @@ struct FindQuery {
 
 /// GET /api/agents/{name}/files/find?q=&root=&limit= — go to file
 /// (PROPOSALS-2026-12-E §E-3), local or over the mesh.
+#[derive(Deserialize)]
+struct ChangesQuery {
+    source: Option<String>,
+    path: Option<String>,
+}
+
+/// The agent's repo changes (PROPOSALS-2026-12-F §F4).
+async fn get_changes(
+    State(s): S,
+    AgentName(name): AgentName,
+    axum::extract::Query(q): axum::extract::Query<ChangesQuery>,
+) -> impl IntoResponse {
+    let source = q.source.unwrap_or_else(|| "uncommitted".to_owned());
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "changes", &bare, json!({ "source": source })).await;
+    }
+    let node = s.node.clone();
+    match tokio::task::spawn_blocking(move || node.changes_list(&name, &source)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// One changed file's diff.
+async fn get_changes_diff(
+    State(s): S,
+    AgentName(name): AgentName,
+    axum::extract::Query(q): axum::extract::Query<ChangesQuery>,
+) -> impl IntoResponse {
+    let source = q.source.unwrap_or_else(|| "uncommitted".to_owned());
+    let path = q.path.unwrap_or_default();
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(
+            &s,
+            &node,
+            "changes_diff",
+            &bare,
+            json!({ "source": source, "path": path }),
+        )
+        .await;
+    }
+    let node = s.node.clone();
+    match tokio::task::spawn_blocking(move || node.changes_diff(&name, &source, &path)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
 async fn get_agent_files_find(
     State(s): S,
     AgentName(name): AgentName,

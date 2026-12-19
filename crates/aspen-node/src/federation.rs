@@ -186,6 +186,8 @@ pub fn op_capability(op: &str) -> Capability {
         | "sub"
         | "project_links"
         | "queue_list"
+        | "changes"
+        | "changes_diff"
         | "http" => Capability::Observe,
         "spawn" | "template_spawn" => Capability::Spawn,
         "adoption"
@@ -2666,6 +2668,31 @@ async fn serve_api_req(
             body.get("path").and_then(|p| p.as_str()).unwrap_or(""),
         ),
         "file_list" => node.file_list(agent, body.get("dir").and_then(|p| p.as_str())),
+        "changes" => {
+            let node = node.clone();
+            let agent = agent.to_owned();
+            let src = body
+                .get("source")
+                .and_then(|p| p.as_str())
+                .unwrap_or("uncommitted")
+                .to_owned();
+            tokio::task::spawn_blocking(move || node.changes_list(&agent, &src)).await?
+        }
+        "changes_diff" => {
+            let node = node.clone();
+            let agent = agent.to_owned();
+            let src = body
+                .get("source")
+                .and_then(|p| p.as_str())
+                .unwrap_or("uncommitted")
+                .to_owned();
+            let path = body
+                .get("path")
+                .and_then(|p| p.as_str())
+                .unwrap_or("")
+                .to_owned();
+            tokio::task::spawn_blocking(move || node.changes_diff(&agent, &src, &path)).await?
+        }
         "file_find" => node.file_find(
             agent,
             body.get("q").and_then(|p| p.as_str()).unwrap_or(""),

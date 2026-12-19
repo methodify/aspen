@@ -216,6 +216,7 @@ export default function Files() {
         </Link>
         <span className="mono">files</span>
         {node && <span className="mono-meta">on {node}</span>}
+        <Link className="btn ghost sm" to={`/session/${encodeURIComponent(name)}/changes`} title="The repo's changes as git sees them">changes</Link>
         <span style={{ flex: 1 }} />
         <span className="seg" role="tablist">
           {(["browse", "recent", "named"] as Tab[]).map((t) => (

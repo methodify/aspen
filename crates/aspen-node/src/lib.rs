@@ -11,6 +11,7 @@ pub mod addr;
 pub mod adoption;
 pub mod artifacts;
 pub mod boards;
+pub mod changes;
 pub mod delivery;
 pub mod federation;
 pub mod gitstate;

@@ -1085,6 +1085,35 @@ export interface WorkSummary {
   queued?: number;
 }
 
+/** The Changes view (PROPOSALS-2026-12-F §F4). */
+export type ChangeSource = "uncommitted" | "branch";
+export interface ChangedFile {
+  path: string;
+  /** M, A, D, R, C, or ? for a new file git doesn't track yet. */
+  status: string;
+  old_path?: string | null;
+  added: number;
+  deleted: number;
+  binary: boolean;
+}
+export interface ChangeList {
+  source: ChangeSource;
+  branch: string | null;
+  /** The branch it is compared with (branch source). */
+  base: string | null;
+  files: ChangedFile[];
+  total: number;
+  /** Files this session edited, relative to the repo. */
+  touched: string[];
+  live: boolean;
+}
+export interface ChangeDiff {
+  path: string;
+  diff: string;
+  truncated: boolean;
+  size: number;
+}
+
 /** A message waiting for the agent's next turn (PROPOSALS-2026-12-F §F3). */
 export interface QueuedInput {
   id: string;
@@ -2019,6 +2048,11 @@ export const api = {
     }),
   interrupt: (name: string) =>
     post<Record<string, never>>(`/api/agents/${enc(name)}/interrupt`),
+  /** The agent's repo changes (F4): uncommitted, or the branch against its base. */
+  changes: (name: string, source: ChangeSource) =>
+    request<ChangeList>(`/api/agents/${enc(name)}/changes?source=${source}`),
+  changesDiff: (name: string, source: ChangeSource, path: string) =>
+    request<ChangeDiff>(`/api/agents/${enc(name)}/changes/diff?source=${source}&path=${encodeURIComponent(path)}`),
   /** The agent's queued messages, in order. */
   queue: (name: string) => request<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`),
   queueAct: (name: string, act: QueueAction) => post<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`, act),

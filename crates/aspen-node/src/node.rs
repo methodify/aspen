@@ -3485,6 +3485,40 @@ impl Node {
         Ok(serde_json::json!({ "root": base.to_string_lossy(), "files": files }))
     }
 
+    /// The agent's repo changes (PROPOSALS-2026-12-F §F4), with the files
+    /// this process edited, relative to the repo, for "this session".
+    pub fn changes_list(&self, name: &str, source: &str) -> Result<serde_json::Value> {
+        let row = self.agent_row(name)?;
+        let mut v = crate::changes::list(&row.repo, source)?;
+        let touched: Vec<String> = self
+            .inner
+            .live(name)
+            .map(|s| s.summary.lock().unwrap().files_touched.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|f| {
+                let p = std::path::Path::new(&f);
+                if p.is_absolute() {
+                    let p = dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                    p.strip_prefix(&row.repo)
+                        .ok()
+                        .map(|r| r.to_string_lossy().replace('\\', "/"))
+                } else {
+                    Some(f.replace('\\', "/"))
+                }
+            })
+            .collect();
+        v["touched"] = serde_json::json!(touched);
+        v["live"] = serde_json::json!(self.inner.live(name).is_some());
+        Ok(v)
+    }
+
+    /// One changed file's diff.
+    pub fn changes_diff(&self, name: &str, source: &str, path: &str) -> Result<serde_json::Value> {
+        let row = self.agent_row(name)?;
+        crate::changes::diff(&row.repo, source, path)
+    }
+
     /// One chunk of a served file, base64 on the wire.
     pub fn file_read(
         &self,

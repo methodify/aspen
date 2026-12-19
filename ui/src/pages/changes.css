@@ -1,0 +1,30 @@
+/* Changes (PROPOSALS-2026-12-F §F4). */
+.changes-page { display: flex; flex-direction: column; min-height: 0; }
+.chg-sum { padding: 8px 16px 4px; }
+.chg-empty { padding: 24px 16px; }
+.chg-files { display: flex; flex-direction: column; padding: 0 12px 24px; gap: 4px; overflow: auto; }
+.chg-file { background: var(--bg-panel); border-radius: var(--r-md); box-shadow: var(--shadow-card); }
+.chg-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 12px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.chg-row:hover .chg-path { color: var(--text-hi); }
+.chg-st { flex: none; width: 1.4em; text-align: center; font-weight: 700; font-size: 12px; color: var(--text-dim); }
+.chg-st.st-A, .chg-st.st-new { color: var(--sig-busy); }
+.chg-st.st-D { color: var(--sig-gate); }
+.chg-st.st-M, .chg-st.st-R { color: var(--accent); }
+.chg-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-mid); }
+.chg-counts { flex: none; }
+.chg-add { color: var(--sig-busy); }
+.chg-del { color: var(--sig-gate); }
+.chg-mine { flex: none; }
+.chg-loading { padding: 8px 12px; }
+.chg-diff { border-top: 1px solid var(--line); }
+.chg-selbar { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bg-strip); border-bottom: 1px solid var(--line); z-index: 1; }
+.chg-lines { font-size: 12px; line-height: 1.5; overflow-x: auto; padding: 4px 0; }
+.chg-line { display: flex; min-width: max-content; cursor: pointer; }
+.chg-line:hover { background: var(--bg-strip); }
+.chg-line.add { background: var(--sig-busy-dim); }
+.chg-line.del { background: var(--sig-gate-dim); }
+.chg-line.hunk, .chg-line.meta { color: var(--text-dim); cursor: default; }
+.chg-line.sel { outline: 1px solid var(--accent); outline-offset: -1px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.chg-n { flex: none; width: 4.5em; padding-right: 10px; text-align: right; color: var(--text-dim); user-select: none; }
+.chg-t { white-space: pre; padding-right: 16px; color: var(--text-mid); }
+.chg-line.add .chg-t, .chg-line.del .chg-t { color: var(--text-hi); }

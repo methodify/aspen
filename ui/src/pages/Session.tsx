@@ -3107,6 +3107,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       { id: "mcp", group: "setup", label: "mcp servers", hint: "status, tools, reconnect, authenticate", run: () => setMcpSignal((n) => n + 1) },
       { id: "artifacts", group: "inspect", label: "artifacts", hint: "files this session wrote, edited or read", run: () => setArtifactsSignal((n) => n + 1) },
       { id: "files", group: "inspect", label: "files", hint: "browse the agent's repo and folders; newest files first under recent", run: () => nav(`/session/${encodeURIComponent(name)}/files`) },
+      { id: "changes", group: "inspect", label: "changes", hint: "the repo's changes as git sees them: uncommitted, or the branch against its base", run: () => nav(`/session/${encodeURIComponent(name)}/changes`) },
       { id: "activity", group: "inspect", label: "activity", hint: "background tasks, subagents, workflows, monitors", run: () => setActivitySignal((n) => n + 1) },
       ...(pane ? [] : [{ id: "board", group: "move" as const, label: "add to a project", run: () => setBoardSignal((n) => n + 1) }]),
       ...(["chat", "replies", "console", "source"] as const).map((m) => ({ id: `render:${m}`, group: "setup" as const, label: `render as ${m}`, run: () => changeRenderMode(m) })),
@@ -3493,7 +3494,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         </MenuGroup>
         <MenuGroup label="inspect">
           {!subagent && (
+            <>
             <MenuRow label="files" hint="browse the agent's repo and folders; the newest files, however they were written" onClick={() => { closeMenu(); nav(`/session/${encodeURIComponent(name)}/files`); }} />
+            <MenuRow label="changes" hint="the repo's changes as git sees them: uncommitted, or the branch against its base; quote lines into the composer" onClick={() => { closeMenu(); nav(`/session/${encodeURIComponent(name)}/changes`); }} />
+            </>
           )}
           {!subagent && agent && <MenuRow label="agents in this repo" hint={`#${agent.channel}: open an agent, start a stopped one again, or start a new one (alt+r)`} onClick={() => { closeMenu(); setRepoMenu(true); }} />}
           <MenuRow label={`charter${charterOpen ? " ▴" : ""}`} hint="show the agent's charter below the bar" onClick={() => { closeMenu(); setCharterOpen((o) => !o); }} />
@@ -3994,6 +3998,11 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           {agent?.repo && (
             <button type="button" className="ct-btn ct-readout mono" title={`${agent.repo}: open the agent's files`} onClick={() => nav(`/session/${encodeURIComponent(name)}/files`)}>
               {agent.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}/
+            </button>
+          )}
+          {(agent?.git?.dirty ?? 0) > 0 && (
+            <button type="button" className="ct-btn ct-readout mono" title={`${agent!.git!.dirty} uncommitted change${agent!.git!.dirty === 1 ? "" : "s"} in the repo: open Changes`} onClick={() => nav(`/session/${encodeURIComponent(name)}/changes`)}>
+              ±{agent!.git!.dirty}
             </button>
           )}
           <span className="spacer" />

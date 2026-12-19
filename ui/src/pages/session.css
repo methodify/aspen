@@ -709,7 +709,7 @@
 .replies-gap:hover { color: var(--text-mid); }
 
 /* Queued messages above the composer (F3). */
-.queue-panel { border: 1px solid var(--line); border-radius: var(--r-md); margin: 0 0 6px; padding: 4px 8px; display: grid; gap: 2px; background: var(--bg-panel); }
+.queue-panel { flex: 1 0 100%; border: 1px solid var(--line); border-radius: var(--r-md); margin: 0 0 6px; padding: 4px 8px; display: grid; gap: 2px; background: var(--bg-panel); }
 .queue-head { padding: 2px 0 4px; }
 .queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .queue-n { flex: none; width: 1.2em; text-align: right; }
