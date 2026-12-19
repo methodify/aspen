@@ -570,6 +570,30 @@ export default function Now() {
 /** The Activity band: every running item across the estate, grouped by
  *  agent; an agent with a transcript opens the subagent view, anything
  *  else opens the session. */
+/** A running workflow's agents at work now, one line each: phase / label
+ *  and how long it has run. Phases with none at work show nothing. */
+function WorkflowSteps({ detail }: { detail: Record<string, unknown> }) {
+  const running = Array.isArray(detail["running"]) ? (detail["running"] as Record<string, unknown>[]) : [];
+  if (!running.length) return null;
+  return (
+    <ul className="act-steps">
+      {running.map((r, i) => {
+        const at = typeof r["started_at"] === "number" ? new Date(r["started_at"]).toISOString() : null;
+        const phase = typeof r["phase"] === "string" ? r["phase"] : "";
+        const label = typeof r["label"] === "string" ? r["label"] : "agent";
+        const tool = typeof r["last_tool"] === "string" ? r["last_tool"] : "";
+        return (
+          <li key={typeof r["agent_id"] === "string" ? r["agent_id"] : i} className="mono-meta" title={tool ? `last tool: ${tool}` : undefined}>
+            {phase ? <span className="act-step-phase">{phase} / </span> : null}
+            <span className="act-step-label">{label}</span>
+            {at ? <span className="act-step-time"> · {fmtElapsed(at)}</span> : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function ActivityBand({ items }: { items: FleetActivityItem[] }) {
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -632,6 +656,7 @@ function ActivityBand({ items }: { items: FleetActivityItem[] }) {
                     {a.kind === "agent" && typeof a.detail["prompt"] === "string" ? String(a.detail["prompt"]).slice(0, 140) : ""}
                     {a.kind === "monitor" && typeof a.detail["delay_seconds"] === "number" ? `in ${a.detail["delay_seconds"]}s` : ""}
                   </span>
+                  {a.kind === "workflow" ? <WorkflowSteps detail={a.detail} /> : null}
                 </span>
                 <span className="mono-meta act-status live">running {fmtElapsed(typeof a.detail["resumed_at"] === "string" ? a.detail["resumed_at"] : a.started_at)}</span>
               </div>

@@ -382,6 +382,56 @@ pub fn fold_progress(list: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
 /// The effort levels Claude Code takes (`--effort`, `/effort`).
 pub const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
+/// A workflow agent's state counts as working: a live agent reports
+/// `start` and `progress` as well as `running` (Workflow.tsx stateKind).
+pub fn wf_running(state: Option<&str>) -> bool {
+    matches!(
+        state,
+        Some("running" | "start" | "started" | "progress" | "in_progress" | "active")
+    )
+}
+
+/// The workflow agents at work now, for the Now page's activity card
+/// (2026-12-18): each one's phase, label, start (epoch ms) and last
+/// tool, in phase order, then by start.
+pub fn workflow_running(frame: &serde_json::Value) -> serde_json::Value {
+    let prog = frame
+        .get("workflow_progress")
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut rows: Vec<serde_json::Value> = fold_progress(prog)
+        .into_iter()
+        .filter(|p| {
+            p.get("type").and_then(|t| t.as_str()) == Some("workflow_agent")
+                && wf_running(p.get("state").and_then(|x| x.as_str()))
+        })
+        .map(|p| {
+            serde_json::json!({
+                "agent_id": p.get("agentId"),
+                "label": p.get("label"),
+                "phase": p.get("phaseTitle"),
+                "phase_index": p.get("phaseIndex"),
+                "started_at": p.get("startedAt"),
+                "last_tool": p.get("lastToolName"),
+            })
+        })
+        .collect();
+    let key =
+        |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(f64::MAX);
+    rows.sort_by(|a, b| {
+        key(a, "phase_index")
+            .partial_cmp(&key(b, "phase_index"))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(
+                key(a, "started_at")
+                    .partial_cmp(&key(b, "started_at"))
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+    });
+    serde_json::Value::Array(rows)
+}
+
 pub fn workflow_progress_summary(frame: &serde_json::Value) -> serde_json::Value {
     let prog = frame
         .get("workflow_progress")
@@ -398,9 +448,13 @@ pub fn workflow_progress_summary(frame: &serde_json::Value) -> serde_json::Value
             .filter(|a| a.get("state").and_then(|x| x.as_str()) == Some(s))
             .count()
     };
+    let working = agents
+        .iter()
+        .filter(|a| wf_running(a.get("state").and_then(|x| x.as_str())))
+        .count();
     let phase = agents
         .iter()
-        .find(|a| a.get("state").and_then(|x| x.as_str()) == Some("running"))
+        .find(|a| wf_running(a.get("state").and_then(|x| x.as_str())))
         .and_then(|a| a.get("phaseTitle").cloned())
         .or_else(|| {
             prog.iter()
@@ -411,7 +465,7 @@ pub fn workflow_progress_summary(frame: &serde_json::Value) -> serde_json::Value
     serde_json::json!({
         "agents": agents.len(),
         "done": count("done"),
-        "running": count("running"),
+        "running": working,
         "queued": count("queued"),
         "failed": count("failed") + count("error"),
         "phase": phase,
@@ -627,12 +681,13 @@ pub fn fleet_activities(inner: &Arc<NodeInner>) -> Vec<serde_json::Value> {
         return out;
     };
     for row in rows {
-        if inner.live(&row.name).is_none() {
+        let Some(sess) = inner.live(&row.name) else {
             continue;
-        }
+        };
         let Some(sid) = row.session_id.as_deref() else {
             continue;
         };
+        let prog = sess.task_progress.lock().unwrap().clone();
         for mut v in inner
             .store_for(row.harness)
             .activities(&row.repo, sid, row.last_spawned_at)
@@ -641,6 +696,14 @@ pub fn fleet_activities(inner: &Arc<NodeInner>) -> Vec<serde_json::Value> {
                 continue;
             }
             v["agent"] = serde_json::json!(row.name);
+            // A workflow's agents at work now, for the Now page's card.
+            if v.get("kind").and_then(|k| k.as_str()) == Some("workflow") {
+                let id = v.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                if let Some(f) = prog.get(id) {
+                    v["detail"]["progress"] = workflow_progress_summary(f);
+                    v["detail"]["running"] = workflow_running(f);
+                }
+            }
             out.push(v);
         }
     }
@@ -4446,6 +4509,7 @@ impl Node {
                 let id = a.get("id").and_then(|i| i.as_str()).unwrap_or("");
                 if let Some(f) = prog.get(id) {
                     a["detail"]["progress"] = workflow_progress_summary(f);
+                    a["detail"]["running"] = workflow_running(f);
                 }
             }
         }
@@ -5433,6 +5497,30 @@ mod title_tests {
             clean_title("<system-reminder>x</system-reminder> hello  there"),
             "x hello there"
         );
+    }
+}
+
+#[cfg(test)]
+mod wf_running_tests {
+    use super::*;
+
+    #[test]
+    fn lists_the_agents_at_work_in_phase_order() {
+        let f = serde_json::json!({ "workflow_progress": [
+            { "type": "workflow_agent", "index": 1, "agentId": "a", "label": "build:WP-606", "phaseTitle": "Build", "phaseIndex": 0, "state": "done", "startedAt": 1 },
+            { "type": "workflow_agent", "index": 3, "agentId": "c", "label": "merge:WP-609", "phaseTitle": "Merge", "phaseIndex": 2, "state": "running", "startedAt": 5 },
+            { "type": "workflow_agent", "index": 2, "agentId": "b", "label": "continue2:WP-606", "phaseTitle": "Build", "phaseIndex": 0, "state": "progress", "startedAt": 9 },
+            { "type": "workflow_agent", "index": 4, "phaseTitle": "Review", "phaseIndex": 1, "state": "queued" }
+        ]});
+        let r = workflow_running(&f);
+        let labels: Vec<&str> = r
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["continue2:WP-606", "merge:WP-609"]);
+        assert_eq!(workflow_progress_summary(&f)["running"], 2);
     }
 }
 

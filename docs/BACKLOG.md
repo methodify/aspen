@@ -47,6 +47,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-18: a running workflow's card on Now lists its agents at work (queued)
+
+- Asked for: a workflow that runs for days meant opening it to see what was at work. Its Activity card on Now now lists each agent at work, one line each, as phase / label · time running (for example `Build / continue2:WP-606 · 1h 18m`). A phase with no agent at work shows nothing. The node attaches the list (`detail.running`) to workflow activities, both on the fleet's activity list and on each agent's own. A workflow's running count now also counts agents in the `start` and `progress` states, as the workflow view does.
+
 ## Shipped — 2026-12-18: every member in the project column focuses its tab (queued)
 
 - Reported: in the column, selecting a project's first member focused its tab, but selecting another member (@facet-mac) did nothing. The column names a member as the fleet does (`facet-mac@facet` for an agent on the console's own node); the project's layout keeps the address it was written with (`facet-mac@facet@macbook`), and the tab was looked up by exact text. Members are now matched as the same agent, and the column marks the focused member by the same rule. The lookup also runs again once the fleet has loaded.

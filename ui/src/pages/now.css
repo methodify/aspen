@@ -91,3 +91,10 @@
 .activity-agent:hover { text-decoration: underline dotted; }
 .activity-group .act-row { display: flex; align-items: flex-start; gap: 10px; padding: 3px 0; font-size: 0.82rem; }
 
+
+/* A running workflow's agents at work now (2026-12-18). */
+.act-steps { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 1px; }
+.act-steps li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-steps li::before { content: "▸ "; color: var(--accent); }
+.act-step-phase { color: var(--text-dim); }
+.act-step-label { color: var(--text-mid); }
