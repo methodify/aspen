@@ -657,6 +657,8 @@ async fn cli_main() -> Result<()> {
             // harness version, start the release check + drain loops.
             aspen_node::servicing::on_start(&node.inner);
             aspen_node::servicing::spawn_loops(node.inner.clone());
+            // Keep aspen.log from growing without end.
+            aspen_node::servicing::spawn_log_trim(node.inner.clone());
             // The machine's CPU, load and memory, for the Mesh page's
             // Machines view; the roster sends the newest (hoststats.rs).
             aspen_node::hoststats::spawn_sampler(node.inner.clone());

@@ -758,6 +758,11 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
                 ))}
               </div>
             )}
+            {(st?.left_out ?? 0) > 0 && (
+              <div className="mono-meta">
+                {st!.left_out} {st!.left_out === 1 ? "file" : "files"} left out: the folder's files are at its size limit
+              </div>
+            )}
             {(st?.too_large.length ?? 0) > 0 && (
               <div className="mono-meta">Over the size limit, left out: {st!.too_large.join(", ")}</div>
             )}

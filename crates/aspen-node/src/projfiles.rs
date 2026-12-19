@@ -563,6 +563,15 @@ pub struct LinkStatus {
     pub offline: Vec<String>,
     /// Over the link's size limit: left out.
     pub too_large: Vec<String>,
+    /// Left out because the link's files are already at its limit.
+    pub left_out: usize,
+}
+
+/// How many files each folder scan last left out for the size limit, so
+/// the warning is said when the count changes, not every tick.
+fn left_out_said() -> &'static Mutex<HashMap<String, usize>> {
+    static S: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn link_status() -> &'static Mutex<HashMap<String, LinkStatus>> {
@@ -1349,6 +1358,7 @@ fn sync_link(inner: &Arc<NodeInner>, b: &Board, l: &Link) -> Result<bool> {
     st.files = found.files;
     st.offline = found.offline;
     st.too_large = found.too_large;
+    st.left_out = found.left_out;
     m.insert(l.id.clone(), st);
     r
 }
@@ -1401,6 +1411,9 @@ fn sync_dir(
         });
     }
     let mut scan = LinkStatus::default();
+    let snapshot: Vec<FileEntry> = entries.values().cloned().collect();
+    let mut full_buckets: HashSet<Option<String>> = HashSet::new();
+    let mut left_out = 0usize;
     let mut seen = HashSet::new();
     let mut changed = false;
     let writable = status(b) != "archived";
@@ -1426,6 +1439,24 @@ fn sync_dir(
         }
         if size > cap_of(&path) {
             scan.too_large.push(rel.clone());
+            continue;
+        }
+        // Its project (or link) is already full: left out without reading
+        // it, so a folder far over the limit costs a stat per file, not a
+        // read and a hash of every file every tick.
+        let bucket = link_of(&ls, &path).map(|l| l.prefix.clone());
+        if full_buckets.contains(&bucket) {
+            left_out += 1;
+            continue;
+        }
+        let held = entries
+            .get(rel)
+            .filter(|e| !e.deleted)
+            .map(|e| e.size)
+            .unwrap_or(0);
+        if writable && check_cap(b, &snapshot, &path, held, size).is_err() {
+            full_buckets.insert(bucket);
+            left_out += 1;
             continue;
         }
         let Ok(bytes) = std::fs::read(full) else {
@@ -1473,10 +1504,33 @@ fn sync_dir(
                 }
             }
             Err(e) => {
-                tracing::warn!(project = %b.id, path = %path, err = %e, "a folder change was not taken")
+                if e.to_string().contains("would pass") {
+                    full_buckets.insert(link_of(&ls, &path).map(|l| l.prefix.clone()));
+                    left_out += 1;
+                } else {
+                    tracing::warn!(project = %b.id, path = %path, err = %e, "a folder change was not taken")
+                }
             }
         }
     }
+    // Files left out for the size limit: said once, and again only when
+    // the count changes (it used to be a line per file per tick).
+    {
+        let mut said = left_out_said().lock().unwrap();
+        let before = said.get(key).copied().unwrap_or(0);
+        if left_out != before {
+            if left_out > 0 {
+                tracing::warn!(
+                    project = %b.id,
+                    folder = %dir.display(),
+                    files = left_out,
+                    "files left out of the project: its files would pass the size limit"
+                );
+            }
+            said.insert(key.to_owned(), left_out);
+        }
+    }
+    scan.left_out = left_out;
     if link.is_some() {
         link_status()
             .lock()

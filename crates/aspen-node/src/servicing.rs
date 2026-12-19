@@ -1121,12 +1121,88 @@ pub async fn check_async(inner: Arc<NodeInner>) -> Result<ReleaseInfo> {
     Ok(r)
 }
 
-/// Tail this node's daemon log.
+/// The daemon log grows past this, and the node trims it.
+pub const LOG_MAX: u64 = 64 * 1024 * 1024;
+/// What a trim keeps of it, in aspen.log.1.
+pub const LOG_KEEP: u64 = 16 * 1024 * 1024;
+
+/// The last `max` bytes of a file, starting at a line.
+fn read_tail(path: &Path, max: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let from = len.saturating_sub(max);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut buf = Vec::with_capacity((len - from) as usize);
+    f.take(max).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    Some(match (from > 0, text.find('\n')) {
+        (true, Some(i)) => text[i + 1..].to_string(),
+        _ => text,
+    })
+}
+
+/// Keep aspen.log a ring of sorts: past LOG_MAX, its newest LOG_KEEP
+/// bytes go to aspen.log.1 (replacing the last one) and it starts empty.
+/// Every writer opens it to append, so they carry on at the new end.
+/// Returns the bytes freed.
+pub fn trim_log(data_dir: &Path) -> u64 {
+    let log = data_dir.join("aspen.log");
+    let Ok(len) = std::fs::metadata(&log).map(|m| m.len()) else {
+        return 0;
+    };
+    if len <= LOG_MAX {
+        return 0;
+    }
+    let Some(tail) = read_tail(&log, LOG_KEEP) else {
+        return 0;
+    };
+    if std::fs::write(data_dir.join("aspen.log.1"), tail.as_bytes()).is_err() {
+        return 0;
+    }
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .open(&log)
+        .and_then(|f| f.set_len(0))
+    {
+        Ok(()) => len,
+        Err(_) => 0,
+    }
+}
+
+/// Trim the log at start and every ten minutes.
+pub fn spawn_log_trim(inner: Arc<NodeInner>) {
+    let Some(dir) = inner.data_dir.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        loop {
+            let d = dir.clone();
+            if let Ok(freed) = tokio::task::spawn_blocking(move || trim_log(&d)).await {
+                if freed > 0 {
+                    tracing::info!(
+                        mb = freed / (1024 * 1024),
+                        "trimmed aspen.log; its newest lines are in aspen.log.1"
+                    );
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+        }
+    });
+}
+
+/// Tail this node's daemon log. Reads only the end of the file (it once
+/// read all of it, which a runaway log made gigabytes), and the previous
+/// log too when a trim just emptied this one.
 pub fn tail_log(data_dir: &Path, lines: usize) -> Vec<String> {
     let lines = lines.clamp(1, 2000);
-    let Ok(text) = std::fs::read_to_string(data_dir.join("aspen.log")) else {
-        return Vec::new();
-    };
+    let budget = (lines as u64) * 2048;
+    let mut text = read_tail(&data_dir.join("aspen.log"), budget).unwrap_or_default();
+    if text.lines().count() < lines {
+        if let Some(prev) = read_tail(&data_dir.join("aspen.log.1"), budget) {
+            text = prev + &text;
+        }
+    }
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(lines);
     all[start..]
@@ -1379,6 +1455,43 @@ async fn run_rollout(
 
 #[cfg(test)]
 mod redact_tests {
+    #[test]
+    fn a_long_log_is_trimmed_and_still_tails() {
+        use super::{tail_log, trim_log, LOG_KEEP, LOG_MAX};
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("aspen.log");
+        // Under the limit: left alone.
+        std::fs::write(&log, "one\ntwo\n").unwrap();
+        assert_eq!(trim_log(tmp.path()), 0);
+        assert_eq!(tail_log(tmp.path(), 1), vec!["two".to_string()]);
+        // Over it: emptied, its newest lines kept in aspen.log.1.
+        let line = "x".repeat(1023) + "\n";
+        let f = std::fs::File::create(&log).unwrap();
+        f.set_len(LOG_MAX).unwrap();
+        drop(f);
+        let mut tail = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+        use std::io::Write;
+        for _ in 0..4 {
+            tail.write_all(line.as_bytes()).unwrap();
+        }
+        writeln!(tail, "newest").unwrap();
+        assert!(trim_log(tmp.path()) > LOG_MAX);
+        assert_eq!(std::fs::metadata(&log).unwrap().len(), 0);
+        assert!(
+            std::fs::metadata(tmp.path().join("aspen.log.1"))
+                .unwrap()
+                .len()
+                <= LOG_KEEP
+        );
+        // The writer carries on at the new end.
+        writeln!(tail, "after").unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "after\n");
+        assert_eq!(
+            tail_log(tmp.path(), 2),
+            vec!["newest".to_string(), "after".to_string()]
+        );
+    }
+
     #[test]
     fn tokens_in_log_lines_are_hidden() {
         assert_eq!(
