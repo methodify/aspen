@@ -37,12 +37,46 @@ pub fn normalize(frame: Value) -> Vec<SessionEvent> {
         "user" => normalize_user(frame),
         "result" => vec![normalize_result(frame)],
         "system" => normalize_system(frame),
-        "tool_progress" | "tool_use_summary" | "rate_limit_event" => {
+        "rate_limit_event" => match usage_limit(frame.get("rate_limit_info")) {
+            Some(e) => vec![e],
+            None => vec![SessionEvent::Status { raw: frame }],
+        },
+        "tool_progress" | "tool_use_summary" => {
             vec![SessionEvent::Status { raw: frame }]
         }
         "keep_alive" => vec![],
         _ => vec![SessionEvent::Raw { raw: frame }],
     }
+}
+
+/// A `rate_limit_info` as a neutral usage-limit event: `rejected` stops
+/// the agent unless extra usage is allowed or in use; `allowed` and
+/// `allowed_warning` let it go on. Anything else says nothing.
+fn usage_limit(info: Option<&Value>) -> Option<SessionEvent> {
+    let info = info?;
+    let status = info.get("status").and_then(|x| x.as_str())?;
+    let overage = matches!(
+        info.get("overageStatus").and_then(|x| x.as_str()),
+        Some("allowed" | "allowed_warning")
+    ) || info.get("isUsingOverage").and_then(|x| x.as_bool()) == Some(true)
+        || info.get("overageInUse").and_then(|x| x.as_bool()) == Some(true);
+    let blocked = match status {
+        "rejected" => !overage,
+        "allowed" | "allowed_warning" => false,
+        _ => return None,
+    };
+    Some(SessionEvent::UsageLimit {
+        limit: info
+            .get("rateLimitType")
+            .and_then(|x| x.as_str())
+            .unwrap_or("usage")
+            .to_owned(),
+        blocked,
+        resets_at: info
+            .get("resetsAt")
+            .and_then(|x| x.as_f64())
+            .filter(|t| *t > 0.0),
+    })
 }
 
 fn normalize_stream_event(frame: &Value) -> Vec<SessionEvent> {
@@ -101,6 +135,20 @@ fn normalize_assistant(frame: Value) -> Vec<SessionEvent> {
                     command,
                 });
             }
+        }
+    }
+    // A turn a usage limit stopped ends on a synthetic message that
+    // carries the limit (the CLI throttles repeated rate_limit_events).
+    if frame.get("error").and_then(|e| e.as_str()) == Some("rate_limit") {
+        let ev = usage_limit(frame.pointer("/api_error_params/rate_limit_info"));
+        match ev {
+            Some(e) => out.push(e),
+            None if frame.get("api_error_params").is_none() => out.push(SessionEvent::UsageLimit {
+                limit: "usage".to_owned(),
+                blocked: true,
+                resets_at: None,
+            }),
+            None => {}
         }
     }
     out.push(SessionEvent::AssistantMessage {
@@ -212,5 +260,38 @@ mod subagent_tests {
         assert!(normalize(own)
             .iter()
             .any(|e| matches!(e, SessionEvent::AssistantMessage { .. })));
+    }
+
+    #[test]
+    fn usage_limits_become_neutral_events() {
+        let hit = serde_json::json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1779846000,"rateLimitType":"five_hour","overageStatus":"rejected"}});
+        match normalize(hit).as_slice() {
+            [SessionEvent::UsageLimit {
+                limit,
+                blocked: true,
+                resets_at: Some(t),
+            }] => {
+                assert_eq!(limit, "five_hour");
+                assert_eq!(*t, 1779846000.0);
+            }
+            other => panic!("{other:?}"),
+        }
+        let overage = serde_json::json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":true}});
+        assert!(matches!(
+            normalize(overage).as_slice(),
+            [SessionEvent::UsageLimit { blocked: false, .. }]
+        ));
+        let ok =
+            serde_json::json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}});
+        assert!(matches!(
+            normalize(ok).as_slice(),
+            [SessionEvent::UsageLimit { blocked: false, .. }]
+        ));
+        let stopped = serde_json::json!({"type":"assistant","error":"rate_limit","message":{"model":"<synthetic>","content":[]},"api_error_params":{"rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":5}}});
+        let ev = normalize(stopped);
+        assert!(
+            matches!(&ev[0], SessionEvent::UsageLimit { blocked: true, limit, .. } if limit == "seven_day")
+        );
+        assert!(matches!(&ev[1], SessionEvent::AssistantMessage { .. }));
     }
 }

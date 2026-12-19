@@ -82,6 +82,9 @@ pub struct CodexSession {
     skills_root: Mutex<Option<String>>,
     mode: Mutex<&'static Mode>,
     last_usage: Mutex<Value>,
+    /// The account's latest rate-limit windows (`account/rateLimits/updated`,
+    /// merged: an update is sparse), for a usage limit's reset time.
+    rate_limits: Mutex<Value>,
     runtime: Mutex<RuntimeInfo>,
     /// Items seen at `item/started`, by id — approvals name only the item.
     items: Mutex<HashMap<String, Value>>,
@@ -249,6 +252,7 @@ impl CodexSession {
             skills_root: Mutex::new(cfg.skills_root.clone()),
             mode: Mutex::new(mode_now),
             last_usage: Mutex::new(Value::Null),
+            rate_limits: Mutex::new(Value::Null),
             runtime: Mutex::new(RuntimeInfo {
                 model: model_now.clone(),
                 mode: Some(mode_now.id.into()),
@@ -393,6 +397,7 @@ impl CodexSession {
             ),
             mode: Mutex::new(mode_now),
             last_usage: Mutex::new(Value::Null),
+            rate_limits: Mutex::new(Value::Null),
             runtime: Mutex::new(runtime),
             items: Mutex::new(HashMap::new()),
             last_text: Mutex::new(None),
@@ -646,6 +651,21 @@ impl CodexSession {
                         None => msg.to_owned(),
                     });
                 }
+                // A usage limit stopped the turn (PROPOSALS-2026-12-F §F1).
+                if turn
+                    .pointer("/error/codexErrorInfo")
+                    .and_then(|c| c.as_str())
+                    == Some("usageLimitExceeded")
+                {
+                    let (limit, resets_at) =
+                        normalize::limit_window(&self.rate_limits.lock().unwrap());
+                    send(SessionEvent::UsageLimit {
+                        limit,
+                        blocked: true,
+                        resets_at,
+                    })
+                    .await;
+                }
                 let usage = normalize::turn_usage(&self.last_usage.lock().unwrap());
                 let subtype = match status.as_str() {
                     "completed" => "success".to_owned(),
@@ -658,6 +678,23 @@ impl CodexSession {
                     result_text,
                     raw: json!({ "type": "result", "harness": "codex", "turn": turn, "status": status }),
                     usage,
+                })
+                .await;
+            }
+            "account/rateLimits/updated" => {
+                if let Some(rl) = params.get("rateLimits").and_then(|r| r.as_object()) {
+                    let mut cur = self.rate_limits.lock().unwrap();
+                    if !cur.is_object() {
+                        *cur = json!({});
+                    }
+                    for (k, v) in rl {
+                        if !v.is_null() {
+                            cur[k] = v.clone();
+                        }
+                    }
+                }
+                send(SessionEvent::Raw {
+                    raw: json!({ "method": method, "params": params }),
                 })
                 .await;
             }

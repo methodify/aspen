@@ -231,7 +231,7 @@ function TeamCard({
       {members.length === 0 && <div className="brief-card-body brief-empty">No one on this project yet.</div>}
       {members.map((m) => {
         const a = lookup(agents, m.agent);
-        const state = a?.live ? (a.turn_state === "busy" ? "busy" : "idle") : "stopped";
+        const state = a?.live ? (a.turn_state === "busy" ? "busy" : a.summary?.limit ? "paused" : "idle") : "stopped";
         const name = bare(m.agent);
         return (
           <div key={m.agent} className={`brief-member${m.benched ? " benched" : ""}`}>

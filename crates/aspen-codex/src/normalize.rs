@@ -373,3 +373,45 @@ mod tests {
         }
     }
 }
+
+/// The window a usage limit ran out in, from the account's rate-limit
+/// snapshot: the fuller of `primary` and `secondary`, named by its length
+/// (`five_hour`, `seven_day`, else `usage`), with its reset (epoch secs).
+pub fn limit_window(rl: &Value) -> (String, Option<f64>) {
+    let pick = ["primary", "secondary"]
+        .iter()
+        .filter_map(|k| rl.get(*k).filter(|w| w.is_object()))
+        .max_by_key(|w| w.get("usedPercent").and_then(|u| u.as_i64()).unwrap_or(0));
+    let Some(w) = pick else {
+        return ("usage".to_owned(), None);
+    };
+    let name = match w.get("windowDurationMins").and_then(|m| m.as_i64()) {
+        Some(300) => "five_hour",
+        Some(10080) => "seven_day",
+        _ => "usage",
+    };
+    (
+        name.to_owned(),
+        w.get("resetsAt")
+            .and_then(|t| t.as_f64())
+            .filter(|t| *t > 0.0),
+    )
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[test]
+    fn the_fuller_window_names_the_limit() {
+        let rl = serde_json::json!({
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1700000000 },
+            "secondary": { "usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 1700500000 }
+        });
+        assert_eq!(
+            limit_window(&rl),
+            ("five_hour".to_owned(), Some(1700000000.0))
+        );
+        assert_eq!(limit_window(&Value::Null), ("usage".to_owned(), None));
+    }
+}

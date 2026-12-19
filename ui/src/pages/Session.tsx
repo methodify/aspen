@@ -1,3 +1,4 @@
+import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { scoped } from "../profiles";
 import {
   createContext,
@@ -2231,11 +2232,14 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [transcript.items]);
 
-  async function send() {
+  /** Send the draft, or `fixed` text (a button's message: the draft and
+   *  attachments stay as they are). */
+  async function send(fixed?: string) {
     setSeen(null);
     setRecapForced(null);
-    const text = draft.trim();
+    const text = (fixed ?? draft).trim();
     if (!text || exited) return;
+    if (fixed !== undefined) return sendText(text, []);
     // TUI-local commands the console has a surface for open it instead
     // of going to a harness that cannot run them (PROPOSALS-MCP.md §3.3).
     if (/^\/mcp(\s|$)/.test(text)) {
@@ -2287,14 +2291,19 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       setActionError("an attachment is over the size cap (8 MB each, 24 MB per message)");
       return;
     }
+    setDraft("");
+    const sent = attachments;
+    setAttachments([]);
+    return sendText(text, sent);
+  }
+
+  async function sendText(text: string, withAttachments: typeof attachments) {
     const localKey = crypto.randomUUID();
-    const outgoing: OutgoingAttachment[] = attachments.map(({ n, name: an, media_type, data }) => ({ n, name: an, media_type, data }));
-    const images: HistoryImage[] = attachments
+    const outgoing: OutgoingAttachment[] = withAttachments.map(({ n, name: an, media_type, data }) => ({ n, name: an, media_type, data }));
+    const images: HistoryImage[] = withAttachments
       .filter((a) => a.media_type.startsWith("image/"))
       .map((a) => ({ media_type: a.media_type, data: a.data }));
     dispatch({ type: "local_send", text, localKey, images });
-    setDraft("");
-    setAttachments([]);
     setBusy(true);
     busyLocalStartRef.current = Date.now();
     setNowTick(Date.now());
@@ -3786,7 +3795,11 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             </>
           ) : (
             <>
-              <span className="dim">{lastTurn ? `last turn: ${lastTurn.subtype}` : "idle"}</span>
+              {agent?.summary?.limit ? (
+                <LimitLine name={name} limit={agent.summary.limit} harness={agent.harness} onContinueNow={() => void send(CONTINUE_TEXT)} />
+              ) : (
+                <span className="dim">{lastTurn ? `last turn: ${lastTurn.subtype}` : "idle"}</span>
+              )}
               {statusNote && <span className="status-note">{statusNote}</span>}
               {agent?.spawn_note && !noteDismissed && (
                 <span className="status-note" title={agent.spawn_note}>

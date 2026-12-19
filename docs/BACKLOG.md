@@ -47,6 +47,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-19: a usage limit pauses agents until the reset, and can continue them (queued)
+
+- Proposal 2026-12-F §F1. When a Claude or Codex usage limit stops an agent, the node marks it **paused**: which limit, when it resets, and whether it was in the middle of work. Its status line reads `paused · Claude's 5-hour limit · resets 4:00 PM`, with **continue at 4:00 PM** and **continue now**; Now, the project column, Brief and the tabs show it paused. One notice names every agent the same limit stopped (new notice kind `usage_limit`, pushed by default to new push subscriptions). A project setting, **Continue at the reset** (project ⋯ menu, off by default), continues members that were mid-work; at the reset plus a minute the node tells the agent to continue, only if it is still paused and idle. The pause clears on a real reply, when the runtime says the limit allows again, or on any message from the operator. Claude's `rate_limit_event` and blocked replies, and Codex's `usageLimitExceeded` turn error with its rate-limit windows, become one neutral `UsageLimit` event. Boards gain a `settings` field. Not yet seen against a real limit; a node restart forgets a pause (the agent keeps running).
+
+## Shipped — 2026-12-19: free disk space on Mesh → Machines (queued)
+
+- Asked for: disks keep filling up. Each machine reading now carries the disks the node uses (under its home, its data folder and its repos), each once, read every minute. Machines shows each one's free space with a bar, and what it holds on hover; a disk below 10% or 10 GB free turns red and puts **disk low** in the machine's head. Nodes before this release send no disks.
+
 ## Shipped — 2026-12-18: a running workflow's card on Now lists its agents at work (v0.64.3)
 
 - Asked for: a workflow that runs for days meant opening it to see what was at work. Its Activity card on Now now lists each agent at work, one line each, as phase / label · time running (for example `Build / continue2:WP-606 · 1h 18m`). A phase with no agent at work shows nothing. The node attaches the list (`detail.running`) to workflow activities, both on the fleet's activity list and on each agent's own. A workflow's running count now also counts agents in the `start` and `progress` states, as the workflow view does.

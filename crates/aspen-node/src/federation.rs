@@ -2215,6 +2215,11 @@ async fn serve_api_req(
             node.interrupt(agent).await?;
             Ok(json!({}))
         }
+        "limit_continue" => {
+            let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+            let st = node.limit_continue(agent, on)?;
+            Ok(json!({ "limit": st }))
+        }
         "shutdown" => {
             node.shutdown_agent(agent).await?;
             Ok(json!({}))

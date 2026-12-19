@@ -88,6 +88,15 @@ pub enum SessionEvent {
     McpChanged {
         servers: Vec<crate::harness::McpServerState>,
     },
+    /// A usage limit (a subscription's 5-hour or weekly window) stopped
+    /// the agent, or allows it again (PROPOSALS-2026-12-F §F1). `limit`
+    /// names the window as the runtime does (`five_hour`, `seven_day`,
+    /// `usage` when it doesn't say); `resets_at` is epoch seconds.
+    UsageLimit {
+        limit: String,
+        blocked: bool,
+        resets_at: Option<f64>,
+    },
     /// Runtime status traffic worth mirroring (mode changes, compaction…).
     Status { raw: Value },
     /// A line from the runtime's stderr — the debug channel.

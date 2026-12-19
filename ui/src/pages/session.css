@@ -694,3 +694,12 @@
 .bubble-assistant > .msg-time { display: block; margin-bottom: 2px; }
 .bubble-user .bubble-tag .msg-time { margin-left: 8px; }
 .notice-card summary .msg-time { margin-left: 8px; }
+
+/* Paused by a usage limit (PROPOSALS-2026-12-F §F1). */
+.limit-line { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.limit-paused { color: var(--sig-notice); font-weight: 600; }
+.limit-btn { padding: 0 8px; }
+.limit-btn.on { color: var(--sig-notice); border-color: var(--sig-notice); }
+.paused-chip { color: var(--sig-notice); border-color: var(--sig-notice); }
+.tab-paused { color: var(--sig-notice); font-size: 0.8em; }
+.brief-member-state.paused { color: var(--sig-notice); }

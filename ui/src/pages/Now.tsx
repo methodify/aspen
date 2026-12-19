@@ -16,6 +16,7 @@
 //
 // This replaces Command, Sessions, and the rail's fleet list.
 
+import { PausedChip } from "../usageLimit";
 import { useEffect, useMemo, useState } from "react";
 import { scoped } from "../profiles";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -148,6 +149,7 @@ function WorkCard({
         {a.harness && a.harness !== "claude" && (
           <span className="chip mono harness-chip" title={`runs on ${a.harness}`}>{a.harness}</span>
         )}
+        <PausedChip limit={s?.limit} harness={a.harness} />
         {a.mcp && (a.mcp.failed > 0 || a.mcp.needs_auth > 0) && (
           <span className="chip mono gating" title={`${a.mcp.failed} MCP server(s) failed, ${a.mcp.needs_auth} need authentication — open the session's mcp menu`}>
             mcp {a.mcp.failed + a.mcp.needs_auth} down
@@ -330,7 +332,8 @@ export default function Now() {
     const folded: Agent[] = [];
     for (const a of agents.filter(match)) {
       const idleFor = a.summary?.idle_since != null ? now - a.summary.idle_since : null;
-      if (!a.live || (idleFor != null && idleFor > LONG_IDLE_S)) folded.push(a);
+      // A paused agent (a usage limit) stays in view until it continues.
+      if (!a.live || (idleFor != null && idleFor > LONG_IDLE_S && !a.summary?.limit)) folded.push(a);
       else active.push(a);
     }
     const rank = (a: Agent) => (a.turn_state === "busy" ? 0 : a.pending > 0 ? 1 : 2);

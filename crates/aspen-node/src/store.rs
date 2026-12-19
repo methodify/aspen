@@ -372,6 +372,10 @@ pub struct Board {
     /// like the decisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pins: Option<serde_json::Value>,
+    /// The project's settings (PROPOSALS-2026-12-F): an object, e.g.
+    /// `{continue_at_reset: true}`, replaced whole like the charter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<serde_json::Value>,
     /// The team's decisions (§5): `[{id, at, by, text, pinned, edited?}]`,
     /// a set merged by id, never a value replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -401,6 +405,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "roots",
     "links",
     "pins",
+    "settings",
     "deleted",
 ];
 
@@ -780,6 +785,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN roots TEXT",
         "ALTER TABLE boards ADD COLUMN links TEXT",
         "ALTER TABLE boards ADD COLUMN pins TEXT",
+        "ALTER TABLE boards ADD COLUMN settings TEXT",
         "ALTER TABLE harness_defaults ADD COLUMN compact_window INTEGER",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
@@ -2245,7 +2251,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2294,6 +2300,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     pins: r
                         .get::<_, Option<String>>(17)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    settings: r
+                        .get::<_, Option<String>>(18)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -2347,10 +2356,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19",
             params![
                 b.id,
                 b.name,
@@ -2369,7 +2378,8 @@ impl BusStore {
                 j(&b.decisions),
                 j(&b.roots),
                 j(&b.links),
-                j(&b.pins)
+                j(&b.pins),
+                j(&b.settings)
             ],
         )?;
         Ok(())
@@ -4069,6 +4079,7 @@ mod plugin_library_tests {
             roots: None,
             links: None,
             pins: None,
+            settings: None,
             updated_at: 1.0,
             deleted: false,
         })

@@ -742,6 +742,14 @@ export interface HostSample {
   swap_total: number;
   uptime: number;
   top: HostProgram[];
+  /** The disks the node uses (home, data, repos); none before v0.65.0. */
+  disks?: HostDisk[];
+}
+export interface HostDisk {
+  mount: string;
+  free: number;
+  total: number;
+  holds: string[];
 }
 export interface MeshHostNode {
   node: string;
@@ -860,6 +868,11 @@ export interface BenchEntry {
   at: number;
   slot?: { parent: string; index: number; size: number } | null;
 }
+export interface ProjectSettings {
+  /** Agents a usage limit stopped mid-work continue at the reset. */
+  continue_at_reset?: boolean;
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -891,6 +904,8 @@ export interface Board {
   /** Pinned files and folders in the members' repos (PROPOSALS-2026-12-E);
    *  changed only through `/pins`. */
   pins?: ProjectPin[] | null;
+  /** The project's settings (PROPOSALS-2026-12-F). */
+  settings?: ProjectSettings | null;
   /** A dynamic board: panes are whatever matches. */
   query?: { node?: string; channel?: string; state?: "busy" | "live" | "attention" | "activity" | "any"; name?: string; style?: "grid" | "main" };
   updated_at: number;
@@ -1064,6 +1079,22 @@ export interface WorkSummary {
   tool_calls: number;
   /** The model named in the latest assistant message (what actually runs). */
   model?: string | null;
+  /** Paused by a usage limit (PROPOSALS-2026-12-F §F1); none before v0.65.0. */
+  limit?: UsageLimitState | null;
+}
+
+/** An agent a usage limit stopped. */
+export interface UsageLimitState {
+  /** The window as the runtime names it: five_hour, seven_day, usage… */
+  limit: string;
+  /** Epoch seconds, when the runtime said. */
+  resets_at: number | null;
+  since: number;
+  /** It was in the middle of work. */
+  mid_turn: boolean;
+  continue_at_reset: boolean;
+  /** The project's setting is why it continues. */
+  by_project?: boolean;
 }
 
 /** Repo git state (branch, dirty count, ahead/behind), refreshed by the node. */
@@ -1972,6 +2003,9 @@ export const api = {
     }),
   interrupt: (name: string) =>
     post<Record<string, never>>(`/api/agents/${enc(name)}/interrupt`),
+  /** Continue at the usage limit's reset, or not, for this pause. */
+  limitContinue: (name: string, on: boolean) =>
+    post<{ limit: UsageLimitState }>(`/api/agents/${enc(name)}/limit/continue`, { on }),
   answerPermission: (name: string, requestId: string, answer: PermissionAnswer) =>
     post<Record<string, never>>(
       `/api/agents/${enc(name)}/permission/${enc(requestId)}`,

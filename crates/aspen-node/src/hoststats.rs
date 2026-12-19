@@ -31,6 +31,21 @@ pub struct TopProgram {
     pub mem: u64,
 }
 
+/// A disk that holds something the node uses: its home, its data, or a
+/// repo its agents work in (2026-12-19). Disks the node does not use are
+/// left out, so a machine with many mounts shows the few that matter.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct DiskUse {
+    /// Where it is mounted (`/`, `C:\\`).
+    pub mount: String,
+    /// Bytes free for this user.
+    pub free: u64,
+    pub total: u64,
+    /// What it holds, for its tooltip: `home`, `aspen data`, repo handles.
+    #[serde(default)]
+    pub holds: Vec<String>,
+}
+
 /// One reading of the machine.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct HostSample {
@@ -54,6 +69,70 @@ pub struct HostSample {
     pub uptime: u64,
     #[serde(default)]
     pub top: Vec<TopProgram>,
+    /// The disks the node uses, by mount point. Read every DISK_EVERY
+    /// samples; empty from a node before v0.65.0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disks: Vec<DiskUse>,
+}
+
+/// Disks are read every this many samples (a minute).
+pub const DISK_EVERY: u64 = 6;
+
+/// The disks that hold the given paths, each once, with what it holds.
+/// A path's disk is the mount whose mount point is the longest prefix of
+/// the path, after resolving links.
+pub fn disks_for(paths: &[(String, std::path::PathBuf)]) -> Vec<DiskUse> {
+    use sysinfo::{DiskRefreshKind, Disks};
+    let Ok(disks) =
+        Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+    else {
+        return Vec::new();
+    };
+    let mounts: Vec<(std::path::PathBuf, u64, u64)> = disks
+        .iter()
+        .map(|d| {
+            (
+                d.mount_point().to_path_buf(),
+                d.available_space(),
+                d.total_space(),
+            )
+        })
+        .collect();
+    pick_disks(&mounts, paths)
+}
+
+/// The pure half of `disks_for`: match each path to its mount.
+pub fn pick_disks(
+    mounts: &[(std::path::PathBuf, u64, u64)],
+    paths: &[(String, std::path::PathBuf)],
+) -> Vec<DiskUse> {
+    let mut out: Vec<DiskUse> = Vec::new();
+    for (label, p) in paths {
+        let p = dunce::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let best = mounts
+            .iter()
+            .filter(|(m, _, total)| *total > 0 && p.starts_with(m))
+            .max_by_key(|(m, _, _)| m.as_os_str().len());
+        let Some((m, free, total)) = best else {
+            continue;
+        };
+        let mount = m.to_string_lossy().into_owned();
+        match out.iter_mut().find(|d| d.mount == mount) {
+            Some(d) => {
+                if !d.holds.contains(label) {
+                    d.holds.push(label.clone());
+                }
+            }
+            None => out.push(DiskUse {
+                mount,
+                free: *free,
+                total: *total,
+                holds: vec![label.clone()],
+            }),
+        }
+    }
+    out.sort_by(|a, b| a.mount.cmp(&b.mount));
+    out
 }
 
 /// This node's sampler and the samples it and its peers have sent.
@@ -114,6 +193,7 @@ impl HostStats {
             swap_total: sys.total_swap(),
             uptime: System::uptime().unwrap_or(0),
             top: top_programs(procs, cores),
+            disks: Vec::new(),
         })
     }
 
@@ -191,18 +271,46 @@ fn round2(x: f64) -> f64 {
 /// keep the samples under this node's name. The roster sends the latest.
 pub fn spawn_sampler(inner: std::sync::Arc<crate::node::NodeInner>) {
     tokio::spawn(async move {
+        let mut n: u64 = 0;
+        let mut disks: Vec<DiskUse> = Vec::new();
         loop {
             let i2 = inner.clone();
-            let got = tokio::task::spawn_blocking(move || i2.host.sample())
-                .await
-                .ok()
-                .flatten();
-            if let Some(s) = got {
-                inner.host.record(&inner.node_name(), s);
+            let read_disks = n.is_multiple_of(DISK_EVERY);
+            n += 1;
+            let got = tokio::task::spawn_blocking(move || {
+                let s = i2.host.sample();
+                let d = read_disks.then(|| disks_for(&disk_paths(&i2)));
+                (s, d)
+            })
+            .await
+            .ok();
+            if let Some((s, d)) = got {
+                if let Some(d) = d {
+                    disks = d;
+                }
+                if let Some(mut s) = s {
+                    s.disks = disks.clone();
+                    inner.host.record(&inner.node_name(), s);
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(SAMPLE_SECS)).await;
         }
     });
+}
+
+/// The places the node uses: its home, its data folder, its repos.
+fn disk_paths(inner: &crate::node::NodeInner) -> Vec<(String, std::path::PathBuf)> {
+    let mut v = Vec::new();
+    if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        v.push(("home".to_owned(), std::path::PathBuf::from(h)));
+    }
+    if let Some(d) = &inner.data_dir {
+        v.push(("aspen data".to_owned(), d.clone()));
+    }
+    for r in inner.store.repos().unwrap_or_default() {
+        v.push((r.handle, r.path));
+    }
+    v
 }
 
 #[cfg(test)]
@@ -263,6 +371,37 @@ mod tests {
         assert!(h.sample().is_none());
         let s = h.sample().expect("second read");
         assert!(s.cores >= 1 && s.mem_total > 0);
+    }
+
+    #[test]
+    fn paths_fold_onto_their_longest_mount() {
+        use std::path::PathBuf;
+        let mounts = vec![
+            (PathBuf::from("/"), 10, 100),
+            (PathBuf::from("/data"), 5, 50),
+            (PathBuf::from("/proc"), 0, 0),
+        ];
+        let paths = vec![
+            ("home".to_owned(), PathBuf::from("/nonexistent-home/x")),
+            ("hub".to_owned(), PathBuf::from("/data/nonexistent/hub")),
+            ("facet".to_owned(), PathBuf::from("/data/nonexistent/facet")),
+            ("hub".to_owned(), PathBuf::from("/data/nonexistent/hub")),
+        ];
+        let d = pick_disks(&mounts, &paths);
+        assert_eq!(d.len(), 2);
+        assert_eq!(d[0].mount, "/");
+        assert_eq!(d[0].holds, ["home"]);
+        assert_eq!(d[1].mount, "/data");
+        assert_eq!(d[1].holds, ["hub", "facet"]);
+        assert_eq!((d[1].free, d[1].total), (5, 50));
+    }
+
+    #[test]
+    fn this_machines_home_is_on_a_disk() {
+        let home = std::env::temp_dir();
+        let d = disks_for(&[("tmp".to_owned(), home)]);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].total > 0);
     }
 
     #[test]

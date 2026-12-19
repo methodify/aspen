@@ -353,7 +353,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
     );
   };
 
-  const stateWord = (a: Agent) => (!a.live ? "stopped" : a.turn_state === "busy" ? "working" : "idle");
+  const stateWord = (a: Agent) => (!a.live ? "stopped" : a.turn_state === "busy" ? "working" : a.summary?.limit ? "paused" : "idle");
 
   return (
     <aside className="wcol" aria-label="working set">

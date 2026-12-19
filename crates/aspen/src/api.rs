@@ -97,6 +97,7 @@ pub async fn serve(
             post(post_message).layer(axum::extract::DefaultBodyLimit::max(MESSAGE_BODY_MAX)),
         )
         .route("/agents/{name}/interrupt", post(post_interrupt))
+        .route("/agents/{name}/limit/continue", post(post_limit_continue))
         .route(
             "/agents/{name}/permission/{request_id}",
             post(post_permission),
@@ -2605,6 +2606,26 @@ async fn post_interrupt(State(s): S, AgentName(name): AgentName) -> impl IntoRes
     match s.node.interrupt(&name).await {
         Ok(()) => Json(json!({})).into_response(),
         Err(e) => err(StatusCode::NOT_FOUND, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct LimitContinueBody {
+    on: bool,
+}
+
+/// Continue at the usage limit's reset, or not (PROPOSALS-2026-12-F §F1).
+async fn post_limit_continue(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(body): Json<LimitContinueBody>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "limit_continue", &bare, json!({ "on": body.on })).await;
+    }
+    match s.node.limit_continue(&name, body.on) {
+        Ok(st) => Json(json!({ "limit": st })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
     }
 }
 

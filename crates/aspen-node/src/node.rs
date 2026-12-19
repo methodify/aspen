@@ -60,6 +60,8 @@ pub struct WorkSummary {
     /// Files this session has edited/written (tool inputs with a path).
     pub files_touched: std::collections::BTreeSet<String>,
     pub tool_calls: u32,
+    /// Paused by a usage limit (PROPOSALS-2026-12-F §F1).
+    pub limit: Option<crate::limits::LimitState>,
 }
 
 pub struct ManagedSession {
@@ -254,6 +256,9 @@ pub struct NodeInner {
     /// Names with a spawn in flight (between the "already running?" check
     /// and the insert, which an adapter start can take seconds to reach).
     pub starting: Mutex<std::collections::HashSet<String>>,
+    /// Usage limits already announced (`harness:limit:reset`), so a limit
+    /// that stops many agents raises one notice (limits.rs).
+    pub limit_notices: Mutex<std::collections::HashSet<String>>,
     pub delivery_tx: mpsc::UnboundedSender<String>,
     /// Present when this node has joined a mesh (identity + cert on disk).
     /// Swappable so a node that started outside any mesh can join one
@@ -1520,6 +1525,7 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "files_touched": files.len(),
         "files": files.iter().rev().take(8).collect::<Vec<_>>(),
         "tool_calls": w.tool_calls,
+        "limit": w.limit,
     })
 }
 
@@ -1721,6 +1727,7 @@ impl Node {
             adapters,
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(std::collections::HashSet::new()),
+            limit_notices: Mutex::new(std::collections::HashSet::new()),
             delivery_tx,
             mesh: std::sync::RwLock::new(mesh),
             data_dir,
@@ -2661,6 +2668,7 @@ impl Node {
                 s.last_ask = Some(snippet(&plain, 160));
                 s.last_ask_at = Some(crate::store::now_epoch());
                 s.idle_since = None;
+                s.limit = None;
             }
             let _ = self.inner.store.record_event(
                 name,
@@ -2682,6 +2690,7 @@ impl Node {
             s.last_ask = Some(snippet(&text, 160));
             s.last_ask_at = Some(crate::store::now_epoch());
             s.idle_since = None;
+            s.limit = None;
         }
         let _ = self.inner.store.record_event(
             name,
@@ -2699,6 +2708,18 @@ impl Node {
             .store
             .record_input(name, &uuid, "operator", &text, mid_turn);
         Ok(uuid)
+    }
+
+    /// Continue at the usage limit's reset, or not, for this pause
+    /// (PROPOSALS-2026-12-F §F1).
+    pub fn limit_continue(&self, name: &str, on: bool) -> Result<crate::limits::LimitState> {
+        let sess = self
+            .inner
+            .live(name)
+            .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
+        let st = crate::limits::set_continue(&sess, on)?;
+        crate::federation::broadcast_roster(&self.inner);
+        Ok(st)
     }
 
     pub async fn interrupt(&self, name: &str) -> Result<()> {
@@ -4990,8 +5011,24 @@ async fn pump(
             }
             SessionEvent::TextDelta { .. } => {
                 sess.mark_busy();
+                // The model is answering: no usage limit holds it now.
+                if crate::limits::clear(&sess) {
+                    crate::federation::broadcast_roster(&inner);
+                }
+            }
+            SessionEvent::UsageLimit {
+                limit,
+                blocked,
+                resets_at,
+            } => {
+                crate::limits::on_event(&inner, &sess, limit, *blocked, *resets_at);
             }
             SessionEvent::AssistantMessage { raw, .. } => {
+                // A real reply (not the CLI's synthetic notice) ends a pause.
+                let model = raw.pointer("/message/model").and_then(|m| m.as_str());
+                if model.is_some_and(|m| m != "<synthetic>") && crate::limits::clear(&sess) {
+                    crate::federation::broadcast_roster(&inner);
+                }
                 // The runtime names the model on every message; "default"
                 // in the select resolves to this.
                 if let Some(m) = raw

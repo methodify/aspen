@@ -3,7 +3,8 @@
 // peers with its roster (hoststats.rs). For "why is that node slow?"
 // without going to it.
 
-import { api, type HostSample, type MeshHostNode } from "../api";
+import { api, type HostDisk, type HostSample, type MeshHostNode } from "../api";
+import { Fragment } from "react";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
 import { fmtBytes } from "./sessionExtras";
@@ -23,6 +24,15 @@ function older(v: string | null): boolean {
 /** busy ≥ 85%, warm ≥ 60%, else calm. */
 function level(pct: number): "busy" | "warm" | "calm" {
   return pct >= 85 ? "busy" : pct >= 60 ? "warm" : "calm";
+}
+
+/** A disk is low below 10% free or 10 GB free, whichever is larger:
+ *  busy then, warm below 20%. */
+const GB = 1024 ** 3;
+function diskLevel(d: HostDisk): "busy" | "warm" | "calm" {
+  const freePct = d.total ? (100 * d.free) / d.total : 100;
+  if (freePct < 10 || d.free < 10 * GB) return "busy";
+  return freePct < 20 ? "warm" : "calm";
 }
 
 function uptime(s: number): string {
@@ -59,12 +69,19 @@ function Trend({ samples }: { samples: HostSample[] }) {
 
 function Machine({ n, every }: { n: MeshHostNode; every: number }) {
   const last = n.samples[n.samples.length - 1];
+  const disks = last?.disks ?? [];
+  const low = disks.filter((d) => diskLevel(d) === "busy");
   const stale = last ? Date.now() / 1000 - last.at > every * 4 : false;
   const name = (
     <div className="mach-head">
       <span className="mach-name mono">{n.node}</span>
       {n.self && <span className="chip">this node</span>}
       {n.link_up === false && <span className="chip chip-error" title="No link to this node now">no link</span>}
+      {low.length > 0 && (
+        <span className="chip chip-error" title={low.map((d) => `${d.mount}: ${fmtBytes(d.free)} free`).join("\n")}>
+          disk low
+        </span>
+      )}
       <span className="spacer" />
       {last && <span className="mono-meta" title="when this reading was taken">{stale ? `last reading ${relTime(last.at)} ago` : `${relTime(last.at)} ago`}</span>}
     </div>
@@ -125,6 +142,23 @@ function Machine({ n, every }: { n: MeshHostNode; every: number }) {
             </dd>
           </>
         )}
+        {disks.map((d) => {
+          const usedPct = d.total ? (100 * (d.total - d.free)) / d.total : 0;
+          return (
+            <Fragment key={d.mount}>
+              <dt title={`holds ${d.holds.join(", ")}`}>
+                Disk <span className="mono">{d.mount}</span>
+              </dt>
+              <dd title={`holds ${d.holds.join(", ")}`}>
+                <span className="mach-bar" aria-hidden>
+                  <i className={`lv-${diskLevel(d)}`} style={{ width: `${usedPct}%` }} />
+                </span>
+                <span className={diskLevel(d) === "busy" ? "mach-over" : undefined}>{fmtBytes(d.free)} free</span>
+                <span className="mono-meta"> of {fmtBytes(d.total)}</span>
+              </dd>
+            </Fragment>
+          );
+        })}
         <dt>Busiest</dt>
         <dd className="mach-top">
           {last.top.length === 0

@@ -1230,6 +1230,16 @@ export default function BoardPage() {
               else setBcastAsk(true);
             }}
           />
+          {!dynamic && (
+            <MenuRow
+              label={board.settings?.continue_at_reset ? "Continue at the reset: on" : "Continue at the reset: off"}
+              hint="When a usage limit stops an agent in the middle of work, tell it to continue once the limit resets. Agents that were idle stay idle."
+              onClick={() => {
+                setProjMenu(false);
+                update((b) => ({ ...b, settings: { ...(b.settings ?? {}), continue_at_reset: !b.settings?.continue_at_reset } }));
+              }}
+            />
+          )}
           {tabsMode && (
             <MenuRow label={stripPinned ? "Unpin the tab strip" : "Pin the tab strip"} hint="Unpinned, the tab strip shows over the desk when you hover or select Desk." onClick={() => { setProjMenu(false); pinStrip(!stripPinned); }} />
           )}
@@ -1325,6 +1335,7 @@ export default function BoardPage() {
                     {i < 9 && <span className="mono">{i + 1}</span>}
                     {t.agent && <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />}
                     {tabLabel(t)}
+                    {t.agent && a?.summary?.limit ? <span className="tab-paused" title="paused by a usage limit">⏸</span> : null}
                     {t.agent && attention.has(t.agent) ? <i className="rail-wait-pip" aria-label="waiting on you" /> : null}
                     {t.agent && t.key !== active?.key && unread(t.agent) ? <i className="unread-dot" aria-label="new since you looked" /> : null}
                   </button>
