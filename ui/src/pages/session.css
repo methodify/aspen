@@ -703,3 +703,7 @@
 .paused-chip { color: var(--sig-notice); border-color: var(--sig-notice); }
 .tab-paused { color: var(--sig-notice); font-size: 0.8em; }
 .brief-member-state.paused { color: var(--sig-notice); }
+
+/* Replies only: what was left out between two messages (F2). */
+.replies-gap { display: block; margin: 2px auto 10px; background: none; border: 0; border-top: 1px dashed var(--line); padding: 4px 12px 0; color: var(--text-dim); cursor: pointer; font: inherit; font-size: 12px; }
+.replies-gap:hover { color: var(--text-mid); }

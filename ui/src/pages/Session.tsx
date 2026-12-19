@@ -2862,6 +2862,64 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     return out;
   }
 
+  /** Replies only (PROPOSALS-2026-12-F §F2): your messages, peers'
+   *  messages, the agent's replies (without thinking), prompts waiting on
+   *  you and compaction marks. Between two of them, one line says what was
+   *  left out and opens it in chat. */
+  function renderReplies(items: TranscriptItem[]) {
+    const out: ReactNode[] = [];
+    let tools = 0;
+    let notices = 0;
+    let firstHidden: number | null = null;
+    const gap = (key: string) => {
+      if (tools + notices === 0) return;
+      const parts = [tools ? `${tools} tool call${tools === 1 ? "" : "s"}` : "", notices ? `${notices} background report${notices === 1 ? "" : "s"}` : ""].filter(Boolean);
+      const target = firstHidden;
+      out.push(
+        <button
+          key={`gap-${key}`}
+          type="button"
+          className="replies-gap mono-meta"
+          title="Show this part of the turn in chat"
+          onClick={() => {
+            changeRenderMode("chat");
+            if (target !== null) {
+              window.setTimeout(() => scrollRef.current?.querySelector(`[data-item-id="${target}"]`)?.scrollIntoView({ block: "center" }), 60);
+            }
+          }}
+        >
+          {parts.join(" · ")}
+        </button>,
+      );
+      tools = 0;
+      notices = 0;
+      firstHidden = null;
+    };
+    for (const item of items) {
+      const keep =
+        item.kind === "user" ||
+        item.kind === "bus" ||
+        item.kind === "compaction" ||
+        (item.kind === "permission" && !item.settled) ||
+        (item.kind === "assistant" && item.text.trim() !== "");
+      if (!keep) {
+        if (item.kind === "tool") tools++;
+        else if (item.kind === "notice") notices++;
+        if ((item.kind === "tool" || item.kind === "notice") && firstHidden === null) firstHidden = item.id;
+        continue;
+      }
+      gap(String(item.id));
+      const shown = item.kind === "assistant" && item.thinking ? { ...item, thinking: "" } : item;
+      out.push(
+        <div key={`w-${item.id}`} className="item-anchor" data-item-id={item.id}>
+          {renderItem(shown)}
+        </div>,
+      );
+    }
+    gap("end");
+    return out;
+  }
+
   function toolCard(item: ToolCardItem, tui: boolean) {
     const pinned = pinnedTools.get(item.id);
     const open = pinned !== undefined ? pinned : item.id === activeToolId;
@@ -3026,7 +3084,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       { id: "files", group: "inspect", label: "files", hint: "browse the agent's repo and folders; newest files first under recent", run: () => nav(`/session/${encodeURIComponent(name)}/files`) },
       { id: "activity", group: "inspect", label: "activity", hint: "background tasks, subagents, workflows, monitors", run: () => setActivitySignal((n) => n + 1) },
       ...(pane ? [] : [{ id: "board", group: "move" as const, label: "add to a project", run: () => setBoardSignal((n) => n + 1) }]),
-      ...(["chat", "console", "source"] as const).map((m) => ({ id: `render:${m}`, group: "setup" as const, label: `render as ${m}`, run: () => changeRenderMode(m) })),
+      ...(["chat", "replies", "console", "source"] as const).map((m) => ({ id: `render:${m}`, group: "setup" as const, label: `render as ${m}`, run: () => changeRenderMode(m) })),
       ...(exited === null
         ? [
             { id: "model:default", group: "setup" as const, label: `model: default${defaultResolves ? ` (${defaultResolves})` : ""}`, hint: "takes effect next turn", run: () => void changeModel("default") },
@@ -3383,7 +3441,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </MenuField>
           <MenuField label="render">
         <div className="seg" role="group" aria-label="render mode">
-          {(["chat", "console", "source"] as const).map((m) => (
+          {(["chat", "replies", "console", "source"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -3759,7 +3817,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             </button>
           </div>
         )}
-        <TimesContext.Provider value={showTimes}>{renderGrouped(visibleItems, renderMode === "console")}</TimesContext.Provider>
+        <TimesContext.Provider value={showTimes}>{renderMode === "replies" ? renderReplies(visibleItems) : renderGrouped(visibleItems, renderMode === "console")}</TimesContext.Provider>
       </div>
 
       <div className="status-line">

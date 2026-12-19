@@ -374,14 +374,16 @@ export function fmtElapsed(startIso: string | null, endIso: string | null = null
 // ---------------------------------------------------------------------------
 // Render modes
 
-export type RenderMode = "chat" | "console" | "source";
+/** chat, console (the TUI's look), source (raw), or replies: only your
+ *  messages and the agent's replies (PROPOSALS-2026-12-F §F2). */
+export type RenderMode = "chat" | "console" | "source" | "replies";
 
 const RENDER_MODE_KEY = "aspen.session.renderMode";
 
 export function loadRenderMode(): RenderMode {
   try {
     const v = localStorage.getItem(RENDER_MODE_KEY);
-    if (v === "console" || v === "source" || v === "chat") return v;
+    if (v === "console" || v === "source" || v === "chat" || v === "replies") return v;
   } catch {
     /* private mode */
   }
