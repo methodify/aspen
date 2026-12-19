@@ -76,6 +76,17 @@ export function useTrustedStart(): {
   const resolver = useRef<((a: Agent | null) => void) | null>(null);
 
   async function start(req: StartAgentRequest): Promise<Agent | null> {
+    // A worktree first (F5): the start then names its folder. It inherits
+    // the repo's trust, so the review below only follows for a repo not
+    // yet trusted.
+    if (req.worktree) {
+      if (!req.repo) throw new Error("a worktree needs a repository");
+      const bare = req.name.split("@")[0];
+      const { path } = await api.worktreeAdd(req.repo, bare, req.worktree.branch, req.node);
+      const { worktree: _made, ...rest } = req;
+      void _made;
+      req = { ...rest, repo: path };
+    }
     try {
       return await startRequest(req);
     } catch (e) {

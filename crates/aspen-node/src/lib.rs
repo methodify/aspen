@@ -48,6 +48,7 @@ pub mod transfer;
 pub mod trust;
 pub mod truststore;
 pub mod winfw;
+pub mod worktree;
 
 pub use node::{Node, SpawnOpts, TurnState};
 pub use store::{BusStore, StoredMessage};

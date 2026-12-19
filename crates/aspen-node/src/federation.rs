@@ -199,7 +199,9 @@ pub fn op_capability(op: &str) -> Capability {
         | "repo_import"
         | "transfer_start"
         | "transfer_install"
-        | "project_link_add" => Capability::Trust,
+        | "project_link_add"
+        | "worktree_add"
+        | "worktree_remove" => Capability::Trust,
         _ => Capability::Control,
     }
 }
@@ -2114,6 +2116,8 @@ fn exposure_precheck(
             | "node_repo_skip"
             | "node_repo_rename"
             | "node_repo_forget"
+            | "worktree_add"
+            | "worktree_remove"
     ) {
         if let Some(r) = body
             .get("repo")
@@ -2976,6 +2980,7 @@ async fn serve_api_req(
                         "skip_permissions": r.skip_permissions,
                         "sessions": sessions,
                         "live": live,
+                        "worktree": crate::worktree::is_worktree(&r.path),
                     })
                 })
                 .collect::<Vec<_>>()))
@@ -3086,6 +3091,39 @@ async fn serve_api_req(
                 &live,
                 me.as_deref(),
             )?;
+            Ok(json!({ "ok": true }))
+        }
+        "worktree_add" => {
+            let repo = body
+                .get("repo")
+                .and_then(|r| r.as_str())
+                .ok_or_else(|| anyhow!("missing repo"))?
+                .to_owned();
+            let name = body
+                .get("name")
+                .and_then(|r| r.as_str())
+                .ok_or_else(|| anyhow!("missing name"))?
+                .to_owned();
+            let branch = body
+                .get("branch")
+                .and_then(|r| r.as_str())
+                .map(str::to_owned);
+            let node = node.clone();
+            let path = tokio::task::spawn_blocking(move || {
+                node.worktree_add(std::path::Path::new(&repo), &name, branch.as_deref())
+            })
+            .await??;
+            Ok(json!({ "path": path.to_string_lossy() }))
+        }
+        "worktree_remove" => {
+            let path = body
+                .get("path")
+                .and_then(|r| r.as_str())
+                .ok_or_else(|| anyhow!("missing path"))?
+                .to_owned();
+            let node = node.clone();
+            tokio::task::spawn_blocking(move || node.worktree_remove(std::path::Path::new(&path)))
+                .await??;
             Ok(json!({ "ok": true }))
         }
         "node_repo_forget" => {

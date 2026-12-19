@@ -22,6 +22,8 @@ export interface StartChoice {
   model?: string;
   extra_args?: string;
   skip_permissions?: boolean;
+  /** Start in a new worktree of the repo, on this branch (F5). */
+  worktree?: { branch?: string };
 }
 
 /** A choice as the start request carries it (trust.start). */
@@ -37,6 +39,7 @@ export function startFields(c: StartChoice) {
     ...(c.model ? { model: c.model } : {}),
     ...(c.extra_args ? { extra_args: c.extra_args } : {}),
     ...(c.skip_permissions ? { skip_permissions: true } : {}),
+    ...(c.worktree ? { worktree: c.worktree } : {}),
   };
 }
 
@@ -77,6 +80,8 @@ export function StartDialog({
   const [model, setModel] = useState("");
   const [args, setArgs] = useState("");
   const [skip, setSkip] = useState(false);
+  const [inWorktree, setInWorktree] = useState(false);
+  const [branch, setBranch] = useState("");
   const [more, setMore] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -148,6 +153,7 @@ export function StartDialog({
       model: model.trim() && model !== (chosen?.spec.model ?? "") ? model.trim() : undefined,
       extra_args: args.trim() && args !== (chosen?.spec.extra_args ?? "") ? args.trim() : undefined,
       skip_permissions: skip || undefined,
+      worktree: inWorktree ? { branch: branch.trim() || undefined } : undefined,
     });
   };
   const chosen = fits.find((t) => t.id === tid);
@@ -222,6 +228,28 @@ export function StartDialog({
           <textarea rows={2} value={newCharter} onChange={(e) => setNewCharter(e.target.value)} placeholder="what the project is for; every agent in it reads this, this agent first" />
         </label>
       )}
+      <div className="start-row">
+        <label className="start-inline">
+          <input type="checkbox" checked={inWorktree} onChange={(e) => setInWorktree(e.target.checked)} />
+          <span className="mono-meta">in a new worktree</span>
+        </label>
+        {inWorktree && (
+          <input
+            className="mono"
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+            placeholder={`branch aspen/${name.trim() || "<name>"}`}
+            aria-label="worktree branch"
+            spellCheck={false}
+            style={{ width: 200 }}
+          />
+        )}
+        {inWorktree && (
+          <span className="mono-meta" title="a folder beside the repository, on its own branch; the agent's edits stay off your checkout">
+            beside {repo.handle ? `#${repo.handle}` : "the repository"}
+          </span>
+        )}
+      </div>
       {more && (
         <div className="start-row">
           <label className="start-inline">

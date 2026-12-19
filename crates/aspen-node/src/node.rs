@@ -3241,6 +3241,48 @@ impl Node {
         crate::trust::TrustStore::new(d).trust(repo)
     }
 
+    /// Make (or reuse) a worktree of `repo` for a new agent named `name`
+    /// (F5). The folder is registered as a repo and inherits the parent's
+    /// trust, so the start that follows doesn't stop at the trust review
+    /// for a checkout of a repository the operator already trusts.
+    pub fn worktree_add(&self, repo: &Path, name: &str, branch: Option<&str>) -> Result<PathBuf> {
+        let repo = normalize_repo(repo);
+        let bare = name.split('@').next().unwrap_or(name);
+        let branch = branch
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("aspen/{bare}"));
+        let folder = normalize_repo(&crate::worktree::add(&repo, bare, &branch)?);
+        self.inner.store.ensure_handle(&folder)?;
+        if self.trust_state(&repo).1 && !self.trust_state(&folder).1 {
+            self.record_trust(&folder)?;
+        }
+        Ok(folder)
+    }
+
+    /// Remove a worktree the node knows as a repo, then forget it. Refused
+    /// while any agent runs there.
+    pub fn worktree_remove(&self, path: &Path) -> Result<()> {
+        let path = normalize_repo(path);
+        let live = self
+            .inner
+            .store
+            .agents()
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| a.repo == path && self.inner.live(&a.name).is_some())
+            .count();
+        if live > 0 {
+            return Err(anyhow!(
+                "{live} agent(s) still run in {}; stop them first",
+                path.display()
+            ));
+        }
+        crate::worktree::remove(&path)?;
+        self.inner.store.remove_repo(&path)
+    }
+
     pub fn revoke_trust(&self, repo: &Path) -> Result<()> {
         let d = self
             .inner

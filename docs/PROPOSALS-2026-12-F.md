@@ -2,7 +2,8 @@
 
 **Status:** accepted 2026-12-19 (the operator: "Let's go ahead and run slate F", with C-1 kept,
 C-4 added, continuing at the reset as a project opt-in, and a disk reading added to Machines).
-Built in tranches F0 to F5.
+Built in tranches F0 to F5, 2026-12-19. Where the build differs from the design below, an
+**As built** note says how.
 
 Ideas F-B1 to F-C4 come from the 2026-12-16 research review ("Aspen research and design review",
 the T3 Code study). Each one helps with agents that run for days and are mostly watched from a
@@ -96,6 +97,9 @@ no way to say "after this turn", and no way to take a message back.
   turn and is idle, as its own turn; then the next, one per turn.
 - The queue shows above the composer: each message with **edit**, **remove** and **send now**
   (which steers it into the running turn). It can be reordered by dragging.
+  **As built:** ↑ and ↓ buttons reorder it (they work the same by touch). The node also waits
+  until Claude holds nothing written during the turn, since Claude takes held input up on its own
+  when the turn ends.
 - A paused agent (F1) holds its queue until the pause clears.
 - Agents see nothing new: a queued message arrives as an ordinary message from the operator.
 
@@ -134,6 +138,14 @@ way to see what an agent changed without SSH.
 - Stopping or forgetting the agent leaves the worktree. Removing it is a separate action on the
   repo's menu, refused while the worktree has uncommitted changes.
 - Migration and repo bundles treat a worktree like any repo.
+
+**As built.** The console makes the worktree first (op `worktree_add`, trust class), then starts
+the agent in it, so the spawn itself is unchanged and templates and other nodes work the same.
+The folder is `<repo>-worktrees/<repo>-<agent>`, so the handle comes out as `hub-fix`. A branch
+that already exists is checked out instead of made, and asking again for the same worktree
+reuses it. The worktree inherits the parent repo's trust. **Remove worktree…** (op
+`worktree_remove`) shows only on a worktree's repo menu; it is refused while agents run there or
+the worktree has uncommitted changes, and it keeps the branch.
 
 ## Open points, with my recommendation
 

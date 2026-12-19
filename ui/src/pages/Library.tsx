@@ -495,6 +495,9 @@ function RepoStrip({
   const [skipBusy, setSkipBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetting, setForgetting] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeErr, setRemoveErr] = useState<string | null>(null);
   const [namingNew, setNamingNew] = useState(false);
   useEffect(() => {
     if (autoStart) {
@@ -638,6 +641,17 @@ function RepoStrip({
               setMenuOpen(false);
             }}
           />
+          {repo.worktree && (
+            <MenuRow
+              label="Remove worktree…"
+              hint="Deletes this worktree's folder and forgets it. Its branch is kept."
+              onClick={() => {
+                setRemoveErr(null);
+                setConfirmRemove(true);
+                setMenuOpen(false);
+              }}
+            />
+          )}
           <MenuRow
             label="Forget…"
             hint={`Removes it from ${node ? `${node}'s` : "this node's"} registry only. Sessions on disk are kept.`}
@@ -733,6 +747,38 @@ function RepoStrip({
       {exportOpen && (
         <div className="mesh-repo-extra">
           <ExportPanel path={repo.path} node={node} onClose={() => setExportOpen(false)} />
+        </div>
+      )}
+
+      {confirmRemove && (
+        <div className="mesh-repo-extra mesh-form-row">
+          <span className="mesh-hint">
+            {removeErr ?? `Removing deletes the folder ${repo.path} and forgets it. Its branch stays in the repository. A worktree with uncommitted changes or running agents is kept.`}
+          </span>
+          <span className="spacer" />
+          <button type="button" className="btn ghost sm" onClick={() => setConfirmRemove(false)}>
+            cancel
+          </button>
+          <button
+            type="button"
+            className="btn danger sm"
+            disabled={removing}
+            onClick={async () => {
+              setRemoving(true);
+              setRemoveErr(null);
+              try {
+                await api.worktreeRemove(repo.path, node);
+                setConfirmRemove(false);
+                onChanged();
+              } catch (e) {
+                setRemoveErr(e instanceof Error ? e.message : String(e));
+              } finally {
+                setRemoving(false);
+              }
+            }}
+          >
+            {removing ? "removing…" : "remove"}
+          </button>
         </div>
       )}
 

@@ -855,7 +855,7 @@ export interface ProjectLink {
   label?: string | null;
   approved?: boolean | null;
   reachable?: boolean;
-  status?: { scanned_at: number; error: string | null; files: number; offline: string[]; too_large: string[] } | null;
+  status?: { scanned_at: number; error: string | null; files: number; offline: string[]; too_large: string[]; left_out?: number } | null;
   pending_deletes?: { path: string; at: number }[] | null;
 }
 export interface ProjectSearch {
@@ -1234,6 +1234,8 @@ export interface Repo {
   live_agents?: number;
   trusted?: boolean;
   has_autorun?: boolean;
+  /** A linked git worktree (F5): its ⋯ menu offers to remove it. */
+  worktree?: boolean;
 }
 
 export interface StartAgentRequest {
@@ -1268,6 +1270,9 @@ export interface StartAgentRequest {
   project?: string;
   /** The effort it starts at (Claude). */
   effort?: string;
+  /** Make a worktree of `repo` first and start there (F5); trust.start
+   *  does this and sends the spawn without it. */
+  worktree?: { branch?: string };
 }
 
 /** A node's repos in the mesh-wide Library view (GET /api/mesh/repos). */
@@ -2331,6 +2336,12 @@ export const api = {
     post<{ ok: boolean }>("/api/repos/rename", { path, handle, ...(node ? { node } : {}) }),
   forgetRepo: (path: string, node?: string) =>
     post<{ ok: boolean }>("/api/repos/forget", { path, ...(node ? { node } : {}) }),
+  /** Make (or reuse) a worktree of a repo for a new agent; answers its folder. */
+  worktreeAdd: (repo: string, name: string, branch?: string, node?: string) =>
+    post<{ path: string }>("/api/repos/worktree", { repo, name, ...(branch ? { branch } : {}), ...(node ? { node } : {}) }),
+  /** Remove a worktree and forget it (refused while agents run there or it has uncommitted work). */
+  worktreeRemove: (path: string, node?: string) =>
+    post<{ ok: boolean }>("/api/repos/worktree/remove", { path, ...(node ? { node } : {}) }),
 
   busLog: (
     n = 200,

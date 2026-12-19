@@ -47,6 +47,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-19: a runaway log, trimmed (queued)
+
+- Asked for: `~/.aspen` reached 49 GB, 19 GB of it `aspen.log`. A project folder far over the project's 64 MB limit made each scan (every 3 seconds) read and hash every file it could not take, and log a warning for each one: about 5 GB of log a day. The scan now stops reading once a project or link is full; files past that point cost one stat each and are left out, and one warning gives the count when it changes. A linked folder's status shows the count ("N files left out"). The node keeps `aspen.log` under 64 MB: past that, its newest 16 MB go to `aspen.log.1` and it starts empty, checked at start and every ten minutes. The console's log view and `aspen logs` read only the end of the file (they read all of it before).
+
+## Shipped — 2026-12-19: an optional worktree at start (queued)
+
+- Proposal 2026-12-F §F5. **in a new worktree** in the start dialog, with a branch name (default `aspen/<name>`), makes a worktree beside the repo (`<repo>-worktrees/<repo>-<name>`) and starts the agent there, so its edits stay off your checkout. The worktree is a repo of its own (handle `<repo>-<name>`) and inherits the parent's trust. **Remove worktree…** on its repo menu deletes the folder and forgets it, keeping the branch; refused while agents run there or it has uncommitted changes. Ops `worktree_add` and `worktree_remove` (trust). Checked on the rig.
+
 ## Shipped — 2026-12-19: Changes, a read-only view of an agent's repo changes (queued)
 
 - Proposal 2026-12-F §F4. **Changes** (the agent's ⋯ menu, the palette, Files, and a `±N` readout in the composer when the repo has uncommitted changes) lists the repo's changes as git sees them: **uncommitted** (against HEAD, new files included) or **branch** (against the merge base with origin's HEAD, `main` or `master`). **this session** narrows to files the agent edited since it started. A file's diff loads when it is opened, capped at 512 KB; tap a line, then shift-tap or tap another, and **quote in the composer** puts the lines in the agent's draft as a fenced diff with the file and line numbers. Read-only: nothing is staged, committed or reverted. Ops `changes` and `changes_diff` (read), so it works for an agent on any node. Checked on the rig.

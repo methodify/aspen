@@ -210,6 +210,8 @@ pub async fn serve(
         .route("/repos/harness", post(post_repo_harness))
         .route("/repos/expose", post(post_repo_expose))
         .route("/repos/forget", post(post_repo_forget))
+        .route("/repos/worktree", post(post_worktree_add))
+        .route("/repos/worktree/remove", post(post_worktree_remove))
         .route("/repo/autorun", get(get_autorun))
         .route("/repo/skills", get(get_skills))
         .route(
@@ -7997,6 +7999,7 @@ fn repo_json(s: &AppState, r: &aspen_node::store::RepoRow) -> Value {
         "live_agents": live,
         "trusted": trusted,
         "has_autorun": autorun.has_autorun,
+        "worktree": aspen_node::worktree::is_worktree(&r.path),
     })
 }
 
@@ -8165,6 +8168,54 @@ async fn post_repo_forget(State(s): S, Json(b): Json<RepoPathBody>) -> impl Into
     let path = aspen_node::node::normalize_repo(std::path::Path::new(&b.path));
     match s.node.inner.store.remove_repo(&path) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorktreeBody {
+    repo: String,
+    name: String,
+    branch: Option<String>,
+    node: Option<String>,
+}
+
+/// Make a worktree of a repo for a new agent (F5); answers its folder.
+async fn post_worktree_add(State(s): S, Json(b): Json<WorktreeBody>) -> impl IntoResponse {
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return proxy(
+            &s,
+            node,
+            "worktree_add",
+            "",
+            json!({ "repo": b.repo, "name": b.name, "branch": b.branch }),
+        )
+        .await;
+    }
+    let n = s.node.clone();
+    match tokio::task::spawn_blocking(move || {
+        n.worktree_add(std::path::Path::new(&b.repo), &b.name, b.branch.as_deref())
+    })
+    .await
+    {
+        Ok(Ok(p)) => Json(json!({ "path": p.to_string_lossy() })).into_response(),
+        Ok(Err(e)) => err(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+/// Remove a worktree and forget it; refused while agents run there or it
+/// has uncommitted work.
+async fn post_worktree_remove(State(s): S, Json(b): Json<RepoPathBody>) -> impl IntoResponse {
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return proxy(&s, node, "worktree_remove", "", json!({ "path": b.path })).await;
+    }
+    let n = s.node.clone();
+    match tokio::task::spawn_blocking(move || n.worktree_remove(std::path::Path::new(&b.path)))
+        .await
+    {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => err(StatusCode::CONFLICT, e).into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
