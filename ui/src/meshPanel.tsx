@@ -397,6 +397,22 @@ const DEVICE_CMD: Record<Device, (mesh: string) => string> = {
 sudo cp aspen-mesh-${m}.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates`,
 };
 
+/** Agents still running on a node this one has no link to: they run under
+ *  their hosts (PROPOSALS-2026-12-A §H-3), as of that node's last roster. */
+function NoNodeChip({ names }: { names: string[] }) {
+  const n = names.length;
+  const list = names.map((a) => `@${a.split("@").slice(0, 2).join("@")}`).join(", ");
+  return (
+    <span
+      className="chip mono"
+      style={{ color: "var(--sig-normal)" }}
+      title={`As of the last word from that node, ${n === 1 ? "this agent was" : "these agents were"} running under ${n === 1 ? "its host" : "their hosts"}: ${list}. ${n === 1 ? "It keeps" : "They keep"} working until ${n === 1 ? "it needs" : "they need"} the node (a permission prompt, an aspen tool, or a bus message), then ${n === 1 ? "waits" : "wait"}. When the node starts again, it takes them back.`}
+    >
+      {n} running without a node
+    </span>
+  );
+}
+
 function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; selfVersion?: string; onRemove?: () => void; evacuateTargets?: string[] }) {
   const h = p.health;
   const skew = h?.version && selfVersion && h.version !== selfVersion;
@@ -430,6 +446,7 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
         </span>
       )}
       <span className="mono-meta">{p.agents} agent{p.agents === 1 ? "" : "s"}</span>
+      {!p.link_up && (p.no_node?.length ?? 0) > 0 && <NoNodeChip names={p.no_node!} />}
       {p.fingerprint && <span className="mono-meta" title="cert key fingerprint">⌘ {p.fingerprint}</span>}
       {h?.version && (
         <span className="mono-meta" style={{ color: skew ? "var(--sig-normal)" : undefined }} title={h.sha ?? undefined}>

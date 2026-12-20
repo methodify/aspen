@@ -1750,6 +1750,9 @@ export interface PeerHealth {
 
 export interface MeshPeer {
   node: string;
+  /** With no link: the agents its last roster had running under a host,
+   *  which keep running without a node (PROPOSALS-2026-12-A §H-3). */
+  no_node?: string[];
   /** Which mesh the peer is in (MESHES.md). */
   mesh?: string | null;
   url: string | null;

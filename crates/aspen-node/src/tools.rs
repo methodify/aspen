@@ -1248,6 +1248,7 @@ fn delivery_note(inner: &Arc<NodeInner>, recipient: &str, urgency: &str) -> Stri
                                 last_active: None,
                                 effort: None,
                                 role: None,
+                                hosted: false,
                             }),
                         ))
                     }

@@ -625,6 +625,23 @@ pub async fn serve(
             .as_deref()
             .map(aspen_node::node::stop_agents_flag)
             .is_some_and(|f| std::fs::remove_file(f).is_ok());
+        // Tell peers which agents keep running (H-7) before detaching them:
+        // every roster from here on names them.
+        if !stop_all {
+            if let Some(mesh) = shutdown_node.inner.mesh() {
+                let keep: Vec<String> = names
+                    .iter()
+                    .filter(|n| {
+                        shutdown_node
+                            .inner
+                            .live(n)
+                            .is_some_and(|s| s.handle.hosted())
+                    })
+                    .cloned()
+                    .collect();
+                *mesh.leaving_kept.lock().unwrap() = keep;
+            }
+        }
         let mut kept = 0;
         for name in names {
             if !stop_all {
@@ -671,6 +688,10 @@ pub async fn serve(
                 }
             }
         }
+        // The last roster: the agents it stopped, and those it keeps
+        // running (`kept`), so peers show them right (H-7).
+        aspen_node::federation::broadcast_roster(&shutdown_node.inner);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         if kept > 0 {
             // Let the last acknowledgements reach the hosts.
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
@@ -7098,6 +7119,7 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
     };
     let my_adv = aspen_node::federation::advertised(&s.node.inner);
     let kinds = mesh.link_kind.lock().unwrap().clone();
+    let no_node = mesh.no_node.lock().unwrap().clone();
     // Reach memory per peer — computed before `health` is held below
     // (dial_candidates takes that lock itself).
     let candidates: std::collections::HashMap<String, Vec<Value>> = mesh
@@ -7140,6 +7162,14 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
                 // about each: failures, backoff left, when it last worked.
                 "candidates": candidates.get(name.as_str()),
                 "agents": remote.get(name).map(|v| v.len()).unwrap_or(0),
+                // With no link: the agents its last roster had running
+                // under a host. They keep running without a node (H-3);
+                // `aspen down --stop-agents` sends a roster without them.
+                "no_node": if links.contains_key(name) {
+                    Vec::new()
+                } else {
+                    no_node.get(name).cloned().unwrap_or_default()
+                },
                 "fingerprint": aspen_node::federation::fingerprint(&p.cert.ed_public),
                 "has_root": h.has_root,
                 "health": h,

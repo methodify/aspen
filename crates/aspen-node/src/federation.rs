@@ -63,6 +63,10 @@ pub struct RemoteAgent {
     /// The effort the operator chose (A-10); None is the model's default.
     #[serde(default)]
     pub effort: Option<String>,
+    /// It runs under an agent host (PROPOSALS-2026-12-A), so it keeps
+    /// running when its node stops or loses the link.
+    #[serde(default)]
+    pub hosted: bool,
 }
 
 pub struct MeshState {
@@ -104,6 +108,14 @@ pub struct MeshState {
     /// was lost because its link was replaced (a direct link superseding
     /// the relay one) shows as a change here.
     pub link_gen: Mutex<HashMap<String, u64>>,
+    /// node → the agents its last roster had running under a host, kept
+    /// when its link goes down: they keep running without a node (H-7).
+    /// Cleared by the next roster from it.
+    pub no_node: Mutex<HashMap<String, Vec<String>>>,
+    /// This node is stopping and leaves these agents running under their
+    /// hosts; every roster from now on says so (`kept`), so a peer lists
+    /// them as running without a node (H-7).
+    pub leaving_kept: Mutex<Vec<String>>,
     /// node name → sender of already-serialized wire frames.
     pub links: Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
     /// node name → last roster it sent us.
@@ -503,6 +515,8 @@ impl MeshState {
             discovered_relays: Mutex::new(HashMap::new()),
             link_kind: Mutex::new(HashMap::new()),
             link_gen: Mutex::new(HashMap::new()),
+            no_node: Mutex::new(HashMap::new()),
+            leaving_kept: Mutex::new(Vec::new()),
             links: Mutex::new(HashMap::new()),
             remote: Mutex::new(HashMap::new()),
             pending_api: Mutex::new(HashMap::new()),
@@ -1143,6 +1157,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
                 "channel": a.channel,
                 "title": a.title,
                 "live": live.is_some(),
+                "hosted": live.as_ref().is_some_and(|s| s.handle.hosted()),
                 "turn_state": live.as_ref().map(|s| match s.turn_state() {
                     TurnState::Idle => "idle",
                     TurnState::Busy => "busy",
@@ -1182,6 +1197,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         .is_some();
     json!({
         "t": "roster", "agents": list, "version": version, "sha": sha,
+        "kept": inner.mesh().map(|m| m.leaving_kept.lock().unwrap().clone()).unwrap_or_default(),
         // The machine under this node, its newest reading (hoststats.rs).
         "host": inner.host.latest(&inner.node_name()),
         "servicing": inner.servicing.roster_json(mode),
@@ -1534,7 +1550,23 @@ pub async fn run_link(
             }
         }
     }
-    mesh.remote.lock().unwrap().remove(&peer);
+    let last = mesh.remote.lock().unwrap().remove(&peer);
+    let hosted: Vec<String> = last
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.live && a.hosted)
+        .map(|a| a.name)
+        .collect();
+    // A crash says nothing: the agents its last roster had live under a
+    // host are most likely still running. A stopping node's `kept` list,
+    // already recorded, stands.
+    if !hosted.is_empty() {
+        mesh.no_node
+            .lock()
+            .unwrap()
+            .entry(peer.clone())
+            .or_insert(hosted);
+    }
     mesh.link_mesh.lock().unwrap().remove(&peer);
     // Consumers of subscriptions served over this link learn immediately
     // (their channel closes) rather than waiting on silence.
@@ -1691,6 +1723,16 @@ async fn link_loop(
                     .unwrap_or_default();
                 let names: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
                 mesh.remote.lock().unwrap().insert(peer.to_owned(), agents);
+                // A stopping node names the agents it leaves running.
+                let kept: Vec<String> = payload
+                    .get("kept")
+                    .and_then(|k| serde_json::from_value(k.clone()).ok())
+                    .unwrap_or_default();
+                if kept.is_empty() {
+                    mesh.no_node.lock().unwrap().remove(peer);
+                } else {
+                    mesh.no_node.lock().unwrap().insert(peer.to_owned(), kept);
+                }
                 if let Some(h) = payload.get("host").and_then(|h| {
                     serde_json::from_value::<crate::hoststats::HostSample>(h.clone()).ok()
                 }) {
