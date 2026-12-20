@@ -28,6 +28,7 @@ pub mod permit;
 pub mod pins;
 pub mod plugins;
 pub mod procs;
+pub mod project_memory;
 pub mod projects;
 pub mod projfiles;
 pub mod push;

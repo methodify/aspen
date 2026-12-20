@@ -380,6 +380,11 @@ pub struct Board {
     /// a set merged by id, never a value replaced whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decisions: Option<serde_json::Value>,
+    /// The project's memory (PROPOSALS-2026-12-G §G2): keyed notes
+    /// `[{id, key, text, type, by, at, edited, removed?}]`, the id being
+    /// the key; a set merged by id like the decisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<serde_json::Value>,
     /// Field-level last-writer-wins (A-9): each field's hybrid-clock
     /// stamp. Absent on a row from a node before v0.53.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,6 +411,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "links",
     "pins",
     "settings",
+    "memory",
     "deleted",
 ];
 
@@ -498,7 +504,7 @@ pub fn merge_board_json(
         let cs = cur.and_then(|c| stamp_of(c, f)).unwrap_or(cur_t);
         let present = inc.get(f).is_some();
         let iv = inc.get(f).unwrap_or(&null);
-        let (v, t) = if matches!(f, "decisions" | "pins") && cur.is_some() {
+        let (v, t) = if matches!(f, "decisions" | "pins" | "memory") && cur.is_some() {
             // A set: whoever sends it adds to it.
             let v = merge_decisions(cv, iv);
             let t = if v == *cv {
@@ -795,6 +801,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN links TEXT",
         "ALTER TABLE boards ADD COLUMN pins TEXT",
         "ALTER TABLE boards ADD COLUMN settings TEXT",
+        "ALTER TABLE boards ADD COLUMN memory TEXT",
         "ALTER TABLE harness_defaults ADD COLUMN compact_window INTEGER",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
@@ -2355,7 +2362,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2407,6 +2414,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     settings: r
                         .get::<_, Option<String>>(18)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    memory: r
+                        .get::<_, Option<String>>(19)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -2460,10 +2470,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20",
             params![
                 b.id,
                 b.name,
@@ -2483,7 +2493,8 @@ impl BusStore {
                 j(&b.roots),
                 j(&b.links),
                 j(&b.pins),
-                j(&b.settings)
+                j(&b.settings),
+                j(&b.memory)
             ],
         )?;
         Ok(())
@@ -4276,6 +4287,7 @@ mod plugin_library_tests {
             links: None,
             pins: None,
             settings: None,
+            memory: None,
             updated_at: 1.0,
             deleted: false,
         })

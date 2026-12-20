@@ -813,6 +813,17 @@ export interface WorkItem {
   /** Could be taken now (from the list call). */
   ready?: boolean;
 }
+export type MemoryType = "project" | "feedback" | "reference";
+export interface MemoryNote {
+  key: string;
+  text: string;
+  type: MemoryType;
+  by: string;
+  at: number;
+  edited: number;
+  /** In members' start instructions (false: past the budget). */
+  carried: boolean;
+}
 export interface WorkPatch {
   title?: string;
   body?: string;
@@ -2224,6 +2235,11 @@ export const api = {
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`, patch),
   projectWorkImport: (id: string, jsonl: string) =>
     post<{ ok: boolean; added: number; updated: number }>(`/api/boards/${enc(id)}/work/import`, { jsonl }),
+  projectMemory: (id: string) =>
+    request<{ notes: MemoryNote[]; bytes: number; budget: number; left_out: number }>(`/api/boards/${enc(id)}/memory`),
+  projectRemember: (id: string, key: string, text: string, type: MemoryType) =>
+    post<{ ok: boolean; replaced: boolean }>(`/api/boards/${enc(id)}/memory`, { key, text, type }),
+  projectForget: (id: string, key: string) => post<{ ok: boolean }>(`/api/boards/${enc(id)}/memory/forget`, { key }),
   /** The items as Beads JSONL. */
   projectWorkExport: (id: string) => blobAt(`/api/boards/${enc(id)}/work/export`),
   projectPins: (id: string) => request<{ pins: ProjectPin[] }>(`/api/boards/${enc(id)}/pins`),

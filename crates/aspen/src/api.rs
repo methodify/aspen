@@ -309,6 +309,14 @@ pub async fn serve(
             get(get_project_work).post(post_project_work),
         )
         .route("/boards/{id}/work/import", post(post_project_work_import))
+        .route(
+            "/boards/{id}/memory",
+            get(get_project_memory).post(post_project_memory),
+        )
+        .route(
+            "/boards/{id}/memory/forget",
+            post(post_project_memory_forget),
+        )
         .route("/boards/{id}/work/export", get(get_project_work_export))
         .route("/boards/{id}/work/{wid}", post(patch_project_work))
         .route(
@@ -3453,6 +3461,77 @@ async fn post_project_work_import(
     }
 }
 
+/// GET /api/boards/{id}/memory — the notes, and what start instructions
+/// carry of them (PROPOSALS-2026-12-G §G2).
+async fn get_project_memory(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    use aspen_node::project_memory as pm;
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let (keep, left, total) = pm::carried(&board);
+    let notes: Vec<Value> = pm::notes(&board)
+        .iter()
+        .map(|n| {
+            let mut j = n.json();
+            j["carried"] = json!(keep.iter().any(|k| k.key == n.key));
+            j
+        })
+        .collect();
+    Json(json!({ "notes": notes, "bytes": total, "budget": pm::budget(&board), "left_out": left }))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct MemoryBody {
+    key: String,
+    text: String,
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+}
+
+/// POST /api/boards/{id}/memory `{key, text, type?}` — remember a note
+/// (the same key replaces it).
+async fn post_project_memory(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<MemoryBody>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::project_memory::remember(
+        &s.node.inner,
+        &board,
+        "operator",
+        &b.key,
+        &b.text,
+        b.kind.as_deref(),
+    ) {
+        Ok(replaced) => Json(json!({ "ok": true, "replaced": replaced })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ForgetBody {
+    key: String,
+}
+
+/// POST /api/boards/{id}/memory/forget `{key}`.
+async fn post_project_memory_forget(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<ForgetBody>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::project_memory::forget(&s.node.inner, &board, "operator", &b.key) {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
 /// GET /api/boards/{id}/work/export — the items as Beads JSONL.
 async fn get_project_work_export(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
     let Some(board) = project_board(&s, &id) else {
@@ -3986,8 +4065,9 @@ async fn put_board(
     // The node's clock decides; a console's stamps or deleted flag are not
     // its to set (delete is DELETE). Linked folders change only through
     // their node (`/links`, PROPOSALS-2026-12-C §C-4), pins through `/pins`
-    // (PROPOSALS-2026-12-E), which checks the path.
-    for k in ["updated_at", "stamps", "deleted", "links", "pins"] {
+    // (PROPOSALS-2026-12-E), which checks the path, and memory through
+    // `/memory` (PROPOSALS-2026-12-G §G2).
+    for k in ["updated_at", "stamps", "deleted", "links", "pins", "memory"] {
         o.remove(k);
     }
     match aspen_node::boards::patch_and_notify(&s.node.inner, &b) {

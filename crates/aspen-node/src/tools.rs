@@ -82,6 +82,15 @@ it, and the other is told.";
 const WORK_CLOSE_DESC: &str = "Finish a work item, with a short reason (what was done, or why \
 it won't be). Items it blocked become ready.";
 
+const REMEMBER_DESC: &str = "Add a note to the project's memory, which every member carries in \
+its start instructions: a lesson the team should keep (\"the staging deploy needs --no-cache\"), not \
+a status update. The same key replaces the note. Types: project (how the work goes), feedback \
+(what the operator asked for), reference (where something lives).";
+const RECALL_DESC: &str = "Read the project's memory: every note, or those matching a word. Start \
+instructions carry the newest notes; this finds the older ones too.";
+const FORGET_DESC: &str = "Remove a note from the project's memory, by its key, when it is wrong \
+or no longer true.";
+
 fn project_arg() -> Value {
     json!({ "type": "string", "description": "The project's name or id; leave it out when you are on just one." })
 }
@@ -288,6 +297,37 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "project_remember",
+                description: REMEMBER_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "key": { "type": "string", "description": "A short name for the note, e.g. staging-deploy." },
+                        "text": { "type": "string" },
+                        "type": { "type": "string", "enum": ["project", "feedback", "reference"] }
+                    },
+                    "required": ["key", "text"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "project_recall",
+                description: RECALL_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "word": { "type": "string" } }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "project_forget",
+                description: FORGET_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "key": { "type": "string" } },
+                    "required": ["key"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -374,12 +414,83 @@ impl aspen_core::ToolProvider for BusTools {
                 crate::pins::remove(&self.inner, &b, id).map_err(|e| format!("{e:#}"))?;
                 Ok(format!("Unpinned pin:{id} in \u{201c}{}\u{201d}.", b.name))
             }
+            "project_remember" | "project_recall" | "project_forget" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                memory_tool(&self.inner, &self.me, &b, name, &args)
+            }
             "work_list" | "work_get" | "work_add" | "work_update" | "work_claim" | "work_close" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 work_tool(&self.inner, &self.me, &b, name, &args)
             }
             other => Err(format!("unknown tool {other:?}")),
         }
+    }
+}
+
+/// The memory tools (PROPOSALS-2026-12-G §G2).
+fn memory_tool(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    b: &crate::store::Board,
+    name: &str,
+    args: &Value,
+) -> Result<String, String> {
+    use crate::project_memory as pm;
+    let proj = format!("\u{201c}{}\u{201d}", b.name);
+    match name {
+        "project_recall" => {
+            let word = args.get("word").and_then(|v| v.as_str());
+            let notes = pm::recall(b, word);
+            if notes.is_empty() {
+                return Ok(match word {
+                    Some(w) => format!("No note in {proj}'s memory mentions {w:?}."),
+                    None => format!("{proj} remembers nothing yet."),
+                });
+            }
+            let (_, left, total) = pm::carried(b);
+            let mut out = format!("{proj} remembers ({} notes", notes.len());
+            if word.is_none() {
+                out.push_str(&format!(", {total} of {} bytes", pm::budget(b)));
+                if left > 0 {
+                    out.push_str(&format!(
+                        "; the {left} oldest are left out of start instructions"
+                    ));
+                }
+            }
+            out.push_str("):");
+            for n in &notes {
+                out.push('\n');
+                out.push_str(&n.line());
+            }
+            Ok(out)
+        }
+        _ if crate::projects::status(b) == "archived" => Err("the project is archived".into()),
+        "project_remember" => {
+            let key = str_arg(args, "key")?;
+            let text = str_arg(args, "text")?;
+            let kind = args.get("type").and_then(|v| v.as_str());
+            let replaced = pm::remember(inner, b, me, key, text, kind)?;
+            let fresh = crate::boards::find(inner, &b.id).unwrap_or_else(|| b.clone());
+            let (_, left, total) = pm::carried(&fresh);
+            let cap = pm::budget(&fresh);
+            let mut out = format!(
+                "{} {} in {proj}'s memory; the team hears of it.",
+                if replaced { "Replaced" } else { "Remembered" },
+                pm::norm_key(key)
+            );
+            if left > 0 {
+                out.push_str(&format!(" The memory is past its budget ({total} of {cap} bytes): the {left} oldest notes are left out of start instructions. Forget what is no longer true."));
+            } else if total * 5 > cap * 4 {
+                out.push_str(&format!(" It is near its budget ({total} of {cap} bytes)."));
+            }
+            Ok(out)
+        }
+        "project_forget" => {
+            let key = str_arg(args, "key")?;
+            let n = pm::forget(inner, b, me, key)?;
+            Ok(format!("Forgot {} in {proj}'s memory.", n.key))
+        }
+        other => Err(format!("unknown tool {other:?}")),
     }
 }
 
@@ -634,6 +745,29 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
                 d["text"].as_str().unwrap_or(""),
                 crate::addr::bare(d["by"].as_str().unwrap_or("?"))
             ));
+        }
+    }
+    let notes = crate::project_memory::notes(&b);
+    if !notes.is_empty() {
+        out.push(format!(
+            "\nMemory: {} note(s); your start instructions carry them, and project_recall reads them.",
+            notes.len()
+        ));
+    }
+    let items = crate::work::items(inner, &b.id);
+    let open: Vec<_> = items.iter().filter(|w| w.status != "done").collect();
+    if !open.is_empty() {
+        let ready = crate::work::ready(inner, &b.id, None).len();
+        let mine: Vec<_> = open
+            .iter()
+            .filter(|w| w.assignee.as_deref() == Some(me))
+            .collect();
+        out.push(format!(
+            "\nWork: {} open, {ready} ready; work_list shows them.",
+            open.len()
+        ));
+        for w in mine.iter().take(5) {
+            out.push(format!("  yours: {}", w.line()));
         }
     }
     if let Some(f) = crate::projfiles::folder_for(inner, me, &b) {

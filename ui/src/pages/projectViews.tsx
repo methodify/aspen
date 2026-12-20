@@ -6,6 +6,7 @@ import "./view.css";
 import { Link } from "react-router-dom";
 import { PathPicker } from "../pathPicker";
 import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
+import { MemoryCard } from "./projectMemory";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
 
@@ -377,6 +378,7 @@ export function BriefView({
       <div className="brief-col">
         <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
         <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
+        <MemoryCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
       </div>
       <div className="brief-col">
         <TeamCard

@@ -22,7 +22,7 @@ use crate::store::Board;
 /// The most of a charter a notice carries.
 const CHARTER_NOTICE_MAX: usize = 8 * 1024;
 
-fn find(inner: &Arc<NodeInner>, id: &str) -> Option<Board> {
+pub fn find(inner: &Arc<NodeInner>, id: &str) -> Option<Board> {
     inner
         .store
         .boards(true)
@@ -204,6 +204,27 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
             say(agent, body.clone());
         }
     }
+    // The memory (§G2): what changed, to members who were already on it
+    // (a new member reads it all in its briefing).
+    if let Some(b) = before.filter(|_| !after.deleted) {
+        let lines = crate::project_memory::changes(b, after);
+        if !lines.is_empty() {
+            let body = format!(
+                "[project] The memory of \u{201c}{name}\u{201d} changed:\n{}",
+                lines
+                    .iter()
+                    .map(|l| format!("- {l}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            for agent in new
+                .iter()
+                .filter(|a| local.contains(*a) && old.contains(*a))
+            {
+                say(agent, body.clone());
+            }
+        }
+    }
     // Membership.
     for agent in old.union(&new) {
         if !local.contains(agent) {
@@ -312,6 +333,7 @@ fn briefing(inner: &Arc<NodeInner>, b: &Board, agent: &str) -> String {
             ));
         }
     }
+    out.push_str(&crate::project_memory::instructions(b));
     let files = crate::projfiles::listing(inner, &b.id);
     let folder = crate::projfiles::folder_for(inner, agent, b);
     if !files.is_empty() || folder.is_some() {
