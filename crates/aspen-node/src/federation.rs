@@ -151,6 +151,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "plugins_effective"
         | "boards"
         | "project_files"
+        | "project_work"
         | "project_blob"
         | "project_activity"
         | "plugin_registry"
@@ -1191,6 +1192,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
             .or_else(|| inner.mesh().and_then(|st| st.tls_ca_of(&st.mesh_name()))),
         "boards_digest": if for_primary { Some(inner.store.boards_digest()) } else { None },
         "project_files_digest": if for_primary { Some(inner.store.project_files_digest()) } else { None },
+        "work_digest": if for_primary { Some(inner.store.work_digest()) } else { None },
         "plugins_digest": if for_primary { Some(inner.store.plugin_registry_digest()) } else { None },
         "templates_digest": if for_primary { Some(inner.store.templates_digest()) } else { None },
         "skills_digest": if for_primary { Some(inner.store.skills_digest()) } else { None },
@@ -1753,6 +1755,15 @@ async fn link_loop(
                             });
                         }
                     }
+                    if let Some(d) = payload.get("work_digest").and_then(|d| d.as_str()) {
+                        if d != inner.store.work_digest() {
+                            let inner2 = inner.clone();
+                            let peer2 = peer.to_owned();
+                            tokio::spawn(async move {
+                                sync_work_from(&inner2, &peer2).await;
+                            });
+                        }
+                    }
                     if let Some(d) = payload.get("skills_digest").and_then(|d| d.as_str()) {
                         if d != inner.store.skills_digest() {
                             let inner2 = inner.clone();
@@ -2068,6 +2079,7 @@ fn exposure_precheck(
             op,
             "boards"
                 | "project_files"
+                | "project_work"
                 | "project_blob"
                 | "project_activity"
                 | "project_links"
@@ -2527,6 +2539,8 @@ async fn serve_api_req(
         }
         "boards" => Ok(json!(node.inner.store.boards(true)?)),
         "project_files" => Ok(json!(node.inner.store.file_entries(None)?)),
+        // The work ledger (PROPOSALS-2026-12-G §G1), every project's.
+        "project_work" => Ok(json!(node.inner.store.work_items(None)?)),
         // Linked folders this node keeps (PROPOSALS-2026-12-C).
         "project_links" | "project_link_add" | "project_link_remove" | "project_link_act" => {
             let project = body
@@ -3690,6 +3704,18 @@ async fn sync_project_files_from(inner: &Arc<NodeInner>, peer: &str) {
         "project_files",
         "project files",
         |e: &crate::projfiles::FileEntry| crate::projfiles::merge_incoming(inner, e),
+    )
+    .await;
+}
+
+/// Pull a peer's work ledger (PROPOSALS-2026-12-G §G1), merged per item.
+async fn sync_work_from(inner: &Arc<NodeInner>, peer: &str) {
+    pull_table(
+        inner,
+        peer,
+        "project_work",
+        "work items",
+        |w: &crate::work::WorkItem| crate::work::merge_incoming(inner, w),
     )
     .await;
 }

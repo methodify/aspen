@@ -303,6 +303,14 @@ pub async fn serve(
             get(get_project_pins).post(post_project_pin),
         )
         .route("/boards/{id}/pins/{pid}", delete(delete_project_pin))
+        // The work ledger (PROPOSALS-2026-12-G §G1).
+        .route(
+            "/boards/{id}/work",
+            get(get_project_work).post(post_project_work),
+        )
+        .route("/boards/{id}/work/import", post(post_project_work_import))
+        .route("/boards/{id}/work/export", get(get_project_work_export))
+        .route("/boards/{id}/work/{wid}", post(patch_project_work))
         .route(
             "/boards/{id}/files",
             get(get_project_files)
@@ -3369,6 +3377,96 @@ async fn delete_project_pin(
         Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
     }
+}
+
+/// GET /api/boards/{id}/work — every item of the project's work ledger,
+/// done ones included, each with `ready` (could be taken now).
+async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let items = aspen_node::work::items(&s.node.inner, &board.id);
+    let now = aspen_node::store::now_epoch();
+    let rows: Vec<serde_json::Value> = items
+        .iter()
+        .map(|w| {
+            let mut v = json!(w);
+            let who = w.assignee.as_deref();
+            v["ready"] = json!(w.ready(&items, now, who));
+            v
+        })
+        .collect();
+    Json(json!({ "items": rows })).into_response()
+}
+
+/// POST /api/boards/{id}/work — the operator adds an item.
+async fn post_project_work(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<aspen_node::work::NewItem>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::work::add(&s.node.inner, &board, "operator", b) {
+        Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/boards/{id}/work/{wid} — the operator changes an item (any
+/// field present is set; see `work::Patch`).
+async fn patch_project_work(
+    State(s): S,
+    Path((id, wid)): Path<(String, String)>,
+    Json(b): Json<aspen_node::work::Patch>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::work::update(&s.node.inner, &board, "operator", &wid, b) {
+        Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkImportBody {
+    /// Beads JSONL (`.beads/issues.jsonl`).
+    jsonl: String,
+}
+
+/// POST /api/boards/{id}/work/import `{jsonl}` — bring in Beads items.
+async fn post_project_work_import(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<WorkImportBody>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::work::import_beads(&s.node.inner, &board, "operator", &b.jsonl) {
+        Ok((added, updated)) => {
+            Json(json!({ "ok": true, "added": added, "updated": updated })).into_response()
+        }
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/boards/{id}/work/export — the items as Beads JSONL.
+async fn get_project_work_export(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let body = aspen_node::work::export_beads(&s.node.inner, &board.id);
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-ndjson; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
 }
 
 /// POST /api/boards/{id}/decisions — the operator pins a decision.

@@ -1,0 +1,1040 @@
+//! The work ledger (PROPOSALS-2026-12-G §G1): one list of a project's work
+//! that every member and the operator read and change, on every node.
+//!
+//! Items live in their own table (`project_work`), synced like project
+//! files: a digest rides the roster and a peer whose digest differs is
+//! pulled. Two edits merge field by field by their stamps, as boards do.
+//! A claim is the exception: two claims made apart keep the earlier one,
+//! and the agent that lost is told.
+//!
+//! The model follows Beads (deps that gate readiness, claims, deferral,
+//! ids short enough to say), kept small: only `blocks` and `parent` affect
+//! readiness.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::node::NodeInner;
+use crate::store::Board;
+
+pub const STATUSES: &[&str] = &["open", "in_progress", "blocked", "deferred", "done"];
+pub const KINDS: &[&str] = &["task", "bug", "question"];
+
+/// The fields an item merges one by one. The claim (`assignee`,
+/// `claimed_on`, `claimed_at`) moves as one group under `assignee`.
+const FIELDS: &[&str] = &[
+    "title",
+    "body",
+    "kind",
+    "priority",
+    "status",
+    "reason",
+    "assignee",
+    "blocks",
+    "parent",
+    "found_from",
+    "defer_until",
+    "labels",
+    "metadata",
+    "deleted",
+];
+
+fn default_kind() -> String {
+    "task".into()
+}
+fn default_status() -> String {
+    "open".into()
+}
+fn default_priority() -> u8 {
+    2
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WorkItem {
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// 0 (most urgent) to 3.
+    #[serde(default = "default_priority")]
+    pub priority: u8,
+    #[serde(default = "default_status")]
+    pub status: String,
+    /// Why it was closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// An agent's address or `operator`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// The node that granted the claim, and when (a claim, not an
+    /// assignment, has `claimed_at`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_at: Option<f64>,
+    /// Items this one waits on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The item it came out of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_until: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub metadata: Value,
+    pub by: String,
+    pub at: f64,
+    #[serde(default)]
+    pub edited: f64,
+    #[serde(default)]
+    pub stamps: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+impl WorkItem {
+    /// Whether it can be worked on now, by `who` (None: by anyone).
+    pub fn ready(&self, all: &[WorkItem], now: f64, who: Option<&str>) -> bool {
+        if self.deleted || self.status != "open" {
+            return false;
+        }
+        if self.defer_until.is_some_and(|t| t > now) {
+            return false;
+        }
+        if let Some(a) = &self.assignee {
+            if who != Some(a.as_str()) {
+                return false;
+            }
+        }
+        !self.blocks.iter().any(|b| {
+            all.iter()
+                .find(|x| &x.id == b)
+                .is_some_and(|x| !x.deleted && x.status != "done")
+        })
+    }
+
+    /// One line for an agent: `w-3f9a [open p1 task] Title (@x)`.
+    pub fn line(&self) -> String {
+        let who = self
+            .assignee
+            .as_deref()
+            .map(|a| format!(" (@{a})"))
+            .unwrap_or_default();
+        format!(
+            "{} [{} p{} {}] {}{who}",
+            self.id, self.status, self.priority, self.kind, self.title
+        )
+    }
+}
+
+fn stamp(item: &Value, f: &str) -> f64 {
+    item.get("stamps")
+        .and_then(|s| s.get(f))
+        .and_then(|t| t.as_f64())
+        .or_else(|| item.get("edited").and_then(|t| t.as_f64()))
+        .or_else(|| item.get("at").and_then(|t| t.as_f64()))
+        .unwrap_or(0.0)
+}
+
+/// The fields a field name stands for in the JSON (the claim is a group).
+fn parts(f: &str) -> &'static [&'static str] {
+    match f {
+        "assignee" => &["assignee", "claimed_on", "claimed_at"],
+        "title" => &["title"],
+        "body" => &["body"],
+        "kind" => &["kind"],
+        "priority" => &["priority"],
+        "status" => &["status"],
+        "reason" => &["reason"],
+        "blocks" => &["blocks"],
+        "parent" => &["parent"],
+        "found_from" => &["found_from"],
+        "defer_until" => &["defer_until"],
+        "labels" => &["labels"],
+        "metadata" => &["metadata"],
+        "deleted" => &["deleted"],
+        _ => &[],
+    }
+}
+
+/// The field's group as JSON text, for the tie-break.
+fn group(v: &Value, f: &str) -> String {
+    Value::Array(
+        parts(f)
+            .iter()
+            .map(|p| v.get(*p).cloned().unwrap_or(Value::Null))
+            .collect(),
+    )
+    .to_string()
+}
+
+/// Merge an incoming copy of an item over the held one, field by field:
+/// the later stamp wins, a tie goes to the larger value so every node
+/// picks the same. Two claims (both with `claimed_at`, by different
+/// agents) keep the earlier claim, whatever the stamps say.
+pub fn merge(cur: &WorkItem, inc: &WorkItem) -> WorkItem {
+    let c = serde_json::to_value(cur).unwrap_or_default();
+    let i = serde_json::to_value(inc).unwrap_or_default();
+    let mut out = c.clone();
+    let mut stamps = BTreeMap::new();
+    for &f in FIELDS {
+        let (cs, is) = (stamp(&c, f), stamp(&i, f));
+        let (cg, ig) = (group(&c, f), group(&i, f));
+        let take_inc = if f == "assignee" && both_claims(cur, inc) {
+            inc.claimed_at < cur.claimed_at
+                || (inc.claimed_at == cur.claimed_at && inc.assignee > cur.assignee)
+        } else {
+            is > cs || (is == cs && ig > cg)
+        };
+        if take_inc {
+            for p in parts(f) {
+                match i.get(*p) {
+                    Some(v) if !v.is_null() => out[*p] = v.clone(),
+                    _ => {
+                        if let Some(o) = out.as_object_mut() {
+                            o.remove(*p);
+                        }
+                    }
+                }
+            }
+        }
+        stamps.insert(f.to_owned(), if take_inc { is } else { cs });
+    }
+    let edited = stamps.values().copied().fold(0.0_f64, f64::max);
+    out["stamps"] = json!(stamps);
+    out["edited"] = json!(edited);
+    serde_json::from_value(out).unwrap_or_else(|_| cur.clone())
+}
+
+fn both_claims(a: &WorkItem, b: &WorkItem) -> bool {
+    a.claimed_at.is_some()
+        && b.claimed_at.is_some()
+        && a.assignee.is_some()
+        && b.assignee.is_some()
+        && a.assignee != b.assignee
+}
+
+/// A new id: `w-` and hex from a hash, lengthened until it is free.
+pub fn new_id(taken: &dyn Fn(&str) -> bool, seed: &str) -> String {
+    let h: String = Sha256::digest(seed.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    for n in 4..=h.len() {
+        let id = format!("w-{}", &h[..n]);
+        if !taken(&id) {
+            return id;
+        }
+    }
+    format!("w-{h}")
+}
+
+fn stamp_all(item: &mut WorkItem, t: f64) {
+    for f in FIELDS {
+        item.stamps.insert((*f).to_owned(), t);
+    }
+    item.edited = t;
+}
+
+fn touch(item: &mut WorkItem, fields: &[&str], t: f64) {
+    for f in fields {
+        item.stamps.insert((*f).to_owned(), t);
+    }
+    item.edited = t;
+}
+
+// ------------------------------------------------------------------ reads
+
+pub fn items(inner: &Arc<NodeInner>, project: &str) -> Vec<WorkItem> {
+    inner
+        .store
+        .work_items(Some(project))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| !w.deleted)
+        .collect()
+}
+
+/// Find an item by id in a project (a bare hex works too).
+pub fn find(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<WorkItem> {
+    let id = id.trim();
+    let want = if id.starts_with("w-") {
+        id.to_owned()
+    } else {
+        format!("w-{id}")
+    };
+    items(inner, project)
+        .into_iter()
+        .find(|w| w.id == want)
+        .ok_or_else(|| anyhow!("no item {want} in this project"))
+}
+
+/// Ready items, best first: priority, then oldest.
+pub fn ready(inner: &Arc<NodeInner>, project: &str, who: Option<&str>) -> Vec<WorkItem> {
+    let all = items(inner, project);
+    let now = crate::store::now_epoch();
+    let mut r: Vec<WorkItem> = all
+        .iter()
+        .filter(|w| w.ready(&all, now, who))
+        .cloned()
+        .collect();
+    r.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.at.total_cmp(&b.at)));
+    r
+}
+
+/// The next item `who` should take: assigned to it first, then (unless
+/// `assigned_only`) unassigned ready items.
+pub fn next_for(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    who: &str,
+    assigned_only: bool,
+) -> Option<WorkItem> {
+    let r = ready(inner, project, Some(who));
+    r.iter()
+        .find(|w| w.assignee.as_deref() == Some(who))
+        .or_else(|| {
+            (!assigned_only)
+                .then(|| r.iter().find(|w| w.assignee.is_none()))
+                .flatten()
+        })
+        .cloned()
+}
+
+// ----------------------------------------------------------------- writes
+
+fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
+    inner.store.put_work(item)?;
+    let _ = inner.store.record_event(
+        &format!("project:{}", item.project),
+        "work_changed",
+        json!({ "id": item.id, "title": item.title, "status": item.status, "assignee": item.assignee }),
+    );
+    crate::federation::broadcast_roster(inner);
+    Ok(())
+}
+
+/// Tell a local agent about an item, as an ambient notice.
+fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
+    let local = inner.store.agents().unwrap_or_default();
+    if !local.iter().any(|a| a.name == agent) {
+        return;
+    }
+    let display = format!("@{}", crate::addr::bare(agent));
+    if inner
+        .store
+        .insert_message(
+            "operator",
+            agent,
+            &display,
+            "ambient",
+            &body,
+            Some(&format!("project:{project}")),
+            None,
+            None,
+        )
+        .is_ok()
+    {
+        inner.tick_delivery(agent);
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct NewItem {
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub priority: Option<u8>,
+    #[serde(default)]
+    pub assignee: Option<String>,
+    #[serde(default)]
+    pub blocks: Option<Vec<String>>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub found_from: Option<String>,
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
+    #[serde(default)]
+    pub defer_until: Option<f64>,
+}
+
+fn check_kind(k: &str) -> Result<()> {
+    if !KINDS.contains(&k) {
+        bail!("kind must be one of {}, not {k:?}", KINDS.join(", "));
+    }
+    Ok(())
+}
+
+fn check_status(s: &str) -> Result<()> {
+    if !STATUSES.contains(&s) {
+        bail!("status must be one of {}, not {s:?}", STATUSES.join(", "));
+    }
+    Ok(())
+}
+
+pub fn add(inner: &Arc<NodeInner>, b: &Board, by: &str, n: NewItem) -> Result<WorkItem> {
+    let title = n.title.trim();
+    if title.is_empty() {
+        bail!("an item needs a title");
+    }
+    let kind = n.kind.unwrap_or_else(default_kind);
+    check_kind(&kind)?;
+    let at = inner.store.hlc_now();
+    let node = inner.node_name();
+    let existing = inner.store.work_items(None).unwrap_or_default();
+    let id = new_id(
+        &|id| existing.iter().any(|w| w.id == id),
+        &format!("{}\n{node}\n{at}\n{title}", b.id),
+    );
+    let mut item = WorkItem {
+        id,
+        project: b.id.clone(),
+        title: title.to_owned(),
+        body: n.body.unwrap_or_default(),
+        kind,
+        priority: n.priority.unwrap_or(2).min(3),
+        status: "open".into(),
+        reason: None,
+        assignee: n.assignee.filter(|a| !a.trim().is_empty()),
+        claimed_on: None,
+        claimed_at: None,
+        blocks: n.blocks.unwrap_or_default(),
+        parent: n.parent,
+        found_from: n.found_from,
+        defer_until: n.defer_until,
+        labels: n.labels.unwrap_or_default(),
+        metadata: Value::Null,
+        by: by.to_owned(),
+        at,
+        edited: at,
+        stamps: BTreeMap::new(),
+        deleted: false,
+    };
+    stamp_all(&mut item, at);
+    save(inner, &item)?;
+    if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
+        tell(
+            inner,
+            a,
+            format!(
+                "[work] @{by} added {} to \u{201c}{}\u{201d} and assigned it to you.",
+                item.line(),
+                b.name
+            ),
+            &b.id,
+        );
+    }
+    Ok(item)
+}
+
+/// A change to an item: any field present is set.
+#[derive(Debug, Default, Deserialize)]
+pub struct Patch {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// Appended to the body, with who and when.
+    pub note: Option<String>,
+    pub kind: Option<String>,
+    pub priority: Option<u8>,
+    pub status: Option<String>,
+    pub reason: Option<String>,
+    /// `""` clears it.
+    pub assignee: Option<String>,
+    pub blocks: Option<Vec<String>>,
+    /// `""` clears it.
+    pub parent: Option<String>,
+    pub labels: Option<Vec<String>>,
+    /// 0 clears it.
+    pub defer_until: Option<f64>,
+    pub deleted: Option<bool>,
+}
+
+pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -> Result<WorkItem> {
+    let mut item = find(inner, &b.id, id)?;
+    let before = item.clone();
+    let t = inner.store.hlc_now();
+    let mut changed: Vec<&str> = Vec::new();
+    if let Some(v) = p
+        .title
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    {
+        item.title = v;
+        changed.push("title");
+    }
+    if let Some(v) = p.body {
+        item.body = v;
+        changed.push("body");
+    }
+    if let Some(v) = p
+        .note
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+    {
+        let when = crate::store::now_epoch();
+        let sep = if item.body.trim().is_empty() {
+            ""
+        } else {
+            "\n\n"
+        };
+        item.body = format!(
+            "{}{sep}— @{by} ({}): {v}",
+            item.body.trim_end(),
+            stamp_text(when)
+        );
+        changed.push("body");
+    }
+    if let Some(v) = p.kind {
+        check_kind(&v)?;
+        item.kind = v;
+        changed.push("kind");
+    }
+    if let Some(v) = p.priority {
+        item.priority = v.min(3);
+        changed.push("priority");
+    }
+    if let Some(v) = p.status {
+        check_status(&v)?;
+        if v != "done" {
+            item.reason = None;
+            changed.push("reason");
+        }
+        item.status = v;
+        changed.push("status");
+    }
+    if let Some(v) = p.reason {
+        item.reason = Some(v).filter(|r| !r.trim().is_empty());
+        changed.push("reason");
+    }
+    if let Some(v) = p.assignee {
+        let v = v.trim().trim_start_matches('@').to_owned();
+        item.assignee = (!v.is_empty()).then_some(v);
+        item.claimed_on = None;
+        item.claimed_at = None;
+        changed.push("assignee");
+    }
+    if let Some(v) = p.blocks {
+        item.blocks = v
+            .into_iter()
+            .map(|x| x.trim().to_owned())
+            .filter(|x| !x.is_empty() && *x != item.id)
+            .collect();
+        changed.push("blocks");
+    }
+    if let Some(v) = p.parent {
+        item.parent = Some(v.trim().to_owned()).filter(|x| !x.is_empty());
+        changed.push("parent");
+    }
+    if let Some(v) = p.labels {
+        item.labels = v;
+        changed.push("labels");
+    }
+    if let Some(v) = p.defer_until {
+        item.defer_until = (v > 0.0).then_some(v);
+        changed.push("defer_until");
+    }
+    if let Some(v) = p.deleted {
+        item.deleted = v;
+        changed.push("deleted");
+    }
+    if changed.is_empty() {
+        bail!("nothing to change");
+    }
+    touch(&mut item, &changed, t);
+    save(inner, &item)?;
+    if item.assignee != before.assignee {
+        if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
+            tell(
+                inner,
+                a,
+                format!(
+                    "[work] @{by} assigned {} in \u{201c}{}\u{201d} to you.",
+                    item.line(),
+                    b.name
+                ),
+                &b.id,
+            );
+        }
+    }
+    Ok(item)
+}
+
+/// Claim an item (or `next`, the best ready one): in progress, on `who`.
+pub fn claim(inner: &Arc<NodeInner>, b: &Board, who: &str, id: &str) -> Result<WorkItem> {
+    let mut item = if id.trim() == "next" {
+        next_for(inner, &b.id, who, false)
+            .ok_or_else(|| anyhow!("nothing is ready for you in \u{201c}{}\u{201d}", b.name))?
+    } else {
+        find(inner, &b.id, id)?
+    };
+    if item.status == "done" {
+        bail!("{} is done", item.id);
+    }
+    if item.status == "in_progress" {
+        if let Some(a) = item.assignee.as_deref().filter(|a| *a != who) {
+            bail!("{} is already in progress with @{a}", item.id);
+        }
+    }
+    let t = inner.store.hlc_now();
+    item.assignee = Some(who.to_owned());
+    item.claimed_on = Some(inner.node_name());
+    item.claimed_at = Some(t);
+    item.status = "in_progress".into();
+    touch(&mut item, &["assignee", "status"], t);
+    save(inner, &item)?;
+    Ok(item)
+}
+
+pub fn close(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    by: &str,
+    id: &str,
+    reason: &str,
+) -> Result<WorkItem> {
+    update(
+        inner,
+        b,
+        by,
+        id,
+        Patch {
+            status: Some("done".into()),
+            reason: Some(reason.to_owned()),
+            ..Default::default()
+        },
+    )
+}
+
+fn stamp_text(t: f64) -> String {
+    let secs = t as i64;
+    let days = secs.div_euclid(86_400);
+    let (y, m, d) = civil(days);
+    let rem = secs.rem_euclid(86_400);
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+/// A civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+fn civil(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+// ------------------------------------------------------------------- sync
+
+/// A peer's copy of an item: merged over ours. True when ours changed. A
+/// local agent whose claim lost to an earlier one is told.
+pub fn merge_incoming(inner: &Arc<NodeInner>, inc: &WorkItem) -> bool {
+    inner.store.hlc_observe(inc.edited.max(inc.at));
+    let cur = inner.store.work_item(&inc.id).ok().flatten();
+    let merged = match &cur {
+        None => inc.clone(),
+        Some(c) => merge(c, inc),
+    };
+    if cur.as_ref() == Some(&merged) {
+        return false;
+    }
+    if inner.store.put_work(&merged).is_err() {
+        return false;
+    }
+    if let Some(c) = &cur {
+        if c.claimed_at.is_some() && c.assignee != merged.assignee {
+            if let Some(lost) = c.assignee.as_deref() {
+                let to = merged.assignee.as_deref().unwrap_or("nobody");
+                tell(
+                    inner,
+                    lost,
+                    format!(
+                        "[work] {} went to @{to}, who claimed it first. It is not yours; take another with work_claim next.",
+                        merged.line()
+                    ),
+                    &merged.project,
+                );
+            }
+        }
+        // Assigned to one of ours from elsewhere.
+        if merged.assignee != c.assignee && merged.claimed_at.is_none() {
+            if let Some(a) = merged.assignee.as_deref() {
+                tell(
+                    inner,
+                    a,
+                    format!("[work] {} is assigned to you.", merged.line()),
+                    &merged.project,
+                );
+            }
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------- Beads interop
+
+/// Items from Beads JSONL (`.beads/issues.jsonl`): one issue per line.
+/// Ids are kept as Beads gave them, so its `blocks` links still resolve.
+/// Returns how many were added and updated.
+pub fn import_beads(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    by: &str,
+    jsonl: &str,
+) -> Result<(usize, usize)> {
+    let mut added = 0;
+    let mut updated = 0;
+    for (n, line) in jsonl.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let v: Value =
+            serde_json::from_str(line).map_err(|e| anyhow!("line {}: not JSON ({e})", n + 1))?;
+        let item = from_beads(&v, b, by, inner.store.hlc_now())
+            .ok_or_else(|| anyhow!("line {}: no id or title", n + 1))?;
+        match inner.store.work_item(&item.id)? {
+            Some(cur) if cur.project != b.id => {
+                bail!("{} already belongs to another project", item.id)
+            }
+            Some(cur) => {
+                let m = merge(&cur, &item);
+                if m != cur {
+                    inner.store.put_work(&m)?;
+                    updated += 1;
+                }
+            }
+            None => {
+                inner.store.put_work(&item)?;
+                added += 1;
+            }
+        }
+    }
+    if added + updated > 0 {
+        let _ = inner.store.record_event(
+            &format!("project:{}", b.id),
+            "work_imported",
+            json!({ "added": added, "updated": updated }),
+        );
+        crate::federation::broadcast_roster(inner);
+    }
+    Ok((added, updated))
+}
+
+fn from_beads(v: &Value, b: &Board, by: &str, t: f64) -> Option<WorkItem> {
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_owned);
+    let id = s("id")?;
+    let title = s("title")?;
+    let status = match s("status").as_deref() {
+        Some("closed") => "done",
+        Some("in_progress") => "in_progress",
+        Some("blocked") => "blocked",
+        Some("deferred") => "deferred",
+        _ => "open",
+    }
+    .to_owned();
+    let kind = match s("issue_type").as_deref() {
+        Some("bug") => "bug",
+        _ => "task",
+    }
+    .to_owned();
+    let mut blocks = Vec::new();
+    let mut parent = None;
+    let mut found_from = None;
+    for d in v
+        .get("dependencies")
+        .and_then(|d| d.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let on = d
+            .get("depends_on_id")
+            .and_then(|x| x.as_str())
+            .map(str::to_owned);
+        match (d.get("type").and_then(|x| x.as_str()), on) {
+            (Some("blocks"), Some(o)) => blocks.push(o),
+            (Some("parent-child"), Some(o)) => parent = Some(o),
+            (Some("discovered-from"), Some(o)) => found_from = Some(o),
+            _ => {}
+        }
+    }
+    let at = s("created_at").as_deref().and_then(epoch_of).unwrap_or(t);
+    let mut body = s("description").unwrap_or_default();
+    for (k, head) in [
+        ("design", "Design"),
+        ("acceptance_criteria", "Acceptance"),
+        ("notes", "Notes"),
+    ] {
+        if let Some(x) = s(k).filter(|x| !x.trim().is_empty()) {
+            body.push_str(&format!("\n\n## {head}\n\n{x}"));
+        }
+    }
+    let mut item = WorkItem {
+        id,
+        project: b.id.clone(),
+        title,
+        body: body.trim().to_owned(),
+        kind,
+        priority: v
+            .get("priority")
+            .and_then(|p| p.as_u64())
+            .map(|p| p.min(3) as u8)
+            .unwrap_or(2),
+        status,
+        reason: s("close_reason"),
+        assignee: s("assignee").filter(|a| !a.is_empty()),
+        claimed_on: None,
+        claimed_at: None,
+        blocks,
+        parent,
+        found_from,
+        defer_until: s("defer_until").as_deref().and_then(epoch_of),
+        labels: v
+            .get("labels")
+            .and_then(|l| l.as_array())
+            .map(|l| {
+                l.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        metadata: json!({ "beads": true }),
+        by: by.to_owned(),
+        at,
+        edited: t,
+        stamps: BTreeMap::new(),
+        deleted: false,
+    };
+    stamp_all(&mut item, t);
+    Some(item)
+}
+
+/// The project's items as Beads JSONL.
+pub fn export_beads(inner: &Arc<NodeInner>, project: &str) -> String {
+    let mut out = String::new();
+    for w in items(inner, project) {
+        let mut deps: Vec<Value> = w
+            .blocks
+            .iter()
+            .map(|o| json!({ "issue_id": w.id, "depends_on_id": o, "type": "blocks" }))
+            .collect();
+        if let Some(p) = &w.parent {
+            deps.push(json!({ "issue_id": w.id, "depends_on_id": p, "type": "parent-child" }));
+        }
+        if let Some(f) = &w.found_from {
+            deps.push(json!({ "issue_id": w.id, "depends_on_id": f, "type": "discovered-from" }));
+        }
+        let status = match w.status.as_str() {
+            "done" => "closed",
+            s => s,
+        };
+        let mut v = json!({
+            "id": w.id,
+            "title": w.title,
+            "description": w.body,
+            "status": status,
+            "priority": w.priority,
+            "issue_type": if w.kind == "bug" { "bug" } else { "task" },
+            "created_at": rfc3339(w.at),
+            "updated_at": rfc3339(w.edited.max(w.at)),
+        });
+        if let Some(a) = &w.assignee {
+            v["assignee"] = json!(a);
+        }
+        if let Some(r) = &w.reason {
+            v["close_reason"] = json!(r);
+        }
+        if !w.labels.is_empty() {
+            v["labels"] = json!(w.labels);
+        }
+        if !deps.is_empty() {
+            v["dependencies"] = json!(deps);
+        }
+        out.push_str(&v.to_string());
+        out.push('\n');
+    }
+    out
+}
+
+fn rfc3339(t: f64) -> String {
+    let secs = t as i64;
+    let (y, m, d) = civil(secs.div_euclid(86_400));
+    let rem = secs.rem_euclid(86_400);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// RFC 3339 as epoch seconds (fractions and offsets allowed).
+fn epoch_of(t: &str) -> Option<f64> {
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi, s) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    let mut rest = t.get(19..).unwrap_or("");
+    if let Some(r) = rest.strip_prefix('.') {
+        let digits = r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len());
+        rest = &r[digits..];
+    }
+    let offset = match rest {
+        "Z" | "z" | "" => 0,
+        o if o.len() == 6 => {
+            let sign = if o.starts_with('-') { -1 } else { 1 };
+            sign * (o.get(1..3)?.parse::<i64>().ok()? * 3600
+                + o.get(4..6)?.parse::<i64>().ok()? * 60)
+        }
+        _ => return None,
+    };
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + h * 3600 + mi * 60 + s - offset) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, t: f64) -> WorkItem {
+        let mut w = WorkItem {
+            id: id.into(),
+            project: "p".into(),
+            title: "T".into(),
+            body: String::new(),
+            kind: "task".into(),
+            priority: 2,
+            status: "open".into(),
+            reason: None,
+            assignee: None,
+            claimed_on: None,
+            claimed_at: None,
+            blocks: vec![],
+            parent: None,
+            found_from: None,
+            defer_until: None,
+            labels: vec![],
+            metadata: Value::Null,
+            by: "operator".into(),
+            at: t,
+            edited: t,
+            stamps: BTreeMap::new(),
+            deleted: false,
+        };
+        stamp_all(&mut w, t);
+        w
+    }
+
+    #[test]
+    fn fields_merge_by_stamp() {
+        let base = item("w-1", 1.0);
+        let mut a = base.clone();
+        a.title = "A title".into();
+        touch(&mut a, &["title"], 2.0);
+        let mut b = base.clone();
+        b.priority = 0;
+        touch(&mut b, &["priority"], 3.0);
+        let ab = merge(&a, &b);
+        let ba = merge(&b, &a);
+        assert_eq!(ab.title, "A title");
+        assert_eq!(ab.priority, 0);
+        assert_eq!(ab, ba, "both orders converge");
+    }
+
+    #[test]
+    fn the_earlier_claim_wins() {
+        let base = item("w-1", 1.0);
+        let mut a = base.clone();
+        a.assignee = Some("x@r".into());
+        a.claimed_at = Some(5.0);
+        a.status = "in_progress".into();
+        touch(&mut a, &["assignee", "status"], 5.0);
+        let mut b = base.clone();
+        b.assignee = Some("y@r".into());
+        b.claimed_at = Some(6.0);
+        b.status = "in_progress".into();
+        touch(&mut b, &["assignee", "status"], 6.0);
+        assert_eq!(merge(&a, &b).assignee.as_deref(), Some("x@r"));
+        assert_eq!(merge(&b, &a).assignee.as_deref(), Some("x@r"));
+    }
+
+    #[test]
+    fn an_assignment_after_a_claim_wins() {
+        let base = item("w-1", 1.0);
+        let mut a = base.clone();
+        a.assignee = Some("x@r".into());
+        a.claimed_at = Some(5.0);
+        touch(&mut a, &["assignee"], 5.0);
+        let mut b = a.clone();
+        b.assignee = Some("y@r".into());
+        b.claimed_at = None;
+        touch(&mut b, &["assignee"], 7.0);
+        assert_eq!(merge(&a, &b).assignee.as_deref(), Some("y@r"));
+        assert_eq!(merge(&a, &b).claimed_at, None);
+    }
+
+    #[test]
+    fn readiness() {
+        let a = item("w-a", 1.0);
+        let mut b = item("w-b", 2.0);
+        b.blocks = vec!["w-a".into()];
+        let mut c = item("w-c", 3.0);
+        c.assignee = Some("x@r".into());
+        let mut d = item("w-d", 4.0);
+        d.defer_until = Some(100.0);
+        let all = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+        assert!(a.ready(&all, 50.0, None));
+        assert!(!b.ready(&all, 50.0, None), "blocked by an open item");
+        assert!(!c.ready(&all, 50.0, None));
+        assert!(c.ready(&all, 50.0, Some("x@r")));
+        assert!(!d.ready(&all, 50.0, None));
+        assert!(d.ready(&all, 150.0, None));
+        let mut a2 = a.clone();
+        a2.status = "done".into();
+        let all = vec![a2, b.clone()];
+        assert!(b.ready(&all, 50.0, None), "its blocker is done");
+    }
+
+    #[test]
+    fn ids_grow_on_collision() {
+        let first = new_id(&|_| false, "seed");
+        assert_eq!(first.len(), 6);
+        let second = new_id(&|id| id == first, "seed");
+        assert_eq!(second.len(), 7);
+        assert!(second.starts_with(&first));
+    }
+
+    #[test]
+    fn dates_round_trip() {
+        assert_eq!(rfc3339(0.0), "1970-01-01T00:00:00Z");
+        assert_eq!(epoch_of("2026-12-20T01:18:35Z"), Some(1_797_729_515.0));
+        assert_eq!(epoch_of(&rfc3339(1_797_729_515.0)), Some(1_797_729_515.0));
+    }
+}

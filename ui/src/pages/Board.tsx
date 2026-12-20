@@ -14,6 +14,7 @@ import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components"
 import { scoped } from "../profiles";
 import { boardStatus, describeStatus, matchQuery, projectStatus, type DynamicQuery } from "../boardStatus";
 import { BriefView, SearchView, type TeamMember } from "./projectViews";
+import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
 import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
@@ -151,7 +152,7 @@ export default function BoardPage() {
   // header's search. The old views (team, charter, activity) are Brief.
   const rawView = params.get("view");
   const oldView = rawView === "team" || rawView === "charter" || rawView === "activity";
-  const view = rawView === "files" || rawView === "search" ? rawView : rawView === "brief" || oldView ? "brief" : "desk";
+  const view = rawView === "files" || rawView === "search" || rawView === "work" ? rawView : rawView === "brief" || oldView ? "brief" : "desk";
   useEffect(() => {
     if (oldView)
       setParams((p) => {
@@ -1083,6 +1084,7 @@ export default function BoardPage() {
             [
               ["desk", "Desk"],
               ["brief", "Brief"],
+              ["work", "Work"],
               ["files", "Files"],
             ] as const
           ).map(([k, label]) => (
@@ -1272,6 +1274,10 @@ export default function BoardPage() {
             }
             onAdd={() => setPicker(ADD)}
           />
+        </div>
+      ) : view === "work" ? (
+        <div className="project-view">
+          <WorkView board={board} members={members.map((m) => m.agent)} readOnly={locked} />
         </div>
       ) : view === "files" ? (
         <div className="project-view">

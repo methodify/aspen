@@ -819,6 +819,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS link_pending(
            link TEXT NOT NULL, path TEXT NOT NULL, sha TEXT NOT NULL, at REAL NOT NULL,
            PRIMARY KEY(link, path));
+         CREATE TABLE IF NOT EXISTS project_work(
+           id TEXT PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS project_work_by_project ON project_work(project);
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);",
@@ -2593,6 +2596,66 @@ impl BusStore {
             params![e.project, e.path, serde_json::to_string(e)?],
         )?;
         Ok(())
+    }
+
+    // ------------------------------------------------------------ work ledger
+
+    /// Work items (PROPOSALS-2026-12-G §G1): one project's, or every
+    /// project's, deleted ones included.
+    pub fn work_items(&self, project: Option<&str>) -> Result<Vec<crate::work::WorkItem>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT item FROM project_work WHERE (?1 IS NULL OR project = ?1) ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map(params![project], |r| r.get::<_, String>(0))?
+            .filter_map(|r| r.ok())
+            .filter_map(|t| serde_json::from_str(&t).ok())
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn work_item(&self, id: &str) -> Result<Option<crate::work::WorkItem>> {
+        let conn = self.conn.lock().unwrap();
+        let t: Option<String> = conn
+            .query_row(
+                "SELECT item FROM project_work WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(t.and_then(|t| serde_json::from_str(&t).ok()))
+    }
+
+    pub fn put_work(&self, w: &crate::work::WorkItem) -> Result<()> {
+        self.hlc_observe(w.edited.max(w.at));
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO project_work(id, project, item) VALUES(?1, ?2, ?3)
+             ON CONFLICT(id) DO UPDATE SET project = ?2, item = ?3",
+            params![w.id, w.project, serde_json::to_string(w)?],
+        )?;
+        Ok(())
+    }
+
+    /// A digest over every work item; rides the roster like boards'.
+    pub fn work_digest(&self) -> String {
+        let mut acc: u64 = 0xcbf29ce484222325;
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare("SELECT item FROM project_work ORDER BY id") else {
+            return String::new();
+        };
+        let rows: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map(|it| it.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default();
+        for text in rows {
+            for byte in text.as_bytes() {
+                acc ^= *byte as u64;
+                acc = acc.wrapping_mul(0x100000001b3);
+            }
+        }
+        format!("{acc:016x}")
     }
 
     /// A digest over the whole manifest; rides the roster like boards'.

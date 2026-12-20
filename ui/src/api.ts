@@ -786,6 +786,50 @@ export type ProjectActivityItem =
   | { ts: number; kind: "event"; event: string; detail: Record<string, unknown> }
   | { ts: number; kind: "message"; message: BusMessage };
 /** A decision the team pinned (PROPOSALS-2026-11-A §5). */
+/** One item of a project's work ledger (PROPOSALS-2026-12-G §G1). */
+export type WorkStatus = "open" | "in_progress" | "blocked" | "deferred" | "done";
+export type WorkKind = "task" | "bug" | "question";
+export interface WorkItem {
+  id: string;
+  project: string;
+  title: string;
+  body: string;
+  kind: WorkKind;
+  /** 0 (most urgent) to 3. */
+  priority: number;
+  status: WorkStatus;
+  reason?: string | null;
+  assignee?: string | null;
+  claimed_on?: string | null;
+  claimed_at?: number | null;
+  blocks?: string[];
+  parent?: string | null;
+  found_from?: string | null;
+  defer_until?: number | null;
+  labels?: string[];
+  by: string;
+  at: number;
+  edited: number;
+  /** Could be taken now (from the list call). */
+  ready?: boolean;
+}
+export interface WorkPatch {
+  title?: string;
+  body?: string;
+  note?: string;
+  kind?: WorkKind;
+  priority?: number;
+  status?: WorkStatus;
+  reason?: string;
+  /** "" clears it. */
+  assignee?: string;
+  blocks?: string[];
+  parent?: string;
+  labels?: string[];
+  defer_until?: number;
+  deleted?: boolean;
+}
+
 export interface ProjectDecision {
   id: string;
   at: number;
@@ -2173,6 +2217,15 @@ export const api = {
   projectDecisionPin: (id: string, did: string, pinned: boolean) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, { pinned }),
   projectFiles: (id: string) => request<ProjectFiles>(`/api/boards/${enc(id)}/files`),
+  projectWork: (id: string) => request<{ items: WorkItem[] }>(`/api/boards/${enc(id)}/work`),
+  projectWorkAdd: (id: string, item: { title: string; body?: string; kind?: WorkKind; priority?: number; assignee?: string; blocks?: string[] }) =>
+    post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work`, item),
+  projectWorkUpdate: (id: string, wid: string, patch: WorkPatch) =>
+    post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`, patch),
+  projectWorkImport: (id: string, jsonl: string) =>
+    post<{ ok: boolean; added: number; updated: number }>(`/api/boards/${enc(id)}/work/import`, { jsonl }),
+  /** The items as Beads JSONL. */
+  projectWorkExport: (id: string) => blobAt(`/api/boards/${enc(id)}/work/export`),
   projectPins: (id: string) => request<{ pins: ProjectPin[] }>(`/api/boards/${enc(id)}/pins`),
   projectPinAdd: (id: string, agent: string, path: string, label?: string) =>
     post<{ ok: boolean; pin: ProjectPin }>(`/api/boards/${enc(id)}/pins`, { agent, path, label }),

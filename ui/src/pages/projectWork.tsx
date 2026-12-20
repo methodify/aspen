@@ -1,0 +1,516 @@
+// A project's Work view (PROPOSALS-2026-12-G §G1): the work ledger the
+// team works from. Items sync to every node; agents use the work_* tools,
+// and you use this view.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "./work.css";
+import { api, type Board, type WorkItem, type WorkKind, type WorkStatus } from "../api";
+import { Modal } from "../channels";
+import { MarkdownBody } from "../fileBody";
+import { Segmented } from "../pageHead";
+import { relTime } from "../components";
+
+type Filter = "ready" | "progress" | "blocked" | "open" | "done";
+
+const STATUS_LABEL: Record<WorkStatus, string> = {
+  open: "open",
+  in_progress: "in progress",
+  blocked: "blocked",
+  deferred: "deferred",
+  done: "done",
+};
+
+const bare = (n: string) => (n === "operator" ? "you" : `@${n.split("@")[0]}`);
+
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/** Whether something open still blocks it. */
+function waitingOn(w: WorkItem, all: WorkItem[]): string[] {
+  return (w.blocks ?? []).filter((b) => {
+    const x = all.find((i) => i.id === b);
+    return x && x.status !== "done";
+  });
+}
+
+export function WorkView({ board, members, readOnly }: { board: Board; members: string[]; readOnly: boolean }) {
+  const [items, setItems] = useState<WorkItem[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("open");
+  const [who, setWho] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(() => {
+    api
+      .projectWork(board.id)
+      .then((r) => {
+        setItems(r.items);
+        setErr(null);
+      })
+      .catch((e) => setErr(errText(e)));
+  }, [board.id]);
+  useEffect(() => {
+    load();
+    const t = window.setInterval(load, 5000);
+    return () => window.clearInterval(t);
+  }, [load]);
+
+  const all = items ?? [];
+  const counts = useMemo(() => {
+    const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0 };
+    for (const w of all) {
+      if (w.status === "done") c.done++;
+      else c.open++;
+      if (w.status === "in_progress") c.progress++;
+      if (w.status === "blocked" || (w.status === "open" && waitingOn(w, all).length > 0)) c.blocked++;
+      if (w.ready) c.ready++;
+    }
+    return c;
+  }, [all]);
+
+  const shown = useMemo(() => {
+    let l = all.filter((w) => {
+      switch (filter) {
+        case "ready":
+          return !!w.ready;
+        case "progress":
+          return w.status === "in_progress";
+        case "blocked":
+          return w.status === "blocked" || (w.status === "open" && waitingOn(w, all).length > 0);
+        case "open":
+          return w.status !== "done";
+        case "done":
+          return w.status === "done";
+      }
+    });
+    if (who) l = l.filter((w) => (who === "-" ? !w.assignee : w.assignee === who));
+    return [...l].sort((a, b) =>
+      filter === "done" ? b.edited - a.edited : a.priority - b.priority || a.at - b.at,
+    );
+  }, [all, filter, who]);
+
+  const assignees = useMemo(() => {
+    const s = new Set<string>(members);
+    for (const w of all) if (w.assignee) s.add(w.assignee);
+    return [...s].sort();
+  }, [all, members]);
+
+  const save = (w: WorkItem, patch: Parameters<typeof api.projectWorkUpdate>[2]) =>
+    api
+      .projectWorkUpdate(board.id, w.id, patch)
+      .then((r) => {
+        setItems((cur) => (cur ?? []).map((x) => (x.id === w.id ? { ...r.item, ready: x.ready } : x)));
+        load();
+      })
+      .catch((e) => setErr(errText(e)));
+
+  async function importFile(f: File) {
+    setNote(null);
+    try {
+      const r = await api.projectWorkImport(board.id, await f.text());
+      setNote(`Imported from ${f.name}: ${r.added} added, ${r.updated} updated.`);
+      load();
+    } catch (e) {
+      setErr(errText(e));
+    }
+  }
+
+  async function exportFile() {
+    try {
+      const b = await api.projectWorkExport(board.id);
+      const url = URL.createObjectURL(b);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${board.name || "project"}-issues.jsonl`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setErr(errText(e));
+    }
+  }
+
+  return (
+    <div className="work">
+      <div className="work-head">
+        <Segmented<Filter>
+          label="which items"
+          value={filter}
+          onChange={setFilter}
+          items={[
+            { id: "open", label: `Open ${counts.open}`, title: "everything not done" },
+            { id: "ready", label: `Ready ${counts.ready}`, title: "open, nothing blocking it, not deferred" },
+            { id: "progress", label: `In progress ${counts.progress}` },
+            { id: "blocked", label: `Blocked ${counts.blocked}`, title: "marked blocked, or waiting on an open item" },
+            { id: "done", label: `Done ${counts.done}` },
+          ]}
+        />
+        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="assignee">
+          <option value="">anyone</option>
+          <option value="-">nobody yet</option>
+          {assignees.map((a) => (
+            <option key={a} value={a}>{bare(a)}</option>
+          ))}
+        </select>
+        <span className="spacer" />
+        {!readOnly && (
+          <>
+            <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()} title="Bring in items from a Beads issues.jsonl file">
+              import from Beads…
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".jsonl,.json,application/x-ndjson"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void importFile(f);
+              }}
+            />
+          </>
+        )}
+        <button type="button" className="btn ghost sm" onClick={() => void exportFile()} title="Download the items as Beads JSONL">
+          export
+        </button>
+        {!readOnly && (
+          <button type="button" className="btn primary sm" onClick={() => setAdding(true)}>
+            add item
+          </button>
+        )}
+      </div>
+      {err && <div className="error-bar">{err}</div>}
+      {note && <div className="work-note mono-meta">{note}</div>}
+      {items === null ? (
+        <div className="work-empty">Loading…</div>
+      ) : all.length === 0 ? (
+        <div className="work-empty">
+          No work items yet. Add what the team should do, and agents on the project can list, claim and close items with their work tools.
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="work-empty">No items here.</div>
+      ) : (
+        <div className="work-list" role="list">
+          {shown.map((w) => (
+            <WorkRow
+              key={w.id}
+              w={w}
+              all={all}
+              assignees={assignees}
+              open={open === w.id}
+              readOnly={readOnly}
+              onToggle={() => setOpen(open === w.id ? null : w.id)}
+              onJump={(id) => {
+                setFilter(all.find((x) => x.id === id)?.status === "done" ? "done" : "open");
+                setWho("");
+                setOpen(id);
+              }}
+              onSave={(p) => save(w, p)}
+            />
+          ))}
+        </div>
+      )}
+      {adding && (
+        <AddItem
+          board={board}
+          assignees={assignees}
+          all={all}
+          onClose={() => setAdding(false)}
+          onAdded={(w) => {
+            setAdding(false);
+            setOpen(w.id);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function WorkRow({
+  w,
+  all,
+  assignees,
+  open,
+  readOnly,
+  onToggle,
+  onJump,
+  onSave,
+}: {
+  w: WorkItem;
+  all: WorkItem[];
+  assignees: string[];
+  open: boolean;
+  readOnly: boolean;
+  onToggle: () => void;
+  onJump: (id: string) => void;
+  onSave: (p: Parameters<typeof api.projectWorkUpdate>[2]) => Promise<void>;
+}) {
+  const waits = waitingOn(w, all);
+  const [edit, setEdit] = useState<{ title: string; body: string; blocks: string; labels: string } | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [closing, setClosing] = useState<string | null>(null);
+  const done = w.status === "done";
+  return (
+    <div className={`work-row${open ? " open" : ""}${done ? " done" : ""}`} role="listitem">
+      <div className="work-line">
+        <button type="button" className="work-title-btn" onClick={onToggle} aria-expanded={open}>
+          <span className={`work-pri p${w.priority} mono`} title="priority: 0 is most urgent">p{w.priority}</span>
+          <span className="work-id mono">{w.id}</span>
+          {w.kind !== "task" && <span className={`chip work-kind ${w.kind}`}>{w.kind}</span>}
+          <span className="work-title">{w.title}</span>
+        </button>
+        <span className="work-meta">
+          {waits.length > 0 && !done && (
+            <span className="mono-meta work-waits" title="waiting on these open items">
+              waits on{" "}
+              {waits.map((b) => (
+                <button key={b} type="button" className="link mono" onClick={() => onJump(b)}>
+                  {b}
+                </button>
+              ))}
+            </span>
+          )}
+          {readOnly || done ? (
+            <span className="mono-meta">{w.assignee ? bare(w.assignee) : "nobody"}</span>
+          ) : (
+            <select
+              className="work-assignee"
+              value={w.assignee ?? ""}
+              onChange={(e) => void onSave({ assignee: e.target.value })}
+              aria-label="assignee"
+              title="who it is for"
+            >
+              <option value="">nobody</option>
+              {[...new Set([...assignees, "operator", ...(w.assignee ? [w.assignee] : [])])].map((a) => (
+                <option key={a} value={a}>{bare(a)}</option>
+              ))}
+            </select>
+          )}
+          {readOnly ? (
+            <span className={`work-status ${w.status}`}>{STATUS_LABEL[w.status]}</span>
+          ) : (
+            <select
+              className={`work-status ${w.status}`}
+              value={w.status}
+              onChange={(e) => {
+                const s = e.target.value as WorkStatus;
+                if (s === "done") setClosing("");
+                else void onSave({ status: s });
+              }}
+              aria-label="status"
+            >
+              {(Object.keys(STATUS_LABEL) as WorkStatus[]).map((s) => (
+                <option key={s} value={s}>{STATUS_LABEL[s]}</option>
+              ))}
+            </select>
+          )}
+        </span>
+      </div>
+      {closing !== null && (
+        <div className="work-close">
+          <input
+            autoFocus
+            value={closing}
+            placeholder="What was done, or why it won't be"
+            onChange={(e) => setClosing(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && closing.trim()) void onSave({ status: "done", reason: closing.trim() }).then(() => setClosing(null));
+              if (e.key === "Escape") setClosing(null);
+            }}
+          />
+          <button type="button" className="btn sm" disabled={!closing.trim()} onClick={() => void onSave({ status: "done", reason: closing.trim() }).then(() => setClosing(null))}>
+            close item
+          </button>
+          <button type="button" className="btn ghost sm" onClick={() => setClosing(null)}>cancel</button>
+        </div>
+      )}
+      {open && (
+        <div className="work-detail">
+          <div className="mono-meta">
+            added by {bare(w.by)} {relTime(w.at)} ago
+            {w.edited > w.at + 1 ? ` · changed ${relTime(w.edited)} ago` : ""}
+            {w.parent ? ` · part of ${w.parent}` : ""}
+            {w.found_from ? ` · found from ${w.found_from}` : ""}
+            {w.labels && w.labels.length > 0 ? ` · ${w.labels.join(", ")}` : ""}
+          </div>
+          {done && w.reason && <div className="work-reason">Closed: {w.reason}</div>}
+          {edit ? (
+            <div className="work-edit">
+              <input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} aria-label="title" />
+              <textarea rows={8} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} aria-label="body" placeholder="What done looks like, and anything the taker needs (markdown)" />
+              <label className="work-field">
+                <span className="label">Waits on</span>
+                <input className="mono" value={edit.blocks} onChange={(e) => setEdit({ ...edit, blocks: e.target.value })} placeholder="w-3f9a, w-1c2d" />
+              </label>
+              <label className="work-field">
+                <span className="label">Labels</span>
+                <input value={edit.labels} onChange={(e) => setEdit({ ...edit, labels: e.target.value })} placeholder="backend, docs" />
+              </label>
+              <div className="work-actions">
+                <span className="spacer" />
+                <button type="button" className="btn ghost sm" onClick={() => setEdit(null)}>cancel</button>
+                <button
+                  type="button"
+                  className="btn primary sm"
+                  disabled={!edit.title.trim()}
+                  onClick={() =>
+                    void onSave({
+                      title: edit.title.trim(),
+                      body: edit.body,
+                      blocks: split(edit.blocks),
+                      labels: split(edit.labels),
+                    }).then(() => setEdit(null))
+                  }
+                >
+                  save
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {w.body.trim() ? <MarkdownBody
+                  text={w.body}
+                  img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>}
+                  link={(href, children) => (
+                    <a href={href} target="_blank" rel="noreferrer">
+                      {children}
+                    </a>
+                  )}
+                /> : <div className="work-empty-body">No details.</div>}
+              {!readOnly && (
+                <div className="work-actions">
+                  <select value={String(w.priority)} onChange={(e) => void onSave({ priority: Number(e.target.value) })} aria-label="priority">
+                    {[0, 1, 2, 3].map((p) => (
+                      <option key={p} value={p}>priority {p}{p === 0 ? " (most urgent)" : ""}</option>
+                    ))}
+                  </select>
+                  <select value={w.kind} onChange={(e) => void onSave({ kind: e.target.value as WorkKind })} aria-label="kind">
+                    <option value="task">task</option>
+                    <option value="bug">bug</option>
+                    <option value="question">question</option>
+                  </select>
+                  <span className="spacer" />
+                  <button type="button" className="btn ghost sm" onClick={() => setEdit({ title: w.title, body: w.body, blocks: (w.blocks ?? []).join(", "), labels: (w.labels ?? []).join(", ") })}>
+                    edit
+                  </button>
+                  <button type="button" className="btn ghost sm" onClick={() => void onSave({ deleted: true })} title="Remove it from the ledger">
+                    delete
+                  </button>
+                </div>
+              )}
+              {!readOnly && (
+                <div className="work-note-add">
+                  <input
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="Add a note (kept on the item, with your name and the time)"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && noteText.trim()) void onSave({ note: noteText.trim() }).then(() => setNoteText(""));
+                    }}
+                  />
+                  <button type="button" className="btn sm" disabled={!noteText.trim()} onClick={() => void onSave({ note: noteText.trim() }).then(() => setNoteText(""))}>
+                    add note
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const split = (s: string) =>
+  s
+    .split(/[,\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; assignees: string[]; all: WorkItem[]; onClose: () => void; onAdded: (w: WorkItem) => void }) {
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [kind, setKind] = useState<WorkKind>("task");
+  const [priority, setPriority] = useState(2);
+  const [assignee, setAssignee] = useState("");
+  const [blocks, setBlocks] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const unknown = split(blocks).filter((b) => !all.some((w) => w.id === b));
+  async function add() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api.projectWorkAdd(board.id, {
+        title: title.trim(),
+        body: body.trim() || undefined,
+        kind,
+        priority,
+        assignee: assignee || undefined,
+        blocks: split(blocks),
+      });
+      onAdded(r.item);
+    } catch (e) {
+      setErr(errText(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Add a work item" onClose={onClose} guard={!!(title.trim() || body.trim())}>
+      <div className="work-form">
+        <label className="work-field">
+          <span className="label">Title</span>
+          <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Make the export resumable" />
+        </label>
+        <label className="work-field">
+          <span className="label">Details (optional)</span>
+          <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="What done looks like, and anything the taker needs (markdown)" />
+        </label>
+        <div className="work-form-row">
+          <label className="work-field">
+            <span className="label">Kind</span>
+            <select value={kind} onChange={(e) => setKind(e.target.value as WorkKind)}>
+              <option value="task">task</option>
+              <option value="bug">bug</option>
+              <option value="question">question</option>
+            </select>
+          </label>
+          <label className="work-field">
+            <span className="label">Priority</span>
+            <select value={priority} onChange={(e) => setPriority(Number(e.target.value))}>
+              {[0, 1, 2, 3].map((p) => (
+                <option key={p} value={p}>{p}{p === 0 ? " (most urgent)" : ""}</option>
+              ))}
+            </select>
+          </label>
+          <label className="work-field">
+            <span className="label">For</span>
+            <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+              <option value="">anyone on the team</option>
+              {[...new Set([...assignees, "operator"])].map((a) => (
+                <option key={a} value={a}>{bare(a)}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="work-field">
+          <span className="label">Waits on (optional)</span>
+          <input className="mono" value={blocks} onChange={(e) => setBlocks(e.target.value)} placeholder="w-3f9a, w-1c2d" />
+          {unknown.length > 0 && <span className="mono-meta">not in this project: {unknown.join(", ")}</span>}
+        </label>
+        {err && <div className="error-bar">{err}</div>}
+        <div className="work-actions">
+          <span className="spacer" />
+          <button type="button" className="btn ghost" onClick={onClose}>cancel</button>
+          <button type="button" className="btn primary" disabled={busy || !title.trim()} onClick={() => void add()}>
+            add item
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

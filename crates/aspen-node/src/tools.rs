@@ -61,6 +61,27 @@ made apart are both kept: the later one keeps the name, the other becomes `name 
 const PROJECT_DELETE_DESC: &str = "Delete a project's shared file (its history is kept for the \
 operator to restore).";
 
+const WORK_LIST_DESC: &str = "The project's work ledger: the items the team works from, shared \
+on every node. `which` is 'ready' (open, nothing blocking, not deferred, unassigned or yours; \
+the default), 'mine' (assigned to you, any status but done), or 'all' (everything not done; add \
+status 'done' for finished ones). Each line is `id [status priority kind] title (@assignee)`; \
+priority 0 is most urgent.";
+const WORK_GET_DESC: &str = "One work item in full: its body and notes, status, assignee, what \
+it waits on (blocks), its parent, and labels.";
+const WORK_ADD_DESC: &str = "Add an item to the project's work ledger, for you or a teammate. \
+Add what the team should do, not every step you take yourself. `blocks` lists ids it waits on; \
+`found_from` is the item you were on when you found this one.";
+const WORK_UPDATE_DESC: &str = "Change a work item: status (open, in_progress, blocked, \
+deferred, done), a note (appended to the body with your name and the time; use it for progress \
+worth keeping), priority, assignee (an agent's address or 'operator'; '' clears it), blocks, \
+labels, title or body. Use work_close to finish one.";
+const WORK_CLAIM_DESC: &str = "Take a work item: it becomes in progress and yours. `id` is an \
+item's id, or 'next' for the best ready one (assigned to you first, then unassigned by \
+priority). Two members who claim one item at once on different nodes: the earlier claim keeps \
+it, and the other is told.";
+const WORK_CLOSE_DESC: &str = "Finish a work item, with a short reason (what was done, or why \
+it won't be). Items it blocked become ready.";
+
 fn project_arg() -> Value {
     json!({ "type": "string", "description": "The project's name or id; leave it out when you are on just one." })
 }
@@ -187,6 +208,86 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "work_list",
+                description: WORK_LIST_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "which": { "type": "string", "enum": ["ready", "mine", "all"], "default": "ready" },
+                        "status": { "type": "string", "enum": ["open", "in_progress", "blocked", "deferred", "done"], "description": "Only items with this status (with 'all')." },
+                        "label": { "type": "string", "description": "Only items with this label." }
+                    }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_get",
+                description: WORK_GET_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "id": { "type": "string", "description": "e.g. 'w-3f9a'." } },
+                    "required": ["id"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_add",
+                description: WORK_ADD_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "title": { "type": "string" },
+                        "body": { "type": "string", "description": "What done looks like, and anything the taker needs (markdown)." },
+                        "kind": { "type": "string", "enum": ["task", "bug", "question"], "default": "task" },
+                        "priority": { "type": "integer", "minimum": 0, "maximum": 3, "default": 2 },
+                        "assignee": { "type": "string", "description": "An agent's address, or 'operator'. Leave it out for anyone." },
+                        "blocks": { "type": "array", "items": { "type": "string" }, "description": "Ids of items this one waits on." },
+                        "parent": { "type": "string" },
+                        "found_from": { "type": "string" },
+                        "labels": { "type": "array", "items": { "type": "string" } }
+                    },
+                    "required": ["title"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_update",
+                description: WORK_UPDATE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "id": { "type": "string" },
+                        "status": { "type": "string", "enum": ["open", "in_progress", "blocked", "deferred", "done"] },
+                        "note": { "type": "string" },
+                        "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
+                        "assignee": { "type": "string" },
+                        "blocks": { "type": "array", "items": { "type": "string" } },
+                        "labels": { "type": "array", "items": { "type": "string" } },
+                        "title": { "type": "string" },
+                        "body": { "type": "string", "description": "Replaces the body; prefer note to add to it." }
+                    },
+                    "required": ["id"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_claim",
+                description: WORK_CLAIM_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "id": { "type": "string", "description": "An item's id, or 'next'." } },
+                    "required": ["id"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_close",
+                description: WORK_CLOSE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "id": { "type": "string" }, "reason": { "type": "string" } },
+                    "required": ["id", "reason"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -273,8 +374,174 @@ impl aspen_core::ToolProvider for BusTools {
                 crate::pins::remove(&self.inner, &b, id).map_err(|e| format!("{e:#}"))?;
                 Ok(format!("Unpinned pin:{id} in \u{201c}{}\u{201d}.", b.name))
             }
+            "work_list" | "work_get" | "work_add" | "work_update" | "work_claim" | "work_close" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                work_tool(&self.inner, &self.me, &b, name, &args)
+            }
             other => Err(format!("unknown tool {other:?}")),
         }
+    }
+}
+
+/// The work tools (PROPOSALS-2026-12-G §G1).
+fn work_tool(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    b: &crate::store::Board,
+    name: &str,
+    args: &Value,
+) -> Result<String, String> {
+    use crate::work;
+    if crate::projects::status(b) == "archived" {
+        return Err("the project is archived".into());
+    }
+    let e = |e: anyhow::Error| format!("{e:#}");
+    let strs = |k: &str| -> Option<Vec<String>> {
+        args.get(k).and_then(|v| v.as_array()).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        })
+    };
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+    let pri = args
+        .get("priority")
+        .and_then(|v| v.as_u64())
+        .map(|p| p.min(3) as u8);
+    let proj = format!("\u{201c}{}\u{201d}", b.name);
+    match name {
+        "work_list" => {
+            let which = s("which").unwrap_or_else(|| "ready".into());
+            let status = s("status");
+            let label = s("label");
+            let mut list = match which.as_str() {
+                "ready" => work::ready(inner, &b.id, Some(me)),
+                "mine" => work::items(inner, &b.id)
+                    .into_iter()
+                    .filter(|w| w.assignee.as_deref() == Some(me) && w.status != "done")
+                    .collect(),
+                "all" => work::items(inner, &b.id)
+                    .into_iter()
+                    .filter(|w| match &status {
+                        Some(st) => &w.status == st,
+                        None => w.status != "done",
+                    })
+                    .collect(),
+                other => return Err(format!("which must be ready, mine or all, not {other:?}")),
+            };
+            if let Some(l) = &label {
+                list.retain(|w| w.labels.iter().any(|x| x == l));
+            }
+            if which != "ready" {
+                list.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.at.total_cmp(&b.at)));
+            }
+            if list.is_empty() {
+                return Ok(format!("No {which} items in {proj}."));
+            }
+            let mut out = format!("{} {which} item(s) in {proj}:\n", list.len());
+            for w in &list {
+                out.push_str(&w.line());
+                if !w.blocks.is_empty() {
+                    out.push_str(&format!(" — waits on {}", w.blocks.join(", ")));
+                }
+                out.push('\n');
+            }
+            Ok(out)
+        }
+        "work_get" => {
+            let w = work::find(inner, &b.id, &s("id").unwrap_or_default()).map_err(e)?;
+            let mut out = w.line();
+            out.push_str(&format!("\nadded by @{} · project {proj}", w.by));
+            if !w.blocks.is_empty() {
+                out.push_str(&format!("\nwaits on: {}", w.blocks.join(", ")));
+            }
+            if let Some(p) = &w.parent {
+                out.push_str(&format!("\nparent: {p}"));
+            }
+            if let Some(f) = &w.found_from {
+                out.push_str(&format!("\nfound from: {f}"));
+            }
+            if !w.labels.is_empty() {
+                out.push_str(&format!("\nlabels: {}", w.labels.join(", ")));
+            }
+            if let Some(r) = &w.reason {
+                out.push_str(&format!("\nclosed: {r}"));
+            }
+            if !w.body.trim().is_empty() {
+                out.push_str(&format!("\n\n{}", w.body.trim()));
+            }
+            Ok(out)
+        }
+        "work_add" => {
+            let w = work::add(
+                inner,
+                b,
+                me,
+                work::NewItem {
+                    title: s("title").unwrap_or_default(),
+                    body: s("body"),
+                    kind: s("kind"),
+                    priority: pri,
+                    assignee: s("assignee").map(|a| a.trim_start_matches('@').to_owned()),
+                    blocks: strs("blocks"),
+                    parent: s("parent"),
+                    found_from: s("found_from"),
+                    labels: strs("labels"),
+                    defer_until: None,
+                },
+            )
+            .map_err(e)?;
+            Ok(format!("Added {} to {proj}.", w.line()))
+        }
+        "work_update" => {
+            let w = work::update(
+                inner,
+                b,
+                me,
+                &s("id").unwrap_or_default(),
+                work::Patch {
+                    title: s("title"),
+                    body: s("body"),
+                    note: s("note"),
+                    priority: pri,
+                    status: s("status"),
+                    assignee: s("assignee"),
+                    blocks: strs("blocks"),
+                    labels: strs("labels"),
+                    ..Default::default()
+                },
+            )
+            .map_err(e)?;
+            Ok(format!("Updated {}.", w.line()))
+        }
+        "work_claim" => {
+            let w = work::claim(inner, b, me, &s("id").unwrap_or_default()).map_err(e)?;
+            let body = if w.body.trim().is_empty() {
+                String::new()
+            } else {
+                format!("\n\n{}", w.body.trim())
+            };
+            Ok(format!("You have {}.{body}", w.line()))
+        }
+        "work_close" => {
+            let reason = s("reason").unwrap_or_default();
+            if reason.trim().is_empty() {
+                return Err("say why in 'reason'".into());
+            }
+            let w = work::close(inner, b, me, &s("id").unwrap_or_default(), &reason).map_err(e)?;
+            let freed: Vec<String> = work::ready(inner, &b.id, None)
+                .into_iter()
+                .filter(|x| x.blocks.contains(&w.id))
+                .map(|x| x.id)
+                .collect();
+            let tail = if freed.is_empty() {
+                String::new()
+            } else {
+                format!(" Now ready: {}.", freed.join(", "))
+            };
+            Ok(format!("Closed {}.{tail}", w.line()))
+        }
+        _ => Err(format!("unknown tool {name:?}")),
     }
 }
 
