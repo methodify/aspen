@@ -261,3 +261,33 @@ through its store and names the harness in the manifest:
 console shows it beside the model select, and resolves the select's
 "default" through the harness's model list (Claude: the entry with
 `value: "default"` carries `resolvedModel`).
+
+## 10. agy over ACP (PROPOSALS-2026-12-S)
+
+agy, Google's Antigravity CLI, is the third harness and the first that speaks the Agent Client
+Protocol (ACP) v1. The `aspen-acp` crate holds an ACP core and one *flavor* per agent; `Agy` is
+the only flavor. The core decides from what the agent advertises at `initialize`; the flavor
+owns the strings, the environment, the modes and the version floor (1.6.1).
+
+- **Process.** One `agy acp` per agent, through the agent host like the others, with
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true` and Google credential variables removed. The node finds agy
+  through `ASPEN_AGY_BIN`, then `PATH`, then `~/.local/bin`, and registers it only when found.
+  `AgentAdapter::unusable` gives the reason when it is too old.
+- **Session.** `session/new`, `session/resume` (a journal Aspen wrote), `session/load` (one it
+  didn't: the replay is journaled), and `session/fork`. The charter goes in
+  `_meta.antigravity.systemPrompt.append`; `aspen mcp` is a stdio MCP server, listed in
+  `eagerMcpServers`. Mode, model and effort are config options (`mode`, `model`,
+  `thought_level`; *max* is `xhigh`).
+- **Turns.** A turn is an open `session/prompt`; its answer ends it. A message while busy is a
+  second prompt (steering), and the turn ends with the last one. Interrupt answers open
+  requests as cancelled, then sends `session/cancel`.
+- **Prompts.** `session/request_permission` and `elicitation/create` go to the broker. Questions
+  are never answered by policy; the bus tools are allowed by name. agy can't take a reason with
+  a deny.
+- **Store.** Aspen's own journal, `<data dir>/acp/agy/<session>.ndjson`: every message in and
+  out, with marks for setup, turn starts and attaches. History, usage, touched files and lineage
+  read from it. `enumerate_outside` adds agy's own session list for the repo's session list.
+- **Limits.** After each turn, `agy usage --json` (shared, two minutes); a used-up window for the
+  session's model group becomes `UsageLimit`.
+- **Not for agy.** Bundle moves to another node, deny with a reason, MCP management, hooks,
+  plugins, rewind, fork at a message, recap, and cost in dollars.

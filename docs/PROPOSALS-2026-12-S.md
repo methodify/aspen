@@ -144,6 +144,43 @@ New crate `aspen-acp` (DD §6.1):
 - Templates and the start dialog take agy; the mode hint shows the agy wording.
 - `docs/HARNESSES.md` gains an agy section.
 
+## As built (2026-12-19)
+
+- **S0.** The JSON-RPC client is `aspen_core::jsonrpc`; Codex runs on it. Ids stay numeric: a
+  client that attaches to a running agent starts its ids at the current time in milliseconds,
+  which keeps them clear of the last node's. The agent host treats `$/cancel_request` as a
+  withdrawal.
+- **S1.** The ACP core is `aspen-acp` (`caps`, `flavor`, `normalize`, `journal`, `store`,
+  `session`, `native`, `usage`). The journal is one NDJSON file per session under
+  `<data dir>/acp/agy/`. Tests: unit tests over three fixtures recorded with agy 1.6.1; every
+  fixture message decodes as v1 with `agent-client-protocol-schema` (a dev-dependency, with only
+  `unstable_session_fork`); and a replay test runs `AcpSession` against a mock agent (the test
+  binary itself) playing a fixture. The full acpx-style case list is not written; the replay
+  harness is where it goes.
+- **S2.** agy asks questions by form elicitation (`elicitation/create`) as well as by
+  `interaction_` permission requests; both become question cards. In `default` mode agy wrote a
+  file without asking and asked before shell commands that change something; it ran read-only
+  commands such as `git log` without asking. In `auto` (Guarded) it reran a command with
+  `BypassSandbox` after a sandbox error, without asking. ACP doesn't echo a prompt, so the
+  session acks it to the node on agy's next message (that clears **sending…**). Tool cards show
+  agy's `CommandLine`, `Path` and its own `toolSummary`.
+- **S3.** The live-elsewhere check is skipped for agy: the node's own journal writes made it
+  refuse revive. Stopping an agent ends the host, agy and the `aspen mcp` child together (seen
+  on the rig); no other children were seen.
+- **S4.** Built on the repo's session list, not a separate Library entry:
+  `SessionStore::enumerate_outside` returns agy's own list (`session/list`, run on its own thread
+  and cached for a minute per folder), and only that list calls it, so scans and search never
+  start agy. **resume…** starts an agent with the session's id; the start path loads it and
+  journals the replay. **move a name here** is hidden for these rows. A preview says to resume
+  first, since Aspen holds no copy yet. Picking up a session that another agy process has open
+  does not get the live-elsewhere choice.
+- **S5.** No timer: the check runs after each turn, with one answer shared by every agy agent
+  on the node for two minutes. The group is the one whose model list names the session's model.
+  Not seen with a real limit.
+- **S6.** One `RuntimeOptions` component for every picker. Other nodes' runtimes aren't known
+  to the console, so their choices stay open.
+- **Migration** (`aspen migrate` export) refuses agy sessions.
+
 ## Not in this proposal
 
 - ACP for Claude or Codex.
