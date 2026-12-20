@@ -55,6 +55,25 @@ fn now() -> f64 {
     crate::store::now_epoch()
 }
 
+impl Watch {
+    /// A watch that starts now: a session just started or reattached has
+    /// been heard from as of now. Starting at 0 let a reattached agent,
+    /// busy since hours before the relaunch, read as quiet that long at
+    /// the first tick (2026-12-20, w-a8e0).
+    pub fn starting_at(t: f64) -> Self {
+        Watch {
+            last_event_at: t,
+            ..Default::default()
+        }
+    }
+
+    /// When the quiet stretch began: the last event, or the turn start if
+    /// that is later.
+    fn quiet_since(&self, busy_since: Option<f64>) -> f64 {
+        self.last_event_at.max(busy_since.unwrap_or(0.0))
+    }
+}
+
 /// Every event through the pump passes here first.
 pub fn observe(sess: &ManagedSession, ev: &SessionEvent) {
     if matches!(ev, SessionEvent::Stderr { .. } | SessionEvent::Raw { .. }) {
@@ -222,7 +241,7 @@ fn look(inner: &Arc<NodeInner>, sess: &ManagedSession, t: f64) -> Vec<Found> {
     }
     let (quiet_min, tool_min) = thresholds(inner, &sess.name);
     let mut w = sess.watch.lock().unwrap();
-    let since = w.last_event_at.max(busy_since.unwrap_or(0.0));
+    let since = w.quiet_since(busy_since);
     let mut out = Vec::new();
     let mut mark = None;
     // The oldest tool still running, past the threshold.
@@ -556,6 +575,17 @@ mod tests {
         assert_eq!(mins(899.0), 14);
         assert_eq!(mins(900.0), 15);
         assert_eq!(mins(-3.0), 0);
+    }
+
+    #[test]
+    fn a_reattached_turn_is_quiet_from_the_reattach() {
+        // Busy since 12:55 (restored from the host memo), reattached at
+        // 19:01: quiet from 19:01, not 12:55.
+        let busy_since = Some(1_000.0);
+        let w = Watch::starting_at(22_000.0);
+        assert_eq!(w.quiet_since(busy_since), 22_000.0);
+        // A turn started after the last event counts from the turn.
+        assert_eq!(w.quiet_since(Some(23_000.0)), 23_000.0);
     }
 
     #[test]

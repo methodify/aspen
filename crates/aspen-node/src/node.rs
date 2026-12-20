@@ -2279,7 +2279,9 @@ impl Node {
             task_progress: Mutex::new(HashMap::new()),
             recap: Mutex::new(None),
             spawned_at: i.spawned_at,
-            watch: Mutex::new(crate::watchdog::Watch::default()),
+            watch: Mutex::new(crate::watchdog::Watch::starting_at(
+                crate::store::now_epoch(),
+            )),
             name: name.to_owned(),
             repo: i.repo,
             channel: i.channel,
