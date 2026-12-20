@@ -454,6 +454,7 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
                 tell(&inner, found);
             }
             look_projects(&inner, t);
+            crate::take::sweep(&inner, t);
         }
     });
 }

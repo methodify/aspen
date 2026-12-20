@@ -126,12 +126,15 @@ fn message(b: &Board, w: &crate::work::WorkItem) -> String {
 /// The agent went idle (after the queue had its turn): take the next
 /// item if it should. Returns whether it sent one.
 pub async fn after_idle(inner: &Arc<NodeInner>, name: &str) -> Result<bool> {
+    take_next(inner, name, true).await
+}
+
+/// Take the next item if the agent should; `say_why` logs what held it
+/// back (the sweep looks every tick and stays quiet).
+async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<bool> {
     let Some(sess) = inner.live(name) else {
         return Ok(false);
     };
-    if !idle_and_free(inner, &sess) {
-        return Ok(false);
-    }
     let boards: Vec<Board> = crate::projects::of_agent(inner, name)
         .into_iter()
         .filter(|b| crate::projects::status(b) == "active" && on_for(b, name))
@@ -146,6 +149,19 @@ pub async fn after_idle(inner: &Arc<NodeInner>, name: &str) -> Result<bool> {
             .any(|w| w.status == "in_progress" && w.assignee.as_deref() == Some(name))
     });
     if holding {
+        return Ok(false);
+    }
+    if let Some(why) = held_back(inner, &sess) {
+        // Say why when there is work it would have taken, so a missed
+        // hand-off can be read from the log (2026-12-20: one turn end
+        // sent nothing and left no trace).
+        if say_why
+            && boards
+                .iter()
+                .any(|b| crate::work::next_for(inner, &b.id, name, assigned_only(b)).is_some())
+        {
+            tracing::info!(agent = %name, why, "ready work not taken yet");
+        }
         return Ok(false);
     }
     // One sender at a time per agent: the queue's guard.
@@ -189,23 +205,24 @@ pub async fn after_idle(inner: &Arc<NodeInner>, name: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// Idle, settled, not paused, not asking the operator, nothing queued.
-fn idle_and_free(inner: &Arc<NodeInner>, sess: &ManagedSession) -> bool {
+/// What holds the agent back from a new item, if anything: busy, paused,
+/// asking the operator, recapping, something queued, or not yet settled.
+fn held_back(inner: &Arc<NodeInner>, sess: &ManagedSession) -> Option<&'static str> {
     if sess.turn_state() == TurnState::Busy {
-        return false;
+        return Some("busy");
     }
     if sess.summary.lock().unwrap().limit.is_some() {
-        return false;
+        return Some("paused by a usage limit");
     }
     if sess
         .broker
         .as_ref()
         .is_some_and(|b| !b.open_prompts().is_empty())
     {
-        return false;
+        return Some("asking the operator");
     }
     if sess.recap.lock().unwrap().is_some() {
-        return false;
+        return Some("recapping");
     }
     if !inner
         .store
@@ -213,10 +230,43 @@ fn idle_and_free(inner: &Arc<NodeInner>, sess: &ManagedSession) -> bool {
         .map(|q| q.is_empty())
         .unwrap_or(false)
     {
-        return false;
+        return Some("messages queued");
     }
-    crate::queue::settled(inner, sess)
+    if !crate::queue::settled(inner, sess) {
+        return Some("not settled");
+    }
+    None
 }
+
+/// The watchdog's tick: look again for idle agents that take work and
+/// have been idle a while, in case a turn end or a change was missed.
+pub fn sweep(inner: &Arc<NodeInner>, now: f64) {
+    let sessions: Vec<Arc<ManagedSession>> =
+        inner.sessions.lock().unwrap().values().cloned().collect();
+    for s in sessions {
+        if s.turn_state() != TurnState::Idle {
+            continue;
+        }
+        let idle = s.summary.lock().unwrap().idle_since;
+        if !idle.is_some_and(|t| now - t >= SWEEP_IDLE_SECS) {
+            continue;
+        }
+        let on = crate::projects::of_agent(inner, &s.name)
+            .iter()
+            .any(|b| crate::projects::status(b) == "active" && on_for(b, &s.name));
+        if on {
+            let inner = inner.clone();
+            tokio::spawn(async move {
+                if let Err(e) = take_next(&inner, &s.name, false).await {
+                    tracing::warn!(agent = %s.name, err = %e, "next work item not sent");
+                }
+            });
+        }
+    }
+}
+
+/// How long an agent stays idle before the sweep looks for it.
+const SWEEP_IDLE_SECS: f64 = 60.0;
 
 struct Guard {
     inner: Arc<NodeInner>,
