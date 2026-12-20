@@ -410,6 +410,14 @@ pub fn export(
         .session_id
         .clone()
         .ok_or_else(|| anyhow!("@{} has no session to migrate", row.name))?;
+    // agy keeps its conversation in a store of its own that Aspen can't
+    // carry; the journal alone can't be resumed elsewhere (2026-12-S).
+    if row.harness == aspen_core::Harness::Agy {
+        return Err(anyhow!(
+            "@{} runs on agy, whose sessions can't move to another node yet; start a new agent there",
+            row.name
+        ));
+    }
     let repo = row.repo.clone();
     let ctx = PathCtx::local(&repo);
     let tiers: Vec<String> = opts

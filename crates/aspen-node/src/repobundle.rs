@@ -1309,6 +1309,17 @@ pub fn plan(
                     ("new", None)
                 }
             }
+            aspen_core::Harness::Agy => {
+                let acp = aspen_acp::AcpStore::new(aspen_core::Harness::Agy);
+                if aspen_core::SessionStore::exists(&acp, &target, &s.id) {
+                    (
+                        "exists",
+                        Some("an agy journal with this id is here already; kept"),
+                    )
+                } else {
+                    ("new", None)
+                }
+            }
         };
         sessions.push(json!({
             "id": s.id, "harness": s.harness, "title": s.title, "name": s.name,

@@ -43,6 +43,7 @@ pub fn describe(harness: aspen_core::Harness, limit: &str) -> String {
     let who = match harness {
         aspen_core::Harness::Claude => "Claude",
         aspen_core::Harness::Codex => "Codex",
+        aspen_core::Harness::Agy => "agy",
     };
     let what = match limit {
         "five_hour" => "5-hour limit".to_owned(),

@@ -50,7 +50,7 @@ impl std::fmt::Display for RpcError {
 impl std::error::Error for RpcError {}
 
 /// What a pending request settles with: the result, or the error object.
-type Answer = std::result::Result<Value, (i64, String, Value)>;
+pub type Answer = std::result::Result<Value, (i64, String, Value)>;
 
 /// A message from the server: a notification or a request we must answer.
 #[derive(Debug, Clone)]
@@ -376,6 +376,14 @@ impl RpcClient {
             .into()),
             Err(_) => Err(anyhow!("{method}: {} closed before responding", self.label)),
         }
+    }
+
+    /// Wait for the answer to a request an earlier node sent (its id kept
+    /// in the agent host's note), so the answer still ends what it ends.
+    pub fn expect(&self, id: u64) -> oneshot::Receiver<Answer> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        rx
     }
 
     /// Stop waiting for a request (its answer, if it comes, is dropped).

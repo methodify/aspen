@@ -1727,6 +1727,15 @@ impl Node {
         if codex.available() {
             adapters.insert(Harness::Codex, Arc::new(codex));
         }
+        // agy over ACP (PROPOSALS-2026-12-S), when installed; its journals
+        // live under the data folder. `ASPEN_AGY_BIN` overrides the binary.
+        if let Some(d) = &data_dir {
+            aspen_acp::store::set_root(d.join("acp"));
+        }
+        let agy = aspen_acp::AgyAdapter::new(std::env::var("ASPEN_AGY_BIN").ok().as_deref());
+        if agy.available() {
+            adapters.insert(Harness::Agy, Arc::new(agy));
+        }
         let inner = Arc::new(NodeInner {
             store,
             adapters,
@@ -1890,7 +1899,10 @@ impl Node {
         }
         let mut opts = opts;
         let mut spawn_note: Option<String> = None;
-        if let (Some(sid), false) = (opts.resume.as_deref(), opts.fork) {
+        // An ACP journal is written by this node, never by another process,
+        // so its age says nothing about a writer elsewhere (2026-12-S).
+        let node_written = harness == Harness::Agy;
+        if let (Some(sid), false, false) = (opts.resume.as_deref(), opts.fork, node_written) {
             // "Ours" = a process this node manages right now, or one it
             // managed when it last went down: the store's `live` mark
             // survives a daemon restart precisely so auto-revive can bring

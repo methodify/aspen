@@ -35,7 +35,21 @@ pub fn touched_paths_for(harness: aspen_core::Harness, main_path: &Path) -> Vec<
     match harness {
         aspen_core::Harness::Claude => touched_paths(main_path),
         aspen_core::Harness::Codex => touched_paths_codex(main_path),
+        aspen_core::Harness::Agy => touched_paths_acp(main_path),
     }
+}
+
+fn touched_paths_acp(path: &Path) -> Vec<Artifact> {
+    let lines = aspen_acp::journal::read(path).unwrap_or_default();
+    aspen_acp::store::touched(&lines)
+        .into_iter()
+        .map(|t| Artifact {
+            path: t.path,
+            kind: t.kind,
+            at: t.at,
+            tool: t.tool,
+        })
+        .collect()
 }
 
 fn touched_paths_codex(path: &Path) -> Vec<Artifact> {
@@ -309,6 +323,11 @@ pub fn main_path(harness: aspen_core::Harness, repo: &Path, sid: &str) -> PathBu
         aspen_core::Harness::Codex => {
             aspen_core::SessionStore::main_path(&aspen_codex::CodexStore::new(), repo, sid)
         }
+        aspen_core::Harness::Agy => aspen_core::SessionStore::main_path(
+            &aspen_acp::AcpStore::new(aspen_core::Harness::Agy),
+            repo,
+            sid,
+        ),
     }
 }
 

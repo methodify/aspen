@@ -194,6 +194,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aspen-acp"
+version = "0.65.0"
+dependencies = [
+ "anyhow",
+ "aspen-core",
+ "async-trait",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "aspen-claude"
 version = "0.65.0"
 dependencies = [
@@ -246,6 +261,7 @@ version = "0.65.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
+ "aspen-acp",
  "aspen-claude",
  "aspen-codex",
  "aspen-core",

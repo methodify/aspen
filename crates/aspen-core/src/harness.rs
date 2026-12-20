@@ -13,6 +13,8 @@ pub enum Harness {
     #[default]
     Claude,
     Codex,
+    /// Google's Antigravity CLI, over ACP (PROPOSALS-2026-12-S).
+    Agy,
 }
 
 impl Harness {
@@ -20,12 +22,14 @@ impl Harness {
         match self {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
+            Harness::Agy => "agy",
         }
     }
     pub fn parse(s: &str) -> Option<Harness> {
         match s.trim().to_ascii_lowercase().as_str() {
             "claude" | "claude-code" => Some(Harness::Claude),
             "codex" => Some(Harness::Codex),
+            "agy" | "antigravity" => Some(Harness::Agy),
             _ => None,
         }
     }
