@@ -557,10 +557,17 @@ fn work_tool(
             if which != "ready" {
                 list.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.at.total_cmp(&b.at)));
             }
+            let head = work_list_head(
+                &which,
+                status.as_deref(),
+                label.as_deref(),
+                list.len(),
+                &proj,
+            );
             if list.is_empty() {
-                return Ok(format!("No {which} items in {proj}."));
+                return Ok(head);
             }
-            let mut out = format!("{} {which} item(s) in {proj}:\n", list.len());
+            let mut out = format!("{head}\n");
             for w in &list {
                 out.push_str(&w.line());
                 if !w.blocks.is_empty() {
@@ -1390,4 +1397,74 @@ fn bus_inbox(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
         .mark_delivered(&ids, "inbox", None)
         .map_err(|e| e.to_string())?;
     Ok(text)
+}
+
+/// The first line of a `work_list` answer, as a sentence for each `which`:
+/// "Nothing is ready in “p”." or "2 items assigned to you in “p”:".
+fn work_list_head(
+    which: &str,
+    status: Option<&str>,
+    label: Option<&str>,
+    n: usize,
+    proj: &str,
+) -> String {
+    let labeled = label.map(|l| format!(" labeled {l:?}")).unwrap_or_default();
+    let kind = match (which, status) {
+        ("all", Some(st)) => format!("{st} "),
+        ("all", None) => "open ".into(),
+        ("ready", _) => "ready ".into(),
+        _ => String::new(),
+    };
+    let mine = if which == "mine" {
+        " assigned to you"
+    } else {
+        ""
+    };
+    if n == 0 {
+        return match which {
+            "ready" => format!("Nothing{labeled} is ready in {proj}."),
+            "mine" => format!("Nothing{labeled} is assigned to you in {proj}."),
+            _ => format!("No {kind}items{labeled} in {proj}."),
+        };
+    }
+    let noun = if n == 1 { "item" } else { "items" };
+    format!("{n} {kind}{noun}{labeled}{mine} in {proj}:")
+}
+
+#[cfg(test)]
+mod work_list_tests {
+    use super::work_list_head;
+
+    #[test]
+    fn each_which_reads_as_a_sentence() {
+        let p = "\u{201c}aspen\u{201d}";
+        assert_eq!(
+            work_list_head("all", None, None, 0, p),
+            "No open items in \u{201c}aspen\u{201d}."
+        );
+        assert_eq!(
+            work_list_head("ready", None, None, 0, p),
+            "Nothing is ready in \u{201c}aspen\u{201d}."
+        );
+        assert_eq!(
+            work_list_head("mine", None, None, 0, p),
+            "Nothing is assigned to you in \u{201c}aspen\u{201d}."
+        );
+        assert_eq!(
+            work_list_head("all", Some("blocked"), None, 0, p),
+            "No blocked items in \u{201c}aspen\u{201d}."
+        );
+        assert_eq!(
+            work_list_head("ready", None, None, 1, p),
+            "1 ready item in \u{201c}aspen\u{201d}:"
+        );
+        assert_eq!(
+            work_list_head("mine", None, None, 2, p),
+            "2 items assigned to you in \u{201c}aspen\u{201d}:"
+        );
+        assert_eq!(
+            work_list_head("all", None, Some("ui"), 3, p),
+            "3 open items labeled \"ui\" in \u{201c}aspen\u{201d}:"
+        );
+    }
 }
