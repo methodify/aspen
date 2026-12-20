@@ -50,6 +50,7 @@ import {
 } from "../components";
 import "./command.css";
 import "./now.css";
+import { WatchLine } from "../watchMark";
 import { fmtElapsed, fmtTokens, meterMax } from "./sessionExtras";
 
 const FINISHED_WINDOW_S = 30 * 60;
@@ -170,6 +171,11 @@ function WorkCard({
       </div>
       <GitChip a={a} />
       <div className="wc-story">
+        {s?.watch && (
+          <div className="wc-watch">
+            <WatchLine name={a.name} harness={a.harness} watch={s.watch} compact />
+          </div>
+        )}
         {s?.last_ask ? (
           <div className="wc-ask">
             <span className="wc-k">asked</span> {s.last_ask}

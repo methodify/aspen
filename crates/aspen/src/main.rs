@@ -665,6 +665,9 @@ async fn cli_main() -> Result<()> {
             // Adoption: notice forks/resumes of our agents' sessions made
             // outside Aspen (docs/SERVICING.md-adjacent; see adoption.rs).
             aspen_node::adoption::spawn_scanner(node.inner.clone(), 15);
+            // The watchdog: tells the operator of quiet agents, long tool
+            // calls, retries and projects gone quiet (PROPOSALS-2026-12-G §G3).
+            aspen_node::watchdog::spawn_loop(node.inner.clone());
             // TLS: keep a leaf from the mesh root while a listener is
             // beyond loopback (docs/TLS.md).
             aspen_node::tls::spawn_loop(node.inner.clone());

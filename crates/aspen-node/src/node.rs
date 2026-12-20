@@ -122,6 +122,8 @@ pub struct ManagedSession {
     pub recap: Mutex<Option<RecapCapture>>,
     /// When this process started — the ledger's stale cutoff (ACTIVITY.md).
     pub spawned_at: f64,
+    /// The watchdog's view of it (PROPOSALS-2026-12-G §G3).
+    pub watch: Mutex<crate::watchdog::Watch>,
 }
 
 /// What a runtime without its own recap command is asked.
@@ -211,6 +213,7 @@ impl ManagedSession {
         if since.is_none() {
             let t = crate::store::now_epoch();
             *since = Some(t);
+            crate::watchdog::turn_started(self);
             // The next node needs to know a turn is running (PROPOSALS-2026-12-A §H-2).
             self.handle
                 .host_memo("turn", serde_json::json!({ "busy_since": t }));
@@ -1536,6 +1539,7 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "tool_calls": w.tool_calls,
         "limit": w.limit,
         "queued": w.queued,
+        "watch": crate::watchdog::json(s),
     })
 }
 
@@ -2275,6 +2279,7 @@ impl Node {
             task_progress: Mutex::new(HashMap::new()),
             recap: Mutex::new(None),
             spawned_at: i.spawned_at,
+            watch: Mutex::new(crate::watchdog::Watch::default()),
             name: name.to_owned(),
             repo: i.repo,
             channel: i.channel,
@@ -2767,6 +2772,7 @@ impl Node {
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
         let _ = self.inner.store.set_agent_live(name, false);
+        crate::watchdog::stopping(&sess);
         sess.handle.shutdown().await
     }
 
@@ -4944,6 +4950,7 @@ async fn pump(
     mut rx: tokio::sync::mpsc::Receiver<SessionEvent>,
 ) {
     while let Some(ev) = rx.recv().await {
+        crate::watchdog::observe(&sess, &ev);
         // A recap in flight: the side turn is not the conversation. Its
         // text goes to the request that asked; its result ends the capture;
         // nothing reaches observers, the ledger or the notices.
@@ -5400,6 +5407,7 @@ async fn pump(
                 }
             }
             SessionEvent::Exited { code } => {
+                let told = crate::watchdog::exited(&inner, &sess, *code);
                 remove_if_same(&inner, &sess);
                 let _ = inner.store.set_agent_exit(&sess.name, *code);
                 let _ = inner.store.record_event(
@@ -5417,7 +5425,7 @@ async fn pump(
                     // Died on its own (or operator stop): not a revive
                     // candidate. During daemon shutdown the mark stays.
                     let _ = inner.store.set_agent_live(&sess.name, false);
-                    if *code != Some(0) {
+                    if *code != Some(0) && !told {
                         crate::notify::raise(
                             &inner,
                             &sess.name,

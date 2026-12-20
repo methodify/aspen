@@ -990,3 +990,13 @@ a.wcol-sec:hover { color: var(--text-hi); }
 }
 .modal-ask { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 10px; border-radius: var(--r-md); background: var(--sig-notice-dim); color: var(--text-hi); font-size: 13px; }
 .modal-ask .spacer { flex: 1; }
+
+/* The watchdog's mark (watchMark.tsx, PROPOSALS-2026-12-G §G3). */
+.watch-chip { color: var(--sig-normal); border-color: var(--sig-normal); }
+.watch-chip.retrying { color: var(--sig-gate); border-color: var(--sig-gate); }
+.watch-line { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.watch-ask { font-size: 12px; }
+.watch-glance { font-size: 12px; color: var(--text-hi); font-style: italic; overflow-wrap: anywhere; }
+.watch-line.compact .watch-glance { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
+.watch-err { font-size: 12px; color: var(--sig-gate); }
+.col-end.col-watch { color: var(--sig-normal); }

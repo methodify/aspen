@@ -48,6 +48,7 @@ pub mod topology;
 pub mod transfer;
 pub mod trust;
 pub mod truststore;
+pub mod watchdog;
 pub mod winfw;
 pub mod work;
 pub mod worktree;

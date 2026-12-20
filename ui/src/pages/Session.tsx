@@ -1,5 +1,6 @@
 import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
+import { WatchLine } from "../watchMark";
 import { scoped } from "../profiles";
 import {
   createContext,
@@ -3875,6 +3876,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               </span>
               {lastTool && <span className="status-tool" title="the last tool it ran">· {lastTool}</span>}
               {statusNote && <span className="status-note">{statusNote}</span>}
+              {!subagent && agent?.summary?.watch && <WatchLine name={name} harness={agent.harness} watch={agent.summary.watch} compact />}
               {/* One interrupt: the head's ⏸, which a subagent's view
                   does not draw; there, this one stands in. */}
               {subagent && (

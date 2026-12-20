@@ -354,7 +354,11 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
     );
   };
 
-  const stateWord = (a: Agent) => (!a.live ? "stopped" : a.turn_state === "busy" ? "working" : a.summary?.limit ? "paused" : "idle");
+  const stateWord = (a: Agent) => {
+    const m = a.live && a.turn_state === "busy" ? a.summary?.watch?.mark : null;
+    if (m) return m.kind === "quiet" ? "quiet" : m.kind === "tool" ? "long tool" : "retrying";
+    return !a.live ? "stopped" : a.turn_state === "busy" ? "working" : a.summary?.limit ? "paused" : "idle";
+  };
 
   return (
     <aside className="wcol" aria-label="working set">
@@ -405,7 +409,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
                         <Meter presence={presenceOf(a.live, a.turn_state)} />
                         <span className="col-name mono">@{a.bare ?? a.name.split("@")[0]}</span>
                         {waiting.has(a.name) && <span className="rail-wait-pip" aria-label="waiting on you" />}
-                        <span className="col-end">{stateWord(a)}</span>
+                        <span className={`col-end${a.summary?.watch?.mark && a.turn_state === "busy" ? " col-watch" : ""}`}>{stateWord(a)}</span>
                       </Link>
                     ))}
                 </div>

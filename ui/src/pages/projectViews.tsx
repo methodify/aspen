@@ -7,6 +7,8 @@ import { Link } from "react-router-dom";
 import { PathPicker } from "../pathPicker";
 import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
 import { MemoryCard } from "./projectMemory";
+import { WorkBriefCard } from "./projectWork";
+import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
 
@@ -240,6 +242,7 @@ function TeamCard({
             <div className="brief-member-who">
               <Link className="mono brief-member-name" to={`/session/${encodeURIComponent(a?.name ?? m.agent)}`}>@{name}</Link>
               <span className="brief-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? "no charter"}</span>
+              {a?.summary?.watch && <WatchLine name={a.name} harness={a.harness} watch={a.summary.watch} />}
             </div>
             {attention.has(a?.name ?? m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
             <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
@@ -393,6 +396,7 @@ export function BriefView({
           onRemove={onRemove}
           onAdd={onAdd}
         />
+        <WorkBriefCard board={board} reloadKey={reloadKey} />
         <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />
       </div>
     </div>

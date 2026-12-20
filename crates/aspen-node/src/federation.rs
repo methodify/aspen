@@ -2367,6 +2367,7 @@ async fn serve_api_req(
             .await
         }
         "recap" => node.recap(agent).await,
+        "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "mcp_reconnect" => {
             node.mcp_reconnect(
                 agent,

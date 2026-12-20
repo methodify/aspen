@@ -2,6 +2,7 @@
 // team works from. Items sync to every node; agents use the work_* tools,
 // and you use this view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import "./work.css";
 import { api, type Board, type WorkItem, type WorkKind, type WorkStatus } from "../api";
 import { Modal } from "../channels";
@@ -264,6 +265,11 @@ function WorkRow({
           <span className="work-title">{w.title}</span>
         </button>
         <span className="work-meta">
+          {w.nobody_on_it && (
+            <span className="chip work-orphan" title="Its assignee is stopped. To hand it on, change who it is for, or set it back to open.">
+              nobody on it
+            </span>
+          )}
           {waits.length > 0 && !done && (
             <span className="mono-meta work-waits" title="waiting on these open items">
               waits on{" "}
@@ -512,5 +518,66 @@ function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; as
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Brief's view of the work: counts, what is in progress, and items
+ *  whose assignee is stopped (nobody on it). */
+export function WorkBriefCard({ board, reloadKey }: { board: Board; reloadKey: number }) {
+  const [items, setItems] = useState<WorkItem[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      api
+        .projectWork(board.id)
+        .then((r) => live && setItems(r.items))
+        .catch(() => {});
+    load();
+    const t = window.setInterval(load, 15_000);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+  }, [board.id, reloadKey]);
+  if (!items || items.length === 0) return null;
+  const open = items.filter((w) => w.status !== "done");
+  const ready = items.filter((w) => w.ready).length;
+  const going = open.filter((w) => w.status === "in_progress");
+  const orphans = going.filter((w) => w.nobody_on_it);
+  return (
+    <section className="brief-card">
+      <div className="brief-card-head">
+        <span className="brief-card-title">Work</span>
+        <span className="mono-meta">
+          {open.length} open · {ready} ready · {going.length} in progress
+        </span>
+        <span className="spacer" />
+        <Link className="btn ghost sm" to="?view=work">
+          open Work
+        </Link>
+      </div>
+      {orphans.length > 0 && (
+        <div className="brief-card-body work-orphans">
+          <div className="memory-warn">Nobody on it: the agent working on {orphans.length === 1 ? "this item is" : "these items is"} stopped. To hand it to someone else, change who it is for, or set it back to open.</div>
+          {orphans.map((w) => (
+            <div key={w.id} className="mono-meta">
+              {w.id} {w.title} ({bare(w.assignee ?? "?")})
+            </div>
+          ))}
+        </div>
+      )}
+      {going.length > 0 && (
+        <div className="brief-card-body">
+          {going
+            .filter((w) => !w.nobody_on_it)
+            .slice(0, 6)
+            .map((w) => (
+              <div key={w.id} className="mono-meta">
+                {w.id} {w.title} ({bare(w.assignee ?? "?")})
+              </div>
+            ))}
+        </div>
+      )}
+    </section>
   );
 }

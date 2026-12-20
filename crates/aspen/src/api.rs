@@ -221,6 +221,7 @@ pub async fn serve(
         .route("/agents/{name}/reload", post(post_reload))
         .route("/agents/{name}/mcp", get(get_mcp).post(post_mcp_add))
         .route("/agents/{name}/recap", post(post_recap))
+        .route("/agents/{name}/glance", post(post_glance))
         .route("/search", get(get_search))
         .route("/agents/{name}/processes", get(get_processes))
         .route("/agents/{name}/processes/stop", post(post_process_stop))
@@ -3394,6 +3395,7 @@ async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoRespo
         return err(StatusCode::NOT_FOUND, "no such project").into_response();
     };
     let items = aspen_node::work::items(&s.node.inner, &board.id);
+    let team = aspen_node::projects::team(&s.node.inner, &board);
     let now = aspen_node::store::now_epoch();
     let rows: Vec<serde_json::Value> = items
         .iter()
@@ -3401,6 +3403,18 @@ async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoRespo
             let mut v = json!(w);
             let who = w.assignee.as_deref();
             v["ready"] = json!(w.ready(&items, now, who));
+            // In progress with its assignee stopped (§G3): nobody on it.
+            if w.status == "in_progress" {
+                if let Some(a) = who {
+                    let st = team
+                        .iter()
+                        .find(|m| m["agent"].as_str() == Some(a))
+                        .and_then(|m| m["state"].as_str());
+                    if st == Some("stopped") {
+                        v["nobody_on_it"] = json!(true);
+                    }
+                }
+            }
             v
         })
         .collect();
@@ -8541,6 +8555,18 @@ async fn post_recap(State(s): S, AgentName(name): AgentName) -> impl IntoRespons
         Err(e) if e.to_string().starts_with("unsupported:") => {
             err(StatusCode::NOT_IMPLEMENTED, e).into_response()
         }
+        Err(e) => err(StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+/// POST /api/agents/{name}/glance — "stuck or thinking?": one line from a
+/// side copy of the agent on what it is doing (PROPOSALS-2026-12-G §G3).
+async fn post_glance(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "glance", &bare, json!({})).await;
+    }
+    match aspen_node::watchdog::glance(&s.node.inner, &name).await {
+        Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::CONFLICT, e).into_response(),
     }
 }

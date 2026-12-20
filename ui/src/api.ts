@@ -812,6 +812,8 @@ export interface WorkItem {
   edited: number;
   /** Could be taken now (from the list call). */
   ready?: boolean;
+  /** In progress, and its assignee is stopped (from the list call). */
+  nobody_on_it?: boolean;
 }
 export type MemoryType = "project" | "feedback" | "reference";
 export interface MemoryNote {
@@ -928,6 +930,14 @@ export interface BenchEntry {
 export interface ProjectSettings {
   /** Agents a usage limit stopped mid-work continue at the reset. */
   continue_at_reset?: boolean;
+  /** Minutes before a busy agent with no word counts as quiet (default 15). */
+  watch_quiet_min?: number;
+  /** Minutes before one tool call counts as long (default 30). */
+  watch_tool_min?: number;
+  /** Members take ready work when idle (§G4). */
+  take_work?: boolean;
+  /** What they take: assigned, then ready (the default), or assigned only. */
+  take?: "assigned_then_ready" | "assigned_only";
 }
 
 export interface Board {
@@ -1140,6 +1150,19 @@ export interface WorkSummary {
   limit?: UsageLimitState | null;
   /** Messages queued for its next turns (F3); none before v0.65.0. */
   queued?: number;
+  /** The watchdog's mark and the last "stuck or thinking?" answer (§G3). */
+  watch?: WatchState | null;
+}
+export interface WatchMark {
+  kind: "quiet" | "tool" | "retrying";
+  /** Epoch seconds: the last event (quiet), the tool's start (tool). */
+  since: number;
+  tool?: string;
+  retries?: number;
+}
+export interface WatchState {
+  mark?: WatchMark | null;
+  glance?: { text: string; at: number } | null;
 }
 
 /** The Changes view (PROPOSALS-2026-12-F §F4). */
@@ -2289,6 +2312,8 @@ export const api = {
     post<{ ok: boolean }>("/api/memory/resolve", { node: c.node, repo: c.repo, rel: c.rel, copy: c.copy, choice }),
   agentReplica: (name: string) => request<{ replica: ReplicaInfo | null; home_up: boolean }>(`/api/agents/${enc(name)}/replica`),
   /** The harness's own one-line recap (PROPOSALS-2026-09-C.md §1); 409 while busy, 501 without one. */
+  /** "Stuck or thinking?": one line from a side copy of the agent (§G3). */
+  glance: (name: string) => post<{ text: string; at: number }>(`/api/agents/${enc(name)}/glance`, {}),
   recap: (name: string) => post<{ text: string; took_ms: number; at: number }>(`/api/agents/${enc(name)}/recap`, {}),
   /** Text search over every session the mesh holds (PROPOSALS-2026-09-C.md §2). */
   search: (q: string, opts?: { limit?: number; repo?: string; mesh?: boolean }) =>

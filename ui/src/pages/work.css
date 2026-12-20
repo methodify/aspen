@@ -36,3 +36,5 @@
 .work-field { display: flex; flex-direction: column; gap: 4px; }
 .work-form-row { display: flex; gap: 12px; flex-wrap: wrap; }
 .work-form { min-width: min(560px, 80vw); }
+.work-orphan { color: var(--sig-normal); border-color: var(--sig-normal); }
+.work-orphans { display: flex; flex-direction: column; gap: 4px; }

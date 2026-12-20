@@ -1242,6 +1242,46 @@ export default function BoardPage() {
               }}
             />
           )}
+          {!dynamic && (
+            <>
+              <MenuRow
+                label={board.settings?.take_work ? "Members take ready work: on" : "Members take ready work: off"}
+                hint="When on, an idle member gets its next work item from the Work view and starts on it. An agent's own ⋯ menu can override this."
+                onClick={() => {
+                  setProjMenu(false);
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), take_work: !b.settings?.take_work } }));
+                }}
+              />
+              <MenuRow
+                label={board.settings?.take === "assigned_only" ? "They take: assigned only" : "They take: assigned, then ready"}
+                hint="Assigned, then ready: items assigned to the agent first, then unassigned ready items by priority. Assigned only: only items assigned to it."
+                onClick={() => {
+                  setProjMenu(false);
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), take: b.settings?.take === "assigned_only" ? "assigned_then_ready" : "assigned_only" } }));
+                }}
+              />
+              <MenuRow
+                label={`Quiet after: ${board.settings?.watch_quiet_min ?? 15}m`}
+                hint="The watchdog tells you when a busy member has had no word from its runtime, and no tool running, for this long. Select to change."
+                onClick={() => {
+                  const steps = [5, 10, 15, 30, 60];
+                  const cur = board.settings?.watch_quiet_min ?? 15;
+                  const next = steps[(steps.indexOf(cur) + 1) % steps.length] ?? 15;
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), watch_quiet_min: next } }));
+                }}
+              />
+              <MenuRow
+                label={`Long tool after: ${board.settings?.watch_tool_min ?? 30}m`}
+                hint="The watchdog tells you when one tool call of a member runs this long. Select to change."
+                onClick={() => {
+                  const steps = [10, 15, 30, 60, 120];
+                  const cur = board.settings?.watch_tool_min ?? 30;
+                  const next = steps[(steps.indexOf(cur) + 1) % steps.length] ?? 30;
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), watch_tool_min: next } }));
+                }}
+              />
+            </>
+          )}
           {tabsMode && (
             <MenuRow label={stripPinned ? "Unpin the tab strip" : "Pin the tab strip"} hint="Unpinned, the tab strip shows over the desk when you hover or select Desk." onClick={() => { setProjMenu(false); pinStrip(!stripPinned); }} />
           )}
