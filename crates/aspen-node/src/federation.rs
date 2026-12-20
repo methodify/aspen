@@ -100,6 +100,10 @@ pub struct MeshState {
     pub discovered_relays: Mutex<HashMap<String, String>>,
     /// node → how its live link was made: "direct" or "relay:<url>".
     pub link_kind: Mutex<HashMap<String, String>>,
+    /// node → how many times a link to it has come up. A call whose reply
+    /// was lost because its link was replaced (a direct link superseding
+    /// the relay one) shows as a change here.
+    pub link_gen: Mutex<HashMap<String, u64>>,
     /// node name → sender of already-serialized wire frames.
     pub links: Mutex<HashMap<String, mpsc::UnboundedSender<String>>>,
     /// node name → last roster it sent us.
@@ -498,6 +502,7 @@ impl MeshState {
             relay_sessions: Mutex::new(HashMap::new()),
             discovered_relays: Mutex::new(HashMap::new()),
             link_kind: Mutex::new(HashMap::new()),
+            link_gen: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
             remote: Mutex::new(HashMap::new()),
             pending_api: Mutex::new(HashMap::new()),
@@ -1460,6 +1465,12 @@ pub async fn run_link(
         .lock()
         .unwrap()
         .insert(peer.clone(), kind.clone());
+    *mesh
+        .link_gen
+        .lock()
+        .unwrap()
+        .entry(peer.clone())
+        .or_insert(0) += 1;
     mesh.links
         .lock()
         .unwrap()
@@ -3784,13 +3795,22 @@ async fn pull_table<T: serde::de::DeserializeOwned>(
     upsert: impl Fn(&T) -> bool,
 ) {
     let Some(mesh) = inner.mesh() else { return };
+    let gen = |m: &MeshState| m.link_gen.lock().unwrap().get(peer).copied();
+    let before = gen(&mesh);
     let v = match mesh
         .api_call(peer, op, "", json!({}), std::time::Duration::from_secs(20))
         .await
     {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!(peer, what, error = %e, "mesh table pull failed");
+            // The link was replaced during the call (a direct link took
+            // over from the relay one): the reply went with the old link.
+            // The peer's next roster pulls again; not a failure.
+            if gen(&mesh) != before {
+                tracing::info!(peer, what, error = %e, "mesh table pull lost in a link change; the next roster pulls again");
+            } else {
+                tracing::warn!(peer, what, error = %e, "mesh table pull failed");
+            }
             return;
         }
     };
