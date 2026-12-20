@@ -1159,6 +1159,26 @@ export interface WorkSummary {
   watch?: WatchState | null;
   /** Whether it takes ready work when idle (§G4); null when on no project. */
   take?: { choice: "on" | "off" | "project" | "mixed"; on: boolean } | null;
+  /** Claude's `/goal`, from the transcript; none before v0.67.3. */
+  goal?: Goal | null;
+}
+
+/** A Claude session's goal (`/goal`), as the node reads it from the transcript. */
+export interface Goal {
+  condition: string;
+  /** The latest entry says not met. */
+  active: boolean;
+  /** ISO timestamps from the transcript. */
+  set_at?: string | null;
+  checks: number;
+  last_reason?: string | null;
+  last_check_at?: string | null;
+  /** "met" or "cleared"; null while active. */
+  ended?: string | null;
+  ended_at?: string | null;
+  duration_ms?: number | null;
+  tokens?: number | null;
+  iterations?: number | null;
 }
 export interface WatchMark {
   kind: "quiet" | "tool" | "retrying";

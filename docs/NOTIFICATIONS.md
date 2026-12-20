@@ -21,6 +21,7 @@ owns the session:
 | `inbox` | an agent sends to `@operator` on the bus | the message's first 200 chars |
 | `usage_limit` | a usage limit stops agents (one notice for every agent the same limit stopped) | when it resets, and the agents |
 | `watch` | the watchdog sees a busy agent quiet past the project's threshold, a tool call running long, repeated API retries, or an exit mid-turn (PROPOSALS-2026-12-G §G3); it takes the place of `exited` for an exit mid-turn | the agents, the tool, or the exit code |
+| `goal` | a Claude agent's goal (`/goal`) is met or cleared, as its transcript says; the node reads goals on the watchdog's 30 s tick | the goal's text; when met, how long it took, the tokens, and the check's reason |
 | `project_quiet` | the last running member of an active project stops running, a minute after (B-5) | each member's state and the first line of its last reply |
 
 Each is `Notice {id, ts, node, agent, kind, title, body, link}`; `link`

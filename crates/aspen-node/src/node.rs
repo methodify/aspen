@@ -64,6 +64,8 @@ pub struct WorkSummary {
     pub limit: Option<crate::limits::LimitState>,
     /// Messages queued for its next turns (PROPOSALS-2026-12-F §F3).
     pub queued: usize,
+    /// Claude's `/goal`, read from the transcript (goals.rs).
+    pub goal: Option<aspen_claude::goal::Goal>,
 }
 
 pub struct ManagedSession {
@@ -1539,6 +1541,7 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "tool_calls": w.tool_calls,
         "limit": w.limit,
         "queued": w.queued,
+        "goal": w.goal,
         "watch": crate::watchdog::json(s),
     })
 }

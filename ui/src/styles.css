@@ -993,6 +993,8 @@ a.wcol-sec:hover { color: var(--text-hi); }
 
 /* The watchdog's mark (watchMark.tsx, PROPOSALS-2026-12-G §G3). */
 .watch-chip { color: var(--sig-normal); border-color: var(--sig-normal); }
+.goal-chip { color: var(--live); border-color: var(--live); cursor: help; }
+.goal-pip { width: 7px; height: 7px; border-radius: var(--r-xs); background: var(--live); flex: 0 0 auto; transform: rotate(45deg); }
 .watch-chip.retrying { color: var(--sig-gate); border-color: var(--sig-gate); }
 .watch-line { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .watch-ask { font-size: 12px; }

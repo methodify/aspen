@@ -19,6 +19,7 @@
 pub mod activity;
 pub mod adapter;
 pub mod broker;
+pub mod goal;
 pub mod mcp;
 pub mod normalize;
 pub mod process;

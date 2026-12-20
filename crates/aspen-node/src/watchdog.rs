@@ -308,10 +308,16 @@ fn tell(inner: &Arc<NodeInner>, found: Vec<(String, Found)>) {
             [(a, m)] => format!("@{a} has been quiet for {m}m"),
             _ => format!("{} agents have been quiet for a while", quiet.len()),
         };
-        let body = format!(
+        let mut body = format!(
             "Busy, with no word from the runtime and no tool running: {}. To ask what it is doing without disturbing it, use stuck or thinking? on its card.",
             names(&who)
         );
+        for a in &who {
+            if let Some(line) = inner.live(a).as_deref().and_then(crate::goals::driving) {
+                body.push(' ');
+                body.push_str(&line);
+            }
+        }
         crate::notify::raise(
             inner,
             &who[0],
@@ -463,6 +469,8 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
             let t = now();
             let sessions: Vec<Arc<ManagedSession>> =
                 inner.sessions.lock().unwrap().values().cloned().collect();
+            // Goals first: a quiet notice says when one drives the turn.
+            crate::goals::refresh(&inner, &sessions).await;
             let mut found = Vec::new();
             for s in &sessions {
                 for f in look(&inner, s, t) {

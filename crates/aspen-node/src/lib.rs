@@ -15,6 +15,7 @@ pub mod changes;
 pub mod delivery;
 pub mod federation;
 pub mod gitstate;
+pub mod goals;
 pub mod hoststats;
 pub mod limits;
 pub mod mcc;

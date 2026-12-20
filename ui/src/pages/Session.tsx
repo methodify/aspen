@@ -1,6 +1,7 @@
 import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { WatchLine } from "../watchMark";
+import { GoalChip } from "../goalMark";
 import { scoped } from "../profiles";
 import {
   createContext,
@@ -3886,6 +3887,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               {" · "}
             </button>
           )}
+          {!subagent && <GoalChip goal={agent?.summary?.goal} />}
           {busy ? (
             <>
               <span className="working">

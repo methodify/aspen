@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { GoalPip } from "./goalMark";
 import { scoped } from "./profiles";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
@@ -334,6 +335,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
         {(a.activities?.running ?? 0) > 0 && (
           <span className="rail-activity-pip" title={`${a.activities!.running} background ${a.activities!.running === 1 ? "activity" : "activities"} running: subagents, tasks, workflows`} aria-label="background activity running" />
         )}
+        <GoalPip goal={a.summary?.goal} />
         {a.pending > 0 && (
           <span className="badge-count" title={`${a.pending} ${a.pending === 1 ? "message" : "messages"} not yet delivered: a notice waits for the agent's next turn, and goes in with the next message it gets`}>
             {a.pending}
