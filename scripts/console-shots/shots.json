@@ -443,7 +443,7 @@
   "wait": 9000,
   "w": 1440,
   "h": 900,
-  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='⋯')?.click();"
+  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='\u22ef')?.click();"
  },
  {
   "name": "d-palette",
@@ -624,6 +624,30 @@
    "aspen.board.tabsPinned": "0"
   },
   "js": "document.querySelector('.project-views button')?.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));"
+ },
+ {
+  "name": "d-project-work",
+  "path": "/project/{project}?view=work",
+  "dark": true,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "l-project-work",
+  "path": "/project/{project}?view=work",
+  "dark": false,
+  "wait": 6000,
+  "w": 1440,
+  "h": 900
+ },
+ {
+  "name": "p-project-work",
+  "path": "/project/{project}?view=work",
+  "dark": true,
+  "wait": 6000,
+  "w": 390,
+  "h": 844
  },
  {
   "name": "p-project-brief",

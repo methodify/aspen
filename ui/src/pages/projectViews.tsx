@@ -38,6 +38,12 @@ const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   project_charter: (d) => (d.charter ? "the charter changed" : "the charter was cleared"),
   project_status: (d) => (d.to === "active" ? "the project resumed" : `the project was ${String(d.to)}`),
   project_renamed: (d) => `renamed from “${String(d.from)}”`,
+  work_changed: (d) => {
+    const st = String(d.status ?? "");
+    const who = d.assignee ? ` (@${bare(String(d.assignee))})` : "";
+    const verb = st === "done" ? "closed" : st === "in_progress" ? "in progress" : st === "blocked" ? "blocked" : st === "deferred" ? "deferred" : "open";
+    return `${String(d.id ?? "?")} ${verb}: ${String(d.title ?? "")}${who}`;
+  },
   project_deleted: () => "the project was deleted",
 };
 

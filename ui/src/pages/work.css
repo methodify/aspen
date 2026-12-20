@@ -40,3 +40,10 @@
 .work-orphans { display: flex; flex-direction: column; gap: 4px; }
 .work-take { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
 .work-take-switch { display: inline-flex; align-items: center; gap: 6px; color: var(--text-hi); }
+@media (max-width: 720px) {
+  .work-line { flex-wrap: wrap; padding: 4px 8px 8px; }
+  .work-title-btn { flex-basis: 100%; }
+  .work-row.open .work-title, .work-title { white-space: normal; }
+  .work-meta { margin-left: auto; flex-wrap: wrap; }
+  .work-detail { padding-left: 16px; }
+}
