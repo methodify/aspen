@@ -269,16 +269,17 @@ pub fn items(inner: &Arc<NodeInner>, project: &str) -> Vec<WorkItem> {
 
 /// Find an item by id in a project (a bare hex works too).
 pub fn find(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<WorkItem> {
+    // The id as given (an imported Beads id keeps its own prefix), else
+    // with `w-` added to bare hex.
     let id = id.trim();
-    let want = if id.starts_with("w-") {
-        id.to_owned()
-    } else {
-        format!("w-{id}")
-    };
-    items(inner, project)
-        .into_iter()
+    let all = items(inner, project);
+    if let Some(w) = all.iter().find(|w| w.id == id) {
+        return Ok(w.clone());
+    }
+    let want = format!("w-{id}");
+    all.into_iter()
         .find(|w| w.id == want)
-        .ok_or_else(|| anyhow!("no item {want} in this project"))
+        .ok_or_else(|| anyhow!("no item {id} in this project"))
 }
 
 /// Ready items, best first: priority, then oldest.
@@ -317,6 +318,10 @@ pub fn next_for(
 
 fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
     inner.store.put_work(item)?;
+    // Something may have become ready for an idle member (§G4).
+    if item.status != "in_progress" {
+        crate::take::poke_project(inner, &item.project);
+    }
     let _ = inner.store.record_event(
         &format!("project:{}", item.project),
         "work_changed",
@@ -578,7 +583,7 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
 /// Claim an item (or `next`, the best ready one): in progress, on `who`.
 pub fn claim(inner: &Arc<NodeInner>, b: &Board, who: &str, id: &str) -> Result<WorkItem> {
     let mut item = if id.trim() == "next" {
-        next_for(inner, &b.id, who, false)
+        next_for(inner, &b.id, who, crate::take::assigned_only(b))
             .ok_or_else(|| anyhow!("nothing is ready for you in \u{201c}{}\u{201d}", b.name))?
     } else {
         find(inner, &b.id, id)?

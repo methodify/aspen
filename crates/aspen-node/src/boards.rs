@@ -204,6 +204,21 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
             say(agent, body.clone());
         }
     }
+    // Taking work turned on, or changed (§G4): idle members look again.
+    if let Some(b) = before {
+        let take = |x: &Board| {
+            x.settings.as_ref().map(|s| {
+                (
+                    s.get("take_work").cloned(),
+                    s.get("take").cloned(),
+                    s.get("take_agents").cloned(),
+                )
+            })
+        };
+        if take(b) != take(after) {
+            crate::take::poke_project(inner, &after.id);
+        }
+    }
     // The memory (§G2): what changed, to members who were already on it
     // (a new member reads it all in its briefing).
     if let Some(b) = before.filter(|_| !after.deleted) {

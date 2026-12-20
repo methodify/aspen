@@ -222,6 +222,7 @@ pub async fn serve(
         .route("/agents/{name}/mcp", get(get_mcp).post(post_mcp_add))
         .route("/agents/{name}/recap", post(post_recap))
         .route("/agents/{name}/glance", post(post_glance))
+        .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
         .route("/agents/{name}/processes", get(get_processes))
         .route("/agents/{name}/processes/stop", post(post_process_stop))
@@ -2288,7 +2289,11 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
             (Some(m), Some(dd)) => aspen_node::plugins::updates_for(dd, &m.plugins),
             _ => Vec::new(),
         },
-        "summary": live.as_ref().map(|m| aspen_node::node::summary_json(m)),
+        "summary": live.as_ref().map(|m| {
+            let mut v = aspen_node::node::summary_json(m);
+            v["take"] = aspen_node::take::state_json(&s.node.inner, &a.name);
+            v
+        }),
         "git": aspen_node::gitstate::get(&a.repo),
         "last_exit_code": a.last_exit_code,
         "last_exit_at": a.last_exit_at,
@@ -8568,6 +8573,28 @@ async fn post_glance(State(s): S, AgentName(name): AgentName) -> impl IntoRespon
     match aspen_node::watchdog::glance(&s.node.inner, &name).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct TakeBody {
+    choice: String,
+}
+
+/// POST /api/agents/{name}/take `{choice: "on"|"off"|"project"}` — whether
+/// the agent takes ready work when idle, on every project it is on
+/// (PROPOSALS-2026-12-G §G4).
+async fn post_take(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(b): Json<TakeBody>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "take", &bare, json!({ "choice": b.choice })).await;
+    }
+    match aspen_node::take::set_choice(&s.node.inner, &name, &b.choice) {
+        Ok(n) => Json(json!({ "ok": true, "projects": n })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }
 }
 

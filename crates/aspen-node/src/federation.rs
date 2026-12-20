@@ -1142,7 +1142,11 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
                     TurnState::Idle => "idle",
                     TurnState::Busy => "busy",
                 }),
-                "summary": live.as_ref().map(|s| crate::node::summary_json(s)),
+                "summary": live.as_ref().map(|s| {
+                    let mut v = crate::node::summary_json(s);
+                    v["take"] = crate::take::state_json(inner, &s.name);
+                    v
+                }),
                 "activities": live.as_ref().map(|m| m.activity_counts.lock().unwrap().clone()),
                 "harness": a.harness,
                 "last_active": inner.last_active(a),
@@ -2368,6 +2372,11 @@ async fn serve_api_req(
         }
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
+        "take" => {
+            let choice = body.get("choice").and_then(|v| v.as_str()).unwrap_or("");
+            let n = crate::take::set_choice(&node.inner, agent, choice)?;
+            Ok(json!({ "ok": true, "projects": n }))
+        }
         "mcp_reconnect" => {
             node.mcp_reconnect(
                 agent,

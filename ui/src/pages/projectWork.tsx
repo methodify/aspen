@@ -34,7 +34,17 @@ function waitingOn(w: WorkItem, all: WorkItem[]): string[] {
   });
 }
 
-export function WorkView({ board, members, readOnly }: { board: Board; members: string[]; readOnly: boolean }) {
+export function WorkView({
+  board,
+  members,
+  readOnly,
+  onSettings,
+}: {
+  board: Board;
+  members: string[];
+  readOnly: boolean;
+  onSettings: (patch: Partial<NonNullable<Board["settings"]>>) => void;
+}) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("open");
@@ -183,6 +193,24 @@ export function WorkView({ board, members, readOnly }: { board: Board; members: 
           </button>
         )}
       </div>
+      {!readOnly && (
+        <div className="work-take">
+          <label className="work-take-switch" title="When on, an idle member gets its next item from here and starts on it. An agent's own ⋯ menu can override this.">
+            <input type="checkbox" checked={!!board.settings?.take_work} onChange={(e) => onSettings({ take_work: e.target.checked })} />
+            Members take ready work when idle
+          </label>
+          <Segmented<"assigned_then_ready" | "assigned_only">
+            label="what members take"
+            value={board.settings?.take === "assigned_only" ? "assigned_only" : "assigned_then_ready"}
+            onChange={(v) => onSettings({ take: v })}
+            items={[
+              { id: "assigned_then_ready", label: "Assigned, then ready", title: "Items assigned to the agent first, then unassigned ready items by priority" },
+              { id: "assigned_only", label: "Assigned only", title: "Only items assigned to the agent" },
+            ]}
+          />
+          <span className="mono-meta">{board.settings?.take_work ? "one item at a time per agent; permission prompts apply as always" : "off: agents take items only when you or they claim them"}</span>
+        </div>
+      )}
       {err && <div className="error-bar">{err}</div>}
       {note && <div className="work-note mono-meta">{note}</div>}
       {items === null ? (

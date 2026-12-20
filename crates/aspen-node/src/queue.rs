@@ -28,8 +28,15 @@ pub fn recount(inner: &Arc<NodeInner>, sess: &ManagedSession) {
 pub fn after_turn(inner: Arc<NodeInner>, sess: Arc<ManagedSession>) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(AFTER_TURN_MS)).await;
-        if let Err(e) = deliver_next(&inner, &sess.name).await {
-            tracing::warn!(agent = %sess.name, err = %e, "queued message not sent");
+        match deliver_next(&inner, &sess.name).await {
+            // Nothing queued: the next work item, if it takes work (§G4).
+            Ok(false) => {
+                if let Err(e) = crate::take::after_idle(&inner, &sess.name).await {
+                    tracing::warn!(agent = %sess.name, err = %e, "next work item not sent");
+                }
+            }
+            Ok(true) => {}
+            Err(e) => tracing::warn!(agent = %sess.name, err = %e, "queued message not sent"),
         }
     });
 }
@@ -71,7 +78,7 @@ pub async fn deliver_next(inner: &Arc<NodeInner>, name: &str) -> Result<bool> {
 /// a message written during a turn for its next request, and takes it up
 /// on its own when the turn ends. Sending then would join that turn. The
 /// turn it starts ends with another `after_turn`.
-fn settled(inner: &Arc<NodeInner>, sess: &ManagedSession) -> bool {
+pub(crate) fn settled(inner: &Arc<NodeInner>, sess: &ManagedSession) -> bool {
     let now = crate::store::now_epoch();
     let Some(idle) = sess.summary.lock().unwrap().idle_since else {
         return false;

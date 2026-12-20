@@ -3388,6 +3388,23 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               }}
             />
           )}
+          {agent?.summary?.take && !subagent && (
+            <MenuField label="takes ready work" hint="When on, it gets its next item from its project's Work view each time it goes idle. As the project says follows the project's setting.">
+              <select
+                className="ctl-select"
+                value={agent.summary.take.choice === "mixed" ? "project" : agent.summary.take.choice}
+                onChange={(e) =>
+                  void api
+                    .take(name, e.target.value as "on" | "off" | "project")
+                    .catch((err) => setCtlError(err instanceof Error ? err.message : "could not change it"))
+                }
+              >
+                <option value="project">as the project says{agent.summary.take.choice === "project" ? ` (${agent.summary.take.on ? "on" : "off"})` : ""}</option>
+                <option value="on">on</option>
+                <option value="off">off</option>
+              </select>
+            </MenuField>
+          )}
           <MenuField label="model" hint={`switch model — takes effect next turn${modelInUse ? `; the latest reply came from ${modelInUse}` : ""}`}>
           <select
             className="ctl-select"

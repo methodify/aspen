@@ -1317,7 +1317,12 @@ export default function BoardPage() {
         </div>
       ) : view === "work" ? (
         <div className="project-view">
-          <WorkView board={board} members={members.map((m) => m.agent)} readOnly={locked} />
+          <WorkView
+            board={board}
+            members={members.map((m) => m.agent)}
+            readOnly={locked}
+            onSettings={(patch) => update((b) => ({ ...b, settings: { ...(b.settings ?? {}), ...patch } }))}
+          />
         </div>
       ) : view === "files" ? (
         <div className="project-view">

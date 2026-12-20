@@ -38,3 +38,5 @@
 .work-form { min-width: min(560px, 80vw); }
 .work-orphan { color: var(--sig-normal); border-color: var(--sig-normal); }
 .work-orphans { display: flex; flex-direction: column; gap: 4px; }
+.work-take { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; }
+.work-take-switch { display: inline-flex; align-items: center; gap: 6px; color: var(--text-hi); }

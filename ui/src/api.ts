@@ -1152,6 +1152,8 @@ export interface WorkSummary {
   queued?: number;
   /** The watchdog's mark and the last "stuck or thinking?" answer (§G3). */
   watch?: WatchState | null;
+  /** Whether it takes ready work when idle (§G4); null when on no project. */
+  take?: { choice: "on" | "off" | "project" | "mixed"; on: boolean } | null;
 }
 export interface WatchMark {
   kind: "quiet" | "tool" | "retrying";
@@ -2312,6 +2314,8 @@ export const api = {
     post<{ ok: boolean }>("/api/memory/resolve", { node: c.node, repo: c.repo, rel: c.rel, copy: c.copy, choice }),
   agentReplica: (name: string) => request<{ replica: ReplicaInfo | null; home_up: boolean }>(`/api/agents/${enc(name)}/replica`),
   /** The harness's own one-line recap (PROPOSALS-2026-09-C.md §1); 409 while busy, 501 without one. */
+  /** Whether the agent takes ready work when idle, on all its projects (§G4). */
+  take: (name: string, choice: "on" | "off" | "project") => post<{ ok: boolean; projects: number }>(`/api/agents/${enc(name)}/take`, { choice }),
   /** "Stuck or thinking?": one line from a side copy of the agent (§G3). */
   glance: (name: string) => post<{ text: string; at: number }>(`/api/agents/${enc(name)}/glance`, {}),
   recap: (name: string) => post<{ text: string; took_ms: number; at: number }>(`/api/agents/${enc(name)}/recap`, {}),
