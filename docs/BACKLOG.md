@@ -43,6 +43,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-20: goals in the console (v0.67.3)
+
+- Asked for: a way to tell whether a Claude session has an active `/goal`. The node reads Claude Code's `goal_status` entries from the transcript every 30 seconds (a goal keeps its turn from ending) into `summary.goal`. The session's status line shows **goal active**; its hover text gives the goal's text, when it was set, the checks so far, and the last check's reason. Agents in the sidebar with an active goal get a small mark, and a notice says when a goal is met (time and tokens) or cleared. The watchdog's quiet notice says when a goal keeps the turn going.
+
 ## Shipped — 2026-12-20: project work on real traffic (v0.67.2)
 
 - Fixes from running slate G on the aspen project itself.
