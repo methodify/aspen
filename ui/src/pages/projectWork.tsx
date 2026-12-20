@@ -21,6 +21,8 @@ const STATUS_LABEL: Record<WorkStatus, string> = {
 };
 
 const bare = (n: string) => (n === "operator" ? "you" : `@${n.split("@")[0]}`);
+/** An agent as the ledger names it: name@repo, without the node. */
+export const agentKey = (n: string) => n.split("@").slice(0, 2).join("@");
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -98,15 +100,17 @@ export function WorkView({
           return w.status === "done";
       }
     });
-    if (who) l = l.filter((w) => (who === "-" ? !w.assignee : w.assignee === who));
+    if (who) l = l.filter((w) => (who === "-" ? !w.assignee : (w.assignee ? agentKey(w.assignee) : "") === who));
     return [...l].sort((a, b) =>
       filter === "done" ? b.edited - a.edited : a.priority - b.priority || a.at - b.at,
     );
   }, [all, filter, who]);
 
   const assignees = useMemo(() => {
-    const s = new Set<string>(members);
-    for (const w of all) if (w.assignee) s.add(w.assignee);
+    // Members come as name@repo@node and the ledger keeps name@repo, so
+    // one agent would show twice; keep one entry for each name@repo.
+    const s = new Set<string>(members.map(agentKey));
+    for (const w of all) if (w.assignee) s.add(agentKey(w.assignee));
     return [...s].sort();
   }, [all, members]);
 
@@ -331,13 +335,13 @@ function WorkRow({
           ) : (
             <select
               className="work-assignee"
-              value={w.assignee ?? ""}
+              value={w.assignee ? agentKey(w.assignee) : ""}
               onChange={(e) => void onSave({ assignee: e.target.value })}
               aria-label="assignee"
               title="who it is for"
             >
               <option value="">nobody</option>
-              {[...new Set([...assignees, "operator", ...(w.assignee ? [w.assignee] : [])])].map((a) => (
+              {[...new Set([...assignees, "operator"])].map((a) => (
                 <option key={a} value={a}>{bare(a)}</option>
               ))}
             </select>
