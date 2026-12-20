@@ -223,21 +223,26 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
     // (a new member reads it all in its briefing).
     if let Some(b) = before.filter(|_| !after.deleted && crate::projects::memory_on(after)) {
         let lines = crate::project_memory::changes(b, after);
-        if !lines.is_empty() {
-            let body = format!(
-                "[project] The memory of \u{201c}{name}\u{201d} changed:\n{}",
-                lines
-                    .iter()
-                    .map(|l| format!("- {l}"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            );
-            for agent in new
+        // Each member hears of the changes others made, not its own.
+        for agent in new
+            .iter()
+            .filter(|a| local.contains(*a) && old.contains(*a))
+        {
+            let theirs: Vec<String> = lines
                 .iter()
-                .filter(|a| local.contains(*a) && old.contains(*a))
-            {
-                say(agent, body.clone());
+                .filter(|(by, _)| !crate::project_memory::same_agent(by, agent))
+                .map(|(_, l)| format!("- {l}"))
+                .collect();
+            if theirs.is_empty() {
+                continue;
             }
+            say(
+                agent,
+                format!(
+                    "[project] The memory of \u{201c}{name}\u{201d} changed:\n{}",
+                    theirs.join("\n")
+                ),
+            );
         }
     }
     // Membership.

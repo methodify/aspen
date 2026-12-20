@@ -231,26 +231,53 @@ fn save(inner: &Arc<NodeInner>, b: &Board, note: Value) -> Result<(), String> {
     Ok(())
 }
 
-/// What changed between two copies of the notes, as notice lines.
-pub fn changes(before: &Board, after: &Board) -> Vec<String> {
+/// What changed between two copies of the notes: (who made the change,
+/// notice line).
+pub fn changes(before: &Board, after: &Board) -> Vec<(String, String)> {
     let old = notes(before);
     let new = notes(after);
     let mut out = Vec::new();
     for n in &new {
         match old.iter().find(|o| o.key == n.key) {
-            None => out.push(format!("added {}", n.line().trim_start_matches("- "))),
-            Some(o) if o.text != n.text || o.kind != n.kind => {
-                out.push(format!("changed {}", n.line().trim_start_matches("- ")))
-            }
+            None => out.push((
+                n.by.clone(),
+                format!("added {}", n.line().trim_start_matches("- ")),
+            )),
+            Some(o) if o.text != n.text || o.kind != n.kind => out.push((
+                n.by.clone(),
+                format!("changed {}", n.line().trim_start_matches("- ")),
+            )),
             _ => {}
         }
     }
     for o in &old {
         if !new.iter().any(|n| n.key == o.key) {
-            out.push(format!("forgot {}", o.key));
+            // The removed record says who forgot it.
+            let by = after
+                .memory
+                .as_ref()
+                .and_then(|m| m.as_array())
+                .into_iter()
+                .flatten()
+                .find(|v| {
+                    v.get("key")
+                        .or_else(|| v.get("id"))
+                        .and_then(|k| k.as_str())
+                        == Some(o.key.as_str())
+                })
+                .and_then(|v| v.get("by").and_then(|b| b.as_str()))
+                .unwrap_or("?")
+                .to_owned();
+            out.push((by, format!("forgot {}", o.key)));
         }
     }
     out
+}
+
+/// Whether two addresses name one agent: name@repo, with or without a node.
+pub fn same_agent(a: &str, b: &str) -> bool {
+    let key = |x: &str| x.splitn(3, '@').take(2).collect::<Vec<_>>().join("@");
+    key(a) == key(b)
 }
 
 #[cfg(test)]
@@ -263,6 +290,31 @@ mod tests {
             "memory": memory, "settings": settings,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn changes_say_who_made_them() {
+        let before = board(
+            json!([
+                { "id": "a", "key": "a", "text": "one", "by": "x@r", "at": 1.0 },
+                { "id": "b", "key": "b", "text": "two", "by": "x@r", "at": 1.0 },
+            ]),
+            None,
+        );
+        let after = board(
+            json!([
+                { "id": "a", "key": "a", "text": "one!", "by": "y@r@n", "at": 1.0, "edited": 2.0 },
+                { "id": "b", "key": "b", "text": "two", "by": "z@r", "at": 1.0, "edited": 3.0, "removed": true },
+                { "id": "c", "key": "c", "text": "three", "by": "x@r", "at": 4.0 },
+            ]),
+            None,
+        );
+        let c = changes(&before, &after);
+        let by: Vec<&str> = c.iter().map(|(b, _)| b.as_str()).collect();
+        assert_eq!(by, ["y@r@n", "x@r", "z@r"]);
+        assert!(c[2].1.starts_with("forgot b"));
+        assert!(same_agent("y@r@n", "y@r"));
+        assert!(!same_agent("y@r", "y@s"));
     }
 
     #[test]
@@ -333,12 +385,12 @@ mod tests {
         );
         let c = changes(&a, &b);
         assert_eq!(c.len(), 2);
-        assert!(c[0].starts_with("changed k"));
-        assert!(c[1].starts_with("added n"));
+        assert!(c[0].1.starts_with("changed k"));
+        assert!(c[1].1.starts_with("added n"));
         assert_eq!(
             changes(&b, &a)
                 .iter()
-                .filter(|l| l.starts_with("forgot n"))
+                .filter(|l| l.1.starts_with("forgot n"))
                 .count(),
             1
         );
