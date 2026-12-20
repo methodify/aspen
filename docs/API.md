@@ -75,6 +75,8 @@ whoever messaged you are always allowed.
 | `GET /api/push/subscriptions` | — | `{ subscriptions: [{ id, console, endpoint, kinds, created_at, last_ok, last_error }] }` | what is registered here |
 | `GET /api/history?from=&to=&agent=&n=&mesh=` | — | `{ from, to, self, events: FleetEvent[], messages }` | the fleet timeline: events (`ask` with from=operator/bus, `turn` with duration/cost/reply, `tool`, `prompt`, `exit`, `spawn`/`revive`/`branch`) plus bus rows in the window, this node and reachable peers, each tagged with `node`; defaults to the last 24h |
 | (any `/api/agents/{name}…`) | — | — | `bare@repo@<this node's mesh identity>` collapses to `bare@repo` before routing (v0.25.1): a board or link made on another node names agents fully qualified |
+| `POST /api/agents/{name}/glance` | `{}` | `{ text, at }` | "stuck or thinking?": one line from a side copy of the agent, which is not disturbed (Claude: a one-shot fork saved nowhere; Codex: its ephemeral fork); 409 for agy or when it fails. The answer also shows in `summary.watch.glance` until the turn ends (PROPOSALS-2026-12-G §G3) |
+| `POST /api/agents/{name}/take` | `{choice: "on"\|"off"\|"project"}` | `{ ok, projects }` | whether the agent takes ready work when idle, on every project it is on (§G4); `summary.take` is `{choice, on}` |
 | `POST /api/agents/{name}/recap` | `{}` | `{ text, took_ms, at }` | the harness's own one-line recap (Claude `/recap`), nothing entering the conversation; 409 mid-turn or with one in flight, 501 for a harness without one (CATCH_UP_AND_SEARCH.md) |
 | `GET /api/search?q=&limit=&repo=&mesh=` | — | `{ q, sessions: [{ node, session_id, repo, repo_handle, agent, harness, title, modified, replica, home, hits: [{ uuid, role, timestamp, snippet: {before, match, after} }] }], scanned, nodes, nodes_failed, took_ms }` | text search over every session this node holds and every up peer's, newest first, ≤5 hits per session (CATCH_UP_AND_SEARCH.md §3) |
 | `GET /api/node/autostart?node=` | — | `{ supported, kind, enabled, unit, path, supervised, supervisor }` | auto-start at login as the user (AUTOSTART.md); `GET /api/node` carries the same under `autostart` |
@@ -312,6 +314,20 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     pinned returns its pin). `DELETE /api/boards/{id}/pins/{pid}` unpins. Boards carry `pins`, a set
     merged by id like `decisions` (an unpin is `removed` with a later `edited`); a project save
     drops `pins`.
+  - Work (v0.67, PROPOSALS-2026-12-G §G1): `GET /api/boards/{id}/work` — `{items: [WorkItem]}`,
+    each with `ready` and, when in progress with its assignee stopped, `nobody_on_it`.
+    `POST /api/boards/{id}/work {title, body?, kind?, priority?, assignee?, blocks?}` adds one;
+    `POST /api/boards/{id}/work/{wid}` patches it (`title`, `body`, `note` (appended), `kind`,
+    `priority`, `status`, `reason`, `assignee` (`""` clears), `blocks`, `parent`, `labels`,
+    `defer_until`, `deleted`). `POST …/work/import {jsonl}` brings in Beads items
+    (`{added, updated}`); `GET …/work/export` returns Beads JSONL. Mesh: roster `work_digest`, op
+    `project_work`.
+  - Memory (§G2): `GET /api/boards/{id}/memory` — `{notes: [{key, text, type, by, at, edited,
+    carried}], bytes, budget, left_out}`; `POST …/memory {key, text, type?}` remembers (the same
+    key replaces); `POST …/memory/forget {key}`. Boards carry `memory`, a set merged by id; a
+    project save drops it.
+  - Settings (§G3, §G4): `watch_quiet_min`, `watch_tool_min`, `take_work`, `take`
+    (`assigned_then_ready` | `assigned_only`), `take_agents` (`{agent: bool}`), `memory_budget`.
   - `GET /api/boards/{id}/activity` gathers the team thread from every reachable peer (mesh op
     `project_activity`).
   - Mesh: roster field `project_files_digest`; ops `project_files` (the manifest),

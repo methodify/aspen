@@ -181,3 +181,70 @@ cheap either way:
    item is the operator's.
 5. **Beads import and export.** In this slate (recommended; small), or later.
 6. **Stuck or thinking?** In this slate as a button (recommended), or later.
+
+## As built (2026-12-19)
+
+- **G1.** The ledger is `work.rs`, one row per item in the table `project_work`, synced by its own
+  roster digest (`work_digest`) and op (`project_work`). Fields merge one by one by hybrid-clock
+  stamp; `assignee`, `claimed_on` and `claimed_at` merge as one group, and of two claims made on
+  different nodes the earlier wins, as the decision said. A node whose agent lost a claim, or was
+  handed an item, tells it with an ambient notice. Ids are `w-` and four or more hex characters
+  that grow on a clash; an imported Beads item keeps its own id (`bd-1`), and every tool accepts
+  it as given. The agent tools are `work_list` (ready, mine or all, with filters), `work_get`,
+  `work_add`, `work_update` (a note is appended with the author and the time), `work_claim` (an
+  id, or `next`) and `work_close` (it reports items that became ready). The console's **Work**
+  tab on the project page filters by status and assignee, adds items in a dialog, changes status,
+  assignee, priority and kind in place, and imports and exports Beads JSONL (status `closed` ↔
+  `done`; `blocks`, `parent-child` and `discovered-from` dependencies; description, design,
+  acceptance criteria and notes folded into the body). `project_get` gives each agent a work line
+  and its own open items.
+- **G2.** Memory is a set field on the board (`Board.memory`), merged by id like the decisions; a
+  note's id is its key, normalized (lower case, spaces as dashes), so the same key remembered on
+  two nodes is one note. Start instructions carry the newest notes that fit the budget (4,000
+  bytes, `settings.memory_budget`), oldest first, with a line saying how many were left out; a
+  member added later gets them in its briefing. A change reaches running members as one ambient
+  notice listing what was added, changed or forgotten. The **Memory** card in Brief shows the
+  bytes against the budget, warns past 80%, marks notes left out of start instructions, and adds,
+  edits and forgets notes. A console write to the board can't touch memory; it goes through
+  `/memory`.
+- **G3.** The watchdog is `watchdog.rs`: every runtime event passes through it in the session's
+  pump (the time, tool calls in flight from `ToolUse` to `ToolResult`, API retries from Claude's
+  `api_retry` and Codex's retrying errors), and a 30-second loop looks at busy sessions that are
+  not paused, not asking the operator and not in a recap. It skips `Agent`, `Task` and `Workflow`
+  for long tools, since those run as long as the work they start. One notice per kind per look
+  (`watch`, gathered like the usage-limit notice), once per stretch. An exit mid-turn raises
+  `watch` in place of `exited`, except when the operator stopped it or the node is going down. The
+  project-quiet notice (`project_quiet`, B-5) comes from the node whose member ran last, a minute
+  after the last member stopped running, with each member's state and the first line of its
+  last reply. The mark shows on the Now card, the working-set row, Brief's team list and the
+  status line. **Stuck or thinking?** asks Codex's ephemeral fork; for Claude it runs
+  `claude -p --resume <session> --fork-session --no-session-persistence --tools ""`, which reads
+  the transcript as it stands, even mid-turn, and saves nothing (about 11 seconds on the rig).
+  agy has no side copy, so the button is hidden for it. Thresholds come from the lowest any of
+  the agent's projects sets (`watch_quiet_min`, `watch_tool_min`; the project ⋯ menu steps
+  through them). **Nobody on it**: the Work list flags an in-progress item whose assignee is
+  stopped, and Brief's Work card lists those items; nothing moves on its own.
+- **G4.** `take.rs`. The node looks after the slate F queue has had its turn (the queue's own
+  gates: idle and settled, not paused, no open prompt, nothing queued), and again when something
+  on the project may have become ready or the setting changed. It claims the item and sends
+  it as an ordinary message that names the item and says how to close it; if the send fails, the
+  item goes back to open. The settings are `take_work`, `take` (`assigned_then_ready` or
+  `assigned_only`) and `take_agents` (per agent: true or false; absent means as the project
+  says). `work_claim next` follows `take` too. On the rig, a Claude agent took four items in turn
+  by priority (it set the one with no details to blocked, with a reason) and stopped when none
+  was left.
+
+**The project as the root: evidence.** Where an agent is on several projects, the slate had to
+choose, and each choice cost something:
+
+- Taking work goes through its projects in the order the node lists them and takes the first
+  ready item; there is no ranking across projects. "One item in progress" counts across all of
+  them.
+- The per-agent take choice in the agent's ⋯ menu writes to every project it is on, because the
+  menu has no good way to ask which. Different choices on different projects read as "as the
+  project says" there.
+- The watchdog's thresholds are the lowest of its projects', since a session has one clock.
+- Start instructions carry the notes of every project it is on, each under its own heading,
+  each within its own budget, so the total grows with the number of projects.
+
+With one project per agent, none of these comes up.

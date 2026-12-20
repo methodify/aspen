@@ -351,3 +351,24 @@ and only links that node approved are synced. A delete made on the mesh waits fo
 it before the folder's copy goes (unless the link mirrors deletes); a delete made in the folder
 reaches the project. Office lock files, OneDrive's conflict copies, and cloud-only placeholders
 are left out; a linked folder has its own size limit (2 GB by default).
+
+## 15. Project work (v0.67, PROPOSALS-2026-12-G)
+
+A project holds its team's work, its memory, and a watch over its members.
+
+- **Work.** The **Work** tab lists the project's items: what to do, with a priority (0 is most
+  urgent), a kind (task, bug or question), who it is for, what it waits on, and notes. An item is
+  ready when it is open, nothing open blocks it, and it is not deferred. Members list, add, claim,
+  update and close items with the `work_*` tools; you do it in the tab. Items sync to every node.
+  To bring in a Beads project, use **import from Beads…** with its `issues.jsonl`; **export**
+  downloads the items in the same format.
+- **Taking work.** To have members start on the next item themselves, turn on **members take
+  ready work when idle** in the Work tab or the project ⋯ menu, and choose what they take:
+  assigned, then ready, or assigned only. An agent's ⋯ menu can set it on or off for that agent.
+- **Memory.** Notes the team keeps (Brief → **Memory**, or `project_remember`): every member
+  carries them in its start instructions, within a budget. Past the budget the oldest are left
+  out of the instructions, and `project_recall` still finds them.
+- **The watch.** A member that may be stuck shows a mark (`quiet 16m`, `Bash running 40m`,
+  `retrying ×4`) on its card, row and status line, with **stuck or thinking?** beside it, and you
+  get a notice. When the last running member stops, you get one notice for the project. The
+  project ⋯ menu sets when a member counts as quiet and when a tool call counts as long.

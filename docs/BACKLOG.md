@@ -20,12 +20,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-8 | sessions + console | **Codex activity ledger.** `collabAgentToolCall` / `subAgentActivity` items show as tool cards; fold them into the activity ledger (ACTIVITY.md) with counts and a drawer, and read the agent threads' rollouts. | HARNESSES.md §6 |
 | H-11 | sessions | **Incremental activity derive.** The ledger is rebuilt from the whole transcript whenever it changed; keep the last offset and parse only the appended tail. Cached at turn boundaries since v0.23.2, so this is cost, not correctness. | aspen-claude `activity.rs` |
 | N-1 | servicing | **A supervisor for the daemon.** The `aspen up -d` parent stays as a watchdog: ping, and on silence take a thread dump and restart; peers show a deaf node as such. Parked 2026-09-09: two hangs were bugs, now fixed; revisit if it recurs. | SERVICING.md "Diagnosing a hang" |
-| B-5 | console + sessions | **Tell me when a board goes quiet.** A per-board notice when its last busy member goes idle (or a member exits), so a team can be left alone and called back. | BOARDS.md §10 |
 | B-6 | console | **A board's spend.** Usage rolled up per board (its members' window cost and tokens) on the board header and the Usage page's grouping. | USAGE.md |
 | X-6 | console + protocol | **Chunked bundle transfer through the relay.** Download and upload an `.aspen-repo` from a console on the relay in small sealed pieces (resumable), so a phone on cellular can export or import; today a relay console works with paths on the node. | BUNDLES.md §5 |
 | I-1 | node + console | **Transcript images by reference.** Inline base64 images are about half a long session's history bytes; serve them as `{media_type, ref}` with a `GET …/image` endpoint (through the tunnel as blob URLs), so a page carries text and images load as they scroll into view. | API.md transcript |
 | I-2 | node + console | **Tool inputs and results on demand.** The session that hit the relay cap (@impl@plank, 2026-10-04) was 79.6 MB: 69 MB tool inputs and results over ~20,000 Bash calls, 0.3 MB images. Send each tool call's input and result trimmed (a few hundred bytes) with a ref, and fetch the full text when a card is opened, so a page holds many more turns. | API.md transcript |
-| N-2 | sessions + console | **A queue per session.** Hand a session the next item when it goes idle, from a list the operator keeps or from the bus; pairs with templates and boards. | — |
 | N-3 | sessions + servicing | **Scheduled sessions.** A template plus a cron: "every morning, run triage in repo X on node Y." | PLUGINS.md §templates |
 | N-4 | console + sessions | **Budgets.** Usage is measured; nothing acts on it. A ceiling per repo or mesh with a notice at 80% and a stop at 100%. | USAGE.md |
 | N-5 | protocol + console | **A second operator.** Everything on the bus says "operator"; with a colleague on the mesh: identity, per-person names, and a watch / spawn permission split (console-as-peer certs carry most of it). | RELAY.md §11, MESHES.md |
@@ -42,10 +40,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 | ID | Area | What | Proposal |
 |---|---|---|---|
-| M-1 | projects | **Project memory.** A memory the members of a project share across nodes and repos, as native-feeling as each harness's own (Claude's, Codex's), so a lesson one member learns reaches the others; visible to and authorable by the operator. After the projects slate. | PROPOSALS-2026-11-A §4.6 |
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
+
+## Shipped — 2026-12-19: project work (queued)
+
+- Proposal 2026-12-G §G4; closes N-2. A project setting, **members take ready work when idle** (off unless you turn it on, in the Work view or the project ⋯ menu), with what members take: **assigned, then ready** (the default) or **assigned only**. An agent's ⋯ menu sets it on, off, or as the project says. When such an agent goes idle (not paused, not asking you, nothing queued), the node claims its next item and sends it as an ordinary message; one item in progress per agent, and permission prompts apply as always. Checked on the rig: an agent took four items in turn and stopped when none was left.
+- Proposal 2026-12-G §G3; closes B-5. A watchdog that tells you: a mark and a notice (new kind `watch`) when a busy agent has had no word from its runtime for 15 minutes with no tool running, when one tool call runs past 30 minutes, when the runtime keeps retrying its API calls, and when an agent exits in the middle of a turn. A paused agent, or one waiting on you, is not stuck. A notice (new kind `project_quiet`) when a project's last running member stops, with each member's state and last reply. **Stuck or thinking?** on a marked agent asks a side copy of it for one line, without disturbing it (Claude and Codex). In-progress items whose agent is stopped show **nobody on it**. Thresholds per project in the project ⋯ menu. Checked on the rig: a long tool call, an exit mid-turn, a project going quiet, and stuck or thinking? on a Claude agent mid-tool.
+- Proposal 2026-12-G §G2; closes M-1. Project memory: keyed notes every member carries in its start instructions, within a 4,000-byte budget (past it, the oldest are left out and stay reachable). Agents use `project_remember`, `project_recall` and `project_forget`; you use the **Memory** card in Brief. Running members hear of each change. Checked on the rig.
+- Proposal 2026-12-G §G1. A work ledger per project, synced to every node: items with a priority, a kind, an assignee, dependencies and notes. Agents use `work_list`, `work_get`, `work_add`, `work_update`, `work_claim` and `work_close`; you use the project's new **Work** tab. Of two claims on different nodes, the earlier wins. Import and export Beads JSONL. Checked on the rig.
 
 ## Shipped — 2026-12-19: agy, Google's Antigravity CLI, as a third runtime, experimental (v0.66.0)
 
@@ -774,7 +778,6 @@ Design: [PROPOSALS-2026-09.md](PROPOSALS-2026-09.md).
 | B-2 | console | Tool calls live while running, summary after, click to expand. | v0.10 |
 | B-3 | console + protocol | Open what the agent points at, from any node (the viewer). | v0.10 |
 | B-4 | console + sessions | Paste attachments inline. | v0.10 |
-| B-5 | protocol + sessions | Session migration over the mesh, phases 1–2 (MIGRATION.md). | v0.11 |
 | B-6 | console | Boards (BOARDS.md). | v0.12 |
 | B-7 | protocol + sessions + console | Plugins: a mesh-managed library, activated by scope (PLUGINS.md). | v0.13 |
 | B-8 | sessions + console | Activity: tasks, monitors, subagents, workflows (ACTIVITY.md). | v0.14 |
