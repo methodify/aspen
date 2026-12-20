@@ -15,6 +15,7 @@ pub mod native;
 pub mod normalize;
 pub mod session;
 pub mod store;
+pub mod usage;
 
 pub use adapter::AgyAdapter;
 pub use store::AcpStore;

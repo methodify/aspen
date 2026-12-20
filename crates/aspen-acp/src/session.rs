@@ -525,6 +525,33 @@ impl AcpSession {
     }
 
     /// One message from the agent. False once it has exited.
+    /// After a turn: has the model's usage limit run out? (§S5) One
+    /// answer from `agy usage` serves every agy agent for two minutes.
+    fn check_usage(self: &Arc<Self>) {
+        if self.flavor.harness() != aspen_core::Harness::Agy {
+            return;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let Some(name) = me.norm.lock().unwrap().model_name() else {
+                return;
+            };
+            let Some(v) = crate::usage::current().await else {
+                return;
+            };
+            if let Some((limit, resets_at)) =
+                crate::usage::exhausted(&crate::usage::buckets(&v), &name)
+            {
+                me.send(SessionEvent::UsageLimit {
+                    limit,
+                    blocked: true,
+                    resets_at,
+                })
+                .await;
+            }
+        });
+    }
+
     /// Ack the prompts agy has taken: the console's "sending…" and the bus
     /// trail's ingestion mark. Called on agy's next message, which comes
     /// after the node has recorded the input.
@@ -972,6 +999,7 @@ impl AcpSession {
             if !last {
                 return;
             }
+            me.check_usage();
             match r {
                 Ok(v) => {
                     let reason = v["stopReason"].as_str().unwrap_or("end_turn").to_owned();

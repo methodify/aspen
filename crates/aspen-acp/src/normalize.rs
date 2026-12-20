@@ -316,6 +316,24 @@ impl Norm {
     }
 
     /// Model and mode from the config options (`category` model / mode).
+    /// The current model's display name ("Gemini Neon"), as the config's
+    /// options name it.
+    pub fn model_name(&self) -> Option<String> {
+        let o = self
+            .config
+            .as_array()?
+            .iter()
+            .find(|o| o.get("category").and_then(|c| c.as_str()) == Some("model"))?;
+        let cur = o.get("currentValue")?.as_str()?;
+        o.get("options")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .find(|x| x.get("value").and_then(|v| v.as_str()) == Some(cur))
+            .and_then(|x| x.get("name").and_then(|n| n.as_str()))
+            .map(str::to_owned)
+    }
+
     pub fn read_config(&mut self) {
         for o in self.config.as_array().into_iter().flatten() {
             let cur = o
@@ -461,5 +479,15 @@ mod tests {
             u,
             json!({"input":10,"output":5,"cache_read":5,"cache_create":0})
         );
+    }
+
+    #[test]
+    fn names_the_current_model() {
+        let mut n = Norm::new("x-");
+        n.config = json!([{"category": "model", "currentValue": "gemini-4-neon", "id": "model",
+            "options": [{"name": "Gemini Neon", "value": "gemini-4-neon"}, {"name": "Gemini Carbon", "value": "gemini-4-carbon"}]}]);
+        assert_eq!(n.model_name().as_deref(), Some("Gemini Neon"));
+        n.config = Value::Null;
+        assert_eq!(n.model_name(), None);
     }
 }

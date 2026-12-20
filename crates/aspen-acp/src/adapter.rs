@@ -69,6 +69,7 @@ impl AgyAdapter {
         let bin = resolve(over);
         let mut store = AcpStore::new(Harness::Agy);
         if let Some(b) = &bin {
+            crate::usage::set_bin(b.clone());
             store = store.with_native(crate::native::NativeLister::new(flavor.clone(), b.clone()));
         }
         let me = AgyAdapter {
