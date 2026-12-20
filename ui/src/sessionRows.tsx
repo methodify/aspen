@@ -93,7 +93,10 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
   // Who can be moved here: every name in the repo; an earlier row's own
   // name first (moving it back), a branch's parent name first.
   const own = s.state === "earlier" && s.agent ? bare(s.agent) : s.branch_of ? bare(s.branch_of) : null;
-  const moveCandidates = isCurrent ? [] : [...new Set([...(own ? [own] : []), ...v.names])];
+  // Kept by agy itself (started outside Aspen): Aspen holds no transcript
+  // to branch a name onto until an agent picks it up.
+  const outside = s.harness === "agy" && s.entrypoint === "agy";
+  const moveCandidates = isCurrent || outside ? [] : [...new Set([...(own ? [own] : []), ...v.names])];
   const defaultMove = moveCandidates[0] ?? "";
   function openChooser() {
     setNewName(own ? suggestBranchName(own, v.names) : slugify(s.mcc_name ?? s.title));
@@ -110,8 +113,12 @@ export function SessionRow({ session: s, v, indent }: { session: SessionInfo; v:
         <span style={{ flex: 1 }} />
         <span className="sess-meta">
           {s.harness && s.harness !== "claude" && <span className="chip mono harness-chip" title={`a ${s.harness} session`}>{s.harness}</span>}
-          {s.entrypoint && s.entrypoint !== "aspen" && <span className="chip mono" title="which program wrote it">{s.entrypoint}</span>}
-          <span className="mono-meta">{s.user_messages} msg{s.user_messages === 1 ? "" : "s"}</span>
+          {s.entrypoint && s.entrypoint !== "aspen" && s.entrypoint !== s.harness && <span className="chip mono" title="which program wrote it">{s.entrypoint}</span>}
+          {outside ? (
+            <span className="mono-meta" title="started outside Aspen; resume it to bring it in">started in {s.harness}</span>
+          ) : (
+            <span className="mono-meta">{s.user_messages} msg{s.user_messages === 1 ? "" : "s"}</span>
+          )}
           <span className="mono-meta" title={new Date(s.modified * 1000).toLocaleString()}>{relTime(s.modified)}</span>
           <span className="mono-meta" title={s.session_id}>{s.session_id.slice(0, 8)}</span>
         </span>

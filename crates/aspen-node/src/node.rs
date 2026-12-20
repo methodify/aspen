@@ -828,7 +828,12 @@ pub fn clean_title(title: &str) -> String {
 pub fn sessions_json(inner: &Arc<NodeInner>, repo: &Path) -> serde_json::Value {
     use std::collections::HashMap;
     let mcc = crate::mcc::read(repo);
-    let rows = enumerate_all(inner, repo);
+    let mut rows = enumerate_all(inner, repo);
+    // Plus sessions a runtime keeps itself (agy's own list), to pick up.
+    for a in inner.adapters.values() {
+        rows.extend(a.store().enumerate_outside(repo));
+    }
+    rows.sort_by(|a, b| b.modified_epoch.total_cmp(&a.modified_epoch));
     let agents = inner.store.agents().unwrap_or_default();
     let mut current: HashMap<&str, Vec<&crate::store::AgentRow>> = HashMap::new();
     // Branches that have not taken a turn still point at their parent's

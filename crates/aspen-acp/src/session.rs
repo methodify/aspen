@@ -71,6 +71,9 @@ pub struct AcpSession {
     open_prompts: Mutex<HashSet<u64>>,
     turn_t0: Mutex<Option<Instant>>,
     last_text: Mutex<Option<String>>,
+    /// Prompts sent but not yet acked to the node: ACP doesn't echo a
+    /// prompt, so the ack goes out with agy's next message (§S2).
+    unacked: Mutex<Vec<String>>,
     broker: Arc<dyn PermissionBroker>,
     /// Requests from the agent still waiting on an answer: our key → its id.
     open_requests: Mutex<HashMap<String, Value>>,
@@ -336,6 +339,7 @@ impl AcpSession {
             open_prompts: Mutex::new(HashSet::new()),
             turn_t0: Mutex::new(None),
             last_text: Mutex::new(None),
+            unacked: Mutex::new(Vec::new()),
             broker,
             open_requests: Mutex::new(HashMap::new()),
             me: std::sync::OnceLock::new(),
@@ -442,6 +446,7 @@ impl AcpSession {
                 Some(Instant::now())
             }),
             last_text: Mutex::new(None),
+            unacked: Mutex::new(Vec::new()),
             broker,
             open_requests: Mutex::new(HashMap::new()),
             me: std::sync::OnceLock::new(),
@@ -520,7 +525,18 @@ impl AcpSession {
     }
 
     /// One message from the agent. False once it has exited.
+    /// Ack the prompts agy has taken: the console's "sending…" and the bus
+    /// trail's ingestion mark. Called on agy's next message, which comes
+    /// after the node has recorded the input.
+    async fn ack_prompts(&self) {
+        let uuids = std::mem::take(&mut *self.unacked.lock().unwrap());
+        for uuid in uuids {
+            self.send(SessionEvent::UserReplay { uuid }).await;
+        }
+    }
+
     async fn on_inbound(self: &Arc<Self>, m: Inbound) -> bool {
+        self.ack_prompts().await;
         match m {
             Inbound::Notification { method, params } => {
                 self.journal
@@ -923,6 +939,7 @@ impl AcpSession {
             let open: Vec<u64> = self.open_prompts.lock().unwrap().iter().copied().collect();
             h.memo("acp_prompts", json!(open));
         }
+        self.unacked.lock().unwrap().push(uuid.clone());
         self.watch_prompt(id, rx);
         Ok(uuid)
     }
@@ -936,6 +953,7 @@ impl AcpSession {
         let me = self.clone();
         tokio::spawn(async move {
             let r = me.rpc.settle("session/prompt", rx).await;
+            me.ack_prompts().await;
             match &r {
                 Ok(v) => me.journal.answer("session/prompt", id, Ok(v)),
                 Err(e) => me.journal.answer("session/prompt", id, Err(&e.to_string())),

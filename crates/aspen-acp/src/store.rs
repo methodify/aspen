@@ -96,6 +96,20 @@ pub fn history(lines: &[Value]) -> Vec<Value> {
                 if let Some(m) = msg.get("model").and_then(|m| m.as_str()) {
                     model = Some(m.to_owned());
                 }
+                // The session's config at setup (a picked-up session gets
+                // no model of the operator's choosing).
+                for o in msg
+                    .pointer("/setup/configOptions")
+                    .and_then(|c| c.as_array())
+                    .into_iter()
+                    .flatten()
+                {
+                    if o["category"] == "model" {
+                        if let Some(m) = o["currentValue"].as_str() {
+                            model = Some(m.to_owned());
+                        }
+                    }
+                }
             }
             "in" => {
                 // A prompt's answer: the turn's usage, or its error.
@@ -316,7 +330,7 @@ pub fn touched(lines: &[Value]) -> Vec<Touched> {
     out
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
     let c = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     a == b || c(a) == c(b)
 }
@@ -324,11 +338,22 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// The store for one ACP harness.
 pub struct AcpStore {
     pub harness: Harness,
+    /// The agent's own session list, for sessions started outside Aspen.
+    native: Option<crate::native::NativeLister>,
 }
 
 impl AcpStore {
     pub fn new(harness: Harness) -> AcpStore {
-        AcpStore { harness }
+        AcpStore {
+            harness,
+            native: None,
+        }
+    }
+
+    /// Also list the sessions the agent keeps itself (§S4).
+    pub fn with_native(mut self, lister: crate::native::NativeLister) -> AcpStore {
+        self.native = Some(lister);
+        self
     }
 
     fn dir(&self) -> PathBuf {
@@ -404,9 +429,39 @@ impl SessionStore for AcpStore {
         out.sort_by(|a, b| b.modified_epoch.total_cmp(&a.modified_epoch));
         Ok(out)
     }
+    /// Sessions started outside Aspen: the agent's own list, less the
+    /// ones journaled here (ours, or already picked up).
+    fn enumerate_outside(&self, repo: &Path) -> Vec<SessionInfo> {
+        let mut out = Vec::new();
+        if let Some(n) = &self.native {
+            for s in n.cached(repo) {
+                if self.path(&s.session_id).is_file() {
+                    continue;
+                }
+                out.push(SessionInfo {
+                    session_id: s.session_id,
+                    title: s.title,
+                    entrypoint: Some(self.harness.as_str().into()),
+                    modified_epoch: s.updated,
+                    // agy lists a session once it has a prompt; how many
+                    // isn't known without loading it. Lists skip rows
+                    // with none, so say one (the console shows "started
+                    // in agy" in place of the count).
+                    user_messages: 1,
+                    harness: self.harness,
+                });
+            }
+        }
+        out
+    }
     fn rehydrate(&self, _repo: &Path, sid: &str) -> Result<Vec<Value>> {
         Ok(history(
-            &journal::read(&self.path(sid)).with_context(|| format!("no journal for {sid}"))?,
+            &journal::read(&self.path(sid)).with_context(|| {
+                format!(
+                    "{} kept this session itself, so Aspen has no copy to show. Resume it as an agent to read it here.",
+                    self.harness.as_str()
+                )
+            })?,
         ))
     }
     fn rehydrate_after(&self, repo: &Path, sid: &str, after: &str) -> Result<(Vec<Value>, bool)> {

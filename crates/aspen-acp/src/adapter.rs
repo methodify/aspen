@@ -65,10 +65,16 @@ fn resolve_named(name: &str) -> Option<PathBuf> {
 
 impl AgyAdapter {
     pub fn new(over: Option<&str>) -> AgyAdapter {
+        let flavor: Arc<dyn Flavor> = Arc::new(Agy);
+        let bin = resolve(over);
+        let mut store = AcpStore::new(Harness::Agy);
+        if let Some(b) = &bin {
+            store = store.with_native(crate::native::NativeLister::new(flavor.clone(), b.clone()));
+        }
         let me = AgyAdapter {
-            flavor: Arc::new(Agy),
-            bin: resolve(over),
-            store: Arc::new(AcpStore::new(Harness::Agy)),
+            flavor,
+            bin,
+            store: Arc::new(store),
             version: Default::default(),
         };
         me.probe_version();

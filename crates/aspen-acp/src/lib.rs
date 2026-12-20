@@ -11,6 +11,7 @@ pub mod adapter;
 pub mod caps;
 pub mod flavor;
 pub mod journal;
+pub mod native;
 pub mod normalize;
 pub mod session;
 pub mod store;

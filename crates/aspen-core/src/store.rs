@@ -63,6 +63,13 @@ pub trait SessionStore: Send + Sync {
     /// When the session's main file was last written, epoch seconds.
     fn modified(&self, repo: &Path, session_id: &str) -> Option<f64>;
     fn enumerate(&self, repo: &Path) -> Result<Vec<SessionInfo>>;
+    /// Sessions the runtime keeps itself that `enumerate` can't see, for
+    /// the console's session list only: listing them may start the
+    /// runtime, so scans and search don't call this. Answers from a cache
+    /// and refreshes in the background (agy, PROPOSALS-2026-12-S §S4).
+    fn enumerate_outside(&self, _repo: &Path) -> Vec<SessionInfo> {
+        Vec::new()
+    }
     /// The whole conversation as rehydrated items (the console's HistoryItem shape).
     fn rehydrate(&self, repo: &Path, session_id: &str) -> Result<Vec<Value>>;
     /// Items after the user message with this ref, and whether it was found.
