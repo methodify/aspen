@@ -334,7 +334,11 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
         {(a.activities?.running ?? 0) > 0 && (
           <span className="rail-activity-pip" title={`${a.activities!.running} background ${a.activities!.running === 1 ? "activity" : "activities"} running: subagents, tasks, workflows`} aria-label="background activity running" />
         )}
-        {a.pending > 0 && <span className="badge-count">{a.pending}</span>}
+        {a.pending > 0 && (
+          <span className="badge-count" title={`${a.pending} ${a.pending === 1 ? "message" : "messages"} not yet delivered: a notice waits for the agent's next turn, and goes in with the next message it gets`}>
+            {a.pending}
+          </span>
+        )}
         <span className="col-end">{a.remote ? a.node : `#${a.channel}`}</span>
         <button
           type="button"
