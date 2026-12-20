@@ -1127,6 +1127,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
             <option value="">repo default</option>
             <option value="claude">claude</option>
             <option value="codex">codex</option>
+            <option value="agy">agy</option>
           </select>
         </label>
         <label className="pl-field">

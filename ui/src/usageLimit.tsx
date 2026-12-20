@@ -11,7 +11,7 @@ export const CONTINUE_TEXT = "Your usage limit has reset. Continue where you lef
 
 /** "Claude's 5-hour limit". */
 export function limitName(l: UsageLimitState, harness?: Harness | string | null): string {
-  const who = harness === "codex" ? "Codex" : "Claude";
+  const who = harness === "codex" ? "Codex" : harness === "agy" ? "agy" : "Claude";
   const what =
     l.limit === "five_hour"
       ? "5-hour limit"

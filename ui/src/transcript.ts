@@ -507,11 +507,18 @@ export function toolSummary(input: unknown): string {
     "host",
     "description",
     "prompt",
+    // agy names its inputs in PascalCase and adds its own one-line summary.
+    "commandline",
+    "absolutepath",
+    "targetfile",
+    "toolsummary",
   ];
   const r = asRecord(input);
   if (r) {
+    const lower: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(r)) lower[k.toLowerCase()] ??= v;
     for (const k of KEYS) {
-      const v = r[k];
+      const v = r[k] ?? lower[k];
       if (typeof v === "string" && v.trim()) {
         const line = v.trim().split("\n")[0]!;
         return line.length > 80 ? line.slice(0, 77) + "…" : line;

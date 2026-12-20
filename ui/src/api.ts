@@ -74,7 +74,7 @@ export interface SearchResult {
   took_ms: number;
 }
 
-export type Harness = "claude" | "codex";
+export type Harness = "claude" | "codex" | "agy";
 
 /** What a harness can do; every flag gates a control (HARNESSES.md §1). */
 export interface HarnessCapabilities {

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type HistoryItem } from "../api";
+import { api, type Harness, type HistoryItem } from "../api";
 import { ErrorBar } from "../components";
 import { useTrustedStart } from "../trust";
 import { slugify } from "../sessionRows";
@@ -42,7 +42,7 @@ export default function Preview() {
     const n = name.trim() || slugify(title) || "main";
     setStarting(true);
     try {
-      const a = await trust.start({ name: n, repo, resume: session, node: node ?? undefined, ...(harness ? { harness: harness as "claude" | "codex" } : {}) });
+      const a = await trust.start({ name: n, repo, resume: session, node: node ?? undefined, ...(harness ? { harness: harness as Harness } : {}) });
       if (a) nav(`/session/${encodeURIComponent(a.name)}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

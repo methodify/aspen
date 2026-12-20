@@ -248,7 +248,7 @@ function HarnessDefaults() {
   // §5): one panel on the Mesh list view, the effective value per node.
   const [view, setView] = useState<HarnessDefaultsView | null>(null);
   const [scope, setScope] = useState("mesh");
-  const [harness, setHarness] = useState<"claude" | "codex">("claude");
+  const [harness, setHarness] = useState<Harness>("claude");
   const [args, setArgs] = useState("");
   /** Claude's compact point, in thousands of tokens; empty = Claude decides. */
   const [compactK, setCompactK] = useState("");
@@ -335,9 +335,10 @@ function HarnessDefaults() {
             <option key={n} value={n}>{n}{n === view?.me ? " (this node)" : ""}</option>
           ))}
         </select>
-        <select value={harness} onChange={(e) => setHarness(e.target.value as "claude" | "codex")} aria-label="runtime">
+        <select value={harness} onChange={(e) => setHarness(e.target.value as Harness)} aria-label="runtime">
           <option value="claude">claude</option>
           <option value="codex">codex</option>
+          <option value="agy">agy</option>
         </select>
         <input
           value={args}
@@ -715,6 +716,8 @@ function RepoStrip({
                 <option value="">claude (node default)</option>
                 <option value="claude">claude</option>
                 <option value="codex">codex</option>
+                <option value="agy">agy</option>
+          <option value="agy">agy</option>
               </select>
             </label>
             {!node && repo.meshes && <ExposureChips repo={repo} onChanged={onChanged} />}

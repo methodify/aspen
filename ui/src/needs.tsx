@@ -70,10 +70,12 @@ export function PermCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAnswere
   const allowDecisions = decisions.filter((d) => d.allow);
   const denyDecision = decisions.find((d) => !d.allow);
   const [denyId, setDenyId] = useState<string | undefined>(undefined);
-  // Codex's approval reply has no channel for a reason (H-7): deny is
-  // one click there, with no text field that would go nowhere.
+  // Codex's and agy's approval replies have no channel for a reason
+  // (H-7; ACP has no field for it): deny is one click there, with no text
+  // field that would go nowhere.
   const { agents } = useAppData();
-  const noDenyText = agents.find((a) => a.name === prompt.agent)?.harness === "codex";
+  const promptHarness = agents.find((a) => a.name === prompt.agent)?.harness;
+  const noDenyText = promptHarness === "codex" || promptHarness === "agy";
 
   async function answer(a: { allow: boolean; message?: string; updated_permissions?: unknown; decision_id?: string }) {
     setBusy(true);
@@ -98,7 +100,7 @@ export function PermCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAnswere
           <span className="chip mono" title="what this tool does">{prompt.tool_kind.replace("_", " ")}</span>
         )}
         <span style={{ flex: 1 }} />
-        <span className="mono-meta">asked {relTime(prompt.asked_at)} ago</span>
+        {prompt.asked_at > 0 && <span className="mono-meta">asked {relTime(prompt.asked_at)} ago</span>}
       </div>
       <div className="needs-body">
         {summary.length === 0 && !expanded ? (
@@ -246,7 +248,7 @@ export function QuestionCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAns
         <span className="mono" style={{ fontWeight: 600 }}>@{prompt.agent}</span>
         <NodeChip node={prompt.node} />
         <span style={{ flex: 1 }} />
-        <span className="mono-meta">asked {relTime(prompt.asked_at)} ago</span>
+        {prompt.asked_at > 0 && <span className="mono-meta">asked {relTime(prompt.asked_at)} ago</span>}
       </div>
       <div className="needs-body">
         {questions.length === 0 && <div className="mono-meta">malformed question payload</div>}

@@ -3028,6 +3028,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   const pendingPerms = transcript.items.filter(
     (it): it is PermissionCardItem => it.kind === "permission" && !it.settled,
   );
+  const onlyQuestion =
+    pendingPerms.length === 1 &&
+    (pendingPerms[0].promptKind === "question" || pendingPerms[0].toolName === "AskUserQuestion");
 
   // Working seconds: prefer the server's busy_since, fall back to local start.
   let workSecs: number | null = null;
@@ -3408,6 +3411,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                   ? "how hard the model thinks; applies from the agent's next start"
                   : agent?.harness === "codex"
                     ? "how hard the model thinks; applies from the next turn (Codex calls max xhigh)"
+                    : agent?.harness === "agy"
+                      ? "how hard the model thinks; applies from the next turn (agy calls max xhigh)"
                     : "how hard the model thinks; applies now without running a turn, and on later starts"
               }
             >
@@ -3704,9 +3709,11 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
 
       {pendingPerms.length > 0 && (
         <div className="perm-dock">
-          <span className="chip chip-perm">permission</span>
+          <span className="chip chip-perm">{onlyQuestion ? "question" : "permission"}</span>
           <span>
-            {pendingPerms.length === 1
+            {onlyQuestion
+              ? `@${name} asked you a question`
+              : pendingPerms.length === 1
               ? `@${name} needs approval for ${pendingPerms[0].toolName}`
               : `@${name} needs ${pendingPerms.length} approvals`}
           </span>
@@ -3970,7 +3977,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             exited
               ? "agent stopped"
               : busy
-                ? agent?.harness === "codex"
+                ? agent?.harness === "codex" || agent?.harness === "agy"
                   ? "working… Enter steers this turn, Alt+Enter queues for after it"
                   : "working… Enter sends now, Alt+Enter queues for after this turn"
                 : window.matchMedia("(max-width: 720px)").matches
