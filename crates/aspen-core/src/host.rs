@@ -219,14 +219,30 @@ fn opens(rule: RequestRule, line: &str) -> Option<String> {
     }
 }
 
-/// A runtime line that withdraws a request (Claude's cancel).
+/// A runtime line that withdraws a request: Claude's cancel, or JSON-RPC's
+/// `$/cancel_request` (ACP), which names the request it gives up on.
 fn withdraws(rule: RequestRule, line: &str) -> Option<String> {
-    if rule != RequestRule::Claude || !line.contains("control_cancel_request") {
-        return None;
+    match rule {
+        RequestRule::Claude => {
+            if !line.contains("control_cancel_request") {
+                return None;
+            }
+            let v = parse(line)?;
+            (v.get("type")?.as_str()? == "control_cancel_request")
+                .then(|| v.get("request_id")?.as_str().map(str::to_owned))?
+        }
+        RequestRule::JsonRpc => {
+            if !line.contains("$/cancel_request") {
+                return None;
+            }
+            let v = parse(line)?;
+            if v.get("method")?.as_str()? != "$/cancel_request" || v.get("id").is_some() {
+                return None;
+            }
+            let p = v.get("params")?;
+            id_key(p.get("requestId").or_else(|| p.get("id"))?)
+        }
     }
-    let v = parse(line)?;
-    (v.get("type")?.as_str()? == "control_cancel_request")
-        .then(|| v.get("request_id")?.as_str().map(str::to_owned))?
 }
 
 /// A node line that answers a request (its key).
@@ -970,6 +986,20 @@ mod tests {
             Some("7")
         );
         assert!(answers(RequestRule::JsonRpc, r#"{"id":8,"method":"x"}"#).is_none());
+        // ACP: the agent gives up on a request it made.
+        assert_eq!(
+            withdraws(
+                RequestRule::JsonRpc,
+                r#"{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":7}}"#
+            )
+            .as_deref(),
+            Some("7")
+        );
+        assert!(withdraws(
+            RequestRule::JsonRpc,
+            r#"{"method":"session/update","params":{}}"#
+        )
+        .is_none());
     }
 
     #[test]

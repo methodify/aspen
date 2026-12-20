@@ -169,8 +169,8 @@ impl CodexSession {
             extra_args: cfg.extra_args.clone(),
         };
         let (rpc, inbound) = match &cfg.host {
-            Some(h) => RpcClient::spawn_hosted(&spec, h).await?,
-            None => RpcClient::spawn(&spec)?,
+            Some(h) => RpcClient::spawn_hosted(&spec.launch(), h).await?,
+            None => RpcClient::spawn(&spec.launch())?,
         };
         let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
 
@@ -367,7 +367,7 @@ impl CodexSession {
                     .and_then(|e| e.as_str())
                     .map(str::to_owned)
             });
-        let (rpc, inbound) = RpcClient::from_host(conn);
+        let (rpc, inbound) = RpcClient::from_host(conn, "codex");
         let (events_tx, events_rx) = mpsc::channel::<SessionEvent>(4096);
         let session = Arc::new(Self {
             id: session_id,
@@ -1547,7 +1547,7 @@ impl SessionHandle for CodexSession {
             )],
             extra_args: Vec::new(),
         };
-        let (rpc, mut inbound) = RpcClient::spawn(&spec)?;
+        let (rpc, mut inbound) = RpcClient::spawn(&spec.launch())?;
         let run = async {
             rpc.call(
                 "initialize",
