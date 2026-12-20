@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Board, BoardNode } from "./api";
-import { addMember, benchPane, benchSwap, panesOf, stageBench, unbench } from "./boardOps";
+import { addMember, benchPane, benchSwap, boardPatch, panesOf, stageBench, unbench } from "./boardOps";
 
 const s = (id: string, agent: string): BoardNode => ({ kind: "session", id, agent });
 const board = (layout: BoardNode, bench: Board["bench"] = []): Board => ({ id: "b", name: "t", layout, bench, updated_at: 0 });
@@ -54,5 +54,14 @@ describe("the bench", () => {
     expect(addMember(full, { kind: "session", id: "", agent: "a" })).toBe(full);
     const benched = benchPane(full, "p2");
     expect(agentsOf(addMember(benched, { kind: "session", id: "", agent: "b" }))).toContain("b");
+  });
+});
+
+describe("boardPatch", () => {
+  it("sends a settings change (it was dropped before v0.67.1)", () => {
+    const base = { id: "p", name: "P", layout: { kind: "empty", id: "e" }, updated_at: 1 } as unknown as Board;
+    const next = { ...base, settings: { work: true, memory: true } } as Board;
+    expect(boardPatch(base, next)).toEqual({ settings: { work: true, memory: true } });
+    expect(boardPatch(next, next)).toEqual({});
   });
 });
