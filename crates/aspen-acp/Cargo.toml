@@ -16,3 +16,6 @@ async-trait = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+# The ACP schema, for tests only: the recorded agy traffic must decode as
+# stable v1 (fork is still marked unstable there).
+agent-client-protocol-schema = { version = "1.26", default-features = false, features = ["unstable_session_fork"] }
