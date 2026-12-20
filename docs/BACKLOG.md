@@ -44,6 +44,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 | H-7 | console | **Show agents that run without a node** on the Mesh page (a stopped node's hosted agents), as `aspen status` does. | PROPOSALS-2026-12-A §H-3 |
 
+## Shipped — 2026-12-20: project settings save (v0.67.1)
+
+- Asked for: work items and memory turned on in a project's ⋯ menu were off again after a reload. The console built a project's save from a list of fields that left out `settings`, so every project setting (work items, memory, taking work, the watchdog's thresholds, and continue at the reset from v0.65) changed only in the page. The save now sends settings.
+
 ## Shipped — 2026-12-20: project work (v0.67.0)
 
 - Proposal 2026-12-G, optional per project. Work items and project memory are each a project setting (project ⋯ menu: **Work items** and **Project memory**). Projects from before this version have both off until you turn them on; a project made from this version on starts with both on. Off, a project keeps its items and notes, hides them, and its agents' tools for them refuse. The watchdog stays on everywhere.
