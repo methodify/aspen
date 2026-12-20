@@ -43,6 +43,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-20: project work on real traffic (v0.67.2)
+
+- Fixes from running slate G on the aspen project itself.
+- **Taking work:** if a turn end hands over nothing, the watchdog's 30-second check runs the hand-off again for agents idle a minute, and the log says what held the item back.
+- **Watchdog:** an agent reattached after a node relaunch is quiet from the reattach, not from a turn start hours before. Before, it read as "quiet for 348m" at once.
+- **Project memory:** a member hears only of notes others changed, not its own.
+- **Continue at the reset:** only agents that a usage limit stopped mid-work continue; an idle agent stays idle.
+- **Mesh page (H-7):** a node with no link shows the agents still running there under their hosts ("2 running without a node"). A stopping node names them; after a crash, peers use its last roster.
+- **Smaller:** `work_list` answers in plain sentences; the red count by an agent says on hover that it is messages not yet delivered; a mesh pull lost when a direct link replaces a relay link is logged as that, not as a failure.
+
 ## Shipped — 2026-12-20: project settings save (v0.67.1)
 
 - Asked for: work items and memory turned on in a project's ⋯ menu were off again after a reload. The console built a project's save from a list of fields that left out `settings`, so every project setting (work items, memory, taking work, the watchdog's thresholds, and continue at the reset from v0.65) changed only in the page. The save now sends settings.
