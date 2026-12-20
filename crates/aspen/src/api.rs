@@ -1937,6 +1937,7 @@ async fn get_node(State(s): S) -> Json<Value> {
         "harnesses": s.node.inner.adapters.values().map(|a| json!({
             "name": a.harness(), "binary": a.binary(), "version": a.version(),
             "capabilities": a.capabilities(), "modes": a.permission_modes(),
+            "unusable": a.unusable(),
         })).collect::<Vec<_>>(),
         // Computed once at startup: `hostname` is a child process, and a
         // spawn per request sat on a runtime worker (Windows: with a pipe

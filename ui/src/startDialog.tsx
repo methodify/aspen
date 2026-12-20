@@ -3,6 +3,7 @@
 // to join; under "more", runtime, effort, charter, model, args and
 // permissions. Used everywhere an agent starts: the Mesh view's repo rows,
 // a project's add-a-member picker, and the new-session dialog.
+import { RuntimeOptions } from "./runtimeOptions";
 import { useEffect, useMemo, useState } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
 
@@ -256,9 +257,7 @@ export function StartDialog({
             <span className="label">runtime</span>
             <select value={harness} onChange={(e) => setHarness(e.target.value as Harness | "")}>
               <option value="">repo default</option>
-              <option value="claude">claude</option>
-              <option value="codex">codex</option>
-              <option value="agy">agy</option>
+              <RuntimeOptions here={self} />
             </select>
           </label>
           <label className="start-inline">

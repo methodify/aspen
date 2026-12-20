@@ -225,6 +225,9 @@ impl AgentAdapter for AgyAdapter {
     fn binary(&self) -> &'static str {
         "agy"
     }
+    fn unusable(&self) -> Option<String> {
+        AgyAdapter::unusable(self)
+    }
 }
 
 #[cfg(test)]

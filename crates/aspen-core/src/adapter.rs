@@ -117,6 +117,11 @@ pub trait AgentAdapter: Send + Sync {
     fn version(&self) -> Option<String>;
     /// The binary name, for inventory.
     fn binary(&self) -> &'static str;
+    /// Why this node can't run sessions on it, when it can't (installed
+    /// but below the version Aspen needs).
+    fn unusable(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A capability the handle does not have.

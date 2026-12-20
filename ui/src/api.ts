@@ -108,6 +108,8 @@ export interface HarnessInfo {
   version: string | null;
   capabilities: HarnessCapabilities;
   modes: { id: string; label: string; hint?: string; posture?: Posture | null }[];
+  /** Why this node can't run it, when it can't (agy below its version floor). */
+  unusable?: string | null;
 }
 
 /** Aspen's operator-facing posture, one vocabulary across harnesses. */

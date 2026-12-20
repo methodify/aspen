@@ -4,6 +4,7 @@
 // mesh membership, nodes and updates, runtime defaults, replicas, and
 // declared links.
 
+import { RuntimeOptions } from "../runtimeOptions";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { scoped } from "../profiles";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -336,9 +337,7 @@ function HarnessDefaults() {
           ))}
         </select>
         <select value={harness} onChange={(e) => setHarness(e.target.value as Harness)} aria-label="runtime">
-          <option value="claude">claude</option>
-          <option value="codex">codex</option>
-          <option value="agy">agy</option>
+          <RuntimeOptions here={false} />
         </select>
         <input
           value={args}
@@ -714,10 +713,7 @@ function RepoStrip({
               runtime
               <select value={repo.default_harness ?? ""} disabled={harnessBusy} onChange={(e) => void changeHarness(e.target.value)} aria-label="default runtime">
                 <option value="">claude (node default)</option>
-                <option value="claude">claude</option>
-                <option value="codex">codex</option>
-                <option value="agy">agy</option>
-          <option value="agy">agy</option>
+                <RuntimeOptions here={!node} />
               </select>
             </label>
             {!node && repo.meshes && <ExposureChips repo={repo} onChanged={onChanged} />}

@@ -3,6 +3,7 @@
 // node's sync state, and session templates. Activation by scope (mesh,
 // node, repo, session) is unchanged: from a plugin, where it is active.
 
+import { RuntimeOptions } from "../runtimeOptions";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { SkillsSection } from "./skillsSection";
@@ -1125,9 +1126,7 @@ function TemplateEditor({ t, catalog, lib, boards, onClose, onSaved }: { t: Temp
           <span className="label">Runtime</span>
           <select value={spec.harness ?? ""} onChange={(e) => set({ harness: (e.target.value || undefined) as TemplateSpec["harness"] })}>
             <option value="">repo default</option>
-            <option value="claude">claude</option>
-            <option value="codex">codex</option>
-            <option value="agy">agy</option>
+            <RuntimeOptions here={false} />
           </select>
         </label>
         <label className="pl-field">
