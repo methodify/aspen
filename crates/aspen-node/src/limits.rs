@@ -109,12 +109,13 @@ pub fn on_event(
             cur.clone()
         } else {
             let by_project = project_continues(inner, &sess.name);
+            let mid_turn = sess.turn_state() == TurnState::Busy;
             let st = LimitState {
                 limit: limit.to_owned(),
                 resets_at,
                 since: now,
-                mid_turn: sess.turn_state() == TurnState::Busy,
-                continue_at_reset: by_project,
+                mid_turn,
+                continue_at_reset: continues_at_reset(by_project, mid_turn),
                 by_project,
             };
             s.limit = Some(st.clone());
@@ -131,6 +132,14 @@ pub fn on_event(
     if let Some(at) = state.resets_at {
         schedule_continue(inner.clone(), sess.clone(), state.since, at);
     }
+}
+
+/// Whether a new pause continues at the reset by the project's setting:
+/// only for an agent the limit stopped in the middle of work. One that was
+/// idle stays idle, as the project menu says. (The operator can still turn
+/// it on for one pause from the status line.)
+fn continues_at_reset(by_project: bool, mid_turn: bool) -> bool {
+    by_project && mid_turn
 }
 
 /// The agent is working again (a real reply, the runtime said allowed, or
@@ -263,6 +272,13 @@ fn schedule_continue(inner: Arc<NodeInner>, sess: Arc<ManagedSession>, since: f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_work_stopped_mid_turn_continues_by_the_project() {
+        assert!(continues_at_reset(true, true));
+        assert!(!continues_at_reset(true, false));
+        assert!(!continues_at_reset(false, true));
+    }
 
     #[test]
     fn limits_read_as_people_say_them() {
