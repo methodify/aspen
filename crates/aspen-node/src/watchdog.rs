@@ -26,6 +26,9 @@ const TICK_SECS: u64 = 30;
 /// How long a project stays quiet before the notice (so a member that
 /// starts again within a moment, on a message, is not news).
 const PROJECT_SETTLE_SECS: f64 = 60.0;
+/// A project of one member goes quiet after every turn, so it tells only
+/// when the run lasted this long: work the operator likely wasn't watching.
+const SOLO_RUN_SECS: f64 = 10.0 * 60.0;
 /// Tools that run as long as the work they start (a subagent, a
 /// workflow): they have their own events, so never "long".
 const LONG_OK: &[&str] = &["Agent", "Task", "Workflow"];
@@ -374,6 +377,14 @@ fn tell(inner: &Arc<NodeInner>, found: Vec<(String, Found)>) {
 struct ProjectWatch {
     local_ran: bool,
     quiet_since: Option<f64>,
+    /// When the current run began (some member running), epoch seconds.
+    run_since: Option<f64>,
+}
+
+/// Whether a project that went quiet is worth a notice: always with two
+/// or more members; with one, only after a long run (w-286d).
+fn quiet_worth_telling(members: usize, run_secs: f64) -> bool {
+    members > 1 || run_secs >= SOLO_RUN_SECS
 }
 
 fn projects_state() -> &'static Mutex<HashMap<String, ProjectWatch>> {
@@ -410,9 +421,11 @@ fn look_projects(inner: &Arc<NodeInner>, t: f64) {
         if any_running {
             pw.local_ran = local_running;
             pw.quiet_since = None;
+            pw.run_since.get_or_insert(t);
             continue;
         }
         if !pw.local_ran {
+            pw.run_since = None;
             continue;
         }
         let since = *pw.quiet_since.get_or_insert(t);
@@ -421,6 +434,10 @@ fn look_projects(inner: &Arc<NodeInner>, t: f64) {
         }
         pw.local_ran = false;
         pw.quiet_since = None;
+        let ran = since - pw.run_since.take().unwrap_or(since);
+        if !quiet_worth_telling(team.len(), ran) {
+            continue;
+        }
         let lines: Vec<String> = team
             .iter()
             .map(|m| {
@@ -577,6 +594,14 @@ async fn claude_glance(inner: &Arc<NodeInner>, sess: &ManagedSession) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_one_member_needs_a_long_run() {
+        assert!(!quiet_worth_telling(1, 90.0));
+        assert!(!quiet_worth_telling(1, SOLO_RUN_SECS - 1.0));
+        assert!(quiet_worth_telling(1, SOLO_RUN_SECS));
+        assert!(quiet_worth_telling(2, 30.0));
+    }
 
     #[test]
     fn minutes_floor() {
