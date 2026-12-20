@@ -354,7 +354,9 @@ are left out; a linked folder has its own size limit (2 GB by default).
 
 ## 15. Project work (v0.67, PROPOSALS-2026-12-G)
 
-A project holds its team's work, its memory, and a watch over its members.
+A project holds its team's work, its memory, and a watch over its members. Work items and
+memory are each turned on or off in the project ⋯ menu: a project made on v0.67 or later starts
+with both on, and one from before starts with both off.
 
 - **Work.** The **Work** tab lists the project's items: what to do, with a priority (0 is most
   urgent), a kind (task, bug or question), who it is for, what it waits on, and notes. An item is

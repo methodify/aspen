@@ -234,6 +234,17 @@ cheap either way:
   by priority (it set the one with no details to blocked, with a reason) and stopped when none
   was left.
 
+**Optional per project (the operator, 2026-12-20).** Work items and project memory change how a
+team works, so each is a project setting: `settings.work` and `settings.memory`, both shown as
+rows in the project ⋯ menu. Absent means off, so every project from before v0.67, and any
+project that reaches a node from an older one, stays as it was until the operator turns them
+on. The node turns both on for a project the console makes from this version on (the row is new
+and the write comes from the console). Off, a project keeps its items and notes: the Work tab
+and Brief's Work and Memory cards are hidden, the `work_*` and memory tools refuse with a
+reason, start instructions and `project_get` leave them out, and nobody takes work. Opening the
+Work tab by its link while off offers **turn on work items**. The watchdog doesn't depend on
+either and stays on everywhere.
+
 **The project as the root: evidence.** Where an agent is on several projects, the slate had to
 choose, and each choice cost something:
 

@@ -53,6 +53,7 @@ export function WorkView({
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const off = !board.settings?.work;
 
   const load = useCallback(() => {
     api
@@ -143,6 +144,23 @@ export function WorkView({
     }
   }
 
+  if (off) {
+    return (
+      <div className="work">
+        <div className="work-empty">
+          Work items are off for this project. When they are on, the team works from a list of items: you add and assign them here, and agents list, claim and close them with their work tools.
+          {all.length > 0 && ` The project already holds ${all.length} item${all.length === 1 ? "" : "s"}; they come back as they were.`}
+        </div>
+        {!readOnly && (
+          <div>
+            <button type="button" className="btn primary sm" onClick={() => onSettings({ work: true })}>
+              turn on work items
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="work">
       <div className="work-head">

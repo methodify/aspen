@@ -387,7 +387,7 @@ export function BriefView({
       <div className="brief-col">
         <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
         <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
-        <MemoryCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
+        {board.settings?.memory && <MemoryCard board={board} readOnly={readOnly} reloadKey={reloadKey} />}
       </div>
       <div className="brief-col">
         <TeamCard
@@ -402,7 +402,7 @@ export function BriefView({
           onRemove={onRemove}
           onAdd={onAdd}
         />
-        <WorkBriefCard board={board} reloadKey={reloadKey} />
+        {board.settings?.work && <WorkBriefCard board={board} reloadKey={reloadKey} />}
         <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />
       </div>
     </div>

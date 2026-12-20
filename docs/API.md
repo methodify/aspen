@@ -326,7 +326,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     carried}], bytes, budget, left_out}`; `POST …/memory {key, text, type?}` remembers (the same
     key replaces); `POST …/memory/forget {key}`. Boards carry `memory`, a set merged by id; a
     project save drops it.
-  - Settings (§G3, §G4): `watch_quiet_min`, `watch_tool_min`, `take_work`, `take`
+  - Settings (§G): `work` and `memory` (absent: off; the node sets both true on a project the
+    console creates), `watch_quiet_min`, `watch_tool_min`, `take_work`, `take`
     (`assigned_then_ready` | `assigned_only`), `take_agents` (`{agent: bool}`), `memory_budget`.
   - `GET /api/boards/{id}/activity` gathers the team thread from every reachable peer (mesh op
     `project_activity`).

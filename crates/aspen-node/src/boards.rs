@@ -221,7 +221,7 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
     }
     // The memory (§G2): what changed, to members who were already on it
     // (a new member reads it all in its briefing).
-    if let Some(b) = before.filter(|_| !after.deleted) {
+    if let Some(b) = before.filter(|_| !after.deleted && crate::projects::memory_on(after)) {
         let lines = crate::project_memory::changes(b, after);
         if !lines.is_empty() {
             let body = format!(

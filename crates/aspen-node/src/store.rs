@@ -2453,6 +2453,26 @@ impl BusStore {
             .find(|x| x.id == id)
             .map(serde_json::to_value)
             .transpose()?;
+        // A project made on this version starts with work items and memory
+        // on; one from before (or from an older node) has neither set, so
+        // both stay off until the operator turns them on (§G).
+        let defaulted;
+        let inc = if cur.is_none() && console {
+            let mut v = inc.clone();
+            if let Some(o) = v.as_object_mut() {
+                let s = o.entry("settings").or_insert_with(|| serde_json::json!({}));
+                if !s.is_object() {
+                    *s = serde_json::json!({});
+                }
+                let s = s.as_object_mut().expect("an object");
+                s.entry("work").or_insert(serde_json::Value::Bool(true));
+                s.entry("memory").or_insert(serde_json::Value::Bool(true));
+            }
+            defaulted = v;
+            &defaulted
+        } else {
+            inc
+        };
         let merged = merge_board_json(cur.as_ref(), inc, console, now);
         let unchanged = cur.as_ref().is_some_and(|c| {
             BOARD_FIELDS.iter().all(|f| c.get(*f) == merged.get(*f))
@@ -4442,6 +4462,37 @@ mod plugin_library_tests {
         let m4 = merge_board_json(Some(&m3), &old_node, false, 0.0);
         assert_eq!(m4["name"], "from old");
         assert_eq!(m4["charter"], "new charter");
+    }
+
+    #[test]
+    fn a_new_project_has_work_and_memory_on_an_old_one_not() {
+        let s = BusStore::open_in_memory().unwrap();
+        // Made in the console on this version: both on, other settings kept.
+        let v = serde_json::json!({ "id": "new", "name": "n", "layout": {}, "settings": { "continue_at_reset": true } });
+        s.upsert_board_from_console(&v).unwrap();
+        // From a peer (or held from before): nothing added.
+        let old: Board = serde_json::from_value(
+            serde_json::json!({ "id": "old", "name": "o", "layout": {}, "updated_at": 1.0 }),
+        )
+        .unwrap();
+        s.upsert_board(&old).unwrap();
+        let all = s.boards(false).unwrap();
+        let get = |id: &str| all.iter().find(|b| b.id == id).unwrap().clone();
+        let n = get("new");
+        assert!(crate::projects::work_on(&n) && crate::projects::memory_on(&n));
+        assert_eq!(n.settings.as_ref().unwrap()["continue_at_reset"], true);
+        let o = get("old");
+        assert!(!crate::projects::work_on(&o) && !crate::projects::memory_on(&o));
+        // A later console edit of an old project doesn't turn them on.
+        s.upsert_board_from_console(&serde_json::json!({ "id": "old", "name": "renamed" }))
+            .unwrap();
+        let o = s
+            .boards(false)
+            .unwrap()
+            .into_iter()
+            .find(|b| b.id == "old")
+            .unwrap();
+        assert!(!crate::projects::work_on(&o));
     }
 
     #[test]

@@ -934,6 +934,11 @@ export interface ProjectSettings {
   watch_quiet_min?: number;
   /** Minutes before one tool call counts as long (default 30). */
   watch_tool_min?: number;
+  /** Work items are on for the project (§G1). Absent: off (a project from
+   *  before v0.67); a project made since starts with it on. */
+  work?: boolean;
+  /** Project memory is on for the project (§G2), as `work`. */
+  memory?: boolean;
   /** Members take ready work when idle (§G4). */
   take_work?: boolean;
   /** What they take: assigned, then ready (the default), or assigned only. */

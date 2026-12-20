@@ -27,6 +27,9 @@ pub fn agent_choice(b: &Board, agent: &str) -> Option<bool> {
 
 /// Whether the agent takes ready work on this project.
 pub fn on_for(b: &Board, agent: &str) -> bool {
+    if !crate::projects::work_on(b) {
+        return false;
+    }
     agent_choice(b, agent).unwrap_or_else(|| {
         b.settings
             .as_ref()
@@ -50,7 +53,7 @@ pub fn assigned_only(b: &Board) -> bool {
 pub fn state_json(inner: &Arc<NodeInner>, agent: &str) -> Value {
     let boards: Vec<Board> = crate::projects::of_agent(inner, agent)
         .into_iter()
-        .filter(|b| crate::projects::status(b) == "active")
+        .filter(|b| crate::projects::status(b) == "active" && crate::projects::work_on(b))
         .collect();
     if boards.is_empty() {
         return Value::Null;
@@ -270,17 +273,28 @@ mod tests {
 
     #[test]
     fn off_unless_turned_on() {
-        assert!(!on_for(&board(json!({})), "a@r"));
-        assert!(on_for(&board(json!({ "take_work": true })), "a@r"));
+        assert!(!on_for(&board(json!({ "work": true })), "a@r"));
+        assert!(on_for(
+            &board(json!({ "work": true, "take_work": true })),
+            "a@r"
+        ));
+        // Work items off for the project: nobody takes anything.
+        assert!(!on_for(&board(json!({ "take_work": true })), "a@r"));
+        assert!(!on_for(
+            &board(json!({ "take_agents": { "a@r": true } })),
+            "a@r"
+        ));
     }
 
     #[test]
     fn the_agent_choice_wins() {
-        let b = board(json!({ "take_work": true, "take_agents": { "a@r": false, "b@r": true } }));
+        let b = board(
+            json!({ "work": true, "take_work": true, "take_agents": { "a@r": false, "b@r": true } }),
+        );
         assert!(!on_for(&b, "a@r"));
         assert!(on_for(&b, "b@r"));
         assert!(on_for(&b, "c@r"));
-        let b = board(json!({ "take_agents": { "b@r": true } }));
+        let b = board(json!({ "work": true, "take_agents": { "b@r": true } }));
         assert!(on_for(&b, "b@r"));
         assert!(!on_for(&b, "c@r"));
     }

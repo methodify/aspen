@@ -127,6 +127,9 @@ pub fn carried(b: &Board) -> (Vec<Note>, usize, usize) {
 
 /// The notes as a block for a member's instructions, or "" with none.
 pub fn instructions(b: &Board) -> String {
+    if !crate::projects::memory_on(b) {
+        return String::new();
+    }
     let (keep, left, _) = carried(b);
     if keep.is_empty() && left == 0 {
         return String::new();
@@ -288,7 +291,7 @@ mod tests {
                 {"id": "old", "key": "old", "text": "x".repeat(60), "by": "o", "at": 1.0},
                 {"id": "new", "key": "new", "text": "y".repeat(60), "by": "o", "at": 2.0},
             ]),
-            Some(json!({ "memory_budget": 100 })),
+            Some(json!({ "memory": true, "memory_budget": 100 })),
         );
         let (keep, left, total) = carried(&b);
         assert_eq!(keep.len(), 1);
@@ -296,6 +299,10 @@ mod tests {
         assert_eq!(left, 1);
         assert!(total > 100);
         assert!(instructions(&b).contains("1 older note left out"));
+        // Memory off for the project: nothing in the instructions.
+        let mut off = b.clone();
+        off.settings = Some(json!({ "memory_budget": 100 }));
+        assert!(instructions(&off).is_empty());
     }
 
     #[test]

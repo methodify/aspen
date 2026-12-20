@@ -140,6 +140,25 @@ pub fn team(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
         .collect()
 }
 
+fn setting_on(b: &Board, key: &str) -> bool {
+    b.settings
+        .as_ref()
+        .and_then(|s| s.get(key))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// Work items are on for the project (PROPOSALS-2026-12-G §G1). Off for a
+/// project from before v0.67 until the operator turns them on.
+pub fn work_on(b: &Board) -> bool {
+    setting_on(b, "work")
+}
+
+/// Project memory is on for the project (§G2), as `work_on`.
+pub fn memory_on(b: &Board) -> bool {
+    setting_on(b, "memory")
+}
+
 /// Pinned decisions, oldest first.
 pub fn decisions(b: &Board) -> Vec<Value> {
     b.decisions

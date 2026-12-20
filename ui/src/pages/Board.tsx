@@ -1084,7 +1084,7 @@ export default function BoardPage() {
             [
               ["desk", "Desk"],
               ["brief", "Brief"],
-              ["work", "Work"],
+              ...(board.settings?.work || view === "work" ? ([["work", "Work"]] as const) : []),
               ["files", "Files"],
             ] as const
           ).map(([k, label]) => (
@@ -1243,6 +1243,26 @@ export default function BoardPage() {
             />
           )}
           {!dynamic && (
+            <>
+              <MenuRow
+                label={board.settings?.work ? "Work items: on" : "Work items: off"}
+                hint={board.settings?.work ? "The Work tab and the agents' work tools. Turning it off hides them and keeps the items." : "Turn on a list of work items the team works from: a Work tab for you, and work tools for the agents."}
+                onClick={() => {
+                  setProjMenu(false);
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), work: !b.settings?.work } }));
+                }}
+              />
+              <MenuRow
+                label={board.settings?.memory ? "Project memory: on" : "Project memory: off"}
+                hint={board.settings?.memory ? "Notes every agent on the team carries at its start. Turning it off leaves them out and keeps them." : "Turn on notes the team keeps: every agent on the team carries them at its start, and agents add them with project_remember."}
+                onClick={() => {
+                  setProjMenu(false);
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), memory: !b.settings?.memory } }));
+                }}
+              />
+            </>
+          )}
+          {!dynamic && board.settings?.work && (
             <>
               <MenuRow
                 label={board.settings?.take_work ? "Members take ready work: on" : "Members take ready work: off"}

@@ -437,6 +437,11 @@ fn memory_tool(
 ) -> Result<String, String> {
     use crate::project_memory as pm;
     let proj = format!("\u{201c}{}\u{201d}", b.name);
+    if !crate::projects::memory_on(b) {
+        return Err(format!(
+            "{proj} has no project memory: the operator hasn't turned it on for this project"
+        ));
+    }
     match name {
         "project_recall" => {
             let word = args.get("word").and_then(|v| v.as_str());
@@ -503,6 +508,12 @@ fn work_tool(
     args: &Value,
 ) -> Result<String, String> {
     use crate::work;
+    if !crate::projects::work_on(b) {
+        return Err(format!(
+            "\u{201c}{}\u{201d} doesn't use work items: the operator hasn't turned them on for this project",
+            b.name
+        ));
+    }
     if crate::projects::status(b) == "archived" {
         return Err("the project is archived".into());
     }
@@ -747,14 +758,22 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             ));
         }
     }
-    let notes = crate::project_memory::notes(&b);
+    let notes = if crate::projects::memory_on(&b) {
+        crate::project_memory::notes(&b)
+    } else {
+        Vec::new()
+    };
     if !notes.is_empty() {
         out.push(format!(
             "\nMemory: {} note(s); your start instructions carry them, and project_recall reads them.",
             notes.len()
         ));
     }
-    let items = crate::work::items(inner, &b.id);
+    let items = if crate::projects::work_on(&b) {
+        crate::work::items(inner, &b.id)
+    } else {
+        Vec::new()
+    };
     let open: Vec<_> = items.iter().filter(|w| w.status != "done").collect();
     if !open.is_empty() {
         let ready = crate::work::ready(inner, &b.id, None).len();
