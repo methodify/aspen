@@ -1098,6 +1098,10 @@ export interface Board {
   status?: ProjectStatus | null;
   /** The project's charter: to every member at spawn and on change. */
   charter?: string | null;
+  /** The mesh the project belongs to (PROPOSALS-2026-12-J §4.1), set when
+   *  it's made and never changed. Absent on a project from before then:
+   *  the node's primary mesh. */
+  mesh?: string | null;
   /** The operator's notes; never shown to agents. */
   notes?: string | null;
   /** In the rail, and where (synced, A-7). */

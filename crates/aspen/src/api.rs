@@ -3561,10 +3561,18 @@ async fn project_messages_mesh(s: &AppState, id: &str) -> Vec<Value> {
         .map(message_json)
         .collect();
     if let Some(mesh) = s.node.inner.mesh() {
+        // Only the project's own mesh hears of it (Proposal J §4.1).
+        let pm =
+            aspen_node::boards::project_mesh(&s.node.inner, id).unwrap_or_else(|| mesh.mesh_name());
         let calls = mesh
             .peers()
             .into_iter()
             .filter(|p| mesh.link_up(&p.cert.node))
+            .filter(|p| {
+                mesh.mesh_of_peer(&p.cert.node)
+                    .unwrap_or_else(|| mesh.mesh_name())
+                    == pm
+            })
             .map(|peer| {
                 let mesh = mesh.clone();
                 let id = id.to_owned();
@@ -8839,6 +8847,21 @@ async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoR
         )
         .into_response();
     };
+    // A role list names its project's mesh, and only that mesh's root signs
+    // it (Proposal J §4.1). This node's root is its primary mesh's.
+    if let Some(mesh) = s.node.inner.mesh() {
+        let pm = aspen_node::boards::mesh_of(&s.node.inner, board);
+        if pm != mesh.mesh_name() {
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "{} is a project of mesh '{pm}'; set its roles on that mesh's root node",
+                    board.name
+                ),
+            )
+            .into_response();
+        }
+    }
     let files = aspen_node::mesh::MeshFiles::new(&dd);
     match aspen_node::people::roles_set(&files, &board.id, &board.name, &b.person, &b.role) {
         Ok(list) => {

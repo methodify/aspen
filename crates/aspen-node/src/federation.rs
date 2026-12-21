@@ -709,15 +709,50 @@ impl MeshState {
         self.owner_id().is_some_and(|o| o == person)
     }
 
-    /// A project's role list in the primary mesh.
+    /// A project's role list: from the primary mesh, else the first other
+    /// mesh that holds one. A list names its mesh (`org`), and a mesh
+    /// config takes only its own (Proposal J §4.1).
     pub fn role_list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
-        self.config.read().unwrap().role_list(project)
+        self.config.read().unwrap().role_list(project).or_else(|| {
+            self.extra
+                .read()
+                .unwrap()
+                .iter()
+                .find_map(|c| c.role_list(project))
+        })
     }
 
-    /// Every role list in the primary mesh.
+    /// Every role list, every mesh's.
     pub fn role_lists(&self) -> Vec<aspen_wire::identity::RoleList> {
-        let c = self.config.read().unwrap();
-        c.roles.keys().filter_map(|p| c.role_list(p)).collect()
+        let mut v: Vec<_> = {
+            let c = self.config.read().unwrap();
+            c.roles.keys().filter_map(|p| c.role_list(p)).collect()
+        };
+        for c in self.extra.read().unwrap().iter() {
+            v.extend(c.roles.keys().filter_map(|p| c.role_list(p)));
+        }
+        v
+    }
+
+    /// The signed role lists of mesh `name`, for a roster to that mesh.
+    pub fn signed_roles_of(&self, name: &str) -> Vec<aspen_wire::identity::Signed> {
+        if name == self.mesh_name() {
+            return self
+                .config
+                .read()
+                .unwrap()
+                .roles
+                .values()
+                .cloned()
+                .collect();
+        }
+        self.extra
+            .read()
+            .unwrap()
+            .iter()
+            .find(|c| c.mesh == name)
+            .map(|c| c.roles.values().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Whether a certificate may link here now, by its mesh's rules.
@@ -1312,6 +1347,25 @@ fn relay_url_joinable(u: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback()))
 }
 
+type ProjectMap = serde_json::Map<String, Value>;
+
+/// Whether project `id` belongs to `mesh`: its recorded mesh, else (a
+/// project from before J2, or one this node holds only work or files of)
+/// the primary.
+fn project_in_mesh(inner: &Arc<NodeInner>, id: &str, mesh: &str) -> bool {
+    match crate::boards::project_mesh(inner, id) {
+        Some(m) => m == mesh,
+        None => inner.mesh().is_some_and(|m| m.mesh_name() == mesh),
+    }
+}
+
+/// Whether project `id` belongs to the primary mesh.
+fn primary_project(inner: &Arc<NodeInner>, id: &str) -> bool {
+    inner
+        .mesh()
+        .is_none_or(|m| project_in_mesh(inner, id, &m.mesh_name()))
+}
+
 /// Whether to serve blob `sha` to a peer (Proposal J §4.3): for a named
 /// project, when the caller may read it and a file of it has the blob;
 /// for none, only to the mesh owner's nodes (or a mesh that hasn't
@@ -1405,6 +1459,19 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         .map(crate::mesh::MeshFiles::new)
         .and_then(|f| f.load_root().ok().flatten())
         .is_some();
+    // Each project goes only to its own mesh's links (Proposal J §4.1).
+    let target = mesh
+        .map(str::to_owned)
+        .or(primary.clone())
+        .unwrap_or_default();
+    let meshes = crate::boards::project_meshes(inner);
+    let projects: ProjectMap = inner
+        .store
+        .project_digests()
+        .into_iter()
+        .filter(|(id, _)| meshes.get(id).map_or(for_primary, |m| *m == target))
+        .map(|(id, d)| (id, Value::String(d.combined())))
+        .collect();
     json!({
         "t": "roster", "agents": list, "version": version, "sha": sha,
         "kept": inner.mesh().map(|m| m.leaving_kept.lock().unwrap().clone()).unwrap_or_default(),
@@ -1431,9 +1498,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         // each peer by `cut_roster_for`. The whole-table digests stay for
         // an older node of the mesh owner's.
         "sync": 2,
-        "projects": if for_primary {
-            Some(inner.store.project_digests().into_iter().map(|(id, d)| (id, Value::String(d.combined()))).collect::<serde_json::Map<String, Value>>())
-        } else { None },
+        "projects": projects,
         "boards_digest": if for_primary { Some(inner.store.boards_digest()) } else { None },
         "project_files_digest": if for_primary { Some(inner.store.project_files_digest()) } else { None },
         "work_digest": if for_primary { Some(inner.store.work_digest()) } else { None },
@@ -1450,7 +1515,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "revocations": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().revocations.clone()) } else { None },
         "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
         // Every project's role list (§5.3), so each spreads to every member.
-        "roles": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().roles.values().cloned().collect::<Vec<_>>()) } else { None },
+        "roles": inner.mesh().map(|m| m.signed_roles_of(&target)),
         // Issuer statements, so a document signed by an issuer key verifies
         // on a node that hasn't seen that issuer before.
         "issuers": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().issuers.clone()).filter(|v| !v.is_empty()) } else { None },
@@ -1527,15 +1592,43 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
         .get("roles")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
+    // Each mesh keeps its own projects' lists (Proposal J §4.1): a link's
+    // lists go to its mesh's config, which refuses one of another mesh.
+    let link_mesh = mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
+    let mut extra_changed = false;
     for s in &lists {
-        let took = mesh.config.write().unwrap().take_roles(s);
+        let took = if link_mesh == mesh.mesh_name() {
+            mesh.config.write().unwrap().take_roles(s)
+        } else {
+            let mut extra = mesh.extra.write().unwrap();
+            match extra.iter_mut().find(|c| c.mesh == link_mesh) {
+                Some(c) => c.take_roles(s).inspect(|t| extra_changed |= *t),
+                None => Ok(false),
+            }
+        };
         match took {
             Ok(true) => {
                 changed = true;
-                tracing::info!(peer, "took a newer role list from a roster");
+                tracing::info!(peer, mesh = %link_mesh, "took a newer role list from a roster");
             }
             Ok(false) => {}
             Err(e) => tracing::warn!(peer, error = %e, "ignoring a role list that doesn't verify"),
+        }
+    }
+    if extra_changed {
+        if let Some(f) = &files {
+            let c = mesh
+                .extra
+                .read()
+                .unwrap()
+                .iter()
+                .find(|c| c.mesh == link_mesh)
+                .cloned();
+            if let Some(c) = c {
+                if let Err(e) = f.save_extra_mesh(&c) {
+                    tracing::warn!(error = %e, mesh = %link_mesh, "could not keep the role lists");
+                }
+            }
         }
     }
     if changed {
@@ -2431,8 +2524,10 @@ async fn link_loop(
                         if !theirs.is_empty() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
+                            let link_mesh =
+                                mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
                             tokio::spawn(async move {
-                                sync_projects_from(&inner2, &peer2, theirs).await;
+                                sync_projects_from(&inner2, &peer2, &link_mesh, theirs).await;
                             });
                         }
                     }
@@ -2813,23 +2908,41 @@ fn exposure_precheck(
     let Some(mesh) = inner.mesh() else {
         return Ok(());
     };
+    // An op about one project is answered only on a link of the project's
+    // own mesh (Proposal J §4.1).
+    let project_op = matches!(
+        op,
+        "project_pull"
+            | "project_blob"
+            | "project_activity"
+            | "project_links"
+            | "project_link_add"
+            | "project_link_remove"
+            | "project_link_act"
+    );
+    if project_op {
+        let id = body
+            .get("project")
+            .or_else(|| body.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if let Some(pm) = crate::boards::project_mesh(inner, id) {
+            if pm != peer_mesh {
+                return Err(anyhow!("{op}: that project isn't in mesh '{peer_mesh}'"));
+            }
+        }
+    }
     if !mesh.is_multi() {
         return Ok(());
     }
     let primary = mesh.mesh_name();
     if peer_mesh != primary
+        && !project_op
         && matches!(
             op,
             "boards"
                 | "project_files"
                 | "project_work"
-                | "project_pull"
-                | "project_blob"
-                | "project_activity"
-                | "project_links"
-                | "project_link_add"
-                | "project_link_remove"
-                | "project_link_act"
                 | "plugin_registry"
                 | "plugins_sync"
                 | "plugins_registry_view"
@@ -3301,20 +3414,31 @@ async fn serve_api_req(
                 .unwrap_or_default()))
         }
         // Each list holds only the projects the caller may read (T5).
+        // Whole tables, for an older node (before Proposal J): only the
+        // primary mesh's projects, the only ones it knows.
         "boards" => {
             let mut b = node.inner.store.boards(true)?;
-            b.retain(|b| crate::authz::may_read_project(&node.inner, &b.id));
+            b.retain(|b| {
+                primary_project(&node.inner, &b.id)
+                    && crate::authz::may_read_project(&node.inner, &b.id)
+            });
             Ok(json!(b))
         }
         "project_files" => {
             let mut f = node.inner.store.file_entries(None)?;
-            f.retain(|e| crate::authz::may_read_project(&node.inner, &e.project));
+            f.retain(|e| {
+                primary_project(&node.inner, &e.project)
+                    && crate::authz::may_read_project(&node.inner, &e.project)
+            });
             Ok(json!(f))
         }
         // The work ledger (PROPOSALS-2026-12-G §G1), every project's.
         "project_work" => {
             let mut w = node.inner.store.work_items(None)?;
-            w.retain(|i| crate::authz::may_read_project(&node.inner, &i.project));
+            w.retain(|i| {
+                primary_project(&node.inner, &i.project)
+                    && crate::authz::may_read_project(&node.inner, &i.project)
+            });
             Ok(json!(w))
         }
         // Linked folders this node keeps (PROPOSALS-2026-12-C).
@@ -4853,14 +4977,24 @@ fn merge_work(
 /// Pull, from a peer that sends a project map (`sync: 2`), each project
 /// whose digest differs from this node's, part by part (Proposal J §4.3).
 /// One pass for each peer at a time; the next roster starts another.
-async fn sync_projects_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String, String)>) {
+async fn sync_projects_from(
+    inner: &Arc<NodeInner>,
+    peer: &str,
+    link_mesh: &str,
+    theirs: Vec<(String, String)>,
+) {
     static PULLING: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
     let pulling = PULLING.get_or_init(Default::default);
     let inner2 = inner.clone();
-    let ours = tokio::task::spawn_blocking(move || inner2.store.project_digests())
-        .await
-        .unwrap_or_default();
+    let (ours, meshes) = tokio::task::spawn_blocking(move || {
+        (
+            inner2.store.project_digests(),
+            crate::boards::project_meshes(&inner2),
+        )
+    })
+    .await
+    .unwrap_or_default();
     // A pull that left the two copies different (a write the peer won't
     // take is held here, Part 2 §5.3) isn't repeated until either side's
     // digest moves.
@@ -4871,6 +5005,10 @@ async fn sync_projects_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(Str
     let want: Vec<(String, String, crate::store::ProjectDigest)> = theirs
         .into_iter()
         .filter_map(|(id, d)| {
+            // A project of another mesh never comes over this link.
+            if meshes.get(&id).is_some_and(|m| m != link_mesh) {
+                return None;
+            }
             let have = ours.get(&id).cloned().unwrap_or_default();
             let mine = have.combined();
             if ours.contains_key(&id) && mine == d {
@@ -4901,7 +5039,7 @@ async fn sync_projects_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(Str
     let gate = crate::authz::MergeGate::for_peer(inner, peer);
     let mut changed = false;
     for (id, _, have) in &want {
-        changed |= pull_project(inner, &gate, peer, id, have).await;
+        changed |= pull_project(inner, &gate, peer, link_mesh, id, have).await;
     }
     let inner2 = inner.clone();
     let after = tokio::task::spawn_blocking(move || inner2.store.project_digests())
@@ -4930,6 +5068,7 @@ async fn pull_project(
     inner: &Arc<NodeInner>,
     gate: &crate::authz::MergeGate,
     peer: &str,
+    link_mesh: &str,
     project: &str,
     have: &crate::store::ProjectDigest,
 ) -> bool {
@@ -4958,8 +5097,34 @@ async fn pull_project(
         Some(c) => changed |= c,
         None => refused += 1,
     };
+    // The project's mesh (Proposal J §4.1): a record from another mesh is
+    // refused whole; one from before J2 is the link's mesh's.
     if let Some(b) = v.get("record").filter(|b| !b.is_null()) {
-        tally(merge_board(inner, gate, b));
+        match b.get("mesh").and_then(|m| m.as_str()) {
+            Some(m) if m != link_mesh => {
+                tracing::warn!(
+                    peer,
+                    project,
+                    mesh = m,
+                    link_mesh,
+                    "refused a project of another mesh"
+                );
+                return false;
+            }
+            Some(_) => tally(merge_board(inner, gate, b)),
+            None => {
+                let mut b = b.clone();
+                b["mesh"] = Value::String(link_mesh.to_owned());
+                tally(merge_board(inner, gate, &b));
+            }
+        }
+    }
+    let in_mesh = match crate::boards::project_mesh(inner, project) {
+        Some(m) => m == link_mesh,
+        None => inner.mesh().is_some_and(|m| m.mesh_name() == link_mesh),
+    };
+    if !in_mesh {
+        return changed;
     }
     for row in v
         .get("files")

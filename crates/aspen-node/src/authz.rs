@@ -710,8 +710,37 @@ pub fn allowed_about(
 ) -> Result<(), String> {
     let policy = policy_for(inner, caller);
     match inner.mesh() {
-        Some(m) => check_about(need, caller, &policy, about, m.as_ref(), now()),
+        Some(m) => check_about(
+            need,
+            caller,
+            &policy,
+            about,
+            &ProjectRoles {
+                inner,
+                mesh: m.as_ref(),
+            },
+            now(),
+        ),
         None => check_about(need, caller, &policy, about, &NoRoles, now()),
+    }
+}
+
+/// The mesh's role lists, each taken only when it names its project's
+/// mesh (Proposal J §4.1): another mesh's root can't give roles here.
+struct ProjectRoles<'a> {
+    inner: &'a NodeInner,
+    mesh: &'a crate::federation::MeshState,
+}
+impl Roles for ProjectRoles<'_> {
+    fn list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+        let l = self.mesh.role_list(project)?;
+        match crate::boards::project_mesh(self.inner, project) {
+            Some(m) if m != l.org => None,
+            _ => Some(l),
+        }
+    }
+    fn member_anywhere(&self, person: &str) -> bool {
+        self.mesh.member_anywhere(person)
     }
 }
 

@@ -282,6 +282,9 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   `{ok, changed, updated_at}`.
   - `bench` is `[{agent, at, slot?: {parent, index, size}}]`, members not shown right now but still the
     team (PROPOSALS-2026-10-T).
+  - `mesh` is the mesh the project belongs to (Proposal 2026-12-J §4.1). It's read only when the
+    project is made: it must name a mesh the node is in (else `400`), and absent means the primary
+    mesh. After that the field is ignored; a project never changes mesh.
   - A project's `status` is `active` (or absent) | `paused` | `archived`; `charter` reaches every
     member at spawn and, on change, as an ambient notice; `notes` are the operator's, never sent to
     an agent; `rail` is `{shown, order}` (synced).
@@ -304,6 +307,13 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   (`boards_digest`, `work_digest`, `project_files_digest`), and mesh ops `boards`,
   `project_work`, and `project_files` return whole tables filtered to what the caller may read. A
   node pulls whole tables only from an older node of the mesh owner's.
+- A project belongs to one mesh (J2). A roster carries in `projects`, and its role lists in
+  `roles`, only the link's mesh's projects; a node takes a project's record, work, and files only
+  over a link of the project's mesh, and fills a record with no `mesh` (from a node before J2)
+  with the link's mesh. Mesh ops about one project (`project_pull`, `project_blob`,
+  `project_activity`, `project_links*`) are refused on a link of another mesh, and the
+  whole-table ops return only the primary mesh's projects. At start a node records every
+  project from before J2 in its primary mesh.
 - A project the team shares (PROPOSALS-2026-11-A §5, BOARDS.md §13):
   - `POST /api/boards/{id}/post {body, kind?: "message"|"decision", urgency?}` — the operator posts
     on the team thread (`kind: "decision"` also pins it). `{ok, notes}`.

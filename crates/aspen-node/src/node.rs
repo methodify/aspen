@@ -1700,6 +1700,17 @@ impl Node {
         }
         crate::gitstate::spawn_refresher(node.inner.clone(), 30);
         spawn_roles_reissue(node.clone());
+        // Projects from before J2 belong to the primary mesh (Proposal J
+        // §4.1).
+        if let Some(mesh) = node.inner.mesh() {
+            match node.inner.store.fill_board_mesh(&mesh.mesh_name()) {
+                Ok(0) => {}
+                Ok(n) => {
+                    tracing::info!(n, mesh = %mesh.mesh_name(), "projects from before J2 recorded in the primary mesh")
+                }
+                Err(e) => tracing::warn!(error = %e, "couldn't record projects' mesh"),
+            }
+        }
         Ok(node)
     }
 

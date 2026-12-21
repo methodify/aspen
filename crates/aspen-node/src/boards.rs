@@ -44,17 +44,68 @@ pub fn upsert_and_notify(inner: &Arc<NodeInner>, b: &Board) -> Result<bool> {
     Ok(changed)
 }
 
+/// The mesh a project belongs to (Proposal J §4.1): the one it records,
+/// else (a project from before J2) this node's primary mesh. None for a
+/// project this node doesn't hold.
+pub fn project_mesh(inner: &NodeInner, id: &str) -> Option<String> {
+    let b = inner
+        .store
+        .boards(true)
+        .ok()?
+        .into_iter()
+        .find(|b| b.id == id)?;
+    Some(mesh_of(inner, &b))
+}
+
+/// Every held project's mesh, by id.
+pub fn project_meshes(inner: &NodeInner) -> std::collections::HashMap<String, String> {
+    inner
+        .store
+        .boards(true)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|b| {
+            let m = mesh_of(inner, &b);
+            (b.id, m)
+        })
+        .collect()
+}
+
+/// The mesh a held project belongs to.
+pub fn mesh_of(inner: &NodeInner, b: &Board) -> String {
+    b.mesh
+        .clone()
+        .or_else(|| inner.mesh().map(|m| m.mesh_name()))
+        .unwrap_or_default()
+}
+
 /// Merge the console's patch (the fields the operator changed) and notify.
+/// A new project records its mesh: the one the patch names, which must be
+/// one this node is in, else the primary. An existing project's mesh never
+/// changes.
 pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     let id = patch
         .get("id")
         .and_then(|i| i.as_str())
         .unwrap_or("")
         .to_owned();
+    let held = inner.store.boards(true)?.into_iter().any(|b| b.id == id);
     let before = find(inner, &id).filter(|x| !x.deleted);
     // Who made it (PROPOSALS-2026-12-I Part 2 §5.2).
     let mut patch = patch.clone();
     if let Some(o) = patch.as_object_mut() {
+        let asked = o.remove("mesh").and_then(|m| m.as_str().map(str::to_owned));
+        if !held {
+            if let Some(mesh) = inner.mesh() {
+                let names = mesh.mesh_names();
+                let m = match asked {
+                    Some(m) if names.contains(&m) => m,
+                    Some(m) => anyhow::bail!("this node isn't in a mesh named {m:?}"),
+                    None => mesh.mesh_name(),
+                };
+                o.insert("mesh".into(), Value::String(m));
+            }
+        }
         o.insert(
             "edited_by".into(),
             serde_json::json!(crate::caller::by(inner)),

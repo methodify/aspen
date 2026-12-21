@@ -78,6 +78,10 @@ export function StartDialog({
   const [project, setProject] = useState("");
   const [newProject, setNewProject] = useState("");
   const [newCharter, setNewCharter] = useState("");
+  // The meshes the node is in: a new project belongs to one of them
+  // (PROPOSALS-2026-12-J §4.1), asked only when there's more than one.
+  const [meshes, setMeshes] = useState<string[]>([]);
+  const [newMesh, setNewMesh] = useState("");
   const [effort, setEffort] = useState("");
   const [harness, setHarness] = useState<Harness | "">("");
   const [charter, setCharter] = useState("");
@@ -90,6 +94,14 @@ export function StartDialog({
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     api.templates().then(setTemplates).catch(() => setTemplates([]));
+    api
+      .mesh()
+      .then((m) => {
+        const names = (m.meshes ?? []).map((x) => x.mesh);
+        setMeshes(names);
+        setNewMesh((cur) => cur || names[0] || "");
+      })
+      .catch(() => setMeshes([]));
     api
       .boards()
       .then((bs) => {
@@ -156,7 +168,7 @@ export function StartDialog({
       if (!pname) return setErr("the new project needs a name");
       const id = crypto.randomUUID().slice(0, 8);
       try {
-        await api.putBoard({ id, name: pname, layout: { kind: "empty", id: "e1" }, updated_at: Date.now() / 1000 });
+        await api.putBoard({ id, name: pname, layout: { kind: "empty", id: "e1" }, updated_at: Date.now() / 1000, ...(meshes.length > 1 && newMesh ? { mesh: newMesh } : {}) });
         if (newCharter.trim()) await api.patchBoard(id, { charter: newCharter.trim() });
       } catch (e) {
         return setErr(`the project was not made: ${e instanceof Error ? e.message : String(e)}`);
@@ -245,6 +257,19 @@ export function StartDialog({
           {more ? "less" : "runtime, effort, charter…"}
         </button>
       </div>
+      {!fixedProject && project === NEW && meshes.length > 1 && (
+        <label className="start-field">
+          <span className="label">the mesh it belongs to</span>
+          <select value={newMesh} onChange={(e) => setNewMesh(e.target.value)} aria-label="the new project's mesh">
+            {meshes.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+          <span className="mono-meta">its work, files, and roles go only to this mesh's nodes; you can't change it later</span>
+        </label>
+      )}
       {!fixedProject && project === NEW && (
         <label className="start-field">
           <span className="label">the project's charter (optional)</span>

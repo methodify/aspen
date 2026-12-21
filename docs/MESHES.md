@@ -59,10 +59,21 @@ agent or repo before dispatch and filtered afterwards (`node_repos`,
 `node_discover`, `history`, `needs`, `fleet_activities`, `usage`,
 `notices`, `adoptions`).
 
-**Mesh-wide state stays in the primary mesh.** Boards, the plugin
-registry, templates and memory digests ride only rosters to primary-mesh
-peers, and the ops behind them are refused to others — so a work mesh
-never learns a personal mesh's boards, and never writes into them.
+**A project belongs to one mesh** (Proposal 2026-12-J §4.1, J2). Its
+`mesh` is set when it's made, from the mesh the new-project form names
+(asked only on a node in more than one) or else the primary, and never
+changes; projects from before J2 get the primary mesh at node start.
+Each mesh's links carry only that mesh's projects: the roster's
+`projects` digests and role lists, the pulls behind them, and the ops
+about one project, which are refused on a link of another mesh. A
+record that names another mesh is refused whole. A role list counts
+only when its `org` is the project's mesh, and only that mesh's root
+can sign one, so `aspen roles set` refuses another mesh's project.
+
+**Other mesh-wide state stays in the primary mesh.** The plugin
+registry, templates, memory digests, and the whole-table project ops
+an older node uses ride only rosters to primary-mesh peers, and the ops
+behind them are refused to others.
 Operator mail, memory conflicts and node servicing (update, evacuate,
 logs, links, adoptions) are likewise the primary mesh's.
 
@@ -543,6 +554,15 @@ repo was exposed, then saw its sessions, could read a transcript and
 history, was refused a message until the policy became `full`, and then
 got a reply across meshes. The first mesh's peers saw the same sessions
 throughout.
+
+**A project per mesh (rig, 2026-12-21).** Node `x` was in mesh `alpha`
+(root `ra`) and `beta` (root `rb`). Projects made on `x` for each mesh,
+and one on each root, reached only their own mesh: `ra` held the three
+alpha projects and `rb` the two beta ones. A patch asking to move a
+beta project to `alpha` left its mesh alone and applied the rest; a
+mesh the node isn't in was refused. Work items and files followed their
+project, and `rb` asking `x` for an alpha project's activity got
+nothing while `ra` got the post.
 
 ## 7. Not built
 

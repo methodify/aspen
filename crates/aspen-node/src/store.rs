@@ -397,6 +397,12 @@ pub struct Board {
     pub updated_at: f64,
     #[serde(default)]
     pub deleted: bool,
+    /// The mesh the project belongs to (Proposal J §4.1): set when it is
+    /// made and never changed, so a merge keeps the first one a node saw.
+    /// Its project state syncs only with that mesh's peers. None on a row
+    /// from before J2: the primary mesh's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<String>,
 }
 
 /// The fields a board merges one by one (PROPOSALS-2026-11-A §A-9).
@@ -575,6 +581,15 @@ pub fn merge_board_json(
     }
     if !out.contains_key("deleted") {
         out.insert("deleted".into(), json!(false));
+    }
+    // The mesh is set once (Proposal J §4.1): the one held wins, else the
+    // incoming one.
+    if let Some(m) = cur
+        .and_then(|c| c.get("mesh"))
+        .filter(|m| m.is_string())
+        .or_else(|| inc.get("mesh").filter(|m| m.is_string()))
+    {
+        out.insert("mesh".into(), m.clone());
     }
     out.insert("stamps".into(), Value::Object(stamps));
     out.insert("updated_at".into(), json!(updated));
@@ -815,6 +830,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN edited_by TEXT",
         // The person a notice is for (Part 2 §5.6); none is the node owner's.
         "ALTER TABLE notices ADD COLUMN person TEXT",
+        // The mesh a project belongs to (Proposal J §4.1).
+        "ALTER TABLE boards ADD COLUMN mesh TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -2405,7 +2422,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2464,6 +2481,7 @@ impl BusStore {
                     edited_by: r
                         .get::<_, Option<String>>(20)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
+                    mesh: r.get::<_, Option<String>>(21)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -2533,6 +2551,7 @@ impl BusStore {
                 .iter()
                 .filter(|f| **f != "edited_by")
                 .all(|f| c.get(*f) == merged.get(*f))
+                && c.get("mesh") == merged.get("mesh")
                 && without(c.get("stamps")) == without(merged.get("stamps"))
         });
         if unchanged {
@@ -2543,14 +2562,25 @@ impl BusStore {
         Ok(true)
     }
 
+    /// Give every project from before J2 the primary mesh, once at start
+    /// (Proposal J §4.1). Every node of a mesh writes the same value, so
+    /// the digests agree again. Returns how many rows it set.
+    pub fn fill_board_mesh(&self, primary: &str) -> Result<usize> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE boards SET mesh = ?1 WHERE mesh IS NULL",
+            params![primary],
+        )?)
+    }
+
     fn write_board(&self, b: &Board) -> Result<()> {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22",
             params![
                 b.id,
                 b.name,
@@ -2572,7 +2602,8 @@ impl BusStore {
                 j(&b.pins),
                 j(&b.settings),
                 j(&b.memory),
-                j(&b.edited_by)
+                j(&b.edited_by),
+                b.mesh
             ],
         )?;
         Ok(())
@@ -4481,6 +4512,7 @@ mod plugin_library_tests {
             edited_by: None,
             updated_at: 1.0,
             deleted: false,
+            mesh: None,
         })
         .unwrap();
         let bench = |s: &BusStore| s.boards(false).unwrap()[0].bench.clone().unwrap();
@@ -4560,6 +4592,48 @@ mod plugin_library_tests {
         assert_eq!(st.pending_for("operator").unwrap().len(), 2);
         // Only the operator's mail is touched.
         assert_eq!(st.set_mail_read(&[b + 1], true).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_projects_mesh_is_set_once() {
+        use serde_json::json;
+        let a = json!({ "id": "p", "name": "P", "mesh": "home", "stamps": { "name": 1.0 }, "updated_at": 1.0 });
+        // Neither a peer's copy nor a console patch moves it.
+        let peer = json!({ "id": "p", "name": "P", "mesh": "work", "stamps": { "name": 1.0, "mesh": 9.0 }, "updated_at": 9.0 });
+        assert_eq!(
+            merge_board_json(Some(&a), &peer, false, 10.0)["mesh"],
+            "home"
+        );
+        let patch = json!({ "mesh": "work" });
+        assert_eq!(
+            merge_board_json(Some(&a), &patch, true, 10.0)["mesh"],
+            "home"
+        );
+        // A project from before J2 takes the first mesh it's given.
+        let old = json!({ "id": "p", "name": "P", "stamps": { "name": 1.0 }, "updated_at": 1.0 });
+        assert_eq!(
+            merge_board_json(Some(&old), &peer, false, 10.0)["mesh"],
+            "work"
+        );
+        assert_eq!(merge_board_json(None, &a, false, 10.0)["mesh"], "home");
+    }
+
+    #[test]
+    fn old_projects_get_the_primary_mesh() {
+        let st = BusStore::open_in_memory().unwrap();
+        st.merge_board(&serde_json::json!({ "id": "p1", "name": "One", "layout": { "kind": "empty", "id": "e1" } }), false)
+            .unwrap();
+        st.merge_board(
+            &serde_json::json!({ "id": "p2", "name": "Two", "mesh": "work", "layout": { "kind": "empty", "id": "e1" } }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(st.fill_board_mesh("home").unwrap(), 1);
+        assert_eq!(st.fill_board_mesh("home").unwrap(), 0);
+        let b = st.boards(true).unwrap();
+        let mesh = |id: &str| b.iter().find(|x| x.id == id).and_then(|x| x.mesh.clone());
+        assert_eq!(mesh("p1").as_deref(), Some("home"));
+        assert_eq!(mesh("p2").as_deref(), Some("work"));
     }
 
     #[test]
