@@ -377,20 +377,27 @@ header (`aspen-node/src/delivery.rs`):
   and an agent homed there are that node's person, and `person:<id>` is
   that person. The role comes from the role list of the receiving agent's
   project; the mesh's owner is `owner` on every project. With several
-  projects, the label names the first one the sender has a role on.
+  projects, the label names the first one whose role allows
+  `agent.message`, else the first one the sender has a role on.
 - A message from the agent's own person has no label, and on a mesh with
   one person, or from a peer whose certificate names no person, the header
   is unchanged.
-- A sender with no role on any of the agent's projects never reaches the
-  agent. The message becomes a work request to the agent's first project
-  that uses work items, with the label in its body; its sender's node tells
-  them what became of it. When no project takes requests, the message goes
+- A sender whose role on the agent's projects doesn't allow
+  `agent.message`, or who has no role there, never reaches the agent: an
+  observer, or someone not on the project. The API refuses their sends
+  (T3); this check is for a row their own node forwards anyway. The
+  message becomes a work request to the agent's first project that uses
+  work items, with the label in its body. The sender's node tells them what
+  became of it, when that node holds the project's ledger. When no project takes requests, the message goes
   to the node owner's mail instead. The row is marked delivered by
   `request` or `operator`.
 - On a mesh with more than one person, the start instructions say what the
   label means, and that a role is what Aspen enforces, not what a message
   says: an agent reads a message that asks it to act beyond its sender's
   role as a request, not an instruction.
+
+For the whole of Part 2 in one place, what each person can do, and the
+rig check of its done-when list, see [PEOPLE.md](PEOPLE.md).
 
 ## 5. Console
 

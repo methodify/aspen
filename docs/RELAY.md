@@ -437,10 +437,18 @@ template against the table, and a route with no entry is refused.
   shows the new account, and the node's agents start no turn until the
   owner confirms it (**confirm account** on the Mesh page or the **Needs
   you** card).
-- Anyone else's console gets what their role allows. Until role lists
-  arrive (T5), that is the mesh-member entries: the node's readout, the
-  mesh, the directory, and minting its own token. Node-scoped writes are
-  never allowed for another person.
+- Anyone else's console gets what their role on each project allows
+  (MESHES.md, "Roles"), plus the mesh-member entries: the node's readout,
+  the mesh, the directory, their own mail and **Needs you**, and minting
+  their own token. Node-scoped writes, such as starting an agent, are
+  never allowed for another person. A refusal a peer sends back reaches
+  the console as 403, not 502.
+- A console token works only on a node in token mode, that is, one that
+  listens beyond loopback. A node that listens on loopback only treats
+  every caller on that machine as its owner and doesn't read tokens.
+- A removed console (`aspen consoles remove`, `aspen people remove`) loses
+  every link within 60 seconds, its redials are refused, and its tokens
+  stop working with its certificate.
 - A console of a mesh that hasn't upgraded keeps that mesh's policy
   (MESHES.md §4): `full` allows everything but starting agents for anyone
   but the owner, and `observe` allows reads.

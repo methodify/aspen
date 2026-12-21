@@ -78,7 +78,7 @@ async fn attempt(
     if crate::signin::hold(inner, sess.harness.as_str()).is_some() {
         return Ok(());
     }
-    // A sender who isn't on the agent's projects reaches it only as a
+    // A sender whose role doesn't allow agent.message reaches it only as a
     // work request (Part 2 §5.5); the rest carry their sender's label.
     let (pending, labels) = prepare(inner, &sess.name, pending);
     if pending.is_empty() || (!force && pending.iter().all(|m| m.urgency == "ambient")) {
@@ -197,8 +197,13 @@ pub struct Who {
 /// Where the sender stands on the receiving agent's projects.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Standing {
-    /// Their role on a project the agent is on.
-    Role { role: String, project: String },
+    /// Their role on a project the agent is on, and whether it allows
+    /// `agent.message`.
+    Role {
+        role: String,
+        project: String,
+        message: bool,
+    },
     /// Not on any of the agent's projects; the first one is named.
     NotOn { project: String },
     /// The agent is on no project.
@@ -206,8 +211,10 @@ pub enum Standing {
 }
 
 impl Standing {
-    fn on(&self) -> bool {
-        matches!(self, Standing::Role { .. })
+    /// Whether the message may reach the agent as a message: the sender's
+    /// role on one of its projects allows `agent.message`.
+    fn may_message(&self) -> bool {
+        matches!(self, Standing::Role { message: true, .. })
     }
 }
 
@@ -220,7 +227,7 @@ pub fn label_text(who: &Who, standing: &Standing) -> String {
         who.name.clone()
     };
     match standing {
-        Standing::Role { role, project } => {
+        Standing::Role { role, project, .. } => {
             format!("{whose}, {role} on \u{201c}{project}\u{201d}")
         }
         Standing::NotOn { project } => format!("{whose}, not on \u{201c}{project}\u{201d}"),
@@ -283,20 +290,33 @@ pub fn label(
     }
     let projects = crate::projects::of_agent(inner, agent);
     let owner = mesh.is_mesh_owner(&who.id);
-    let standing = projects
+    let now = crate::store::now_epoch() as u64;
+    // Each project the sender has a role on; the first whose role allows
+    // `agent.message` names the label, else the first with any role.
+    let roles: Vec<Standing> = projects
         .iter()
-        .find_map(|b| {
-            let role = if owner {
-                Some("owner".to_owned())
-            } else {
-                mesh.role_list(&b.id)
-                    .and_then(|r| r.role_of(&who.id).map(str::to_owned))
-            };
-            role.map(|role| Standing::Role {
+        .filter_map(|b| {
+            if owner {
+                return Some(Standing::Role {
+                    role: "owner".into(),
+                    project: b.name.clone(),
+                    message: true,
+                });
+            }
+            let list = mesh.role_list(&b.id)?;
+            let role = list.role_of(&who.id)?.to_owned();
+            Some(Standing::Role {
+                message: list.allows(&who.id, "agent.message", now),
                 role,
                 project: b.name.clone(),
             })
         })
+        .collect();
+    let standing = roles
+        .iter()
+        .find(|s| s.may_message())
+        .or_else(|| roles.first())
+        .cloned()
         .unwrap_or_else(|| match projects.first() {
             Some(b) => Standing::NotOn {
                 project: b.name.clone(),
@@ -307,7 +327,8 @@ pub fn label(
 }
 
 /// Label what is pending for `agent`, and take out the messages whose
-/// sender isn't on its projects: each becomes a work request to the
+/// sender's role on its projects doesn't allow `agent.message` (or who
+/// has none): each becomes a work request to the
 /// agent's first project that takes them, or, with none, mail for this
 /// node's owner. Those rows are marked delivered, never written to the
 /// agent.
@@ -320,7 +341,7 @@ pub fn prepare(
     let mut labels = Vec::new();
     for m in pending {
         match label(inner, agent, &m.sender) {
-            Some((_, standing, projects)) if !standing.on() && m.urgency != "ambient" => {
+            Some((_, standing, projects)) if !standing.may_message() => {
                 let via = redirect(inner, agent, &m, &projects);
                 let _ = inner.store.mark_delivered(&[m.id], via, None);
             }
@@ -354,7 +375,7 @@ fn redirect(
         title = "A message".into();
     }
     let body = format!(
-        "@{} ({label}) sent this to @{} as a message. The sender isn't on the project, so it arrived as a request.\n\n{}",
+        "@{} ({label}) sent this to @{} as a message. The sender's role doesn't allow messaging the project's agents, so it arrived as a request.\n\n{}",
         m.sender,
         crate::addr::bare(agent),
         m.body.trim_end()
@@ -378,7 +399,7 @@ fn redirect(
         }
     }
     let text = format!(
-        "@{} ({label}) sent this to @{}. The sender isn't on a project with that agent, so it came to you instead.\n\n{}",
+        "@{} ({label}) sent this to @{}. The sender's role doesn't allow messaging that agent, and none of its projects takes requests, so it came to you instead.\n\n{}",
         m.sender,
         crate::addr::bare(agent),
         m.body.trim_end()
@@ -468,6 +489,7 @@ mod tests {
         let on = Standing::Role {
             role: "observer".into(),
             project: "billing".into(),
+            message: false,
         };
         assert_eq!(
             label_text(&ana, &on),
@@ -484,6 +506,13 @@ mod tests {
             label_text(&person, &off),
             "Ana Ruiz, not on \u{201c}billing\u{201d}"
         );
-        assert!(on.on() && !off.on() && !Standing::NoProject.on());
+        // An observer's role doesn't allow agent.message: a request.
+        assert!(!on.may_message() && !off.may_message() && !Standing::NoProject.may_message());
+        let builder = Standing::Role {
+            role: "builder".into(),
+            project: "billing".into(),
+            message: true,
+        };
+        assert!(builder.may_message());
     }
 }

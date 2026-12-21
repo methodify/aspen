@@ -1,0 +1,140 @@
+# People on a mesh
+
+A mesh can have more than one person. Each person has their own consoles
+and nodes, a role on each project, and their own mail and **Needs you**.
+The design is Part 2 of PROPOSALS-2026-12-I. This page says what you see
+and what each person can do. The formats and checks are in
+[MESHES.md](MESHES.md) ("People and certificates", "Roles", "Attention for
+each person", "Labeled messages"), and the console's side is in
+[RELAY.md](RELAY.md) §11.
+
+## With one person
+
+If you're the only person on your mesh, nothing changes except that the
+console shows your name where it showed "operator":
+
+- Agents still address you as `@operator`.
+- The `[aspen bus]` header and the agents' start instructions are
+  unchanged.
+- Every console and node of yours can do everything, as before.
+- A forged `operator` from a peer is stored as `operator@<peer>`, which is
+  still you.
+- A removed console or node stops being trusted within 60 seconds instead
+  of coming back at its next hello.
+
+## Add a person
+
+These steps run in a shell on the node that holds the root key.
+
+1. To make yourself the owner, run `aspen mesh upgrade` once. It gives
+   every node a version 2 certificate, which names the person a node
+   belongs to.
+2. To add someone, run `aspen people add "Ana Ruiz"`. Agents and people
+   address her as `@person:ana`. The command is refused while a node on
+   the mesh runs a version without Part 2, and it names those nodes.
+3. To certify her console or node, run
+   `aspen mesh certify <blob> --person ana`.
+4. To give her a role on a project, run
+   `aspen roles set <project> ana builder`.
+
+**Mesh → People** in the console lists people, their consoles and nodes,
+and their roles.
+
+## Roles
+
+A person has at most one role on each project:
+
+| Role | Can |
+|---|---|
+| `owner` | do everything on the project |
+| `builder` | read, write files, memory, and work, send requests, decide, message the project's agents, and read other members' agents |
+| `observer` | read the project |
+
+The mesh's owner is owner of every project. With more than one person, a
+project with no role list allows only the owner.
+
+Some things never depend on a role:
+
+- Only a node's owner starts agents on it, answers the trust gate, signs
+  it in, or updates it.
+- Each person controls their own agents on their own node.
+- Certifying, adding people, and setting roles stay in the root node's
+  shell.
+
+Aspen checks the role everywhere a person can act: every API route, every
+mesh op, every agent tool, and every version a peer sends in a merge. A
+refusal says which capability the role lacks, for example "Ana Ruiz's role
+on that project doesn't allow work.write".
+
+## Messages between people
+
+- To message a person, address them as `@person:<handle>`. The message
+  goes to their mail on every node.
+- When another person, or one of their agents, messages your agent, the
+  header names them and their role:
+  `[aspen bus] normal from @scout@billing@ana-mac — agent of Ana Ruiz, observer on “billing”`.
+- A sender whose role doesn't allow `agent.message` on the agent's
+  projects never reaches the agent. Their message becomes a work request
+  on the project, which a member accepts or declines.
+- An agent's start instructions say that a role is what Aspen enforces,
+  not what a message says. An agent reads a message that asks it to act
+  beyond its sender's role as a request, not an instruction.
+
+## What each person sees
+
+- **Needs you:** prompts, sign-in, and trust cards from nodes they own,
+  their mail, work assigned to them, and requests to projects where they
+  are owner or builder.
+- **Mail:** read state is kept for each person, so marking mail read
+  doesn't change it for anyone else.
+- **Notices:** a notice for a person goes to their consoles only.
+- **Work:** an item can be assigned to `person:<handle>`.
+
+## Remove a person or a console
+
+- To remove a console, run `aspen consoles remove <name>`.
+- To remove a person, run `aspen people remove <handle>`. This revokes
+  every certificate they hold and takes them off every role list.
+
+Every online, linked node drops the console or node within 60 seconds and
+refuses its next hello. Its console tokens stop working. A node that is
+offline learns at its next link, or at the latest when the certificate
+expires: 14 days for a console, 30 for a node.
+
+## Verified (rig, 2026-12-21)
+
+The done-when list from Part 2, run on three nodes (`anindor`, the root,
+and `j3`, both the owner's; `j8`, certified for Ana) with two people:
+
+| Check | Result |
+|---|---|
+| Ana, as observer on `racetest`, reads its board, work, and files | Allowed through her console's link, her own node's API, and `anindor`'s API with her console token |
+| Ana messages an agent, sends on the bus, answers a prompt, starts an agent, adds or edits a work item | Refused (403) on all three paths |
+| Rows on Ana's node with sender `person:<Bryon>`, `operator@anindor`, or an agent homed on `anindor` | Refused by `anindor`; Ana's own `operator` row was kept as `operator@j8` and, because an observer may not message agents, became a work request labeled "Ana Ruiz, observer on “racetest”" |
+| Each person's **Needs you** | Disjoint: Ana saw her mail and the two items assigned to her; Bryon saw his mail, his item, the requests, and the sign-in history of his nodes |
+| A console certified for Ana, then removed | Lost every link 46 seconds after `aspen consoles remove`, and stayed down |
+| A new mesh with one person (two nodes, upgraded) | The owner started an agent on the other node, messaged it (header `from @operator`, no label), and added a project and a work item there |
+| Drop test: `kill -9` two members | The root's `/api/mesh` and `/api/needs` answered within 0.13 seconds throughout, and both relinked on restart |
+
+Two things the rig showed:
+
+- A version written on a person's node while their role didn't allow it is
+  held, not discarded. If they later get a role that allows it, the next
+  pull merges it, because a merge is checked against the role they hold
+  then.
+- **Needs you** keeps each peer's last answer for a while. Right after a
+  console is removed, its own **Needs you** can still show peers as
+  answered from that cache, although its links are down.
+
+## Not built yet
+
+These come after Part 2 (PROPOSALS-2026-12-I Part 2 §8):
+
+- Project state that replicates only to members. Peers send a person's
+  node only the boards, work, and files of projects they may read, but
+  that is a filter on what peers answer, not a rule each record carries.
+  A role governs what Aspen does and shows; it can't keep a node's owner
+  from reading their own disk. An organization needs scoped replication
+  before it uses projects.
+- Approvals signed by a console.
+- The write gate for a turn someone else started.

@@ -177,10 +177,10 @@ in the mesh sees the same picture without a round trip.
 `node_update_policy { policy }`, `node_update_status`, `node_logs { lines }`
 are node-scoped `api_req` ops, like `spawn` and `node_repo_skip`. They are
 control-class — a peer makes another machine fetch and execute a binary —
-but from a source that machine verifies for itself, so under the
-single-operator table (DESIGN §8.1) they are acceptable, and under the
-capability layer they belong to an own-mesh-only capability, `service`,
-that a foreign-mesh peer never receives. That row is added to §8.1.
+but from a source that machine verifies for itself. Since Part 2 (DESIGN
+§8.1) they need the node's owner (`authz.rs`): the owner's other nodes and
+consoles may run them, and another person's may not. A foreign-mesh peer
+never may.
 
 **Update fleet** (`POST /api/update/fleet { when }`) is a rolling rollout run
 by the node whose console asked:

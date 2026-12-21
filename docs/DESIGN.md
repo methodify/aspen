@@ -344,50 +344,52 @@ Aspen is, frankly, a C2 system for machines that run code. Design accordingly:
   is a rule, not a mode" legibility lesson), and an audit trail of who/what
   approved each grant.
 
-### 8.1 The single-operator assumption (as built, 2026-09-01) **[revisit]**
+### 8.1 More than one person (Part 2, built 2026-12-21)
 
-Everything in the mesh today rests on one premise: **a mesh is one person's
-machines.** Every node is certified by a root key that person holds, so every
-peer is, by construction, *the operator wearing a different hostname*. That
-premise is what makes the following acceptable, and each item below is a
-capability a peer node has over this node today, with no further policy:
+Until Part 2, everything in the mesh rested on one premise: **a mesh is one
+person's machines.** Every node was certified by a root key that person
+held, so every peer was the operator under another hostname, and a peer
+could do over the mesh anything the operator could do: read transcripts,
+message and stop agents, answer permission prompts, start agents with the
+trust gate acknowledged, and update the node.
 
-| Peer can… | Since | Notes |
-|---|---|---|
-| read the roster, transcripts, runtime info, context usage | P2 | `api_req` ops |
-| message / interrupt / stop / revive an agent | P2 | operator-equivalent |
-| answer a permission prompt or question on an agent's behalf | v2.1 | incl. "always allow" grants |
-| set model / permission mode / title / charter | v2.1 | |
-| list this node's repo registry; enumerate a repo's sessions | v0.1.6 | `node_repos`, `node_sessions` |
-| trigger repo discovery here (writes this node's registry) | v0.1.6 | `node_discover` |
-| **spawn a session here, acknowledging the trust gate on this node's behalf** | v0.1.6 | `spawn` with `acknowledge_trust` |
-| **make this node fetch and install a release** (from the channel this node verifies itself), set its update policy, read its log | v0.4.0 | `node_update*`, `node_logs` — the `service` capability once the layer exists; never for a foreign-mesh peer |
+That premise is now one case of a general rule. A mesh has people, the
+first of them its owner, and every check asks who is calling and what
+their role allows (PROPOSALS-2026-12-I Part 2, [PEOPLE.md](PEOPLE.md)):
 
-The last row is the one to notice: the trust gate exists so nothing auto-runs
-a repo's hooks/MCP without a human looking, and a peer can now satisfy it
-remotely. Correct for one operator; it is exactly the wrong default the
-moment a second person's node is certified into the mesh.
+- **Every caller is a person.** A certificate (version 2) names the person
+  a node or console belongs to and the mesh's owner. A bus row from a peer
+  can't claim another node's sender: `operator` from a peer becomes
+  `operator@<peer>`, and `person:<id>` is kept only from that person's node
+  or the owner's.
+- **One authorization table** (`aspen-node/src/authz.rs`) covers every API
+  route, mesh op, and agent tool, and a route with no entry is refused.
+  This is the per-peer policy layer this section once asked for; roles
+  replace the `may` list it sketched.
+- **Roles** come from root-signed role lists, one for each project:
+  `owner`, `builder`, and `observer` to start, with capabilities as code
+  and roles as data. Merges from a peer are checked against its person's
+  role. Starting agents, the trust gate, and other node-scoped writes stay
+  with the node's owner, always.
+- **Certificates expire and can be revoked:** 14 days for consoles and 30
+  for nodes, renewed at half-life, and a removed console or node loses
+  trust within 60 seconds on every online node.
+- **Every write records its person** (`edited_by`, `started_by`), and a
+  message from another person carries a label naming them and their role.
+- **Attention is per person:** mail, **Needs you**, notices, and assigned
+  work.
 
-**What changes when the assumption breaks.** Node-scoped ops need a
-*per-node policy layer*: which peers may spawn here, discover here, answer
-prompts here. The natural shape is a small allowlist in `mesh.json` per peer
-(`may: [observe, control, spawn, trust]`), enforced in `serve_api_req`
-before dispatch, defaulting to `observe+control` for peers certified by the
-same root and requiring explicit grant for `spawn`/`trust`. Certs could
-carry a *role* claim signed by the root so the policy travels with the
-identity rather than living only on each node. Pair it with the audit trail
-already called for above: every remote `spawn`/`trust` recorded with the
-originating node.
+With one person, all of this is invisible: the owner may do everything,
+headers and instructions are unchanged, and `@operator` still addresses
+them.
 
-**Two things are NOT affected** by any of this and should stay put: the
-wire security (root-signed certs, per-envelope sign+encrypt, relay routes
-blind) and the local-surface posture (loopback trusts the local user;
-anything wider needs the node token). Those are correct regardless of how
-many people are in the mesh.
+**Not affected,** as before: the wire security (root-signed certificates,
+sealed envelopes, relays that read nothing) and the local surface (loopback
+trusts the local user; anything wider needs the node token).
 
-**Trigger to act:** before the first multi-operator mesh, or before the repo
-goes public — whichever comes first. Until then this section is the
-documented IOU.
+**Still open** (Part 2 §8): project state that replicates only to members,
+approvals signed by a console, and the write gate for a turn someone else
+started.
 
 ### 8.1a Where the API's authority stops: trust (decided 2026-09-03)
 

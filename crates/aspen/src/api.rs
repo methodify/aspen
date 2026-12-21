@@ -1976,7 +1976,20 @@ fn hostname() -> String {
 }
 
 fn err(status: StatusCode, e: impl std::fmt::Display) -> (StatusCode, Json<Value>) {
-    (status, Json(json!({ "error": e.to_string() })))
+    let text = e.to_string();
+    // A peer refused the caller (authz.rs): a refusal, not a broken link.
+    let status = if status == StatusCode::BAD_GATEWAY && peer_refused(&text) {
+        StatusCode::FORBIDDEN
+    } else {
+        status
+    };
+    (status, Json(json!({ "error": text })))
+}
+
+/// Whether a proxied call's error is the peer's authorization refusal:
+/// `via node 'x': forbidden: …`.
+fn peer_refused(text: &str) -> bool {
+    text.starts_with("forbidden:") || text.contains("': forbidden:")
 }
 
 /// A fully qualified `name@repo@node` address targeting a DIFFERENT node
@@ -9697,5 +9710,23 @@ mod authz_route_tests {
             Some("main@hub@j3")
         );
         assert_eq!(super::path_param("/repos", "/api/repos", "{name}"), None);
+    }
+}
+
+#[cfg(test)]
+mod peer_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_peers_refusal_is_forbidden_not_bad_gateway() {
+        let (st, _) = err(
+            StatusCode::BAD_GATEWAY,
+            "via node 'anindor': forbidden: only this node's owner may do that, not Ana Ruiz",
+        );
+        assert_eq!(st, StatusCode::FORBIDDEN);
+        let (st, _) = err(StatusCode::BAD_GATEWAY, "via node 'anindor': link down");
+        assert_eq!(st, StatusCode::BAD_GATEWAY);
+        let (st, _) = err(StatusCode::NOT_FOUND, "forbidden: x");
+        assert_eq!(st, StatusCode::NOT_FOUND);
     }
 }
