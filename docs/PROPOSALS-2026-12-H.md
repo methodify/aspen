@@ -73,9 +73,9 @@ The project becomes the address of its members.
 - **The header carries the way back.** Every agent page shows `aspen › @aspen-main`, and sub-pages
   show `aspen › @aspen-main › files`. Each part is a link. The "← @name" links on View, Files,
   Changes, and Workflow become this trail.
-- **Coming back keeps your place.** The project keeps its focused member, zoom, and active tab in
-  the URL (`?agent=` stays instead of being stripped), so returning from a file or a subagent
-  lands on the desk as you left it.
+- **Coming back keeps your place.** The trail's project link carries `?agent=`, so returning from a
+  file or a subagent lands on the desk with that agent in focus. (Before, a remount and a race
+  with "focus the first pane" both lost it.)
 - **"Open as a page" stays** and becomes `/project/<id>/agent/<name>`: the agent full width, still
   inside its project, with the trail back.
 - **Start, move, rename, and branch stay in the project.** After any of these, the console goes to

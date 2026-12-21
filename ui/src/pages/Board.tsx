@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { agentPath } from "../agentRoutes";
 import { api, isProjectTemplate, type Agent, type Board, type BoardNode, type BoardPane, type BusMessage, type OpenPrompt, type ProjectTemplateSpec, type Template, type TemplateSpec } from "../api";
 import { FocusExit, useAppData, useShell } from "../App";
 import { Icon } from "../icons";
@@ -18,7 +19,7 @@ import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
 import { MenuGroup, MenuRow, PanelFrame, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
-import { findAgent } from "../agentAddr";
+import { findAgent, sameAgent } from "../agentAddr";
 import { SessionView } from "./Session";
 import View from "./View";
 import { addMember, benchPane, benchSwap, boardPatch, leaveOtherProjects, mapTree, panesOf, placeOnBoard, placeOnBoardId, projectsOf, removePane, stageBench, unbench } from "../boardOps";
@@ -453,10 +454,19 @@ export default function BoardPage() {
     // node's own), the layout as it was written (often `a@repo@node`):
     // match them as the same agent.
     const want = agentOf(selectAgent)?.name ?? selectAgent;
-    const t = tabs.find((x) => x.agent === selectAgent || (!!x.agent && (agentOf(x.agent)?.name ?? x.agent) === want));
+    const t = tabs.find((x) => x.agent === selectAgent || (!!x.agent && (sameAgent(x.agent, selectAgent) || (agentOf(x.agent)?.name ?? x.agent) === want)));
     if (t) {
       selectTab(t.key);
       setSelectAgent(null);
+      // The page may mount before the project loads: `?agent=` goes only
+      // once the member is selected, so a remount still finds it.
+      if (params.get("agent")) {
+        setParams((p) => {
+          const n = new URLSearchParams(p);
+          n.delete("agent");
+          return n;
+        }, { replace: true });
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectAgent, tabs.map((t) => t.key).join(","), agents]);
@@ -465,11 +475,6 @@ export default function BoardPage() {
   useEffect(() => {
     if (!agentParam) return;
     setSelectAgent(agentParam);
-    setParams((p) => {
-      const n = new URLSearchParams(p);
-      n.delete("agent");
-      return n;
-    }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentParam]);
   // The column marks the focused member.
@@ -509,7 +514,8 @@ export default function BoardPage() {
 
   // Focus follows the first pane until the operator chooses.
   useEffect(() => {
-    if (!focus && panes.length) setFocus(panes[0]!.id);
+    // Functional: a selection made in the same commit (`?agent=`) wins.
+    if (!focus && panes.length) setFocus((f) => f ?? panes[0]!.id);
     if (focus && !panes.some((p) => p.id === focus)) setFocus(panes[0]?.id ?? null);
   }, [panes, focus]);
 
@@ -697,7 +703,7 @@ export default function BoardPage() {
     );
     const menu = (
       <MenuGroup label="pane">
-        {p.kind === "session" && p.agent && <MenuRow label="open as a page" hint="this agent on its own page, outside the project" onClick={() => nav(`/session/${encodeURIComponent(p.agent!)}`)} />}
+        {p.kind === "session" && p.agent && <MenuRow label="open as a page" hint="this agent full width, still in the project" onClick={() => nav(agentPath(p.agent!, board.id))} />}
         {!locked && <MenuRow label="change what this pane shows" hint="pick another agent or a file to view" onClick={() => setPicker(p.id)} />}
         <MenuRow label={zoom === p.id ? "unzoom" : "zoom this pane"} hint="alt+z" onClick={() => setZoom((z) => (z === p.id ? null : p.id))} />
         {/* Pair and bench live here; the head keeps zoom, split and close
@@ -886,7 +892,7 @@ export default function BoardPage() {
               menu: (
                 <MenuGroup label="bench">
                   <MenuRow label="put back on the desk" hint="in its old place, if that pane is still there" onClick={() => { setPeek(null); update((b) => unbench(b, agent)); }} />
-                  <MenuRow label="open as a page" hint="this agent on its own page, outside the project" onClick={() => nav(`/session/${encodeURIComponent(agent)}`)} />
+                  <MenuRow label="open as a page" hint="this agent full width, still in the project" onClick={() => nav(agentPath(agent, board.id))} />
                 </MenuGroup>
               ),
               barProps: {},

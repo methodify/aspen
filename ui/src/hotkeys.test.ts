@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chordMatches } from "./hotkeys";
+import { chordMatches, scopeForPath } from "./hotkeys";
 
 const ev = (key: string, code: string, m: Partial<{ altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) => ({
   key, code, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...m,
@@ -21,5 +21,15 @@ describe("chordMatches", () => {
     expect(chordMatches("alt+shift+[", ev("{", "BracketLeft", { altKey: true, shiftKey: true }))).toBe(true);
     expect(chordMatches("alt+[", ev("{", "BracketLeft", { altKey: true, shiftKey: true }))).toBe(false);
     expect(chordMatches("alt+[", ev("[", "BracketLeft", { altKey: true }))).toBe(true);
+  });
+});
+
+describe("scopeForPath", () => {
+  it("knows a project and an agent page inside it (PROPOSALS-2026-12-H)", () => {
+    expect(scopeForPath("/project/abc")).toBe("board");
+    expect(scopeForPath("/board/abc")).toBe("board");
+    expect(scopeForPath("/project/abc/agent/x%40r")).toBe("session");
+    expect(scopeForPath("/project/abc/agent/x%40r/files")).toBe("session");
+    expect(scopeForPath("/session/x%40r")).toBe("session");
   });
 });

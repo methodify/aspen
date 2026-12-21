@@ -45,8 +45,8 @@ const Ctx = createContext<HotkeysCtx | null>(null);
 export function scopeForPath(pathname: string): string {
   if (pathname === "/") return "now";
   if (pathname.startsWith("/flow")) return "flow";
-  if (pathname.startsWith("/session/")) return "session";
-  if (pathname.startsWith("/board")) return "board";
+  if (pathname.startsWith("/session/") || /^\/project\/[^/]+\/agent\//.test(pathname)) return "session";
+  if (pathname.startsWith("/board") || pathname.startsWith("/project/")) return "board";
   if (pathname.startsWith("/plugins")) return "plugins";
   if (pathname.startsWith("/usage")) return "usage";
   if (pathname.startsWith("/mesh")) return "mesh";

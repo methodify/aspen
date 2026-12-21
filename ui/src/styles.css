@@ -995,6 +995,12 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .watch-chip { color: var(--sig-normal); border-color: var(--sig-normal); }
 .goal-chip { color: var(--live); border-color: var(--live); cursor: help; }
 .goal-pip { width: 7px; height: 7px; border-radius: var(--r-xs); background: var(--live); flex: 0 0 auto; transform: rotate(45deg); }
+/* The way back from an agent's pages (PROPOSALS-2026-12-H): project › @agent › page. */
+.agent-trail { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; white-space: nowrap; }
+.agent-trail a, .project-crumb { color: var(--text-dim); text-decoration: none; white-space: nowrap; }
+.agent-trail a:hover, .project-crumb:hover { color: var(--text-hi); text-decoration: underline; }
+.agent-trail > span:last-child { color: var(--text-hi); }
+.agent-trail-sep { color: var(--text-dim); opacity: 0.6; margin: 0 2px; }
 .watch-chip.retrying { color: var(--sig-gate); border-color: var(--sig-gate); }
 .watch-line { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .watch-ask { font-size: 12px; }

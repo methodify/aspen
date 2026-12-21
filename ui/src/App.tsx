@@ -35,6 +35,8 @@ import { activeProfile, addProfile, listProfiles, onProfilesChange, profileName,
 import { peek } from "./peek";
 import { MenuGroup, MenuRow, SessionMenu } from "./sessionBar";
 import { safeDecode } from "./util";
+import { agentPath, HomeRedirect } from "./agentRoutes";
+import { projectsOf } from "./boardOps";
 
 export interface AppData {
   agents: Agent[];
@@ -287,7 +289,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
   }, []);
   // Visiting a session adds it to the recents.
   useEffect(() => {
-    const m = /^\/session\/([^/]+)/.exec(location.pathname);
+    const m = /^\/session\/([^/]+)/.exec(location.pathname) ?? /^\/project\/[^/]+\/agent\/([^/]+)/.exec(location.pathname);
     if (!m) return;
     const name = safeDecode(m[1]);
     setWs((cur) => {
@@ -322,11 +324,15 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
   const agentRow = (a: Agent, pinned: boolean) => {
     const bare = a.bare ?? a.name.split("@")[0];
     const pres = presenceOf(a.live, a.turn_state);
+    // Its page lives in its project (PROPOSALS-2026-12-H).
+    const home = projectsOf(boards, a.name)[0];
+    const to = agentPath(a.name, home?.id);
+    const on = location.pathname === to || location.pathname === `/session/${encodeURIComponent(a.name)}`;
     return (
       <NavLink
         key={a.name}
-        to={`/session/${encodeURIComponent(a.name)}`}
-        className={({ isActive }) => `col-row col-agent${isActive ? " on" : ""}`}
+        to={to}
+        className={() => `col-row col-agent${on ? " on" : ""}`}
         title={`${[a.title, a.repo ?? `remote · ${a.node}`].filter(Boolean).join(" · ")} · ${a.live ? (a.turn_state ?? "running") : "not running"}`}
       >
         <Meter presence={pres} />
@@ -341,7 +347,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
             {a.pending}
           </span>
         )}
-        <span className="col-end">{a.remote ? a.node : `#${a.channel}`}</span>
+        <span className="col-end" title={home ? `on the project “${home.name}”` : a.remote ? `on ${a.node}` : undefined}>{home ? home.name : a.remote ? a.node : `#${a.channel}`}</span>
         <button
           type="button"
           className="col-pin"
@@ -841,12 +847,20 @@ export default function App() {
               <Route path="/" element={<Now />} />
               <Route path="/flow" element={<Conversations />} />
               <Route path="/flow/:channel" element={<Conversations />} />
-              <Route path="/session/:name" element={<Session />} />
-              <Route path="/session/:name/agent/:agentId" element={<Session />} />
-              <Route path="/session/:name/workflow/:run" element={<Workflow />} />
-              <Route path="/view/:name" element={<View />} />
-              <Route path="/session/:name/files" element={<Files />} />
-              <Route path="/session/:name/changes" element={<Changes />} />
+              {/* An agent's pages, inside its project (PROPOSALS-2026-12-H);
+                  the /session and /view routes go there when it has one. */}
+              <Route path="/session/:name" element={<HomeRedirect><Session /></HomeRedirect>} />
+              <Route path="/session/:name/agent/:agentId" element={<HomeRedirect><Session /></HomeRedirect>} />
+              <Route path="/session/:name/workflow/:run" element={<HomeRedirect><Workflow /></HomeRedirect>} />
+              <Route path="/view/:name" element={<HomeRedirect><View /></HomeRedirect>} />
+              <Route path="/session/:name/files" element={<HomeRedirect><Files /></HomeRedirect>} />
+              <Route path="/session/:name/changes" element={<HomeRedirect><Changes /></HomeRedirect>} />
+              <Route path="/project/:id/agent/:name" element={<Session />} />
+              <Route path="/project/:id/agent/:name/agent/:agentId" element={<Session />} />
+              <Route path="/project/:id/agent/:name/workflow/:run" element={<Workflow />} />
+              <Route path="/project/:id/agent/:name/view" element={<View />} />
+              <Route path="/project/:id/agent/:name/files" element={<Files />} />
+              <Route path="/project/:id/agent/:name/changes" element={<Changes />} />
               <Route path="/boards" element={<BoardsPage />} />
               <Route path="/projects" element={<BoardsPage />} />
               <Route path="/project/:id" element={<BoardPage />} />

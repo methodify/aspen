@@ -8,6 +8,7 @@
 // (`/?new=<id>`), all through `openNewSession`.
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { agentPath } from "./agentRoutes";
 import { api, templateFits, type MeshRepoNode, type Template } from "./api";
 import { useAppData } from "./App";
 import { PathPicker } from "./pathPicker";
@@ -178,7 +179,8 @@ function NewSessionDialog({ init, onClose }: { init: NewSessionInit; onClose: ()
                   if (!a) return;
                   await refreshAgents();
                   onClose();
-                  nav(`/session/${encodeURIComponent(a.name)}`);
+                  // Into its project when it joined one (PROPOSALS-2026-12-H).
+                  nav(agentPath(a.name, c.project));
                 })
                 .catch((e) => {
                   setBusy(null);

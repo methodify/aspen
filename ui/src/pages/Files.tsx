@@ -6,6 +6,7 @@
  * each row can be downloaded, copied, shared, or dragged into a composer. */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AgentTrail, useAgentBase } from "../agentRoutes";
 import { api, type FileEntry, type FileListing, type RecentFile } from "../api";
 import { useAppData } from "../App";
 import { ErrorBar, relTime } from "../components";
@@ -47,6 +48,7 @@ function joinPath(dir: string, name: string): string {
 
 export default function Files() {
   const { name = "" } = useParams<{ name: string }>();
+  const base = useAgentBase(name);
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const { agents } = useAppData();
@@ -211,12 +213,9 @@ export default function Files() {
   return (
     <div className="page files-page">
       <div className="view-head">
-        <Link className="mono-meta" to={`/session/${encodeURIComponent(name)}`}>
-          ← @{name.split("@")[0]}
-        </Link>
-        <span className="mono">files</span>
+        <AgentTrail name={name} page="files" />
         {node && <span className="mono-meta">on {node}</span>}
-        <Link className="btn ghost sm" to={`/session/${encodeURIComponent(name)}/changes`} title="The repo's changes as git sees them">changes</Link>
+        <Link className="btn ghost sm" to={`${base}/changes`} title="The repo's changes as git sees them">changes</Link>
         <span style={{ flex: 1 }} />
         <span className="seg" role="tablist">
           {(["browse", "recent", "named"] as Tab[]).map((t) => (

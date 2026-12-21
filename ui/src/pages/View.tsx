@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { AgentTrail, useAgentBase, viewPath } from "../agentRoutes";
 import { api, ApiError, type FileStat } from "../api";
 import { ErrorBar, relTime } from "../components";
 import { linkifyPaths } from "../pathLinks";
@@ -23,6 +24,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   const { name: routeName = "" } = useParams<{ name: string }>();
   const [params] = useSearchParams();
   const name = props.agent ?? routeName;
+  const base = useAgentBase(name);
   const path = props.path ?? params.get("path") ?? "";
   const embedded = !!props.embedded;
   const { agents } = useAppData();
@@ -183,7 +185,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
               if (/^(https?:|mailto:|#)/.test(h) || h.startsWith("/view/")) {
                 return h.startsWith("/view/") ? <Link to={h}>{children}</Link> : <a href={h} target="_blank" rel="noreferrer">{children}</a>;
               }
-              return <Link to={`/view/${encodeURIComponent(name)}?path=${encodeURIComponent(joinRel(h))}`}>{children}</Link>;
+              return <Link to={viewPath(base, name, joinRel(h))}>{children}</Link>;
             }}
           />
         ) : (
@@ -207,9 +209,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
     <div className={embedded ? "view-page view-embedded" : "view-page"}>
       <div className="view-head">
         {!embedded && (
-          <Link className="mono-meta" to={`/session/${encodeURIComponent(name)}`}>
-            ← @{name}
-          </Link>
+          <AgentTrail name={name} page="file" />
         )}
         <span className="mono view-path" title={path}>
           {path}
@@ -250,7 +250,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
             )}
             <PinToProject agent={name} path={path} onNote={setCopied} />
             {!embedded && (
-              <Link className="btn ghost sm" to={`/session/${encodeURIComponent(name)}/files${/[\\/]/.test(path) ? `?dir=${encodeURIComponent(path.replace(/[\\/][^\\/]*$/, ""))}` : ""}`} title="this file's folder in Files">
+              <Link className="btn ghost sm" to={`${base}/files${/[\\/]/.test(path) ? `?dir=${encodeURIComponent(path.replace(/[\\/][^\\/]*$/, ""))}` : ""}`} title="this file's folder in Files">
                 folder
               </Link>
             )}

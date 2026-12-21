@@ -5,6 +5,7 @@
  * the agent's own Files page does. */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useAgentBase } from "../agentRoutes";
 import { api, type Agent, type Board, type FileEntry, type FileListing, type ProjectPin } from "../api";
 import { useAppData } from "../App";
 import { boardStatus, useBoards, projectStatus } from "../boardStatus";
@@ -352,6 +353,7 @@ function RepoView({
   onTogglePin: (abs: string) => void;
 }) {
   const via = viaOf(repo);
+  const viaBase = useAgentBase(via);
   const [listing, setListing] = useState<FileListing | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -408,7 +410,7 @@ function RepoView({
         </span>
         <span style={{ flex: 1 }} />
         <GoToFile agent={via} root={repo.root} onPick={(f) => setFile(f.path)} />
-        <Link className="btn ghost sm" to={`/session/${encodeURIComponent(via)}/files?dir=${encodeURIComponent(shown)}`} title="Open this folder on the agent's Files page.">
+        <Link className="btn ghost sm" to={`${viaBase}/files?dir=${encodeURIComponent(shown)}`} title="Open this folder on the agent's Files page.">
           open in Files
         </Link>
       </div>

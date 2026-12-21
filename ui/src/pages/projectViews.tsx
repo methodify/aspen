@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
 import { Link } from "react-router-dom";
+import { agentPath } from "../agentRoutes";
 import { PathPicker } from "../pathPicker";
 import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
 import { MemoryCard } from "./projectMemory";
@@ -246,7 +247,7 @@ function TeamCard({
           <div key={m.agent} className={`brief-member${m.benched ? " benched" : ""}`}>
             <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />
             <div className="brief-member-who">
-              <Link className="mono brief-member-name" to={`/session/${encodeURIComponent(a?.name ?? m.agent)}`}>@{name}</Link>
+              <Link className="mono brief-member-name" to={agentPath(a?.name ?? m.agent, board.id)}>@{name}</Link>
               <span className="brief-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? "no charter"}</span>
               {a?.summary?.watch && <WatchLine name={a.name} harness={a.harness} watch={a.summary.watch} />}
             </div>
@@ -1021,9 +1022,9 @@ export function SearchView({ board, members }: { board: Board; members: string[]
             const name = s.node === res.self ? s.agent! : `${s.agent}@${s.node}`;
             return (
               <div key={`${s.node}:${s.session_id}`} className="project-search-hit">
-                <Link className="mono" to={`/session/${encodeURIComponent(name)}`}>@{bare(s.agent!)}</Link> <span className="mono-meta">{s.title ?? ""}</span>
+                <Link className="mono" to={agentPath(name, board.id)}>@{bare(s.agent!)}</Link> <span className="mono-meta">{s.title ?? ""}</span>
                 {s.hits.slice(0, 3).map((h, i) => (
-                  <Link key={i} className="project-search-line" to={`/session/${encodeURIComponent(name)}${h.uuid ? `?at=${encodeURIComponent(h.uuid)}` : ""}`}>
+                  <Link key={i} className="project-search-line" to={`${agentPath(name, board.id)}${h.uuid ? `?at=${encodeURIComponent(h.uuid)}` : ""}`}>
                     {h.snippet.before}
                     <mark>{h.snippet.match}</mark>
                     {h.snippet.after}

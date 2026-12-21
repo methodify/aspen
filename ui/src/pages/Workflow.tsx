@@ -5,6 +5,7 @@
  * harness's files once it ended. An agent opens in the subagent view. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { AgentTrail, useAgentBase, viewPath } from "../agentRoutes";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type WorkflowAgent, type WorkflowRun } from "../api";
@@ -86,6 +87,7 @@ function stateClass(s: string | null): string {
 
 export default function Workflow() {
   const { name, run } = useParams<{ name: string; run: string }>();
+  const base = useAgentBase(name ?? "");
   const [wf, setWf] = useState<WorkflowRun | null>(null);
   const [err, setErr] = useState<string | null>(null);
   // The operator's pick, by phase title (an index can mean another phase
@@ -165,7 +167,7 @@ export default function Workflow() {
   const elapsed = wf?.duration_ms ?? (started ? (running ? now : epochMs(wf?.ended_at ?? null) ?? now) - started : null);
   // The agent's page knows its way back: this run, this phase, this row.
   const agentHref = (id: string) =>
-    `/session/${encodeURIComponent(name!)}/agent/${encodeURIComponent(id)}?wf=${encodeURIComponent(run ?? "")}${shown ? `&phase=${encodeURIComponent(pkey(shown))}` : ""}`;
+    `${base}/agent/${encodeURIComponent(id)}?wf=${encodeURIComponent(run ?? "")}${shown ? `&phase=${encodeURIComponent(pkey(shown))}` : ""}`;
   // Back from an agent (#agent-<id>): that row, in view and open, once.
   const scrolled = useRef<string | null>(null);
   useEffect(() => {
@@ -184,8 +186,7 @@ export default function Workflow() {
   return (
     <div className="page wf-page">
       <div className="wf-head">
-        <Link to={`/session/${encodeURIComponent(name ?? "")}`} className="btn ghost sm">← @{(name ?? "").split("@")[0]}</Link>
-        <span className="wf-name mono">{wf?.name ?? run}</span>
+        <AgentTrail name={name ?? ""} page={wf?.name ?? run} />
         {wf?.status && <span className={`chip mono ${stateClass(wf.status)}`}>{wf.status}</span>}
         {wf && wf.attempts && wf.attempts > 1 ? <span className="chip mono" title="this run was resumed; attempts share one run id">{wf.attempts} attempts</span> : null}
         <span style={{ flex: 1 }} />
@@ -295,7 +296,7 @@ export default function Workflow() {
           {wf.script_path && (
             <div className="wf-section">
               <span className="label">script</span>
-              <Link className="mono-meta" to={`/view/${encodeURIComponent(name ?? "")}?path=${encodeURIComponent(wf.script_path)}`}>{wf.script_path.split(/[\\/]/).pop()}</Link>
+              <Link className="mono-meta" to={viewPath(base, name ?? "", wf.script_path)}>{wf.script_path.split(/[\\/]/).pop()}</Link>
             </div>
           )}
         </>

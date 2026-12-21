@@ -5,7 +5,8 @@
  * lines (tap a line, then shift-tap or tap another to extend) and quote
  * them into the agent's composer. */
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { AgentTrail, useAgentBase } from "../agentRoutes";
 import { api, type ChangeDiff, type ChangeList, type ChangeSource, type ChangedFile } from "../api";
 import { ErrorBar } from "../components";
 import { scoped } from "../profiles";
@@ -116,6 +117,7 @@ function FileDiff({ name, source, f, onQuote }: { name: string; source: ChangeSo
 
 export default function Changes() {
   const { name = "" } = useParams();
+  const base = useAgentBase(name);
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const source: ChangeSource = params.get("source") === "branch" ? "branch" : "uncommitted";
@@ -154,16 +156,13 @@ export default function Changes() {
     } catch {
       /* storage unavailable */
     }
-    nav(`/session/${encodeURIComponent(name)}`);
+    nav(base);
   };
   const totals = files.reduce((t, f) => ({ a: t.a + f.added, d: t.d + f.deleted }), { a: 0, d: 0 });
   return (
     <div className="page changes-page">
       <div className="view-head">
-        <Link className="mono-meta" to={`/session/${encodeURIComponent(name)}`}>
-          ← @{name.split("@")[0]}
-        </Link>
-        <span className="mono">changes</span>
+        <AgentTrail name={name} page="changes" />
         {data?.branch && <span className="mono-meta">on {data.branch}{source === "branch" && data.base ? ` · against ${data.base}` : ""}</span>}
         <span style={{ flex: 1 }} />
         <span className="seg" role="tablist">

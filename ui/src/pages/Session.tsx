@@ -1,4 +1,5 @@
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
+import { agentPath, ProjectCrumb, useAgentBase, useProjectId, viewPath } from "../agentRoutes";
 import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { WatchLine } from "../watchMark";
@@ -675,6 +676,7 @@ function workflowRowLine(a: Activity): string {
 }
 
 function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: ActivityCounts | null; openSignal?: number }) {
+  const base = useAgentBase(agent);
   const [open, setOpen] = useState(false);
   const [acts, setActs] = useState<Activity[] | null>(null);
   const [procs, setProcs] = useState<ProcessInfo[]>([]);
@@ -756,11 +758,11 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
                       <span className="act-body">
                         <span className="act-label">
                           {a.kind === "agent" && a.has_transcript ? (
-                            <Link to={`/session/${encodeURIComponent(agent)}/agent/${encodeURIComponent(a.id)}`} onClick={() => setOpen(false)} title="open this agent's transcript">
+                            <Link to={`${base}/agent/${encodeURIComponent(a.id)}`} onClick={() => setOpen(false)} title="open this agent's transcript">
                               {a.label}
                             </Link>
                           ) : a.kind === "workflow" && typeof a.detail["run_id"] === "string" ? (
-                            <Link to={`/session/${encodeURIComponent(agent)}/workflow/${encodeURIComponent(String(a.detail["run_id"]))}`} onClick={() => setOpen(false)} title="open this workflow: its phases, agents and results">
+                            <Link to={`${base}/workflow/${encodeURIComponent(String(a.detail["run_id"]))}`} onClick={() => setOpen(false)} title="open this workflow: its phases, agents and results">
                               {a.label}
                             </Link>
                           ) : (
@@ -1317,6 +1319,9 @@ export interface PaneMode {
 }
 
 export function SessionView({ name, pane, subagent }: { name: string; pane?: PaneMode; subagent?: string }) {
+  // Its pages live under the project the URL is in (PROPOSALS-2026-12-H).
+  const base = useAgentBase(name);
+  const projectId = useProjectId();
   const liveGate = useLiveGate();
   const nav = useNavigate();
   const { agents, agentsLoaded, refreshAgents, node: nodeInfo } = useAppData();
@@ -1748,7 +1753,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       // the node re-addresses it).
       if (moveMode === "copy") await joinProjectOf(name, target);
       void refreshAgents();
-      nav(`/session/${encodeURIComponent(target)}`);
+      nav(agentPath(target, projectId));
     } catch (e) {
       setMoveErr(errText(e));
     } finally {
@@ -1806,7 +1811,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       const r = await api.rename(name, t);
       setRenaming(null);
       refreshAgents();
-      nav(`/session/${encodeURIComponent(r.name)}`);
+      nav(agentPath(r.name, projectId));
     } catch (e) {
       setActionError(`rename: ${errText(e)}`);
     }
@@ -2379,7 +2384,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         setCtlNote(`started @${res.name.split("@")[0]} on a branch of this transcript — @${bareName} is unchanged`);
         await joinProjectOf(name, res.name);
         refreshAgents();
-        nav(`/session/${encodeURIComponent(res.name)}`);
+        nav(agentPath(res.name, projectId));
         return;
       }
       setCtlNote(`@${bareName} is now on the branch — this point is kept as an earlier transcript${opts.label.trim() ? ` (“${opts.label.trim()}”)` : ""}`);
@@ -3117,8 +3122,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       { id: "plugins", group: "setup", label: "plugins", hint: "this agent's plugins: on or off, versions, and updates", run: () => setPluginsSignal((n) => n + 1) },
       { id: "mcp", group: "setup", label: "mcp servers", hint: "status, tools, reconnect, authenticate", run: () => setMcpSignal((n) => n + 1) },
       { id: "artifacts", group: "inspect", label: "artifacts", hint: "files this session wrote, edited or read", run: () => setArtifactsSignal((n) => n + 1) },
-      { id: "files", group: "inspect", label: "files", hint: "browse the agent's repo and folders; newest files first under recent", run: () => nav(`/session/${encodeURIComponent(name)}/files`) },
-      { id: "changes", group: "inspect", label: "changes", hint: "the repo's changes as git sees them: uncommitted, or the branch against its base", run: () => nav(`/session/${encodeURIComponent(name)}/changes`) },
+      { id: "files", group: "inspect", label: "files", hint: "browse the agent's repo and folders; newest files first under recent", run: () => nav(`${base}/files`) },
+      { id: "changes", group: "inspect", label: "changes", hint: "the repo's changes as git sees them: uncommitted, or the branch against its base", run: () => nav(`${base}/changes`) },
       { id: "activity", group: "inspect", label: "activity", hint: "background tasks, subagents, workflows, monitors", run: () => setActivitySignal((n) => n + 1) },
       ...(pane ? [] : [{ id: "board", group: "move" as const, label: "add to a project", run: () => setBoardSignal((n) => n + 1) }]),
       ...(["chat", "replies", "console", "source"] as const).map((m) => ({ id: `render:${m}`, group: "setup" as const, label: `render as ${m}`, run: () => changeRenderMode(m) })),
@@ -3147,6 +3152,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       <div className={`session-bar${pane ? " in-pane" : ""}`} {...(pane?.barProps ?? {})}>
         {pane?.leading}
         <PresenceGlyph presence={barPresence(agent, wsState, exited !== null, !!subagent)} />
+        {!pane && !subagent && <ProjectCrumb name={name} />}
         <span className="bar-ident">
           <span className="mono session-name" title={`@${name}${agent ? ` · ${agent.repo ?? `node ${agent.node}`} · #${agent.channel}` : ""}${title ? ` · ${title}` : ""}`}>@{pane ? name.split("@")[0] : name}</span>
           {agent && (
@@ -3525,8 +3531,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         <MenuGroup label="inspect">
           {!subagent && (
             <>
-            <MenuRow label="files" hint="browse the agent's repo and folders; the newest files, however they were written" onClick={() => { closeMenu(); nav(`/session/${encodeURIComponent(name)}/files`); }} />
-            <MenuRow label="changes" hint="the repo's changes as git sees them: uncommitted, or the branch against its base; quote lines into the composer" onClick={() => { closeMenu(); nav(`/session/${encodeURIComponent(name)}/changes`); }} />
+            <MenuRow label="files" hint="browse the agent's repo and folders; the newest files, however they were written" onClick={() => { closeMenu(); nav(`${base}/files`); }} />
+            <MenuRow label="changes" hint="the repo's changes as git sees them: uncommitted, or the branch against its base; quote lines into the composer" onClick={() => { closeMenu(); nav(`${base}/changes`); }} />
             </>
           )}
           {!subagent && agent && <MenuRow label="agents in this repo" hint={`#${agent.channel}: open an agent, start a stopped one again, or start a new one (alt+r)`} onClick={() => { closeMenu(); setRepoMenu(true); }} />}
@@ -3557,7 +3563,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               <div className="row">
                 <span className="mono-meta">files its tool calls named</span>
                 <span style={{ flex: 1 }} />
-                <Link className="mono-meta" to={`/session/${encodeURIComponent(name)}/files`} onClick={() => setArtifactsOpen(false)} title="everything in the agent's repo and its other folders, however it was written">
+                <Link className="mono-meta" to={`${base}/files`} onClick={() => setArtifactsOpen(false)} title="everything in the agent's repo and its other folders, however it was written">
                   browse all files…
                 </Link>
               </div>
@@ -3569,7 +3575,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                 artifacts.map((a) => (
                   <div className="row" key={a.path}>
                     <span className={`chip mono art-${a.kind}`}>{a.kind}</span>
-                    <Link className="mono" to={`/view/${encodeURIComponent(name)}?path=${encodeURIComponent(a.path)}`} onClick={() => setArtifactsOpen(false)} title={a.path}>
+                    <Link className="mono" to={viewPath(base, name, a.path)} onClick={() => setArtifactsOpen(false)} title={a.path}>
                       {a.path}
                     </Link>
                     {a.at && <span className="mono-meta">{relTime(Date.parse(a.at) / 1000)} ago</span>}
@@ -3762,13 +3768,13 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             // Opened from a workflow (A-11): back to that phase, at this agent.
             <Link
               className="btn ghost sm"
-              to={`/session/${encodeURIComponent(name)}/workflow/${encodeURIComponent(searchParams.get("wf")!)}${searchParams.get("phase") ? `?phase=${encodeURIComponent(searchParams.get("phase")!)}` : ""}#agent-${encodeURIComponent(subagent)}`}
+              to={`${base}/workflow/${encodeURIComponent(searchParams.get("wf")!)}${searchParams.get("phase") ? `?phase=${encodeURIComponent(searchParams.get("phase")!)}` : ""}#agent-${encodeURIComponent(subagent)}`}
             >
               ← workflow{searchParams.get("phase") ? ` · ${searchParams.get("phase")}` : ""}
             </Link>
           )}
           <span>
-            subagent <span className="mono">{subagent}</span> of <Link to={`/session/${encodeURIComponent(name)}`}>@{name}</Link>: read-only, refreshed every 3 s while it runs
+            subagent <span className="mono">{subagent}</span> of <Link to={`${base}`}>@{name}</Link>: read-only, refreshed every 3 s while it runs
           </span>
         </div>
       )}
@@ -4030,12 +4036,12 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             </button>
           )}
           {agent?.repo && (
-            <button type="button" className="ct-btn ct-readout mono" title={`${agent.repo}: open the agent's files`} onClick={() => nav(`/session/${encodeURIComponent(name)}/files`)}>
+            <button type="button" className="ct-btn ct-readout mono" title={`${agent.repo}: open the agent's files`} onClick={() => nav(`${base}/files`)}>
               {agent.repo.replace(/[\\/]+$/, "").split(/[\\/]/).pop()}/
             </button>
           )}
           {(agent?.git?.dirty ?? 0) > 0 && (
-            <button type="button" className="ct-btn ct-readout mono" title={`${agent!.git!.dirty} uncommitted change${agent!.git!.dirty === 1 ? "" : "s"} in the repo: open Changes`} onClick={() => nav(`/session/${encodeURIComponent(name)}/changes`)}>
+            <button type="button" className="ct-btn ct-readout mono" title={`${agent!.git!.dirty} uncommitted change${agent!.git!.dirty === 1 ? "" : "s"} in the repo: open Changes`} onClick={() => nav(`${base}/changes`)}>
               ±{agent!.git!.dirty}
             </button>
           )}
