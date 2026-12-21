@@ -22,6 +22,7 @@ import { PathPicker } from "./pathPicker";
 import { tunnel } from "./tunnel";
 import { ErrorBar } from "./components";
 import { fmtBytes } from "./pages/sessionExtras";
+import { useNodeName } from "./nodeName";
 
 /** Can this console move a file straight to or from the node? Not over the
  *  relay, and not for a peer's node (the file lives there). */
@@ -37,6 +38,7 @@ const MODES: { key: BundleRepoMode; label: string; hint: string }[] = [
 ];
 
 export function ExportPanel({ path, node, onClose }: { path: string; node?: string; onClose: () => void }) {
+  const here = useNodeName(node);
   const [pf, setPf] = useState<BundleExportPreflight | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [mode, setMode] = useState<BundleRepoMode>("tracked");
@@ -218,7 +220,7 @@ export function ExportPanel({ path, node, onClose }: { path: string; node?: stri
           {inMesh && !job && (
             <div className="bundle-row">
               <span className="bundle-k">to</span>
-              <label className={`bundle-choice${dest === "file" ? " on" : ""}`}><input type="radio" checked={dest === "file"} onChange={() => setDest("file")} /> a file on {source || "this node"}</label>
+              <label className={`bundle-choice${dest === "file" ? " on" : ""}`}><input type="radio" checked={dest === "file"} onChange={() => setDest("file")} /> a file on {source || here}</label>
               <label className={`bundle-choice${dest === "transfer" ? " on" : ""}`} title="exports the repo, copies it to the node you choose (this node works too), shows the import plan, and installs it when you confirm"><input type="radio" checked={dest === "transfer"} onChange={() => setDest("transfer")} /> a repo, here or on another node (transfer)</label>
             </div>
           )}
@@ -484,11 +486,12 @@ const STEPS: Record<TransferJob["step"], string> = {
  *  confirm, then the report. Nothing is installed without the confirm. */
 function TransferView({ job, node, onInstalled, onError }: { job: TransferJob; node: string | null; onInstalled: (r: BundleImportReport) => void; onError: (e: string) => void }) {
   const [installing, setInstalling] = useState(false);
+  const to = useNodeName(node);
   return (
     <div className="bundle-plan transfer-view">
       <div className="bundle-row">
         <span className="bundle-k">transfer</span>
-        <span className="mono">{job.from} → {node ?? "this node"}</span>
+        <span className="mono">{job.from} → {to}</span>
         <span className={`mono-meta${job.step === "failed" ? " error-text" : ""}`}>
           {STEPS[job.step]}
           {job.step === "pulling" && job.total > 0 ? ` · ${fmtBytes(job.bytes)} of ${fmtBytes(job.total)}` : ""}

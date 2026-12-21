@@ -395,7 +395,7 @@ function NodeRowView({
           </span>
         )}
         {row.inventory?.claude_version && (
-          <span className="mono-meta" title="Claude version on this node">claude {row.inventory.claude_version.split(" ")[0]}</span>
+          <span className="mono-meta" title={`Claude version on ${row.node}`}>claude {row.inventory.claude_version.split(" ")[0]}</span>
         )}
         {row.inventory && (
           <span className="mono-meta" title={`${row.inventory.os}/${row.inventory.arch} · pid ${row.inventory.pid}`}>

@@ -8,6 +8,7 @@
 import { useEffect, useState } from "react";
 import { api, type Notice, type SignInJob, type SignInStatus } from "./api";
 import { Modal } from "./channels";
+import { useNodeName } from "./nodeName";
 
 /** "Claude", "Codex". */
 export function runtimeName(harness: string): string {
@@ -49,6 +50,7 @@ function signInTitle(st: SignInStatus): string {
 
 /** One line per runtime for a node: its sign-in and a sign in action. */
 export function SignInRows({ node, list, self, onSignIn }: { node: string; list: SignInStatus[]; self: boolean; onSignIn: (harness: string) => void }) {
+  const where = useNodeName(node);
   if (list.length === 0) return null;
   return (
     <>
@@ -64,7 +66,7 @@ export function SignInRows({ node, list, self, onSignIn }: { node: string; list:
             <button
               className={`btn sm${lv === "ok" ? " ghost" : ""}`}
               onClick={() => onSignIn(st.harness)}
-              title={`Run ${runtimeName(st.harness)}'s own sign-in on ${self ? "this node" : node}`}
+              title={`Run ${runtimeName(st.harness)}'s own sign-in on ${where}`}
             >
               {lv === "ok" ? "sign in again" : "sign in"}
             </button>
@@ -78,6 +80,7 @@ export function SignInRows({ node, list, self, onSignIn }: { node: string; list:
 /** Confirm the account a console signed a node in to, so its agents carry
  * on (PROPOSALS-2026-12-I Part 2 §5.3). */
 export function ConfirmAccount({ node, self, st, onDone }: { node: string; self: boolean; st: SignInStatus; onDone?: () => void }) {
+  const where = useNodeName(node);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const confirm = async () => {
@@ -99,7 +102,7 @@ export function ConfirmAccount({ node, self, st, onDone }: { node: string; self:
         className="btn primary sm"
         disabled={busy}
         onClick={() => void confirm()}
-        title={`Let the agents on ${self ? "this node" : node} work with ${st.account ?? "the new account"}. To go back to ${st.held_from}, sign in again with it instead.`}
+        title={`Let the agents on ${where} work with ${st.account ?? "the new account"}. To go back to ${st.held_from}, sign in again with it instead.`}
       >
         {busy ? "confirming…" : "confirm account"}
       </button>
@@ -110,7 +113,7 @@ export function ConfirmAccount({ node, self, st, onDone }: { node: string; self:
 /** The sign-in exchange with one node. */
 export function SignInDialog({ node, self, harness, onClose }: { node: string; self: boolean; harness: string; onClose: () => void }) {
   const who = runtimeName(harness);
-  const where = self ? "this node" : node;
+  const where = useNodeName(self ? "" : node);
   const target = self ? undefined : node;
   const [job, setJob] = useState<SignInJob | null>(null);
   const [running, setRunning] = useState<SignInJob | null>(null);
@@ -272,7 +275,7 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
 export function SignInCard({ st, onDone }: { st: SignInStatus & { node: string; self: boolean }; onDone?: () => void }) {
   const [open, setOpen] = useState(false);
   const lv = signInLevel(st);
-  const where = st.self ? "this node" : st.node;
+  const where = useNodeName(st.node);
   return (
     <div className="need-card need-cue" style={{ flexWrap: "wrap" }}>
       <span className="chip mono" style={{ color: lv === "out" || lv === "held" ? "var(--sig-error)" : "var(--sig-normal)" }}>sign-in</span>

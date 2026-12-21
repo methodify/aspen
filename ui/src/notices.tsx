@@ -12,6 +12,7 @@ import { scoped } from "./profiles";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { api, serverNow, type Notice, type NoticeKind } from "./api";
+import { useNodeName } from "./nodeName";
 import { pushCurrent, pushOnElsewhere, pushOnHere, pushSubscribe, pushSupported, pushUnsubscribe, senderKey } from "./pwa";
 import { loadIdentity } from "./tunnel";
 import { PanelFrame } from "./sessionBar";
@@ -281,6 +282,7 @@ function ToastStack() {
 /** The bell: unseen count, the recent list, and this browser's toggles. */
 export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
   const { recent, unseen, markSeen, prefs, setPrefs, requestBrowser } = useNotices();
+  const here = useNodeName("");
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const [at, setAt] = useState({ top: 0, left: 0 });
@@ -316,7 +318,7 @@ export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
       .filter(Boolean);
     try {
       await api.saveSettings({ notify: { webhook: hook.webhook.trim() || undefined, command: hook.command.trim() || undefined, kinds: kinds.length ? kinds : undefined } });
-      setHookNote("saved on this node");
+      setHookNote(`saved on ${here}`);
     } catch (e) {
       setHookNote(e instanceof Error ? e.message : String(e));
     }
@@ -485,6 +487,7 @@ function loadPushKinds(): string[] {
  *  console closed, from the node this console talks to. Off by default;
  *  needs-you kinds by default. */
 function PushRow() {
+  const here = useNodeName("");
   const [sub, setSub] = useState<PushSubscription | null>(null);
   // One browser subscription, on or off per mesh (pwa.ts): the box is
   // this mesh's; the subscription itself lives as long as any mesh uses it.
@@ -534,7 +537,7 @@ function PushRow() {
         const s = await pushSubscribe(consoleName(), kinds);
         setSub(s);
         setOnHere(true);
-        setNote("subscribed on this node");
+        setNote(`subscribed on ${here}`);
       }
     } catch (e) {
       setNote(e instanceof Error ? e.message : "push failed");

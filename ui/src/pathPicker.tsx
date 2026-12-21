@@ -2,6 +2,7 @@
 // pick a file or a folder. Names only — nothing here opens a file.
 import { useEffect, useState } from "react";
 import { api, type FsList } from "./api";
+import { useNodeName } from "./nodeName";
 import { relTime } from "./components";
 import { fmtBytes } from "./pages/sessionExtras";
 import "./pages/board.css";
@@ -27,6 +28,7 @@ export function PathPicker({
   onPick: (path: string) => void;
   onClose: () => void;
 }) {
+  const where = useNodeName(node);
   const [list, setList] = useState<FsList | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -73,7 +75,7 @@ export function PathPicker({
       <div className="trust-panel picker path-picker" role="dialog" aria-label={title ?? "choose a path"} onClick={(e) => e.stopPropagation()}>
         <div className="trust-head">
           <span className="label">{title ?? (mode === "dir" ? "Choose a folder" : "Choose a file")}</span>
-          <span className="mono-meta">{node ? `on ${node}` : "on this node"} · shows names only and opens no file</span>
+          <span className="mono-meta">on {where} · shows names only and opens no file</span>
           <span style={{ flex: 1 }} />
           <button className="btn ghost sm" onClick={onClose}>esc</button>
         </div>

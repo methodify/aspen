@@ -16,6 +16,7 @@ import { Icon } from "../icons";
 import { HeadFilter, PageHeader, Tabs } from "../pageHead";
 import { libraryIndex, pluginKey, PluginFinder, ProvidesChips, searchPlugins, titleOf, whereItLives } from "../pluginLib";
 import "./plugins.css";
+import { useNodeName } from "../nodeName";
 
 function ruleId(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -285,6 +286,7 @@ export default function Plugins() {
 /** Add a marketplace: its name and where it lives. Once it syncs, the page
  *  asks how much of it to put in the library. */
 function AddMarketplaceDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (name: string) => Promise<void> }) {
+  const here = useNodeName("");
   const [mName, setMName] = useState("");
   const [mKind, setMKind] = useState<"github" | "git" | "directory">("github");
   const [mValue, setMValue] = useState("");
@@ -326,7 +328,7 @@ function AddMarketplaceDialog({ onClose, onAdded }: { onClose: () => void; onAdd
           <select value={mKind} onChange={(e) => setMKind(e.target.value as typeof mKind)}>
             <option value="github">GitHub owner/repo</option>
             <option value="git">git URL</option>
-            <option value="directory">directory on this node</option>
+            <option value="directory">directory on {here}</option>
           </select>
         </label>
         <label className="pl-field">
@@ -338,7 +340,7 @@ function AddMarketplaceDialog({ onClose, onAdded }: { onClose: () => void; onAdd
             onChange={(e) => setMValue(e.target.value)}
             spellCheck={false}
           />
-          {mKind === "directory" && <span className="mono-meta">A directory exists only on this node. Other nodes need the marketplace as a git repository.</span>}
+          {mKind === "directory" && <span className="mono-meta">A directory exists only on {here}. Other nodes need the marketplace as a git repository.</span>}
         </label>
         <div className="pl-dialog-actions">
           <button type="button" className="btn ghost" onClick={onClose} disabled={busy}>Cancel</button>
