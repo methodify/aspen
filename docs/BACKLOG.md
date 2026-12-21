@@ -43,6 +43,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-21: project-scoped replication, organizations, streamed search (v0.69.0)
+
+- **Project-scoped replication** (Proposal J, J1–J6, docs/MESHES.md): a project and its files sync only to the nodes of the people on it, by blob as well as by record. Removing someone stops sync within one roster and applies the project's `on_removal`. Each person has their own desk. Agents' transcripts replicate to the project's home node, where only their person can read them. A project belongs to one mesh, so personal and organization projects never cross. A `service` node holds a project for its team and is never trusted on merge. Adding people and granting roles wait until every node runs project sync.
+- **Organizations:** the root vouches for issuer keys that sign certificates, role lists, and notices; `aspen login <url>` joins a node to an organization through its controller and renews with it.
+- **Search streams:** each node's results show as that node answers, with the nodes still pending and a way to stop waiting. Searches and other mesh fan-outs ask nodes only, never consoles; one silent console once held every search for 25 seconds.
+- **Work timeline:** a project's Work tab shows the ledger as a Gantt chart: real claimed-to-closed bars, open items in order after what they wait on, and arrows for "waits on".
+- **Fix:** a Codex agent's pane no longer crashes the console before its first turn.
+
 ## Shipped — 2026-12-21: people on a mesh, one project per agent, search, sign-in from the console (v0.68.0)
 
 - **One project per agent** (Proposal 2026-12-H): adding an agent to a project moves it there; agent pages live inside their project; agents on no project get a banner with a guess.
