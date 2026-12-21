@@ -3057,6 +3057,10 @@ fn exposure_precheck(
         op,
         "project_pull"
             | "desk_pull"
+            | "project_replica_offsets"
+            | "project_replica_append"
+            | "project_transcripts"
+            | "project_transcript"
             | "project_blob"
             | "project_activity"
             | "project_links"
@@ -3492,6 +3496,31 @@ async fn serve_api_req(
             crate::memory::resolve(&node.inner, &repo, rel, copy, choice)?;
             Ok(json!({ "ok": true }))
         }
+        // A project's home (Proposal J §4.6): the asker's person must own
+        // the agent and be on the project; checked in replicate.rs.
+        "project_replica_offsets" => {
+            let inner = node.inner.clone();
+            let peer = peer.to_owned();
+            tokio::task::spawn_blocking(move || {
+                crate::replicate::home_offsets(&inner, &peer, &body)
+            })
+            .await?
+        }
+        "project_replica_append" => {
+            let inner = node.inner.clone();
+            let peer = peer.to_owned();
+            tokio::task::spawn_blocking(move || crate::replicate::home_append(&inner, &peer, &body))
+                .await?
+        }
+        "project_transcripts" => {
+            let project = body
+                .get("project")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            Ok(json!({ "transcripts": crate::replicate::home_visible(&node.inner, &project) }))
+        }
+        "project_transcript" => crate::replicate::home_read(&node.inner, &body),
         "replica_append" => {
             let inner = node.inner.clone();
             let peer = peer.to_owned();

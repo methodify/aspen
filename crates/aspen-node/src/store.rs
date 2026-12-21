@@ -161,6 +161,20 @@ CREATE TABLE IF NOT EXISTS replicas(
   updated_at REAL NOT NULL,
   PRIMARY KEY(node, agent, rel)
 );
+CREATE TABLE IF NOT EXISTS project_replicas(
+  project TEXT NOT NULL,
+  person TEXT NOT NULL,
+  node TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  rel TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  title TEXT,
+  ctx TEXT,
+  bytes INTEGER NOT NULL,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY(project, node, agent, rel)
+);
 CREATE TABLE IF NOT EXISTS repo_meshes(
   path TEXT NOT NULL,
   mesh TEXT NOT NULL,
@@ -1858,6 +1872,97 @@ impl BusStore {
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// A piece of a transcript held for a project (Proposal J §4.6), on
+    /// the project's home.
+    pub fn upsert_project_replica(
+        &self,
+        project: &str,
+        person: &str,
+        r: &ReplicaRow,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO project_replicas(project, person, node, agent, rel, session_id, repo, title, ctx, bytes, updated_at)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(project, node, agent, rel) DO UPDATE SET person=?2, session_id=?6, repo=?7,
+               title=COALESCE(?8, title), ctx=COALESCE(?9, ctx), bytes=?10, updated_at=?11",
+            params![
+                project,
+                person,
+                r.node,
+                r.agent,
+                r.rel,
+                r.session_id,
+                r.repo,
+                r.title,
+                if r.ctx.is_null() { None } else { Some(r.ctx.to_string()) },
+                r.bytes as i64,
+                r.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// `(project, person, row)` for every piece held for a project, or
+    /// for every project.
+    pub fn project_replicas(
+        &self,
+        project: Option<&str>,
+    ) -> Result<Vec<(String, String, ReplicaRow)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT project, person, node, agent, rel, session_id, repo, title, ctx, bytes, updated_at
+             FROM project_replicas WHERE ?1 IS NULL OR project=?1 ORDER BY project, node, agent, rel",
+        )?;
+        let rows = stmt.query_map(params![project], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                ReplicaRow {
+                    node: r.get(2)?,
+                    agent: r.get(3)?,
+                    rel: r.get(4)?,
+                    session_id: r.get(5)?,
+                    repo: r.get(6)?,
+                    title: r.get(7)?,
+                    ctx: r
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|c| serde_json::from_str(&c).ok())
+                        .unwrap_or(serde_json::Value::Null),
+                    bytes: r.get::<_, i64>(9)? as u64,
+                    updated_at: r.get(10)?,
+                },
+            ))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    /// `(rel, bytes)` for one agent's transcript held for a project.
+    pub fn project_replica_files(
+        &self,
+        project: &str,
+        node: &str,
+        agent: &str,
+    ) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT rel, bytes FROM project_replicas WHERE project=?1 AND node=?2 AND agent=?3",
+        )?;
+        let rows = stmt.query_map(params![project, node, agent], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn delete_project_replica(&self, project: &str, node: &str, agent: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM project_replicas WHERE project=?1 AND node=?2 AND agent=?3",
+            params![project, node, agent],
+        )?;
+        Ok(())
     }
 
     /// `(rel, bytes)` for one agent's replica from one node.

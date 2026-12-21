@@ -371,6 +371,12 @@ pub async fn serve(
         )
         .route("/boards/{id}/links/{link}/act", post(post_project_link_act))
         .route("/boards/{id}/search", get(get_project_search))
+        // Transcripts a project's home keeps (Proposal J §4.6).
+        .route("/boards/{id}/transcripts", get(get_project_transcripts))
+        .route(
+            "/boards/{id}/transcripts/{node}/{agent}",
+            get(get_project_transcript),
+        )
         // Moving repos around the mesh (PROPOSALS-2026-10-U).
         .route("/fs/list", get(get_fs_list))
         .route("/fs/mkdir", post(post_fs_mkdir))
@@ -4142,6 +4148,95 @@ fn link_node(s: &AppState, project: &str, link: &str) -> Option<String> {
         .into_iter()
         .find(|l| l.id == link)
         .map(|l| l.node)
+}
+
+#[derive(Deserialize, Default)]
+struct HomeQuery {
+    /// The home to ask; default: this node when it's a home of the
+    /// project, else the first home its role list names.
+    home: Option<String>,
+    rel: Option<String>,
+    offset: Option<u64>,
+}
+
+/// The home a transcript request goes to: None for this node.
+fn transcript_home(s: &AppState, id: &str, asked: Option<&str>) -> Result<Option<String>, String> {
+    if let Some(h) = asked.filter(|h| !h.is_empty()) {
+        return Ok((!is_self_node(s, h)).then(|| h.to_owned()));
+    }
+    let me = s.node.inner.node_name();
+    let homes: Vec<String> = s
+        .node
+        .inner
+        .mesh()
+        .and_then(|m| m.role_list(id))
+        .map(|l| {
+            l.service
+                .iter()
+                .filter(|e| e.service == aspen_node::replicate::PROJECT_HOME)
+                .map(|e| e.name.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    if homes.contains(&me) {
+        return Ok(None);
+    }
+    homes
+        .into_iter()
+        .next()
+        .map(Some)
+        .ok_or_else(|| "that project has no home".to_owned())
+}
+
+/// GET /api/boards/{id}/transcripts — the agents' transcripts the
+/// project's home keeps that you may read: your own, and others' when the
+/// project has open desks.
+async fn get_project_transcripts(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<HomeQuery>,
+) -> impl IntoResponse {
+    match transcript_home(&s, &id, q.home.as_deref()) {
+        Err(e) => err(StatusCode::NOT_FOUND, e).into_response(),
+        Ok(None) => Json(json!({
+            "home": s.node.inner.node_name(),
+            "transcripts": aspen_node::replicate::home_visible(&s.node.inner, &id),
+        }))
+        .into_response(),
+        Ok(Some(h)) => match link_op(&s, &h, "project_transcripts", json!({ "project": id })).await
+        {
+            Ok(mut v) => {
+                v["home"] = json!(h);
+                Json(v).into_response()
+            }
+            Err(e) => err(StatusCode::BAD_GATEWAY, format!("{e:#}")).into_response(),
+        },
+    }
+}
+
+/// GET /api/boards/{id}/transcripts/{node}/{agent} — a piece (1 MB at
+/// most, base64 in `data`) of one transcript the project's home keeps:
+/// the main file, or `rel`, from `offset`.
+async fn get_project_transcript(
+    State(s): S,
+    Path((id, node, agent)): Path<(String, String, String)>,
+    Query(q): Query<HomeQuery>,
+) -> impl IntoResponse {
+    let body = json!({
+        "project": id, "node": node, "agent": agent,
+        "rel": q.rel, "offset": q.offset.unwrap_or(0),
+    });
+    let r = match transcript_home(&s, &id, q.home.as_deref()) {
+        Err(e) => return err(StatusCode::NOT_FOUND, e).into_response(),
+        Ok(None) => {
+            aspen_node::replicate::home_read(&s.node.inner, &body).map_err(|e| format!("{e:#}"))
+        }
+        Ok(Some(h)) => link_op(&s, &h, "project_transcript", body).await,
+    };
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::NOT_FOUND, e).into_response(),
+    }
 }
 
 /// GET /api/boards/{id}/links — each linked folder with what its node
@@ -8803,6 +8898,8 @@ fn roles_json(s: &AppState, project: Option<&str>) -> Value {
                 "expired": now > l.not_after,
                 "expiring": l.not_after.saturating_sub(now) < aspen_wire::identity::ROLES_WARN,
                 "roles": l.roles,
+                "service": l.service,
+                "settings": l.settings,
                 "members": l.members.iter().map(|m| json!({
                     "person": m.person,
                     "name": names.get(&m.person).cloned().unwrap_or_else(|| m.name.clone()),
@@ -8902,8 +8999,16 @@ async fn delete_removed_project(State(s): S, Path(id): Path<String>) -> impl Int
 #[derive(Deserialize)]
 struct RolesSetBody {
     project: String,
+    #[serde(default)]
     person: String,
+    #[serde(default)]
     role: String,
+    /// Name this node the project's home instead (`aspen roles home`).
+    #[serde(default)]
+    home: Option<String>,
+    /// With `home`: stop it being the project's home.
+    #[serde(default)]
+    off: bool,
 }
 
 /// POST /api/mesh/roles `{project, person, role}` — `aspen roles set`, on
@@ -8940,6 +9045,21 @@ async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoR
         }
     }
     let files = aspen_node::mesh::MeshFiles::new(&dd);
+    if let Some(home) = b.home.as_deref() {
+        return match aspen_node::people::roles_home(&files, &board.id, &board.name, home, b.off) {
+            Ok(list) => {
+                let _ = s.node.reload_mesh();
+                let said = if b.off {
+                    format!("{home} is no longer the home of {}", board.name)
+                } else {
+                    format!("{home} is the home of {}", board.name)
+                };
+                Json(json!({ "ok": true, "said": said, "project_name": board.name, "serial": list.serial }))
+                    .into_response()
+            }
+            Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+        };
+    }
     match aspen_node::people::roles_set(&files, &board.id, &board.name, &b.person, &b.role) {
         Ok(list) => {
             let _ = s.node.reload_mesh();

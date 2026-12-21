@@ -67,6 +67,10 @@ pub struct ProjectRoles {
     /// When the last list was signed.
     #[serde(default)]
     pub issued_at: u64,
+    /// The nodes named the project's home (Proposal J §4.6), signed into
+    /// the list's `service`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub homes: Vec<String>,
 }
 fn one() -> u32 {
     1
@@ -657,7 +661,14 @@ fn sign_roles(
         issued_at: now,
         not_after: now + aspen_wire::identity::ROLES_LIFETIME,
         roles: aspen_wire::identity::starting_roles(),
-        service: vec![],
+        service: rec
+            .homes
+            .iter()
+            .map(|n| aspen_wire::identity::ServiceEntry {
+                name: n.clone(),
+                service: "project-home".into(),
+            })
+            .collect(),
         // A personal mesh hides a removed member's copy (Proposal J §8).
         // The value is written into every list, so a node reads it from
         // the list it holds.
@@ -715,6 +726,37 @@ pub fn roles_set(
             "no role {role:?}; the roles are {} (or none to take the role away)",
             role_names().join(", ")
         );
+    }
+    let list = sign_roles(files, &root, &mut reg, project)?;
+    save(&dir, &reg)?;
+    Ok(list)
+}
+
+/// `aspen roles home <project> <node>`: name a node the project's home,
+/// which keeps its agents' transcripts (Proposal J §4.6), or stop with
+/// `off`. Signs and keeps the project's new role list.
+pub fn roles_home(
+    files: &MeshFiles,
+    project: &str,
+    project_name: &str,
+    node: &str,
+    off: bool,
+) -> Result<RoleList> {
+    let root = root(files)?;
+    let dir = files.data_dir.clone();
+    let mut reg = load(&dir);
+    reg.owner_person()?;
+    let node = node.trim();
+    if node.is_empty() {
+        bail!("name the node to be the project's home");
+    }
+    let rec = reg.roles.entry(project.to_owned()).or_default();
+    if !project_name.is_empty() {
+        rec.name = project_name.to_owned();
+    }
+    rec.homes.retain(|n| n != node);
+    if !off {
+        rec.homes.push(node.to_owned());
     }
     let list = sign_roles(files, &root, &mut reg, project)?;
     save(&dir, &reg)?;

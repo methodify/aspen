@@ -23,6 +23,8 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use aspen_wire::identity::RoleList;
+
 use crate::node::NodeInner;
 
 pub const CHUNK: u64 = 256 * 1024;
@@ -68,6 +70,44 @@ pub struct SourceState {
     pub sent: HashMap<String, HashMap<String, u64>>,
     /// The target the offsets were learned from; a change resets them.
     pub target: Option<String>,
+    /// The same for project homes (Proposal J §4.6), keyed by
+    /// [`home_key`].
+    pub home: HashMap<String, HashMap<String, u64>>,
+}
+
+/// Where a session's pieces go: the personal target in `replication.to`,
+/// or a project's home.
+#[derive(Debug, Clone)]
+enum Slot {
+    Personal,
+    Home { project: String },
+}
+
+fn home_key(target: &str, project: &str, agent: &str) -> String {
+    format!("{target}\u{1}{project}\u{1}{agent}")
+}
+
+impl SourceState {
+    fn known(&self, slot: &Slot, target: &str, agent: &str) -> Option<HashMap<String, u64>> {
+        match slot {
+            Slot::Personal => self.sent.get(agent).cloned(),
+            Slot::Home { project } => self.home.get(&home_key(target, project, agent)).cloned(),
+        }
+    }
+    fn entry(&mut self, slot: &Slot, target: &str, agent: &str) -> &mut HashMap<String, u64> {
+        match slot {
+            Slot::Personal => self.sent.entry(agent.to_owned()).or_default(),
+            Slot::Home { project } => self
+                .home
+                .entry(home_key(target, project, agent))
+                .or_default(),
+        }
+    }
+    /// Forget what a home was known to hold (its link went down).
+    fn forget_home(&mut self, target: &str) {
+        let prefix = format!("{target}\u{1}");
+        self.home.retain(|k, _| !k.starts_with(&prefix));
+    }
 }
 
 /// The replicator: every few seconds, push what has grown.
@@ -84,7 +124,11 @@ pub fn spawn_replicator(inner: Arc<NodeInner>) {
             if let Err(e) = tick(&inner).await {
                 tracing::debug!(%e, "replication tick");
             }
+            if let Err(e) = tick_homes(&inner).await {
+                tracing::debug!(%e, "project home replication tick");
+            }
             let _ = prune(&inner);
+            let _ = prune_homes(&inner);
         }
     });
 }
@@ -126,106 +170,202 @@ async fn tick(inner: &Arc<NodeInner>) -> Result<()> {
         if row.moved_to.is_some() || !settings.includes(&row.channel) {
             continue;
         }
-        let Some(sid) = row.session_id.clone() else {
+        push_agent(inner, &mesh, &target, &Slot::Personal, &row, &mut budget).await?;
+    }
+    Ok(())
+}
+
+/// The project homes this node's agents' transcripts go to (Proposal J
+/// §4.6): for each project, the `service` nodes its role list names with
+/// `service: project-home`, other than this node.
+pub fn home_targets(inner: &Arc<NodeInner>) -> HashMap<String, Vec<String>> {
+    let me = inner.node_name();
+    let t = crate::holders::Projects::load(inner);
+    let mut out = HashMap::new();
+    for (id, f) in &t.by_id {
+        let Some(list) = &f.list else {
             continue;
         };
-        let files = inner.store_for(row.harness).files(&row.repo, &sid);
-        if files.is_empty() {
+        let homes: Vec<String> = list
+            .service
+            .iter()
+            .filter(|s| s.service == PROJECT_HOME && s.name != me)
+            .map(|s| s.name.clone())
+            .collect();
+        if !homes.is_empty() {
+            out.insert(id.clone(), homes);
+        }
+    }
+    out
+}
+
+/// What a role list's `service` entry says a project home does.
+pub const PROJECT_HOME: &str = "project-home";
+
+/// Push every local agent's transcript to the homes of the projects it
+/// is on. Not `replication.to`'s settings: a home keeps the
+/// organization's record, whatever this node's personal choice.
+async fn tick_homes(inner: &Arc<NodeInner>) -> Result<()> {
+    let homes = home_targets(inner);
+    if homes.is_empty() {
+        inner.replication.lock().unwrap().home.clear();
+        return Ok(());
+    }
+    let Some(mesh) = inner.mesh() else {
+        return Ok(());
+    };
+    let on = crate::holders::agent_projects(inner);
+    let rows = inner.store.agents()?;
+    let mut budget = CHUNKS_PER_TICK;
+    let mut down: std::collections::HashSet<String> = Default::default();
+    for row in rows {
+        if row.moved_to.is_some() {
             continue;
         }
-        // Learn what the target holds, once per agent per link-life.
-        let known = inner
-            .replication
-            .lock()
-            .unwrap()
-            .sent
-            .get(&row.name)
-            .cloned();
-        let mut offsets = match known {
-            Some(k) => k,
-            None => {
-                let v = mesh
-                    .api_call(
-                        &target,
-                        "replica_offsets",
-                        &row.name,
-                        json!({}),
-                        std::time::Duration::from_secs(20),
-                    )
-                    .await?;
-                let m: HashMap<String, u64> = v
-                    .get("offsets")
-                    .and_then(|o| serde_json::from_value(o.clone()).ok())
-                    .unwrap_or_default();
-                inner
-                    .replication
-                    .lock()
-                    .unwrap()
-                    .sent
-                    .insert(row.name.clone(), m.clone());
-                m
+        for project in on.get(&row.name).into_iter().flatten() {
+            for target in homes.get(project).into_iter().flatten() {
+                if budget == 0 {
+                    return Ok(());
+                }
+                if down.contains(target) {
+                    continue;
+                }
+                if !mesh.link_up(target) {
+                    inner.replication.lock().unwrap().forget_home(target);
+                    down.insert(target.clone());
+                    continue;
+                }
+                let slot = Slot::Home {
+                    project: project.clone(),
+                };
+                if let Err(e) = push_agent(inner, &mesh, target, &slot, &row, &mut budget).await {
+                    // One home refusing (or slow) doesn't stop the others.
+                    tracing::debug!(%e, home = %target, project = %project, agent = %row.name, "project home append");
+                    inner.replication.lock().unwrap().forget_home(target);
+                    down.insert(target.clone());
+                }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Send what has grown of one agent's session files to `target`.
+async fn push_agent(
+    inner: &Arc<NodeInner>,
+    mesh: &crate::federation::MeshState,
+    target: &str,
+    slot: &Slot,
+    row: &crate::store::AgentRow,
+    budget: &mut usize,
+) -> Result<()> {
+    let Some(sid) = row.session_id.clone() else {
+        return Ok(());
+    };
+    let files = inner.store_for(row.harness).files(&row.repo, &sid);
+    if files.is_empty() {
+        return Ok(());
+    }
+    let (offsets_op, append_op, project) = match slot {
+        Slot::Personal => ("replica_offsets", "replica_append", None),
+        Slot::Home { project } => (
+            "project_replica_offsets",
+            "project_replica_append",
+            Some(project.clone()),
+        ),
+    };
+    // A home's op names the agent in the body: the op's `agent` is one of
+    // the answering node's own agents, and this one isn't the home's.
+    let (op_agent, body_agent) = match slot {
+        Slot::Personal => (row.name.as_str(), None),
+        Slot::Home { .. } => ("", Some(row.name.as_str())),
+    };
+    // Learn what the target holds, once per agent per link-life.
+    let known = inner
+        .replication
+        .lock()
+        .unwrap()
+        .known(slot, target, &row.name);
+    let mut offsets = match known {
+        Some(k) => k,
+        None => {
+            let v = mesh
+                .api_call(
+                    target,
+                    offsets_op,
+                    op_agent,
+                    json!({ "project": project, "agent": body_agent }),
+                    std::time::Duration::from_secs(20),
+                )
+                .await?;
+            let m: HashMap<String, u64> = v
+                .get("offsets")
+                .and_then(|o| serde_json::from_value(o.clone()).ok())
+                .unwrap_or_default();
+            *inner
+                .replication
+                .lock()
+                .unwrap()
+                .entry(slot, target, &row.name) = m.clone();
+            m
+        }
+    };
+    let ctx = crate::migrate::PathCtx::local(&row.repo);
+    for (rel, path) in files {
+        if *budget == 0 {
+            break;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
         };
-        let ctx = crate::migrate::PathCtx::local(&row.repo);
-        for (rel, path) in files {
-            if budget == 0 {
+        let size = meta.len();
+        let have = offsets.get(&rel).copied().unwrap_or(0);
+        let (mut offset, truncate) = if size < have {
+            (0, true)
+        } else {
+            (have, false)
+        };
+        if size == have && !truncate {
+            continue;
+        }
+        while (offset < size || truncate) && *budget > 0 {
+            let len = (size - offset).min(CHUNK);
+            let data = read_range(&path, offset, len)?;
+            let v = mesh
+                .api_call(
+                    target,
+                    append_op,
+                    op_agent,
+                    json!({
+                        "project": project,
+                        "agent": body_agent,
+                        "session_id": sid,
+                        "repo": row.channel,
+                        "title": row.title,
+                        "ctx": ctx,
+                        "rel": rel,
+                        "offset": offset,
+                        "truncate": truncate && offset == 0,
+                        "data": aspen_wire::b64::encode(&data),
+                    }),
+                    std::time::Duration::from_secs(60),
+                )
+                .await?;
+            *budget -= 1;
+            let acked = v
+                .get("bytes")
+                .and_then(|b| b.as_u64())
+                .unwrap_or(offset + len);
+            offset = acked;
+            offsets.insert(rel.clone(), acked);
+            inner
+                .replication
+                .lock()
+                .unwrap()
+                .entry(slot, target, &row.name)
+                .insert(rel.clone(), acked);
+            if truncate || len == 0 {
                 break;
-            }
-            let Ok(meta) = std::fs::metadata(&path) else {
-                continue;
-            };
-            let size = meta.len();
-            let have = offsets.get(&rel).copied().unwrap_or(0);
-            let (mut offset, truncate) = if size < have {
-                (0, true)
-            } else {
-                (have, false)
-            };
-            if size == have && !truncate {
-                continue;
-            }
-            while (offset < size || truncate) && budget > 0 {
-                let len = (size - offset).min(CHUNK);
-                let data = read_range(&path, offset, len)?;
-                let v = mesh
-                    .api_call(
-                        &target,
-                        "replica_append",
-                        &row.name,
-                        json!({
-                            "session_id": sid,
-                            "repo": row.channel,
-                            "title": row.title,
-                            "ctx": ctx,
-                            "rel": rel,
-                            "offset": offset,
-                            "truncate": truncate && offset == 0,
-                            "data": aspen_wire::b64::encode(&data),
-                        }),
-                        std::time::Duration::from_secs(60),
-                    )
-                    .await?;
-                budget -= 1;
-                let acked = v
-                    .get("bytes")
-                    .and_then(|b| b.as_u64())
-                    .unwrap_or(offset + len);
-                offset = acked;
-                offsets.insert(rel.clone(), acked);
-                inner
-                    .replication
-                    .lock()
-                    .unwrap()
-                    .sent
-                    .entry(row.name.clone())
-                    .or_default()
-                    .insert(rel.clone(), acked);
-                if truncate {
-                    break;
-                }
-                if len == 0 {
-                    break;
-                }
             }
         }
     }
@@ -311,18 +451,30 @@ pub fn append(inner: &Arc<NodeInner>, from: &str, agent: &str, body: &Value) -> 
     if !crate::settings::load(&dd).replication.accepts() {
         return Err(anyhow!("this node does not accept replicas"));
     }
+    let dir = replica_dir(&dd, from, agent);
+    let (rel, bytes) = write_piece(&dir, body)?;
+    inner
+        .store
+        .upsert_replica(&piece_row(from, agent, &rel, bytes, body))?;
+    Ok(json!({ "bytes": bytes }))
+}
+
+/// Write one piece of a file under `dir`: `{rel, offset, truncate, data}`.
+/// Returns the file and the bytes now held; behind the source, it says
+/// where it is instead.
+fn write_piece(dir: &Path, body: &Value) -> Result<(String, u64)> {
     let rel = body
         .get("rel")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow!("rel required"))?;
+        .ok_or_else(|| anyhow!("rel required"))?
+        .to_owned();
     let offset = body.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
     let truncate = body
         .get("truncate")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let data = aspen_wire::b64::decode(body.get("data").and_then(|v| v.as_str()).unwrap_or(""))?;
-    let dir = replica_dir(&dd, from, agent);
-    let path = dir.join(safe_rel(rel)?);
+    let path = dir.join(safe_rel(&rel)?);
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
@@ -335,36 +487,366 @@ pub fn append(inner: &Arc<NodeInner>, from: &str, agent: &str, body: &Value) -> 
     let cur = f.metadata()?.len();
     if !truncate && offset > cur {
         // We are behind what the source thinks; tell it where we are.
-        return Ok(json!({ "bytes": cur }));
+        return Ok((rel, cur));
     }
     f.seek(SeekFrom::Start(offset))?;
     f.write_all(&data)?;
     f.flush()?;
     let bytes = offset + data.len() as u64;
     f.set_len(bytes)?;
-    inner.store.upsert_replica(&crate::store::ReplicaRow {
+    Ok((rel, bytes))
+}
+
+fn piece_row(
+    from: &str,
+    agent: &str,
+    rel: &str,
+    bytes: u64,
+    body: &Value,
+) -> crate::store::ReplicaRow {
+    let s = |k: &str| body.get(k).and_then(|v| v.as_str());
+    crate::store::ReplicaRow {
         node: from.to_owned(),
         agent: agent.to_owned(),
-        session_id: body
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned(),
-        repo: body
-            .get("repo")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_owned(),
-        title: body
-            .get("title")
-            .and_then(|v| v.as_str())
-            .map(str::to_owned),
+        session_id: s("session_id").unwrap_or("").to_owned(),
+        repo: s("repo").unwrap_or("").to_owned(),
+        title: s("title").map(str::to_owned),
         ctx: body.get("ctx").cloned().unwrap_or(Value::Null),
         rel: rel.to_owned(),
         bytes,
         updated_at: crate::store::now_epoch(),
-    })?;
+    }
+}
+
+// ── a project's home (Proposal J §4.6) ──────────────────────────────────
+
+pub fn home_root(data_dir: &Path) -> PathBuf {
+    data_dir.join("project-replicas")
+}
+
+pub fn home_dir(data_dir: &Path, project: &str, node: &str, agent: &str) -> PathBuf {
+    home_root(data_dir)
+        .join(safe(project))
+        .join(safe(node))
+        .join(safe(agent))
+}
+
+/// Whether this node, `me`, keeps a piece of `who`'s agent's transcript
+/// for a project with role list `list`, and the person it's kept under.
+/// `entry_person` is the person the project's `agents` list names for the
+/// agent, if it lists it.
+///
+/// A home accepts when the list names it `project-home`, the sending
+/// node's certificate names a person, that person is on the project (the
+/// mesh's owner is on every project), and the agents list doesn't name
+/// someone else. The sending node's person owns its agents.
+pub fn home_accepts(
+    list: Option<&RoleList>,
+    me: &str,
+    who: &crate::holders::Holder,
+    entry_person: Option<&str>,
+) -> Result<String> {
+    let Some(list) = list else {
+        return Err(anyhow!("that project has no role list, so it has no home"));
+    };
+    if !list
+        .service
+        .iter()
+        .any(|s| s.name == me && s.service == PROJECT_HOME)
+    {
+        return Err(anyhow!("{me} isn't that project's home"));
+    }
+    if who.service {
+        return Err(anyhow!("{} is a service node and has no agents", who.node));
+    }
+    let Some(person) = who.person.as_deref() else {
+        return Err(anyhow!("{}'s certificate names no person", who.node));
+    };
+    if !who.mesh_owner && list.role_of(person).is_none() {
+        return Err(anyhow!("{}'s person isn't on that project", who.node));
+    }
+    let key = crate::boards::holder_key(who);
+    if entry_person.is_some_and(|p| p != key) {
+        return Err(anyhow!("that project lists the agent as someone else's"));
+    }
+    Ok(key)
+}
+
+/// The person a project's `agents` list names for `address`, if it lists
+/// it and hasn't removed it.
+fn listed_person(inner: &NodeInner, project: &str, address: &str) -> Option<String> {
+    let b = inner
+        .store
+        .boards(true)
+        .ok()?
+        .into_iter()
+        .find(|b| b.id == project && !b.deleted)?;
+    b.agents
+        .as_ref()?
+        .as_array()?
+        .iter()
+        .filter(|e| e.get("removed").and_then(|r| r.as_bool()) != Some(true))
+        .find(|e| e.get("agent").and_then(|a| a.as_str()) == Some(address))
+        .and_then(|e| e.get("person").and_then(|p| p.as_str()).map(str::to_owned))
+}
+
+/// The project, agent, and person a home op is about, once accepted.
+fn home_check(inner: &NodeInner, from: &str, body: &Value) -> Result<(String, String, String)> {
+    let project = body
+        .get("project")
+        .and_then(|v| v.as_str())
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| anyhow!("project required"))?;
+    let agent = body
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| anyhow!("agent required"))?;
+    let t = crate::holders::Projects::load(inner);
+    let list = t
+        .by_id
+        .get(project)
+        .and_then(|f| f.list.clone())
+        .or_else(|| {
+            inner
+                .mesh()
+                .and_then(|m| m.role_list(project))
+                .filter(|l| inner.mesh().is_some_and(|m| m.mesh_name() == l.org))
+        });
+    let who = crate::holders::peer(inner, from);
+    let entry = listed_person(inner, project, &format!("{agent}@{from}"));
+    let person = home_accepts(list.as_ref(), &inner.node_name(), &who, entry.as_deref())?;
+    Ok((project.to_owned(), agent.to_owned(), person))
+}
+
+/// `project_replica_offsets {project, agent}`: how much of each file this
+/// home holds.
+pub fn home_offsets(inner: &Arc<NodeInner>, from: &str, body: &Value) -> Result<Value> {
+    let dd = inner
+        .data_dir
+        .clone()
+        .ok_or_else(|| anyhow!("no data dir"))?;
+    let (project, agent, _) = home_check(inner, from, body)?;
+    let mut m = serde_json::Map::new();
+    for (rel, bytes) in inner.store.project_replica_files(&project, from, &agent)? {
+        let p = home_dir(&dd, &project, from, &agent).join(safe_rel(&rel)?);
+        let actual = std::fs::metadata(&p).map(|x| x.len()).unwrap_or(0);
+        m.insert(rel, json!(actual.min(bytes)));
+    }
+    Ok(json!({ "offsets": m }))
+}
+
+/// `project_replica_append {project, agent, …}`: append (or restart) one
+/// file, kept under the project and the sending node's person.
+pub fn home_append(inner: &Arc<NodeInner>, from: &str, body: &Value) -> Result<Value> {
+    let dd = inner
+        .data_dir
+        .clone()
+        .ok_or_else(|| anyhow!("no data dir"))?;
+    let (project, agent, person) = home_check(inner, from, body)?;
+    let dir = home_dir(&dd, &project, from, &agent);
+    let (rel, bytes) = write_piece(&dir, body)?;
+    inner.store.upsert_project_replica(
+        &project,
+        &person,
+        &piece_row(from, &agent, &rel, bytes, body),
+    )?;
     Ok(json!({ "bytes": bytes }))
+}
+
+/// One agent's transcript a home holds for a project.
+#[derive(Debug, Clone, Serialize)]
+pub struct HomeTranscript {
+    pub project: String,
+    /// Whose it is: a person id, or `owner` for the mesh's owner.
+    pub person: String,
+    pub node: String,
+    pub agent: String,
+    pub session_id: String,
+    pub repo: String,
+    pub title: Option<String>,
+    pub bytes: u64,
+    pub files: usize,
+    pub updated_at: f64,
+    /// The session's main file, relative to its folder, when held.
+    pub main: Option<String>,
+}
+
+pub fn home_list(inner: &NodeInner, project: Option<&str>) -> Vec<HomeTranscript> {
+    let rows = inner.store.project_replicas(project).unwrap_or_default();
+    let mut by: std::collections::BTreeMap<(String, String, String), HomeTranscript> =
+        Default::default();
+    for (p, person, r) in rows {
+        let e = by
+            .entry((p.clone(), r.node.clone(), r.agent.clone()))
+            .or_insert_with(|| HomeTranscript {
+                project: p.clone(),
+                person: person.clone(),
+                node: r.node.clone(),
+                agent: r.agent.clone(),
+                session_id: r.session_id.clone(),
+                repo: r.repo.clone(),
+                title: r.title.clone(),
+                bytes: 0,
+                files: 0,
+                updated_at: 0.0,
+                main: None,
+            });
+        e.bytes += r.bytes;
+        e.files += 1;
+        if r.updated_at > e.updated_at {
+            e.updated_at = r.updated_at;
+            e.session_id = r.session_id.clone();
+            e.person = person.clone();
+            if r.title.is_some() {
+                e.title = r.title.clone();
+            }
+        }
+        if r.rel.ends_with(&format!("{}.jsonl", r.session_id)) {
+            e.main = Some(r.rel.clone());
+        }
+    }
+    by.into_values().collect()
+}
+
+/// Who is reading a home's transcripts.
+#[derive(Debug, Clone)]
+pub enum Reader {
+    /// This node's own token: the machine's operator, who can read the
+    /// files on its disk anyway.
+    Local,
+    /// A person, by desk key, over a link.
+    Person { key: String, person: Option<String> },
+}
+
+/// The reader of the request being served.
+pub fn reader(inner: &NodeInner) -> Reader {
+    match crate::caller::current() {
+        None => Reader::Local,
+        Some(c) if c.local => Reader::Local,
+        Some(c) => {
+            let who = crate::holders::peer(inner, &c.peer_name());
+            Reader::Person {
+                key: crate::boards::holder_key(&who),
+                person: who.person,
+            }
+        }
+    }
+}
+
+/// Whether `reader` may read `owner`'s transcript on a project with list
+/// `list`, by the project's desk rules (Proposal J §4.6, teams design
+/// "Sharing a desk"): its person always; another member only when the
+/// project has open desks (`settings.open_desks`) and their role may run
+/// agents.
+pub fn may_read_home(list: Option<&RoleList>, reader: &Reader, owner: &str) -> bool {
+    match reader {
+        Reader::Local => true,
+        Reader::Person { key, person } => {
+            if key == owner {
+                return true;
+            }
+            let Some(list) = list else {
+                return false;
+            };
+            let open = list
+                .settings
+                .other
+                .get("open_desks")
+                .and_then(|v| v.as_bool())
+                == Some(true);
+            open && person.as_deref().is_some_and(|p| {
+                list.allows(p, "agent.run.write", crate::store::now_epoch() as u64)
+            })
+        }
+    }
+}
+
+fn project_list(inner: &NodeInner, project: &str) -> Option<RoleList> {
+    crate::holders::Projects::load(inner)
+        .by_id
+        .get(project)
+        .and_then(|f| f.list.clone())
+}
+
+/// The transcripts held for `project` that the request's reader may read.
+pub fn home_visible(inner: &NodeInner, project: &str) -> Vec<HomeTranscript> {
+    let r = reader(inner);
+    let list = project_list(inner, project);
+    home_list(inner, Some(project))
+        .into_iter()
+        .filter(|t| may_read_home(list.as_ref(), &r, &t.person))
+        .collect()
+}
+
+/// The most of a held transcript one read returns.
+pub const HOME_PIECE: u64 = 1024 * 1024;
+
+/// `project_transcript {project, node, agent, rel?, offset?}`: a piece of
+/// one held file (the main transcript when `rel` is absent), for a reader
+/// the desk rules allow.
+pub fn home_read(inner: &NodeInner, body: &Value) -> Result<Value> {
+    let dd = inner
+        .data_dir
+        .clone()
+        .ok_or_else(|| anyhow!("no data dir"))?;
+    let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    let (project, node, agent) = (s("project"), s("node"), s("agent"));
+    let t = home_visible(inner, project)
+        .into_iter()
+        .find(|t| t.node == node && t.agent == agent)
+        .ok_or_else(|| anyhow!("no transcript of @{agent}@{node} you may read is held here"))?;
+    let rel = match body.get("rel").and_then(|v| v.as_str()) {
+        Some(r) => r.to_owned(),
+        None => t
+            .main
+            .clone()
+            .ok_or_else(|| anyhow!("the main transcript isn't held yet"))?,
+    };
+    let path = home_dir(&dd, project, node, agent).join(safe_rel(&rel)?);
+    let size = std::fs::metadata(&path)?.len();
+    let offset = body
+        .get("offset")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0)
+        .min(size);
+    let data = read_range(&path, offset, (size - offset).min(HOME_PIECE))?;
+    Ok(json!({
+        "project": project, "node": node, "agent": agent, "person": t.person,
+        "rel": rel, "offset": offset, "size": size,
+        "data": aspen_wire::b64::encode(&data),
+    }))
+}
+
+/// Whether a transcript last written at `updated_at` is past a retention
+/// of `days` (None: kept).
+fn past_retention(updated_at: f64, days: Option<u64>, now: f64) -> bool {
+    days.is_some_and(|d| updated_at < now - d as f64 * 86400.0)
+}
+
+/// Drop transcripts a project's list says to keep no longer
+/// (`settings.transcript_retention_days`). A project with no such setting
+/// keeps them.
+pub fn prune_homes(inner: &Arc<NodeInner>) -> Result<()> {
+    let Some(dd) = inner.data_dir.clone() else {
+        return Ok(());
+    };
+    let t = crate::holders::Projects::load(inner);
+    let now = crate::store::now_epoch();
+    for h in home_list(inner, None) {
+        let days = t
+            .by_id
+            .get(&h.project)
+            .and_then(|f| f.list.as_ref())
+            .and_then(|l| l.settings.transcript_retention_days);
+        if past_retention(h.updated_at, days, now) {
+            let _ = std::fs::remove_dir_all(home_dir(&dd, &h.project, &h.node, &h.agent));
+            let _ = inner
+                .store
+                .delete_project_replica(&h.project, &h.node, &h.agent);
+        }
+    }
+    Ok(())
 }
 
 /// A replica of one agent's session held here.
@@ -596,6 +1078,127 @@ fn files_in(dir: &Path) -> Result<Vec<(String, u64)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::holders::Holder;
+    use aspen_wire::identity::{RoleMember, ServiceEntry};
+
+    /// A project with Ana a builder, Bo an observer, and `home` its home.
+    fn project(open_desks: bool) -> RoleList {
+        let m = |p: &str, role: &str| RoleMember {
+            person: p.into(),
+            name: String::new(),
+            role: role.into(),
+            via: None,
+        };
+        let mut settings = aspen_wire::identity::RoleSettings::default();
+        if open_desks {
+            settings.other.insert("open_desks".into(), json!(true));
+        }
+        RoleList {
+            v: 1,
+            org: "acme".into(),
+            project: "p".into(),
+            serial: 1,
+            issued_at: 0,
+            not_after: u64::MAX,
+            roles: aspen_wire::identity::starting_roles(),
+            members: vec![m("ana", "builder"), m("bo", "observer"), m("cy", "builder")],
+            service: vec![ServiceEntry {
+                name: "home".into(),
+                service: PROJECT_HOME.into(),
+            }],
+            settings,
+        }
+    }
+
+    fn node(name: &str, person: Option<&str>) -> Holder {
+        Holder {
+            node: name.into(),
+            person: person.map(str::to_owned),
+            mesh_owner: false,
+            service: false,
+        }
+    }
+
+    #[test]
+    fn a_home_keeps_a_members_transcript_under_their_name() {
+        let l = project(false);
+        let ana = node("ana-lt", Some("ana"));
+        assert_eq!(home_accepts(Some(&l), "home", &ana, None).unwrap(), "ana");
+        assert_eq!(
+            home_accepts(Some(&l), "home", &ana, Some("ana")).unwrap(),
+            "ana"
+        );
+        // An observer's node holds the project, so its agents count too.
+        let bo = node("bo-lt", Some("bo"));
+        assert_eq!(home_accepts(Some(&l), "home", &bo, None).unwrap(), "bo");
+        // The mesh's owner is on every project.
+        let owner = Holder {
+            mesh_owner: true,
+            ..node("own-lt", Some("bryon"))
+        };
+        assert_eq!(
+            home_accepts(Some(&l), "home", &owner, None).unwrap(),
+            "owner"
+        );
+    }
+
+    #[test]
+    fn a_home_refuses_what_isnt_the_senders_to_give() {
+        let l = project(false);
+        let ana = node("ana-lt", Some("ana"));
+        // Not this project's home, or a project with no list.
+        assert!(home_accepts(Some(&l), "other", &ana, None).is_err());
+        assert!(home_accepts(None, "home", &ana, None).is_err());
+        // A person who isn't on the project.
+        assert!(home_accepts(Some(&l), "home", &node("eve-lt", Some("eve")), None).is_err());
+        // A node with no person, and a service node.
+        assert!(home_accepts(Some(&l), "home", &node("old", None), None).is_err());
+        let svc = Holder {
+            service: true,
+            ..node("svc", Some("ana"))
+        };
+        assert!(home_accepts(Some(&l), "home", &svc, None).is_err());
+        // The project lists the agent as someone else's.
+        assert!(home_accepts(Some(&l), "home", &ana, Some("cy")).is_err());
+        // A service entry that is something other than a home.
+        let mut other = project(false);
+        other.service[0].service = "backup".into();
+        assert!(home_accepts(Some(&other), "home", &ana, None).is_err());
+    }
+
+    #[test]
+    fn retention_drops_only_what_the_list_says() {
+        let day = 86400.0;
+        let now = 100.0 * day;
+        assert!(!past_retention(now - 40.0 * day, None, now));
+        assert!(!past_retention(now - 20.0 * day, Some(30), now));
+        assert!(past_retention(now - 40.0 * day, Some(30), now));
+    }
+
+    #[test]
+    fn a_held_transcript_is_read_only_by_its_person() {
+        let l = project(false);
+        let p = |key: &str| Reader::Person {
+            key: key.into(),
+            person: Some(key.into()),
+        };
+        assert!(may_read_home(Some(&l), &p("ana"), "ana"));
+        assert!(!may_read_home(Some(&l), &p("cy"), "ana"));
+        assert!(!may_read_home(Some(&l), &p("bo"), "ana"));
+        // The mesh's owner reads their own, not Ana's.
+        let owner = Reader::Person {
+            key: "owner".into(),
+            person: Some("bryon".into()),
+        };
+        assert!(may_read_home(Some(&l), &owner, "owner"));
+        assert!(!may_read_home(Some(&l), &owner, "ana"));
+        // The home's own operator reads what is on its disk.
+        assert!(may_read_home(Some(&l), &Reader::Local, "ana"));
+        // Open desks: builders see each other's; an observer still doesn't.
+        let open = project(true);
+        assert!(may_read_home(Some(&open), &p("cy"), "ana"));
+        assert!(!may_read_home(Some(&open), &p("bo"), "ana"));
+    }
 
     #[test]
     fn rel_paths_are_confined() {

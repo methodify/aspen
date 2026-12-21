@@ -395,6 +395,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/boards/{id}/links/{link}", PA),
     ("POST", "/boards/{id}/links/{link}/act", NW),
     ("GET", "/boards/{id}/search", PR),
+    ("GET", "/boards/{id}/transcripts", PR),
+    ("GET", "/boards/{id}/transcripts/{node}/{agent}", PR),
     ("GET", "/fs/list", NW),
     ("POST", "/fs/mkdir", TRUST),
     ("POST", "/repos/import/upload/{id}", NW),
@@ -449,6 +451,12 @@ pub fn op_need(op: &str) -> Option<Need> {
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
         "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" => PR,
+        // A project's home (Proposal J §4.6): on the project, then the
+        // handler's own check (whose agent, whose transcript).
+        "project_replica_offsets"
+        | "project_replica_append"
+        | "project_transcripts"
+        | "project_transcript" => PR,
         "fleet_activities" | "search" => NR,
         "project_link_remove" => PA,
         // The console's own request into this node's router, where the

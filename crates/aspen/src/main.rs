@@ -208,7 +208,8 @@ enum Command {
         command: PeopleCommand,
     },
     /// Who may do what on each project (run where the root key lives):
-    /// `set <project> <person> <role>` and `show <project>`.
+    /// `set <project> <person> <role>`, `home <project> <node>`, and
+    /// `show <project>`.
     Roles {
         #[command(subcommand)]
         command: RolesCommand,
@@ -464,6 +465,17 @@ enum RolesCommand {
     /// A project's members and roles, from its role list; every project
     /// with a list when no project is given.
     Show { project: Option<String> },
+    /// Name a node the project's home: it keeps a copy of every member's
+    /// agent transcripts on the project, readable by each one's person.
+    /// `--off` stops it.
+    Home {
+        /// The project's name or id.
+        project: String,
+        /// The node's name.
+        node: String,
+        #[arg(long)]
+        off: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2870,6 +2882,21 @@ fn roles_command(data_dir: &std::path::Path, cmd: RolesCommand) -> Result<()> {
             );
             Ok(())
         }
+        RolesCommand::Home { project, node, off } => {
+            let v = local_api_post(
+                data_dir,
+                "/api/mesh/roles",
+                serde_json::json!({ "project": project, "home": node, "off": off }),
+                30,
+            )?;
+            println!(
+                "{} — role list {} signed (serial {})",
+                v["said"].as_str().unwrap_or(""),
+                v["project_name"].as_str().unwrap_or(""),
+                v["serial"]
+            );
+            Ok(())
+        }
         RolesCommand::Show { project } => {
             let path = match &project {
                 Some(p) => format!("/api/mesh/roles?project={}", urlencode(p)),
@@ -2906,6 +2933,13 @@ fn roles_command(data_dir: &std::path::Path, cmd: RolesCommand) -> Result<()> {
                         "  {:<24} {}",
                         m["name"].as_str().unwrap_or(""),
                         m["role"].as_str().unwrap_or("")
+                    );
+                }
+                for h in l["service"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "  {:<24} {} (node)",
+                        h["name"].as_str().unwrap_or(""),
+                        h["service"].as_str().unwrap_or("")
                     );
                 }
             }

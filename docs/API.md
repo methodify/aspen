@@ -352,6 +352,13 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     project save (`PUT /api/boards/{id}`) drops `links`. Mesh ops `project_links` (observe),
     `project_link_add` (trust), `project_link_remove`, `project_link_act`. `total` in
     `GET …/files` leaves out linked files (they have their own limit).
+  - A project's home (Proposal J §4.6, docs/REPLICATION.md §6):
+    `GET /api/boards/{id}/transcripts[?home=]` — `{home, transcripts: [{project, person, node,
+    agent, session_id, repo, title, bytes, files, updated_at, main}]}`, only the ones you may read;
+    `GET /api/boards/{id}/transcripts/{node}/{agent}[?home=&rel=&offset=]` — `{rel, offset, size,
+    person, data}` (base64, 1 MB at most). Asked of the project's home when this node isn't it.
+    Mesh ops `project_replica_offsets`, `project_replica_append`, `project_transcripts`, and
+    `project_transcript` (all `project.read`, then the home's own check).
   - Pins (v0.64, PROPOSALS-2026-12-E): `GET /api/boards/{id}/pins` — `{pins: [{id, node, repo,
     repo_name, path, kind: file|dir, label?, by, at, state: ok|missing|away|refused|no_member, via,
     abs, size, mtime, error?}]}`; `via` is the member a pin opens through (a running one first) and

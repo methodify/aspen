@@ -504,6 +504,7 @@ returns to the lists, and a deleted one is pulled again.
 | Command | What it does |
 |---|---|
 | `aspen roles set <project> ana builder` | Gives Ana a role on the project and signs a new list. `none` removes her. The owner can't be given a role. |
+| `aspen roles home <project> <node>` | Names a node the project's home, which keeps every member's agent transcripts on the project (docs/REPLICATION.md §6). `--off` stops it. |
 | `aspen roles show [project]` | Prints each list, its serial, and when it runs out. |
 
 `aspen people remove` also takes the person off every list.
