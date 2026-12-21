@@ -85,6 +85,29 @@ fleet trail as `remote_control {peer, mesh, op, agent}`. A console peer
 passthrough to this node's whole API, serves consoles of the primary mesh
 only; other peers use named ops (v0.49.5).
 
+**A node speaks only for itself** (PROPOSALS-2026-12-I Part 2 T1). A bus
+row from peer N, over a link or from a relay mailbox, is stored as
+follows:
+
+- `x@repo` becomes `x@repo@N`, and `x@repo@N` is kept.
+- A sender that names any other node is refused. The refusal is logged
+  and recorded as `bus_refused {peer, sender, uuid, via}`, and N gets an
+  ack so it stops retrying.
+- `operator` stays `operator` when N belongs to this node's owner, which
+  until people exist means N is on the primary mesh. From any other mesh
+  it becomes `operator@N`, the owner of N. A reply to `@operator@N`
+  reaches that node's operator.
+
+One case loses a message: a row waiting for an agent that moved to
+another node, sent by an agent on a third node, can't be passed on,
+because the forwarding node would be speaking for the third.
+
+**A node forwards only its owner's requests.** Every request carries its
+caller (`aspen_node::caller`), and `api_call` refuses to forward a
+console's request unless the console is the owner's. Until certificates
+name people, every console a node serves is its owner's, so this changes
+nothing yet.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

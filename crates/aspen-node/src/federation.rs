@@ -546,6 +546,8 @@ impl MeshState {
         body: Value,
         timeout: std::time::Duration,
     ) -> Result<Value> {
+        // A node forwards only its owner's requests (§5.2, Proxying).
+        crate::caller::may_forward().map_err(|e| anyhow!("forbidden: {e}"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending_api.lock().unwrap().insert(id.clone(), tx);
@@ -644,6 +646,14 @@ impl MeshState {
     /// only for "observe" (MESHES.md §4). A console peer gets what its mesh
     /// grants, like any member: a name starting `console-` is not itself a
     /// credential (another mesh's root could certify a node so named).
+    /// Whether `peer` belongs to this node's owner. Until certificates
+    /// name people (PROPOSALS-2026-12-I Part 2 T4), the primary mesh is
+    /// the owner's machines and any other mesh is someone else's.
+    pub fn same_owner(&self, peer: &str) -> bool {
+        let primary = self.mesh_name();
+        self.mesh_of_peer(peer).unwrap_or_else(|| primary.clone()) == primary
+    }
+
     pub fn allows(&self, peer: &str, cap: Capability) -> bool {
         let mesh = self.mesh_of_peer(peer).unwrap_or_else(|| self.mesh_name());
         match self.policy_of(&mesh).as_str() {
@@ -919,10 +929,71 @@ mod frag_tests {
 
 // ------------------------------------------------------------------ payloads
 
+/// The sender a bus row from `peer` is stored under, or `None` to refuse
+/// it (PROPOSALS-2026-12-I Part 2 §5.2). A node speaks only for itself:
+///
+/// - `x@repo` becomes `x@repo@peer`; `x@repo@peer` is kept.
+/// - A sender naming any other node is refused.
+/// - `operator` is the operator when the peer is the owner's, else
+///   `operator@peer`, the owner of that node.
+pub(crate) fn sender_from(sender: &str, peer: &str, same_owner: bool) -> Option<String> {
+    if sender == "operator" {
+        return Some(if same_owner {
+            "operator".to_owned()
+        } else {
+            format!("operator@{peer}")
+        });
+    }
+    match crate::addr::home_node(sender) {
+        Some(n) if n == peer => {
+            // The peer's own operator is plain `operator` when it is ours.
+            if crate::addr::operator_node(sender).is_some() && same_owner {
+                Some("operator".to_owned())
+            } else {
+                Some(sender.to_owned())
+            }
+        }
+        Some(_) => None,
+        None => Some(format!("{sender}@{peer}")),
+    }
+}
+
+/// A recipient as this node stores it: `operator@<this node>` is plain
+/// `operator`.
+fn local_recipient(recipient: &str, me: &str) -> String {
+    if crate::addr::operator_node(recipient) == Some(me) {
+        "operator".to_owned()
+    } else {
+        recipient.to_owned()
+    }
+}
+
+/// Log and record a bus row refused for its sender. The sender's node gets
+/// an ack all the same, so it stops retrying a row that will never be taken.
+fn refuse_bus_row(inner: &Arc<NodeInner>, peer: &str, sender: &str, uuid: &str, via: &str) {
+    tracing::warn!(
+        peer,
+        sender,
+        uuid,
+        via,
+        "bus row refused: its sender names another node"
+    );
+    let _ = inner.store.record_event(
+        "node",
+        "bus_refused",
+        json!({ "peer": peer, "sender": sender, "uuid": uuid, "via": via,
+                "reason": "the sender names another node" }),
+    );
+}
+
 fn bus_payload(m: &StoredMessage, dest_node: &str) -> Value {
     // A recipient qualified with the destination node travels bare — on
     // that node it IS the local name.
-    let recipient = crate::addr::strip_node(&m.recipient, dest_node);
+    let recipient = if crate::addr::operator_node(&m.recipient) == Some(dest_node) {
+        "operator"
+    } else {
+        crate::addr::strip_node(&m.recipient, dest_node)
+    };
     json!({
         "t": "bus",
         "uuid": m.uuid, "thread": m.thread, "sender": m.sender,
@@ -1676,17 +1747,22 @@ async fn link_loop(
                     .get("sender")
                     .and_then(|s| s.as_str())
                     .unwrap_or("?");
-                // Cross-node sender identity gains its home node unless it
-                // already carries one (`name@repo` → `name@repo@peer`).
-                let sender = if sender == "operator" || crate::addr::node_of(sender).is_some() {
-                    sender.to_owned()
-                } else {
-                    format!("{sender}@{peer}")
+                // A node speaks only for itself (PROPOSALS-2026-12-I Part 2
+                // §5.2): the sender is qualified with the peer it came
+                // from, and a row claiming another node's sender is refused.
+                let Some(sender) = sender_from(sender, peer, mesh.same_owner(peer)) else {
+                    refuse_bus_row(inner, peer, sender, uuid, "link");
+                    let _ = mesh.send_to(peer, &json!({ "t": "bus_ack", "uuid": uuid }));
+                    continue;
                 };
-                let recipient = payload
-                    .get("recipient")
-                    .and_then(|s| s.as_str())
-                    .unwrap_or("");
+                let recipient = local_recipient(
+                    payload
+                        .get("recipient")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or(""),
+                    &mesh.identity.node,
+                );
+                let recipient = recipient.as_str();
                 let inserted = inner.store.insert_federated(
                     uuid,
                     &sender,
@@ -4467,15 +4543,23 @@ fn receive_mail(inner: &Arc<NodeInner>, mesh: &Arc<MeshState>, from: &str, id: &
                 .get("sender")
                 .and_then(|s| s.as_str())
                 .unwrap_or("?");
-            let sender = if sender == "operator" || crate::addr::node_of(sender).is_some() {
-                sender.to_owned()
-            } else {
-                format!("{sender}@{from}")
+            // The envelope's signer is the node it came from (§5.2).
+            let Some(sender) = sender_from(sender, from, mesh.same_owner(from)) else {
+                refuse_bus_row(inner, from, sender, uuid, "mailbox");
+                let ack = json!({ "t": "bus_ack", "uuid": uuid });
+                if mesh.send_to(from, &ack).is_err() {
+                    let _ = mailbox_send(mesh, from, &format!("ack:{id}"), &ack);
+                }
+                return;
             };
-            let recipient = payload
-                .get("recipient")
-                .and_then(|s| s.as_str())
-                .unwrap_or("");
+            let recipient = local_recipient(
+                payload
+                    .get("recipient")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or(""),
+                &mesh.identity.node,
+            );
+            let recipient = recipient.as_str();
             let g = |k: &str| payload.get(k).and_then(|s| s.as_str());
             let inserted = inner.store.insert_federated(
                 uuid,
@@ -4825,5 +4909,51 @@ mod hello_tests {
         assert!(!super::relay_url_joinable("ws://[::1]:7420/relay"));
         assert!(super::relay_url_joinable("ws://[fd7a::1]:7420/relay"));
         assert!(!super::relay_url_joinable("http://x/relay"));
+    }
+}
+
+#[cfg(test)]
+mod sender_tests {
+    use super::*;
+
+    #[test]
+    fn a_node_speaks_only_for_itself() {
+        // Its own agents gain its name, or keep it.
+        assert_eq!(
+            sender_from("arch@hub", "mac", true).as_deref(),
+            Some("arch@hub@mac")
+        );
+        assert_eq!(
+            sender_from("arch@hub@mac", "mac", true).as_deref(),
+            Some("arch@hub@mac")
+        );
+        // Another node's agent, or this node's own, is refused.
+        assert_eq!(sender_from("arch@hub@win", "mac", true), None);
+        assert_eq!(sender_from("arch@hub@me", "mac", true), None);
+        // The operator: ours from the owner's node, that node's from anyone else's.
+        assert_eq!(
+            sender_from("operator", "mac", true).as_deref(),
+            Some("operator")
+        );
+        assert_eq!(
+            sender_from("operator", "ana-mac", false).as_deref(),
+            Some("operator@ana-mac")
+        );
+        assert_eq!(
+            sender_from("operator@mac", "mac", true).as_deref(),
+            Some("operator")
+        );
+        assert_eq!(
+            sender_from("operator@ana-mac", "ana-mac", false).as_deref(),
+            Some("operator@ana-mac")
+        );
+        assert_eq!(sender_from("operator@win", "mac", true), None);
+    }
+
+    #[test]
+    fn operator_at_this_node_is_the_operator() {
+        assert_eq!(local_recipient("operator@me", "me"), "operator");
+        assert_eq!(local_recipient("operator@mac", "me"), "operator@mac");
+        assert_eq!(local_recipient("arch@hub", "me"), "arch@hub");
     }
 }

@@ -104,6 +104,20 @@ pub fn node_of(key: &str) -> Option<&str> {
     key.split('@').nth(2)
 }
 
+/// The node of `operator@node`: that node's operator, the owner of a peer
+/// that isn't this node's owner (PROPOSALS-2026-12-I Part 2 §5.2). No
+/// agent is ever named `operator`, so the form can't name one.
+pub fn operator_node(key: &str) -> Option<&str> {
+    key.strip_prefix("operator@")
+        .filter(|n| !n.is_empty() && !n.contains('@'))
+}
+
+/// The node an address is homed on, when it names one: `name@repo@node`
+/// or `operator@node`.
+pub fn home_node(key: &str) -> Option<&str> {
+    node_of(key).or_else(|| operator_node(key))
+}
+
 /// Strip a trailing `@node` from a fully qualified address, leaving the
 /// local key — what the owning node uses.
 pub fn strip_node<'a>(addr: &'a str, node: &str) -> &'a str {
@@ -187,5 +201,22 @@ mod tests {
         );
         assert_eq!(display_for("arch@nl", None, "alpha", true), "arch@nl@alpha");
         assert_eq!(display_for("operator", None, "alpha", false), "operator");
+    }
+}
+
+#[cfg(test)]
+mod operator_node_tests {
+    use super::*;
+
+    #[test]
+    fn operator_at_a_node_names_that_node() {
+        assert_eq!(operator_node("operator@j3"), Some("j3"));
+        assert_eq!(operator_node("operator"), None);
+        assert_eq!(operator_node("operator@"), None);
+        assert_eq!(operator_node("operator@a@b"), None);
+        assert_eq!(operator_node("arch@hub"), None);
+        assert_eq!(home_node("arch@hub@mac"), Some("mac"));
+        assert_eq!(home_node("operator@mac"), Some("mac"));
+        assert_eq!(home_node("arch@hub"), None);
     }
 }

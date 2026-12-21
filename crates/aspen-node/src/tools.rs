@@ -1329,6 +1329,24 @@ pub fn resolve_agent(inner: &Arc<NodeInner>, from: &str, to: &str) -> Result<Str
         return Ok("operator".into());
     }
     let me = self_node(inner);
+    // `operator@node`: that node's operator (PROPOSALS-2026-12-I Part 2
+    // §5.2), the form a message from another owner's node carries.
+    if a.name == "operator" && a.node.is_none() {
+        if let Some(node) = &a.repo {
+            if me.as_deref() == Some(node.as_str()) {
+                return Ok("operator".into());
+            }
+            let peer = inner.mesh().is_some_and(|m| {
+                m.link_up(node) || m.remote.lock().unwrap().contains_key(node.as_str())
+            });
+            if peer {
+                return Ok(format!("operator@{node}"));
+            }
+            return Err(format!(
+                "no node named {node} is linked here — bus_status lists who exists"
+            ));
+        }
+    }
     if let (Some(repo), Some(node)) = (&a.repo, &a.node) {
         return Ok(if me.as_deref() == Some(node.as_str()) {
             crate::addr::local_key(&a.name, repo)

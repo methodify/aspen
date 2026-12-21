@@ -39,7 +39,7 @@ pub async fn run(inner: Arc<NodeInner>, mut rx: mpsc::UnboundedReceiver<String>)
             if let Some(mesh) = inner.mesh() {
                 // `name@repo@node` names its home; `name@repo` may be homed
                 // on a peer whose roster lists that key.
-                let home = match crate::addr::node_of(&recipient) {
+                let home = match crate::addr::home_node(&recipient) {
                     Some(node) => Some(node.to_owned()),
                     None => mesh.find_remote(&recipient).map(|(node, _)| node),
                 };

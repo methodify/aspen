@@ -1760,7 +1760,7 @@ async fn auth_middleware(
         if let Some(reason) = loopback_request_refusal(&s, &req) {
             return err(StatusCode::FORBIDDEN, reason).into_response();
         }
-        return next.run(req).await;
+        return as_caller(&s, req, next).await;
     };
     // Federation carries sealed frames and authenticates cryptographically;
     // the relay admits by cert + challenge and reads nothing it routes. The
@@ -1771,7 +1771,7 @@ async fn auth_middleware(
         || path.ends_with("/tls/root.crt")
         || path.ends_with("/tls/root.mobileconfig")
     {
-        return next.run(req).await;
+        return as_caller(&s, req, next).await;
     }
     let presented = req
         .headers()
@@ -1785,7 +1785,7 @@ async fn auth_middleware(
             })
         });
     if presented.as_deref() == Some(expected.as_str()) {
-        next.run(req).await
+        as_caller(&s, req, next).await
     } else if let Some(console) = presented
         .as_deref()
         .and_then(|t| s.node.inner.console_for_token(t))
@@ -1795,7 +1795,7 @@ async fn auth_middleware(
         if let Ok(v) = axum::http::HeaderValue::from_str(&console) {
             req.headers_mut().insert("x-aspen-peer", v);
         }
-        next.run(req).await
+        as_caller(&s, req, next).await
     } else {
         err(
             StatusCode::UNAUTHORIZED,
@@ -1803,6 +1803,30 @@ async fn auth_middleware(
         )
         .into_response()
     }
+}
+
+/// Serve `req` as its caller (PROPOSALS-2026-12-I Part 2 §5.2): a console
+/// that came over its link or with a minted token, or the node's own token
+/// and the CLI. Code below reads it with `aspen_node::caller::current`.
+async fn as_caller(
+    s: &AppState,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let console = req
+        .headers()
+        .get("x-aspen-peer")
+        .and_then(|v| v.to_str().ok())
+        .filter(|c| c.starts_with("console-"))
+        .map(str::to_owned);
+    // Until certificates name people (Part 2 T4), a console this node
+    // serves is its owner's: the http op admits only consoles of the
+    // primary mesh, and tokens are minted only to those.
+    let owner = match (&console, s.node.inner.mesh()) {
+        (Some(c), Some(m)) => m.same_owner(c),
+        _ => true,
+    };
+    aspen_node::caller::scope(aspen_node::caller::Caller { console, owner }, next.run(req)).await
 }
 
 /// One definition (aspen-node), which also reads %COMPUTERNAME%: this
