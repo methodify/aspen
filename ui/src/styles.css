@@ -923,6 +923,7 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .col-row { display: flex; align-items: center; gap: 10px; height: 28px; margin: 0 8px; padding: 0 8px 0 10px; border-radius: var(--r-sm); color: var(--text-mid); text-decoration: none; font: 500 13px/1 var(--font-body); position: relative; }
 .col-row:hover { background: var(--bg-strip); color: var(--text-hi); }
 .col-row.on { background: var(--bg-strip); color: var(--text-hi); }
+.col-fold { width: calc(100% - 16px); background: none; border: 0; cursor: pointer; text-align: left; }
 .col-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .col-row .meter, .col-row .board-meter { flex: none; }
 .col-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

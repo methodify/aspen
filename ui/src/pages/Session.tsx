@@ -1,4 +1,5 @@
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
+import { HomeBanner, useHomeless } from "../homeBanner";
 import { agentPath, ProjectCrumb, useAgentBase, useProjectId, viewPath } from "../agentRoutes";
 import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
@@ -1322,6 +1323,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   // Its pages live under the project the URL is in (PROPOSALS-2026-12-H).
   const base = useAgentBase(name);
   const projectId = useProjectId();
+  const homeless = useHomeless(name);
   const liveGate = useLiveGate();
   const nav = useNavigate();
   const { agents, agentsLoaded, refreshAgents, node: nodeInfo } = useAppData();
@@ -3815,6 +3817,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </button>
         </div>
       )}
+      {!pane && !subagent && !agent?.moved_to && !replicaShown && (
+        <HomeBanner name={name} agent={agent} agents={agents} stopped={!!exited} onChoose={() => setBoardSignal((n) => n + 1)} onResume={() => void reviveSession()} />
+      )}
       {exited && !agent?.moved_to && !replicaShown && (
         <div className="exited-banner">
           <span>
@@ -3823,7 +3828,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           </span>
           <button
             className="btn primary sm"
-            disabled={reviving}
+            // An agent belongs to one project (PROPOSALS-2026-12-H): the
+            // banner above resumes it once it has one. A pane is on one.
+            disabled={reviving || (!pane && homeless === true)}
+            title={!pane && homeless ? "add it to a project first: the banner above does both" : undefined}
             onClick={() => void reviveSession()}
           >
             {reviving ? "resuming…" : `resume @${name}`}

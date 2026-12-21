@@ -6,6 +6,8 @@
 import { RuntimeOptions } from "./runtimeOptions";
 import { useEffect, useMemo, useState } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
+import { useAppData } from "./App";
+import { isHomeFolder, repoHandle, suggestHome } from "./boardOps";
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/;
 /** The project choice that makes one. */
@@ -67,6 +69,7 @@ export function StartDialog({
   onStart: (c: StartChoice) => void;
   onCancel: () => void;
 }) {
+  const { agents } = useAppData();
   const [templates, setTemplates] = useState<Template[]>([]);
   const [projects, setProjects] = useState<Board[]>([]);
   const [name, setName] = useState(initialName ?? "");
@@ -89,8 +92,26 @@ export function StartDialog({
     api.templates().then(setTemplates).catch(() => setTemplates([]));
     api
       .boards()
-      .then((bs) => setProjects(bs.filter((b) => !b.deleted && !b.query && b.status !== "archived")))
+      .then((bs) => {
+        const open = bs.filter((b) => !b.deleted && !b.query && b.status !== "archived");
+        setProjects(open);
+        // An agent belongs to one project (PROPOSALS-2026-12-H): start
+        // with a guess. The project of another agent in this repo, else a
+        // new project named after the repo; none for a home folder.
+        if (fixedProject) return;
+        const sug = suggestHome(open, agents, repo.path, node);
+        const named = open.find((b) => b.name.toLowerCase() === repoHandle(repo.path).toLowerCase());
+        setProject((cur) => {
+          if (cur) return cur;
+          if (sug) return sug.id;
+          if (named) return named.id;
+          if (isHomeFolder(repo.path)) return "";
+          setNewProject((n) => n || repoHandle(repo.path));
+          return NEW;
+        });
+      })
       .catch(() => setProjects([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const fits = useMemo(
     () =>
@@ -129,6 +150,7 @@ export function StartDialog({
     // A new project, made here first (an empty desk the agent lands on),
     // so it all happens at once.
     let projectId = fixedProject?.id ?? (project && project !== NEW ? project : undefined);
+    if (!fixedProject && !project) return setErr("choose a project: an agent belongs to one");
     if (!fixedProject && project === NEW) {
       const pname = newProject.trim();
       if (!pname) return setErr("the new project needs a name");
@@ -203,9 +225,9 @@ export function StartDialog({
           <span className="mono-meta">joins “{fixedProject.name}”</span>
         ) : (
         <label className="start-inline">
-          <span className="label">join a project</span>
-          <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="project">
-            <option value="">none</option>
+          <span className="label">project</span>
+          <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="project" title="An agent belongs to one project: its desk, work, and notes.">
+            <option value="" disabled>choose a project…</option>
             <option value={NEW}>a new project…</option>
             {projects.map((b) => (
               <option key={b.id} value={b.id}>

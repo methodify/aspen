@@ -276,7 +276,10 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
   // The shared hook (boardStatus.ts). Saves and deletes signal
   // `aspen:boards`, so it follows them at once.
   const boards = useBoards();
+  const [strayOpen, setStrayOpen] = useState(() => localStorage.getItem("aspen.strayOpen") === "1");
+  // Boards load after agents: until they do, no one counts as homeless.
   const { agents, waiting, node } = useAppData();
+  const homeless = boards.length === 0 ? [] : agents.filter((a) => !a.moved_to && projectsOf(boards, a.address ?? a.name).length === 0);
   const rail = useMemo(() => railProjects(boards, agents, waiting), [boards, agents, waiting]);
   const location = useLocation();
   const [ws, setWs] = useState<WorkingSet>(loadWorkingSet);
@@ -433,6 +436,24 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
                 <span className="rail-wait-pip" aria-label="waiting on you" />
               </NavLink>
             )}
+            {/* Agents on no project (PROPOSALS-2026-12-H): folded, so
+                long-idle ones don't crowd the column. */}
+            {homeless.length > 0 && (
+              <button
+                type="button"
+                className="col-row col-fold"
+                aria-expanded={strayOpen}
+                onClick={() => {
+                  localStorage.setItem("aspen.strayOpen", strayOpen ? "0" : "1");
+                  setStrayOpen(!strayOpen);
+                }}
+                title="Agents on no project. To give one work, notes, and a desk, open it and add it to a project."
+              >
+                <span className="col-name dim">{strayOpen ? "▾" : "▸"} Not on a project</span>
+                <span className="col-end">{homeless.length}</span>
+              </button>
+            )}
+            {strayOpen && homeless.map((a) => agentRow(a, false))}
           </>
         )}
         <div className="wcol-sec">Recent</div>

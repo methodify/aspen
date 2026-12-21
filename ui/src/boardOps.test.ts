@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Board, BoardNode } from "./api";
-import { addMember, benchPane, benchSwap, boardPatch, panesOf, projectsOf, stageBench, unbench, withoutMember } from "./boardOps";
+import { addMember, benchPane, benchSwap, boardPatch, panesOf, isHomeFolder, projectsOf, repoHandle, stageBench, suggestHome, unbench, withoutMember } from "./boardOps";
 
 const s = (id: string, agent: string): BoardNode => ({ kind: "session", id, agent });
 const board = (layout: BoardNode, bench: Board["bench"] = []): Board => ({ id: "b", name: "t", layout, bench, updated_at: 0 });
@@ -88,5 +88,22 @@ describe("one project per agent", () => {
 
   it("leaves an empty pane when it was the only member", () => {
     expect(withoutMember(board(s("p1", "me@r@n")), "me@r@n").layout.kind).toBe("empty");
+  });
+});
+
+describe("a project to suggest", () => {
+  const ag = (name: string, repo: string, node = "n") => ({ name, repo, node, address: `${name}@${node}` }) as unknown as import("./api").Agent;
+  it("is the project of another agent in the same repo on the same node", () => {
+    const a = { ...board(s("p1", "other@r@n")), id: "a", name: "A" };
+    const agents = [ag("other@r", "/src/r"), ag("me@r", "/src/r"), ag("far@r", "/src/r", "m")];
+    expect(suggestHome([a], agents, "/src/r", "n", "me@r")?.name).toBe("A");
+    expect(suggestHome([a], agents, "/src/r", "m", "me@r")).toBeNull();
+    expect(suggestHome([a], agents, "/src/q", "n", "me@r")).toBeNull();
+  });
+  it("is none for a home folder", () => {
+    expect(isHomeFolder("/home/bryon")).toBe(true);
+    expect(isHomeFolder("C:\\Users\\BryonWilliams")).toBe(true);
+    expect(isHomeFolder("/home/bryon/src/hub")).toBe(false);
+    expect(repoHandle("/home/bryon/src/hub/")).toBe("hub");
   });
 });

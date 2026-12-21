@@ -2,7 +2,7 @@
 // spawns (PLUGINS.md §templates): put an agent on a board — into the
 // first empty pane, or by splitting the board right or down.
 
-import { api, type BenchEntry, type Board, type BoardNode, type BoardPane } from "./api";
+import { api, type Agent, type BenchEntry, type Board, type BoardNode, type BoardPane } from "./api";
 import { qualify, sameAgent } from "./agentAddr";
 
 export type PlaceMode = "fill" | "right" | "down";
@@ -275,4 +275,27 @@ export async function leaveOtherProjects(agent: string, keepId: string, boards?:
   const others = projectsOf(all, agent).filter((b) => b.id !== keepId);
   for (const b of others) await api.patchBoard(b.id, boardPatch(b, withoutMember(b, agent)));
   return others.map((b) => b.name);
+}
+
+/** The project to suggest for an agent in `repo` on `node`: the active one
+ *  that already holds another agent in that repo there (PROPOSALS-2026-12-H). */
+export function suggestHome(boards: Board[], agents: Agent[], repo: string | null | undefined, node: string | null | undefined, except?: string): Board | null {
+  if (!repo) return null;
+  const sameRepo = agents.filter((a) => a.repo === repo && (!node || a.node === node) && (!except || !sameAgent(a.name, except)));
+  for (const a of sameRepo) {
+    const home = projectsOf(boards, a.address ?? a.name).find((b) => b.status !== "archived");
+    if (home) return home;
+  }
+  return null;
+}
+
+/** A home folder rather than a repo: `/home/x`, `/Users/x`, `C:\Users\x`.
+ *  No project is guessed for an agent there. */
+export function isHomeFolder(path: string | null | undefined): boolean {
+  return !!path && /^(?:\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)[\\/]?$/.test(path);
+}
+
+/** The last part of a path, for a new project's name. */
+export function repoHandle(path: string): string {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
 }

@@ -94,10 +94,11 @@ Nothing runs at upgrade. The console resolves each case when you reach it.
 - **Its page** shows a banner above the transcript: "@main isn't on a project. To give it work,
   notes, and a desk, add it to one." The banner offers the suggested project (below), **choose a
   project**, and **new project**. Dismissing the banner hides it for that agent.
-- **Starting it** opens the start dialog with the project field required. The field is filled with
-  the suggestion. The start button stays off until a project is chosen.
-- **The sidebar and the Mesh page** list these agents in a folded **Not on a project** group under
-  Projects, with a count. Folded by default, so ten long-idle agents don't crowd the sidebar.
+- **Resuming it** waits for a project: the banner's **add and resume** does both. A new agent's start
+  dialog requires a project, filled with the suggestion; starting without one says to choose.
+- **The sidebar** lists these agents in a folded **Not on a project** group under Projects, with a
+  count. Folded by default, so ten long-idle agents don't crowd it. (The Mesh page keeps its full
+  list; a group there is left for later.)
 - **A running agent with no project** is never stopped. It works as it does today, without project
   features, and shows the banner.
 
