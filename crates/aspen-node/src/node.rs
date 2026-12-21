@@ -1760,8 +1760,10 @@ impl Node {
                 mesh.dialing.lock().unwrap().remove(n);
             }
             *mesh.extra.write().unwrap() = files.load_extra_meshes()?;
-            // Identity certs may have grown (a second mesh joined): the
-            // live state keeps its identity, so reload extras' certs too.
+            // Identity certs may have grown (a second mesh joined, or
+            // `aspen login`): the live state keeps its identity, so take the
+            // other meshes' certificates from disk.
+            *mesh.extra_certs.write().unwrap() = identity.certs.clone();
             let cur = mesh.config.read().unwrap();
             summary = format!(
                 "mesh '{}' config reloaded: {} peer(s) (was {}){}, relay {}",

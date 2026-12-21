@@ -66,6 +66,7 @@ pub fn init(files: &MeshFiles, mesh: &str, node_name: &str) -> Result<Done> {
         directory: None,
         roles: Default::default(),
         issuers: Vec::new(),
+        controller: None,
     })?;
     let blob = identity::to_blob("cert", id.cert.as_ref().unwrap())?;
     Ok(done(
@@ -271,6 +272,7 @@ pub fn join_with_policy(files: &MeshFiles, blob: &str, policy: Option<&str>) -> 
             // A certificate from an issuer key carries the root's statement
             // for it (verified at install): keep it, so this node passes it on.
             issuers: cert.issuer_statement.clone().into_iter().collect(),
+            controller: None,
         })?;
     }
     let mut summary = format!("joined mesh '{}' as node '{}'", cert.mesh, cert.node);
@@ -341,6 +343,7 @@ fn join_extra(
         directory: None,
         roles: Default::default(),
         issuers: Vec::new(),
+        controller: None,
     };
     let mut summary = format!(
         "joined a SECOND mesh '{}' as '{}' (policy {}); existing repos stay in '{}', new ones are exposed to no mesh until you say",

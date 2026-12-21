@@ -14,6 +14,7 @@ use aspen_node::{Node, SpawnOpts};
 
 mod api;
 mod autostart;
+mod login;
 mod meshops;
 mod relayhost;
 mod status;
@@ -180,6 +181,21 @@ enum Command {
     Repos {
         #[command(subcommand)]
         command: ReposCommand,
+    },
+    /// Join an organization through its controller: prints an address, a
+    /// code, and this machine's key for a person to approve in a browser,
+    /// then joins as one more mesh membership with policy roles. Run it
+    /// again when the node shows "needs sign-in".
+    Login {
+        /// The controller's address, for example https://grove.example.com.
+        url: String,
+        /// This node's name, before it joins its first mesh (defaults to
+        /// the hostname). A node has one name in every mesh.
+        #[arg(long)]
+        node: Option<String>,
+        /// Don't open the approval page in a browser.
+        #[arg(long)]
+        no_browser: bool,
     },
     /// Mesh membership: identity, certification, peers.
     Mesh {
@@ -1062,6 +1078,17 @@ async fn cli_main() -> Result<()> {
         Command::Bus { command } => match command {
             BusCommand::Log { lines } => bus_log(&cli.data_dir, lines),
         },
+        Command::Login {
+            url,
+            node,
+            no_browser,
+        } => {
+            let files = aspen_node::mesh::MeshFiles::new(&cli.data_dir);
+            let summary = login::login(&files, &url, node, default_node_name, !no_browser)?;
+            println!("{summary}");
+            notify_daemon_reload(&cli.data_dir);
+            Ok(())
+        }
         Command::Mesh { command } => mesh_command(&cli.data_dir, command),
         Command::People { command } => people_command(&cli.data_dir, command),
         Command::Roles { command } => roles_command(&cli.data_dir, command),
@@ -2940,25 +2967,28 @@ fn consoles_command(data_dir: &std::path::Path, cmd: Option<ConsolesCommand>) ->
     }
 }
 
+/// This machine's hostname as a node name.
+fn default_node_name() -> String {
+    aspen_node::gitstate::quiet_command("hostname") // quiet: no window
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| {
+            s.trim()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "node".into())
+}
+
 fn mesh_command(data_dir: &std::path::Path, cmd: MeshCommand) -> Result<()> {
     use aspen_node::mesh::MeshFiles;
     use aspen_wire::identity;
 
     let files = MeshFiles::new(data_dir);
-    let default_node = || {
-        aspen_node::gitstate::quiet_command("hostname") // quiet: no window
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .map(|s| {
-                s.trim()
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect::<String>()
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "node".into())
-    };
+    let default_node = default_node_name;
 
     match cmd {
         MeshCommand::Init { mesh, node } => {

@@ -66,6 +66,12 @@ pub struct MeshConfig {
     /// they are kept, and dropped at their `not_after`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issuers: Vec<aspen_wire::identity::Signed>,
+    /// The organization's controller, for a membership made with
+    /// `aspen login` (proposals 2026-12-K): where this node renews its
+    /// certificate, and whether it needs a sign-in. None for a mesh
+    /// joined with a bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller: Option<crate::grove::Controller>,
 }
 
 impl MeshConfig {
@@ -602,6 +608,7 @@ mod issuer_tests {
             directory: None,
             roles: Default::default(),
             issuers: Vec::new(),
+            controller: None,
         }
     }
 

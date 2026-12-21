@@ -74,6 +74,10 @@ pub struct MeshState {
     /// This node's certificate in the primary mesh: `identity.cert` until
     /// a renewal replaces it (PROPOSALS-2026-12-I Part 2 §5.4).
     pub cert: std::sync::RwLock<Option<NodeCert>>,
+    /// This node's certificates in its other meshes: `identity.certs`
+    /// until a reload or a renewal with an organization's controller
+    /// replaces them (proposals 2026-12-K).
+    pub extra_certs: std::sync::RwLock<Vec<NodeCert>>,
     /// Peers whose certificate stopped standing (revoked or expired)
     /// while linked, with why: their links close at the next check.
     pub untrusted: Mutex<HashMap<String, String>>,
@@ -433,6 +437,7 @@ impl MeshState {
     pub fn new(identity: NodeIdentity, config: MeshConfig) -> Self {
         Self {
             cert: std::sync::RwLock::new(identity.cert.clone()),
+            extra_certs: std::sync::RwLock::new(identity.certs.clone()),
             untrusted: Mutex::new(HashMap::new()),
             link_certs: Mutex::new(HashMap::new()),
             identity,
@@ -631,6 +636,60 @@ impl MeshState {
     /// This node's own certificate in the primary mesh.
     pub fn my_cert(&self) -> Option<NodeCert> {
         self.cert.read().unwrap().clone()
+    }
+
+    /// This node's own certificate in one mesh, the primary or another.
+    pub fn cert_for(&self, mesh: &str) -> Option<NodeCert> {
+        if let Some(c) = self.my_cert().filter(|c| c.mesh == mesh) {
+            return Some(c);
+        }
+        self.extra_certs
+            .read()
+            .unwrap()
+            .iter()
+            .find(|c| c.mesh == mesh)
+            .cloned()
+    }
+
+    /// Take a certificate an organization's controller renewed (already
+    /// written to disk by `grove::install`): the live certificate, and the
+    /// membership's issuers, relays, and controller from its file.
+    pub fn take_renewed(&self, cert: &NodeCert, files: &crate::mesh::MeshFiles) {
+        if self.mesh_name() == cert.mesh {
+            *self.cert.write().unwrap() = Some(cert.clone());
+            if let Ok(Some(disk)) = files.load_mesh() {
+                let mut cfg = self.config.write().unwrap();
+                cfg.issuers = disk.issuers;
+                cfg.controller = disk.controller;
+                for r in &disk.relays {
+                    cfg.add_relay(r);
+                }
+            }
+        } else {
+            {
+                let mut v = self.extra_certs.write().unwrap();
+                v.retain(|c| c.mesh != cert.mesh);
+                v.push(cert.clone());
+            }
+            if let Ok(extra) = files.load_extra_meshes() {
+                *self.extra.write().unwrap() = extra;
+            }
+        }
+    }
+
+    /// Record a controller's answer on a membership in the live state.
+    pub fn set_controller(&self, mesh: &str, ctl: crate::grove::Controller) {
+        if self.mesh_name() == mesh {
+            self.config.write().unwrap().controller = Some(ctl);
+        } else if let Some(m) = self
+            .extra
+            .write()
+            .unwrap()
+            .iter_mut()
+            .find(|m| m.mesh == mesh)
+        {
+            m.controller = Some(ctl);
+        }
     }
 
     /// The person this node's own certificate names (version 2 only).
@@ -1723,7 +1782,7 @@ pub async fn run_link(
             hello: my_cert,
             nonce: my_nonce.clone(),
             proto: PROTOCOL,
-            certs: mesh.identity.certs.clone(),
+            certs: mesh.extra_certs.read().unwrap().clone(),
             renew,
         })?)
         .map_err(|_| anyhow!("link closed before hello"))?;
@@ -4258,6 +4317,10 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                 trust_sweep(&inner3);
+                // Memberships made with `aspen login` renew with their
+                // organization's controller (proposals 2026-12-K), on their
+                // own schedule and back-off.
+                crate::grove::renew_due(&inner3).await;
                 if wait > 0 {
                     wait -= 1;
                     continue;
@@ -4807,9 +4870,7 @@ async fn relay_session(inner: &Arc<NodeInner>, relay_url: &str, dial: &str) -> R
     let challenge: Challenge = serde_json::from_str(first.to_text()?)?;
     let relay_mesh = mesh.relay_mesh(relay_url);
     let cert = mesh
-        .identity
         .cert_for(&relay_mesh)
-        .cloned()
         .ok_or_else(|| anyhow!("node not certified in mesh {relay_mesh}"))?;
     let reg = Register {
         mesh: relay_mesh.clone(),
@@ -5466,6 +5527,7 @@ mod capability_tests {
             directory: None,
             roles: Default::default(),
             issuers: Vec::new(),
+            controller: None,
         };
         let st = MeshState::new(me, cfg("home", None));
         st.extra.write().unwrap().push(cfg("work", None));
@@ -5553,6 +5615,7 @@ mod capability_tests {
                 directory: None,
                 roles: Default::default(),
                 issuers: Vec::new(),
+                controller: None,
             },
         );
         let relay = "wss://r/relay";
@@ -5617,6 +5680,7 @@ mod capability_tests {
             directory: None,
             roles: Default::default(),
             issuers: Vec::new(),
+            controller: None,
         };
         let st = MeshState::new(me, cfg);
         st.extra.write().unwrap().push(MeshConfig {
@@ -5634,6 +5698,7 @@ mod capability_tests {
             directory: None,
             roles: Default::default(),
             issuers: Vec::new(),
+            controller: None,
         });
         assert_eq!(st.mesh_of_peer("w1").as_deref(), Some("work"));
         assert_eq!(st.policy_of("work"), "observe");

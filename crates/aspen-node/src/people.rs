@@ -768,6 +768,7 @@ mod tests {
                 directory: None,
                 roles: Default::default(),
                 issuers: Vec::new(),
+                controller: None,
             })
             .unwrap();
         (d, files)

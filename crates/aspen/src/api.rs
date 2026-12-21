@@ -6696,10 +6696,25 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
+    // Organizations whose controller asks this node for a sign-in
+    // (proposals 2026-12-K): `aspen login` again, on this node.
+    let mut org_sign_in: Vec<Value> = Vec::new();
+    if let Some(mesh) = s.node.inner.mesh() {
+        if viewer.owns_node(&s.node.inner, &me) {
+            for c in mesh.configs() {
+                if let Some(ctl) = c.controller.as_ref().filter(|c| c.needs_sign_in.is_some()) {
+                    org_sign_in.push(json!({
+                        "node": me, "mesh": c.mesh, "name": ctl.name, "url": ctl.url,
+                        "message": ctl.needs_sign_in,
+                    }));
+                }
+            }
+        }
+    }
     // Work assigned to the viewer, and requests to their projects.
     let work = attention::assigned_work(&s.node.inner, &viewer);
     let requests = attention::open_requests(&s.node.inner, &viewer);
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "org_sign_in": org_sign_in, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }
 
@@ -7807,6 +7822,8 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
             "relays": c.relay_urls(),
             "tls_ca": c.tls_ca.as_ref().map(|ca| json!({ "fingerprint": ca.fingerprint(), "not_after": aspen_node::tls::ca_not_after(&ca.der) })),
             "root_here": c.mesh == mesh.mesh_name() && s.node.inner.data_dir.as_deref().map(aspen_node::mesh::MeshFiles::new).and_then(|f| f.load_root().ok().flatten()).is_some(),
+            // A membership made with `aspen login` (proposals 2026-12-K).
+            "controller": c.controller.as_ref().map(|ctl| aspen_node::grove::status_json(ctl, mesh.cert_for(&c.mesh).as_ref())),
         })).collect::<Vec<_>>(),
         "multi_mesh": mesh.is_multi(),
         "consoles": consoles,

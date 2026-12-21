@@ -1,0 +1,681 @@
+//! A node in an organization (proposals/2026-12-K-aspen-login-contract.md):
+//! `aspen login <url>` asks the organization's controller for a
+//! certificate, a person approves the machine in a browser, and the node
+//! joins the organization as one more mesh membership with the `roles`
+//! policy. The daemon then renews the certificate with the controller every
+//! `renew_every` seconds, and marks the membership **needs sign-in** when the
+//! controller asks for one. Local work never stops for any of this.
+//!
+//! The controller is reached over plain HTTPS with `ureq`. The https
+//! certificate of the login address is what the first contact trusts; from
+//! then on the node pins the organization's root key, and every certificate
+//! it installs must verify against that root.
+
+use crate::mesh::{MeshConfig, MeshFiles};
+use anyhow::{anyhow, bail, Context, Result};
+use aspen_wire::identity::{JoinRequest, NodeCert, RenewRequest, Signed};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+/// What a membership made with `aspen login` keeps about its controller
+/// (`MeshConfig.controller`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Controller {
+    /// The address the person gave `aspen login`.
+    pub url: String,
+    /// Where the controller's API lives (the well-known `api`).
+    pub api: String,
+    /// The organization's display name.
+    #[serde(default)]
+    pub name: String,
+    /// Seconds between renewals.
+    pub renew_every: u64,
+    /// When the last renewal (or the login) succeeded.
+    #[serde(default)]
+    pub renewed_at: u64,
+    /// Set when the controller answered `needs_sign_in` or
+    /// `unknown_machine`: the person runs `aspen login` again. The message
+    /// is the controller's, written for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_sign_in: Option<String>,
+    /// Set when the controller answered `person_inactive`: renewal stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
+    /// A development controller, whose sign-in checks nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dev: bool,
+}
+
+/// `GET <url>/.well-known/aspen-grove`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WellKnown {
+    pub v: u32,
+    pub org: String,
+    #[serde(default)]
+    pub name: String,
+    pub root: WellKnownRoot,
+    #[serde(default)]
+    pub issuers: Vec<Signed>,
+    #[serde(default)]
+    pub formats: Value,
+    pub api: String,
+    #[serde(default)]
+    pub relays: Vec<String>,
+    #[serde(default)]
+    pub dev: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WellKnownRoot {
+    pub alg: String,
+    #[serde(with = "aspen_wire::b64")]
+    pub public: Vec<u8>,
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
+/// The answer to `/device/start`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeviceStart {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default)]
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u64,
+    #[serde(default = "five")]
+    pub interval: u64,
+}
+
+fn five() -> u64 {
+    5
+}
+
+/// The certificate and what goes with it: the approved answer to
+/// `/device/poll` (with `status`) and the answer to `/cert/renew`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Bundle {
+    pub cert: NodeCert,
+    #[serde(default)]
+    pub issuers: Vec<Signed>,
+    pub org: BundleOrg,
+    #[serde(default)]
+    pub relays: Vec<String>,
+    pub renew_every: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BundleOrg {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(with = "aspen_wire::b64")]
+    pub root_public: Vec<u8>,
+}
+
+/// A controller's refusal: `{"error": code, "message": text}`.
+#[derive(Debug, Clone)]
+pub struct Refusal {
+    pub status: u16,
+    pub code: String,
+    pub message: String,
+    /// Seconds to wait before trying again (`busy`, `no_issuer`).
+    pub retry_after: Option<u64>,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "the controller refused ({}): {}", self.status, self.code)
+        } else {
+            write!(f, "{}", self.message)
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The controller's refusal behind an error, if that's what it was.
+pub fn refusal(e: &anyhow::Error) -> Option<&Refusal> {
+    e.downcast_ref::<Refusal>()
+}
+
+/// The fingerprint a person compares in the browser: the first 16 bytes of
+/// the SHA-256 of the key, as hex in groups of four joined by hyphens. The
+/// node always computes it from its own key.
+pub fn fingerprint(public: &[u8]) -> String {
+    use sha2::Digest;
+    let d = sha2::Sha256::digest(public);
+    let hex: String = d[..16].iter().map(|b| format!("{b:02x}")).collect();
+    hex.as_bytes()
+        .chunks(4)
+        .map(|c| std::str::from_utf8(c).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Plain http is accepted only on this machine (a rig controller); any
+/// other address must be https, because its certificate is what the first
+/// contact trusts.
+fn check_scheme(url: &str) -> Result<()> {
+    let u = url::Url::parse(url).with_context(|| format!("{url} isn't an address"))?;
+    match u.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let local = match u.host() {
+                Some(url::Host::Domain(d)) => d == "localhost" || d.ends_with(".localhost"),
+                Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                None => false,
+            };
+            if local {
+                Ok(())
+            } else {
+                bail!("{url} uses http; an organization's controller must use https")
+            }
+        }
+        other => bail!("{url}: {other} isn't http or https"),
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(20))
+        .user_agent(concat!("aspen/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
+
+fn answer(r: std::result::Result<ureq::Response, ureq::Error>) -> Result<Value> {
+    match r {
+        Ok(resp) => Ok(resp.into_json()?),
+        Err(ureq::Error::Status(status, resp)) => {
+            let v: Value = resp.into_json().unwrap_or_default();
+            Err(Refusal {
+                status,
+                code: v["error"].as_str().unwrap_or("refused").to_owned(),
+                message: v["message"].as_str().unwrap_or("").to_owned(),
+                retry_after: v["retry_after"].as_u64(),
+            }
+            .into())
+        }
+        Err(e) => Err(anyhow!("couldn't reach the controller: {e}")),
+    }
+}
+
+fn post(url: &str, body: &Value) -> Result<Value> {
+    check_scheme(url)?;
+    answer(agent().post(url).send_json(body.clone()))
+}
+
+fn api_url(api: &str, path: &str) -> String {
+    format!("{}{path}", api.trim_end_matches('/'))
+}
+
+/// Read and check the well-known document.
+pub fn well_known(url: &str) -> Result<WellKnown> {
+    check_scheme(url)?;
+    let at = format!("{}/.well-known/aspen-grove", url.trim_end_matches('/'));
+    let v = answer(agent().get(&at).call())?;
+    let wk: WellKnown =
+        serde_json::from_value(v).with_context(|| format!("{at} isn't an Aspen controller"))?;
+    if wk.v != 1 {
+        bail!(
+            "the controller speaks version {} of the login contract; this node speaks 1",
+            wk.v
+        );
+    }
+    if wk.root.alg != "ed25519" || wk.root.public.len() != 32 {
+        bail!(
+            "the organization's root key is {} — this node knows ed25519 only",
+            wk.root.alg
+        );
+    }
+    let certs = wk.formats.get("cert").and_then(|c| c.as_array());
+    if certs.is_some_and(|c| !c.iter().any(|x| x.as_u64() == Some(2))) {
+        bail!("the controller doesn't issue version 2 certificates");
+    }
+    check_scheme(&wk.api)?;
+    Ok(wk)
+}
+
+/// `POST <api>/device/start`.
+pub fn device_start(api: &str, req: &RenewRequest) -> Result<DeviceStart> {
+    let v = post(&api_url(api, "/device/start"), &json!({ "request": req }))?;
+    Ok(serde_json::from_value(v)?)
+}
+
+/// One answer from `/device/poll`.
+pub enum Poll {
+    Pending,
+    Denied,
+    Expired,
+    Approved(Box<Bundle>),
+}
+
+pub fn device_poll(api: &str, device_code: &str) -> Result<Poll> {
+    let v = post(
+        &api_url(api, "/device/poll"),
+        &json!({ "device_code": device_code }),
+    )?;
+    Ok(match v["status"].as_str().unwrap_or("") {
+        "pending" => Poll::Pending,
+        "denied" => Poll::Denied,
+        "expired" => Poll::Expired,
+        "approved" => Poll::Approved(Box::new(serde_json::from_value(v)?)),
+        other => bail!("the controller answered {other:?}"),
+    })
+}
+
+/// `POST <api>/cert/renew`.
+pub fn cert_renew(api: &str, req: &RenewRequest) -> Result<Bundle> {
+    let v = post(&api_url(api, "/cert/renew"), &json!({ "request": req }))?;
+    Ok(serde_json::from_value(v)?)
+}
+
+/// Check a bundle against the pinned root: the organization's root equals
+/// it, and the certificate verifies against it and names this node's name
+/// and keys (`me`, from `NodeIdentity::join_request`). Returns the
+/// certificate.
+pub fn check_bundle(
+    me: &JoinRequest,
+    org: &str,
+    pinned_root: &[u8],
+    b: &Bundle,
+) -> Result<NodeCert> {
+    if b.org.root_public != pinned_root {
+        bail!("the controller's answer names a different root key than the one pinned at login; nothing was installed");
+    }
+    if b.org.id != org || b.cert.mesh != org {
+        bail!(
+            "the certificate is for {:?}, not the organization {org:?}",
+            b.cert.mesh
+        );
+    }
+    let c = &b.cert;
+    c.verify_with(pinned_root, &b.issuers)
+        .context("the certificate doesn't verify against the organization's root")?;
+    if c.node != me.node || c.ed_public != me.ed_public || c.x_public != me.x_public {
+        bail!("the certificate names another machine's name or keys");
+    }
+    if c.root_public != pinned_root {
+        bail!("the certificate names a different root key");
+    }
+    Ok(c.clone())
+}
+
+/// Install a checked bundle: the certificate in `identity.json`, and the
+/// membership (pinned root, issuer statements, relays, `roles` policy, and
+/// the controller) in `mesh.json` when this is the node's first mesh or its
+/// primary, else in `meshes/<org>.json`. Returns a summary.
+pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -> Result<String> {
+    let mut id = files
+        .load_identity()?
+        .ok_or_else(|| anyhow!("no identity here"))?;
+    let org = cert.mesh.clone();
+    let primary = files.load_mesh()?.filter(|_| id.cert.is_some());
+    let as_primary = primary.as_ref().is_none_or(|p| p.mesh == org);
+    let existing = if as_primary {
+        primary.clone()
+    } else {
+        files
+            .load_extra_meshes()?
+            .into_iter()
+            .find(|m| m.mesh == org)
+    };
+    let mut m = existing.unwrap_or_else(|| MeshConfig {
+        mesh: org.clone(),
+        root_public: b.org.root_public.clone(),
+        peers: vec![],
+        relay: None,
+        relays: vec![],
+        policy: None,
+        tls_ca: None,
+        revocations: None,
+        directory: None,
+        roles: Default::default(),
+        issuers: Vec::new(),
+        controller: None,
+    });
+    if m.root_public != b.org.root_public {
+        bail!("this node already belongs to a mesh named {org:?} with another root key; leave it first (aspen mesh leave)");
+    }
+    m.policy = Some("roles".into());
+    for s in &b.issuers {
+        let _ = m.take_issuer(s);
+    }
+    if let Some(s) = &cert.issuer_statement {
+        let _ = m.take_issuer(s);
+    }
+    for r in &b.relays {
+        m.add_relay(r);
+    }
+    m.controller = Some(ctl);
+    if as_primary {
+        id.install_cert(cert)?;
+        files.save_identity(&id)?;
+        files.save_mesh(&m)?;
+    } else {
+        id.install_extra_cert(cert)?;
+        files.save_identity(&id)?;
+        files.save_extra_mesh(&m)?;
+    }
+    Ok(format!(
+        "joined {} as '{}'{}",
+        if b.org.name.is_empty() {
+            &org
+        } else {
+            &b.org.name
+        },
+        id.node,
+        if as_primary {
+            ""
+        } else {
+            " (one more mesh membership, policy roles)"
+        }
+    ))
+}
+
+// ------------------------------------------------------------ renewal
+
+fn retry_at() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// Whether a membership's certificate should be renewed now: every
+/// `renew_every` seconds, and whenever it is half gone or expired.
+pub fn renewal_due(ctl: &Controller, cert: Option<&NodeCert>, now: u64) -> bool {
+    if ctl.stopped.is_some() {
+        return false;
+    }
+    let Some(c) = cert else { return true };
+    let expired = c.body().is_none_or(|b| now > b.not_after);
+    expired || c.due(now) || now >= ctl.renewed_at.saturating_add(ctl.renew_every.max(60))
+}
+
+/// Renew every membership made with `aspen login` that is due. Called on
+/// the daemon's certificate tick (15 s); costs nothing until one is due.
+pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
+    let Some(mesh) = inner.mesh() else { return };
+    let Some(dir) = inner.data_dir.clone() else {
+        return;
+    };
+    let now = crate::mesh::now_secs();
+    let configs = mesh.configs();
+    for cfg in configs {
+        let Some(ctl) = cfg.controller.clone() else {
+            continue;
+        };
+        let cert = mesh.cert_for(&cfg.mesh);
+        if !renewal_due(&ctl, cert.as_ref(), now) {
+            continue;
+        }
+        if retry_at()
+            .lock()
+            .unwrap()
+            .get(&cfg.mesh)
+            .is_some_and(|t| now < *t)
+        {
+            continue;
+        }
+        let me = mesh.identity.join_request();
+        let req = mesh.identity.renew_request(&cfg.mesh, None);
+        let org = cfg.mesh.clone();
+        let root = cfg.root_public.clone();
+        let api = ctl.api.clone();
+        let got = tokio::task::spawn_blocking(move || -> Result<(NodeCert, Bundle)> {
+            let b = cert_renew(&api, &req?)?;
+            let c = check_bundle(&me, &org, &root, &b)?;
+            Ok((c, b))
+        })
+        .await
+        .unwrap_or_else(|e| Err(anyhow!("renewal task failed: {e}")));
+        let files = MeshFiles::new(&dir);
+        match got {
+            Ok((cert, b)) => {
+                retry_at().lock().unwrap().remove(&cfg.mesh);
+                let mut ctl = ctl.clone();
+                ctl.renewed_at = now;
+                ctl.renew_every = b.renew_every;
+                ctl.needs_sign_in = None;
+                match install(&files, cert.clone(), &b, ctl) {
+                    Ok(_) => {
+                        mesh.take_renewed(&cert, &files);
+                        let until = cert.body().map(|b| b.not_after).unwrap_or(0);
+                        tracing::info!(mesh = %cfg.mesh, until, "renewed this node's certificate with the organization's controller");
+                        let _ = inner.store.record_event(
+                            crate::servicing::NODE_AGENT,
+                            "cert_renewed",
+                            json!({ "mesh": cfg.mesh, "until": until }),
+                        );
+                        crate::federation::broadcast_roster(inner);
+                    }
+                    Err(e) => {
+                        tracing::warn!(mesh = %cfg.mesh, error = %e, "couldn't install the renewed certificate");
+                        retry_at()
+                            .lock()
+                            .unwrap()
+                            .insert(cfg.mesh.clone(), now + 600);
+                    }
+                }
+            }
+            Err(e) => {
+                let r = refusal(&e);
+                let (wait, mark) = match r.map(|r| r.code.as_str()) {
+                    Some("needs_sign_in" | "unknown_machine") => {
+                        (ctl.renew_every.max(60), Some(true))
+                    }
+                    Some("person_inactive") => (u64::MAX / 2, Some(false)),
+                    _ => (r.and_then(|r| r.retry_after).unwrap_or(600), None),
+                };
+                retry_at()
+                    .lock()
+                    .unwrap()
+                    .insert(cfg.mesh.clone(), now.saturating_add(wait));
+                let text = format!("{e:#}");
+                tracing::warn!(mesh = %cfg.mesh, error = %text, "renewal with the organization's controller failed");
+                if let Some(sign_in) = mark {
+                    let mut ctl = ctl.clone();
+                    if sign_in {
+                        ctl.needs_sign_in = Some(text.clone());
+                    } else {
+                        ctl.stopped = Some(text.clone());
+                    }
+                    if let Err(e) = save_controller(&files, &cfg.mesh, ctl.clone()) {
+                        tracing::warn!(error = %e, "couldn't record the controller's answer");
+                    }
+                    mesh.set_controller(&cfg.mesh, ctl);
+                    let _ = inner.store.record_event(
+                        crate::servicing::NODE_AGENT,
+                        if sign_in {
+                            "needs_sign_in"
+                        } else {
+                            "renewal_stopped"
+                        },
+                        json!({ "mesh": cfg.mesh, "message": text }),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Write a membership's controller section back to its file.
+fn save_controller(files: &MeshFiles, mesh: &str, ctl: Controller) -> Result<()> {
+    if let Some(mut m) = files.load_mesh()?.filter(|m| m.mesh == mesh) {
+        m.controller = Some(ctl);
+        return files.save_mesh(&m);
+    }
+    let mut m = files
+        .load_extra_meshes()?
+        .into_iter()
+        .find(|m| m.mesh == mesh)
+        .ok_or_else(|| anyhow!("no membership in {mesh}"))?;
+    m.controller = Some(ctl);
+    files.save_extra_mesh(&m)
+}
+
+/// What the console and `aspen status` show for a membership's controller.
+pub fn status_json(ctl: &Controller, cert: Option<&NodeCert>) -> Value {
+    json!({
+        "url": ctl.url,
+        "name": ctl.name,
+        "renew_every": ctl.renew_every,
+        "renewed_at": ctl.renewed_at,
+        "until": cert.and_then(|c| c.body()).map(|b| b.not_after),
+        "needs_sign_in": ctl.needs_sign_in,
+        "stopped": ctl.stopped,
+        "dev": ctl.dev,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aspen_wire::identity::{Issuer, IssuerStatement, MeshRoot, NodeIdentity, Person};
+
+    #[test]
+    fn fingerprint_is_sixteen_bytes_in_groups_of_four() {
+        let f = fingerprint(&[1u8; 32]);
+        assert_eq!(f.len(), 39);
+        assert_eq!(f.split('-').count(), 8);
+        assert!(f.split('-').all(|g| g.len() == 4));
+        assert_ne!(f, fingerprint(&[2u8; 32]));
+    }
+
+    #[test]
+    fn http_only_on_this_machine() {
+        assert!(check_scheme("https://grove.example.com").is_ok());
+        assert!(check_scheme("http://127.0.0.1:7900").is_ok());
+        assert!(check_scheme("http://localhost:7900").is_ok());
+        assert!(check_scheme("http://grove.example.com").is_err());
+        assert!(check_scheme("ftp://127.0.0.1").is_err());
+    }
+
+    fn org_bundle(root: &MeshRoot, id: &NodeIdentity) -> Bundle {
+        let key = NodeIdentity::create("issuer");
+        let now = crate::mesh::now_secs();
+        let st = IssuerStatement::ed25519(&key.ed_public, &["cert"], now - 60, now + 3600).unwrap();
+        let signed = root.vouch(&st).unwrap();
+        let iss = Issuer::new(&key.ed_secret, &st.id, &root.mesh, &root.root_public)
+            .unwrap()
+            .with_statement(signed.clone());
+        let person = Person {
+            id: "p1".into(),
+            name: "Ana".into(),
+        };
+        let cert = iss
+            .certify_v2(
+                &id.join_request(),
+                "node",
+                Some(person),
+                Some("p0"),
+                7 * 86400,
+            )
+            .unwrap();
+        Bundle {
+            cert,
+            issuers: vec![signed],
+            org: BundleOrg {
+                id: root.mesh.clone(),
+                name: "Rig".into(),
+                root_public: root.root_public.clone(),
+            },
+            relays: vec!["ws://127.0.0.1:7901/relay".into()],
+            renew_every: 86400,
+        }
+    }
+
+    #[test]
+    fn a_bundle_is_checked_against_the_pinned_root() {
+        let root = MeshRoot::create("rig");
+        let id = NodeIdentity::create("n1");
+        let b = org_bundle(&root, &id);
+        assert!(check_bundle(&id.join_request(), "rig", &root.root_public, &b).is_ok());
+        // Another root pinned at login.
+        let other = MeshRoot::create("rig");
+        assert!(check_bundle(&id.join_request(), "rig", &other.root_public, &b).is_err());
+        // Another organization.
+        assert!(check_bundle(&id.join_request(), "acme", &root.root_public, &b).is_err());
+        // Another machine.
+        let id2 = NodeIdentity::create("n1");
+        assert!(check_bundle(&id2.join_request(), "rig", &root.root_public, &b).is_err());
+    }
+
+    #[test]
+    fn install_joins_as_another_membership_with_the_roles_policy() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = MeshFiles::new(dir.path());
+        // A personal mesh first.
+        let home = MeshRoot::create("home");
+        let mut id = NodeIdentity::create("n1");
+        id.install_cert(home.certify(&id.join_request()).unwrap())
+            .unwrap();
+        files.save_identity(&id).unwrap();
+        files
+            .save_mesh(&MeshConfig {
+                mesh: "home".into(),
+                root_public: home.root_public.clone(),
+                peers: vec![],
+                relay: None,
+                relays: vec![],
+                policy: None,
+                tls_ca: None,
+                revocations: None,
+                directory: None,
+                roles: Default::default(),
+                issuers: Vec::new(),
+                controller: None,
+            })
+            .unwrap();
+        let org = MeshRoot::create("rig");
+        let b = org_bundle(&org, &id);
+        let cert = check_bundle(&id.join_request(), "rig", &org.root_public, &b).unwrap();
+        let ctl = Controller {
+            url: "http://127.0.0.1:7900".into(),
+            api: "http://127.0.0.1:7900".into(),
+            renew_every: 86400,
+            ..Default::default()
+        };
+        install(&files, cert, &b, ctl).unwrap();
+        // The personal mesh stays the primary.
+        assert_eq!(files.load_mesh().unwrap().unwrap().mesh, "home");
+        let extra = files.load_extra_meshes().unwrap();
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].mesh, "rig");
+        assert_eq!(extra[0].policy.as_deref(), Some("roles"));
+        assert_eq!(extra[0].issuers.len(), 1);
+        assert!(extra[0].controller.is_some());
+        let id = files.load_identity().unwrap().unwrap();
+        assert!(id.cert_for("rig").is_some());
+        assert!(id.cert_for("home").is_some());
+    }
+
+    #[test]
+    fn renewal_is_due_on_schedule_half_life_or_expiry() {
+        let ctl = Controller {
+            renew_every: 86400,
+            renewed_at: 1_000_000,
+            ..Default::default()
+        };
+        assert!(renewal_due(&ctl, None, 1_000_001));
+        let root = MeshRoot::create("rig");
+        let id = NodeIdentity::create("n1");
+        let b = org_bundle(&root, &id);
+        let now = crate::mesh::now_secs();
+        let fresh = Controller {
+            renew_every: 86400,
+            renewed_at: now,
+            ..Default::default()
+        };
+        assert!(!renewal_due(&fresh, Some(&b.cert), now + 10));
+        assert!(renewal_due(&fresh, Some(&b.cert), now + 86400));
+        let stopped = Controller {
+            stopped: Some("x".into()),
+            ..fresh.clone()
+        };
+        assert!(!renewal_due(&stopped, Some(&b.cert), now + 86400 * 30));
+    }
+}

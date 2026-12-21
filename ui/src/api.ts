@@ -1845,6 +1845,8 @@ export interface Needs {
   memory?: MemoryConflict[];
   /** Sign-ins that ended, end soon, or wait for you to confirm the account. */
   signin?: (SignInStatus & { node: string; self: boolean })[];
+  /** Organizations whose controller asks a node for a sign-in (`aspen login` again). */
+  org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string }[];
   /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
   trust?: Notice[];
   /** Work items assigned to you that aren't done (Part 2 §5.6). */
@@ -1978,6 +1980,23 @@ export interface MeshMembership {
   root_here: boolean;
   /** The mesh's TLS certificate authority, once the root minted one (TLS.md). */
   tls_ca?: { fingerprint: string; not_after: number | null } | null;
+  /** A membership made with `aspen login`: the organization's controller. */
+  controller?: OrgController | null;
+}
+
+/** An organization membership's controller (proposals 2026-12-K). */
+export interface OrgController {
+  url: string;
+  name: string;
+  renew_every: number;
+  renewed_at: number;
+  /** When this node's certificate in the organization ends. */
+  until: number | null;
+  /** The controller asked for a sign-in: run `aspen login <url>` again. */
+  needs_sign_in: string | null;
+  /** The controller said the person can no longer use Aspen there. */
+  stopped: string | null;
+  dev: boolean;
 }
 
 /** `GET /api/tls` (TLS.md §5). */

@@ -211,6 +211,45 @@ export function AutostartChip({ node, self }: { node: string; self: boolean }) {
 /** The mesh certificate authority (TLS.md): what the root minted, what
  *  this node serves, and whether the computer this console is on trusts
  *  it — with the trust action when that computer is the node's own. */
+/** Organizations this node joined with `aspen login` (proposals 2026-12-K):
+ * when its certificate there ends, and whether the controller asks for a
+ * sign-in. */
+function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
+  const orgs = (mesh.meshes ?? []).filter((m) => m.controller);
+  if (orgs.length === 0) return null;
+  const day = (ts: number | null | undefined) => (ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "?");
+  const gate = { color: "var(--sig-gate)", borderColor: "var(--sig-gate)" };
+  return (
+    <>
+      {orgs.map((m) => {
+        const c = m.controller!;
+        return (
+          <div key={m.mesh} className="mesh-row" style={{ flexWrap: "wrap" }}>
+            <span className="mono" style={{ color: "var(--text-hi)" }}>{c.name || m.mesh}</span>
+            <span className="chip mono" title={`${node} joined with aspen login. Its peers there may do what their roles allow.`}>organization</span>
+            {c.dev && <span className="chip mono" style={gate} title="A development controller: its sign-in checks nothing.">development</span>}
+            {c.needs_sign_in ? (
+              <span className="chip mono" style={gate} title={c.needs_sign_in}>needs sign-in</span>
+            ) : c.stopped ? (
+              <span className="chip mono" style={gate} title={c.stopped}>renewal stopped</span>
+            ) : (
+              <span className="mono-meta">
+                certificate until {day(c.until)}
+                {c.renewed_at ? `, renewed ${relTime(c.renewed_at)} ago` : ""}
+              </span>
+            )}
+            {c.needs_sign_in && (
+              <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }}>
+                To sign in again, run <code>aspen login {c.url}</code> on {node}. Work on {node} continues meanwhile.
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function CertificateRow() {
   const [t, setT] = useState<TlsStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -815,6 +854,7 @@ export function MeshPanel() {
                 {mesh.root_public && <Copy text={mesh.root_public} label="copy root public key" />}
               </div>
               <CertificateRow />
+              <OrgRows mesh={mesh} node={me.node} />
               {(mesh.meshes ?? []).length > 1
                 ? (mesh.meshes ?? []).map((m) => (
                     <div key={m.mesh} className="mesh-group">

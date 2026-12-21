@@ -318,6 +318,69 @@ Not built yet:
   `ui/src/tunnel.ts`), so a console refuses a node certificate signed by
   an issuer key.
 
+### Joining an organization (`aspen login`)
+
+An organization's controller certifies its machines, so a node joins it by
+signing in instead of carrying a bundle. The contract is in the aspen
+project's `proposals/2026-12-K-aspen-login-contract.md`.
+
+To add a machine, run this in a shell on it:
+
+```sh
+aspen login https://grove.example.com
+```
+
+1. The node reads `<url>/.well-known/aspen-grove`. It prints the
+   organization's name and its root key's fingerprint, and pins that root
+   from then on. The https certificate of the address is what this first
+   contact trusts. Plain http is accepted only for a loopback address (a rig
+   controller). When the controller says it's a development controller, the
+   node says so: its sign-in checks nothing.
+2. The node sends a request signed with its own key (`/device/start`) and
+   prints an address, a code, and the fingerprint of its key: the first 16
+   bytes of the key's SHA-256, as hex in groups of four. The node computes
+   the fingerprint itself. A person signed in to the organization opens the
+   address, compares the fingerprint, and approves. The node opens the page
+   in a browser unless you pass `--no-browser`.
+3. The node polls (`/device/poll`) until someone approves or the code
+   expires. It checks the certificate it gets against the pinned root: the
+   organization's root must equal it, and the certificate must verify and
+   name this node's name and keys.
+4. The node joins the organization as one more mesh membership
+   (`meshes/<org>.json`), with policy `roles`, the issuer statements, and the
+   organization's relays. On a node in no mesh yet, the organization becomes
+   its primary mesh.
+
+**Renewal.** The daemon renews the certificate with the controller
+(`/cert/renew`) every `renew_every` seconds, and sooner when the certificate
+is half gone or has expired, checked on its 15-second certificate tick. The
+proof is the node's key, never its current certificate, so an expired
+certificate renews the same way. After a failed renewal it waits as long as the controller says (`retry_after`), or 10 minutes.
+
+**When the controller asks for a sign-in** (`needs_sign_in` or
+`unknown_machine`), the node marks the membership **needs sign-in**: the
+**Mesh** page and **Needs you** say to run `aspen login <url>` on that node
+again. It tries again once every `renew_every` seconds meanwhile. On
+`person_inactive` it stops renewing. Local work continues in every case.
+When the certificate expires, links to the organization's nodes are refused,
+and links in other meshes aren't affected.
+
+A node has one name in every mesh. `--node <name>` names a node before it
+joins its first mesh; after that, the name is fixed.
+
+**Verified (rig, 2026-12-21)** against the organization's rig controller
+(`dev`, `renew_every` 90 seconds):
+
+| Case | Result |
+|---|---|
+| A new node logs in | The page showed the same key fingerprint the terminal printed; the node joined `rig` as its primary mesh with policy `roles` and the issuer statement |
+| A node already in a personal mesh logs in | Joined `rig` as one more membership (`meshes/rig.json`); its personal mesh stayed the primary |
+| Renewal | Every 90 seconds on both nodes |
+| The controller closes the sign-in window | The next renewal was refused; **needs sign-in** showed on the **Mesh** page and in **Needs you**, and the node's API kept answering |
+| `aspen login` again, approved by the same person | **Needs sign-in** cleared, and renewals resumed |
+| A request denied in the browser | The terminal said so and installed nothing |
+| A plain http address that isn't loopback | Refused before any request |
+
 ### Roles (Part 2 T5)
 
 **Role lists.** Each project has at most one root-signed list: `{v, org,

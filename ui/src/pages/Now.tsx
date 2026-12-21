@@ -361,12 +361,13 @@ export default function Now() {
       : 0;
   const memoryConflicts = needsPoll.data?.memory?.length ?? 0;
   const signins = needsPoll.data?.signin ?? [];
+  const orgSignIns = needsPoll.data?.org_sign_in ?? [];
   const trustOps = needsPoll.data?.trust ?? [];
   const myWork = needsPoll.data?.work ?? [];
   const people = usePeople();
   const requests = needsPoll.data?.requests ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + orgSignIns.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -433,6 +434,16 @@ export default function Now() {
           </div>
           <UpdateCard />
           <TrustCard list={trustOps} onDone={() => void needsPoll.refresh()} />
+          {orgSignIns.map((o) => (
+            <div key={`org:${o.node}:${o.mesh}`} className="need-card">
+              <div className="mesh-row" style={{ flexWrap: "wrap" }}>
+                <span className="mono" style={{ color: "var(--text-hi)" }}>{o.node} needs a sign-in to {o.name || o.mesh}</span>
+                <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }} title={o.message}>
+                  To keep {o.node} in {o.name || o.mesh}, run <code>aspen login {o.url}</code> on {o.node}. Work on {o.node} continues meanwhile. If its certificate there ends first, its links to the organization's nodes stop until you do.
+                </span>
+              </div>
+            </div>
+          ))}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
           ))}
