@@ -789,6 +789,13 @@ impl SessionStore for CodexStore {
     fn rehydrate_file(&self, path: &Path) -> Result<Vec<Value>> {
         Ok(rehydrate_lines(&read_lines(path)?))
     }
+    fn rehydrate_slice(&self, _path: &Path, text: &str) -> Option<Vec<Value>> {
+        let lines: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect();
+        Some(rehydrate_lines(&lines))
+    }
     fn origin(&self, _repo: &Path, sid: &str) -> Option<SessionOrigin> {
         let path = self.rollout_path(sid)?;
         let meta = self.meta_cached(&path)?;

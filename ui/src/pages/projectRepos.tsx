@@ -4,7 +4,7 @@
  * of that repo, by the agent file API, so nothing here serves more than
  * the agent's own Files page does. */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAgentBase } from "../agentRoutes";
 import { api, type Agent, type Board, type FileEntry, type FileListing, type ProjectPin } from "../api";
 import { useAppData } from "../App";
@@ -141,7 +141,9 @@ export function ProjectFilesTab({ board, readOnly }: { board: Board; readOnly: b
     return () => window.clearInterval(t);
   }, [loadPins]);
 
-  const place: Place = saved.place ?? (pins && pins.length > 0 ? "pinned" : "project");
+  // A link to one of the project's own files (`?file=`) shows them.
+  const [params] = useSearchParams();
+  const place: Place = params.get("file") ? "project" : (saved.place ?? (pins && pins.length > 0 ? "pinned" : "project"));
   const repo = place.startsWith("repo:") ? repos.find((r) => `repo:${r.key}` === place) : undefined;
   const go = (p: Place, dir?: string) => {
     const dirs = { ...(saved.dirs ?? {}) };

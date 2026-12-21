@@ -2081,6 +2081,21 @@ impl BusStore {
     }
 
     /// Bus rows in a time window (for the History timeline).
+    /// Messages after this id, oldest first (the search index reads the
+    /// bus as it grows).
+    pub fn messages_after(&self, after: i64, limit: i64) -> Result<Vec<StoredMessage>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id,uuid,thread,sender,recipient,to_display,urgency,body,record_ref,
+                    created_at,delivered_at,delivered_via,ingested_at,post
+             FROM messages WHERE id > ?1 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![after, limit], row_to_message)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn messages_between(&self, from: f64, to: f64, limit: i64) -> Result<Vec<StoredMessage>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

@@ -2,7 +2,7 @@
 // team works from. Items sync to every node; agents use the work_* tools,
 // and you use this view.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
 import { api, type Board, type WorkItem, type WorkKind, type WorkStatus } from "../api";
 import { Modal } from "../channels";
@@ -52,6 +52,9 @@ export function WorkView({
   const [filter, setFilter] = useState<Filter>("open");
   const [who, setWho] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  // `?item=` (a search result) opens that item, in the list that holds it.
+  const [params] = useSearchParams();
+  const itemParam = params.get("item");
   const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -73,6 +76,14 @@ export function WorkView({
   }, [load]);
 
   const all = items ?? [];
+  useEffect(() => {
+    if (!itemParam) return;
+    const w = all.find((x) => x.id === itemParam);
+    if (!w) return;
+    setFilter(w.status === "done" ? "done" : "open");
+    setOpen(itemParam);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemParam, all.length]);
   const counts = useMemo(() => {
     const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0 };
     for (const w of all) {

@@ -370,6 +370,11 @@ with both on, and one from before starts with both off.
 - **Memory.** Notes the team keeps (Brief → **Memory**, or `project_remember`): every member
   carries them in its start instructions, within a budget. Past the budget the oldest are left
   out of the instructions, and `project_recall` still finds them.
+- **Search.** Each node keeps a full-text index of its transcripts, project files, Brief,
+  decisions, work items, memory, and bus messages. To search a project, use **Search project** in
+  its title bar; results are ranked, and each opens where it lives. Members use
+  `project_search` (project, query, and optionally kind and limit) and get the same results.
+  Work items and memory are left out of the index while the project has them turned off.
 - **The watch.** A member that may be stuck shows a mark (`quiet 16m`, `Bash running 40m`,
   `retrying ×4`) on its card, row and status line, with **stuck or thinking?** beside it, and you
   get a notice. When the last running member stops, you get one notice for the project. The

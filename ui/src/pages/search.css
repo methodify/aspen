@@ -22,3 +22,11 @@ a.search-hit:hover { background: var(--bg-strip); color: var(--text-hi); }
   .search-key { display: none; }
   .search-title { max-width: 100%; }
 }
+/* Ranked results of every kind (PROPOSALS-2026-12-I §I1). */
+.index-kinds { margin-bottom: 10px; }
+.index-hit { align-items: flex-start; }
+.index-hit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.index-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.index-kind { flex: none; min-width: 74px; justify-content: center; text-align: center; }
+.index-kind.k-decision { color: var(--sig-normal); border-color: var(--sig-normal); }
+.index-kind.k-work { color: var(--sig-info); border-color: var(--sig-info); }

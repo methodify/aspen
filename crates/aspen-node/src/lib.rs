@@ -17,6 +17,7 @@ pub mod federation;
 pub mod gitstate;
 pub mod goals;
 pub mod hoststats;
+pub mod index;
 pub mod limits;
 pub mod mcc;
 pub mod memory;

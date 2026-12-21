@@ -63,8 +63,47 @@ export interface SearchHit {
   snippet: { before: string; match: string; after: string };
 }
 
+/** What a search result is (PROPOSALS-2026-12-I §I1). */
+export type IndexKind = "transcript" | "file" | "brief" | "decision" | "memory" | "work" | "message";
+
+/** One ranked result from the index, any kind. */
+export interface IndexHit {
+  kind: IndexKind;
+  title: string;
+  snippet: { before: string; match: string; after: string };
+  /** The project's id, for a project's rows. */
+  project?: string | null;
+  project_name?: string | null;
+  agent?: string | null;
+  /** Where in the source: an item's uuid, a work item's id, a file's first line, a note's key. */
+  place: string;
+  at: number;
+  /** bm25: lower is better. */
+  rank: number;
+  /** The node that answered. */
+  node: string;
+  extra: {
+    session_id?: string;
+    repo?: string;
+    repo_handle?: string;
+    harness?: Harness;
+    replica?: boolean;
+    home?: string;
+    role?: "user" | "assistant" | null;
+    timestamp?: string | null;
+    title?: string | null;
+    path?: string;
+    status?: string;
+    thread?: string | null;
+  } | null;
+}
+
 export interface SearchResult {
   q: string;
+  /** Every kind, best first (nodes before the index answer sessions only). */
+  results?: IndexHit[];
+  /** Whether each node answered from its index (false: still building it, so transcripts only). */
+  indexed?: { node: string; indexed: boolean }[];
   /** This node's mesh identity — what `node` on each session is compared against. */
   self: string;
   sessions: SearchSession[];
@@ -2348,9 +2387,9 @@ export const api = {
   glance: (name: string) => post<{ text: string; at: number }>(`/api/agents/${enc(name)}/glance`, {}),
   recap: (name: string) => post<{ text: string; took_ms: number; at: number }>(`/api/agents/${enc(name)}/recap`, {}),
   /** Text search over every session the mesh holds (PROPOSALS-2026-09-C.md §2). */
-  search: (q: string, opts?: { limit?: number; repo?: string; mesh?: boolean }) =>
+  search: (q: string, opts?: { limit?: number; repo?: string; mesh?: boolean; project?: string; kind?: string }) =>
     request<SearchResult>(
-      `/api/search?q=${enc(q)}${opts?.limit ? `&limit=${opts.limit}` : ""}${opts?.repo ? `&repo=${enc(opts.repo)}` : ""}${opts?.mesh === false ? "&mesh=false" : ""}`,
+      `/api/search?q=${enc(q)}${opts?.limit ? `&limit=${opts.limit}` : ""}${opts?.repo ? `&repo=${enc(opts.repo)}` : ""}${opts?.mesh === false ? "&mesh=false" : ""}${opts?.project ? `&project=${enc(opts.project)}` : ""}${opts?.kind ? `&kind=${enc(opts.kind)}` : ""}`,
     ),
   autostart: (node?: string) => request<AutostartInfo>(`/api/node/autostart${node ? `?node=${enc(node)}` : ""}`),
   setAutostart: (enabled: boolean, node?: string) =>

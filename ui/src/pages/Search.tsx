@@ -11,6 +11,7 @@ import { useHotkeys } from "../hotkeys";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { PageHeader } from "../pageHead";
+import { IndexResults } from "../searchResults";
 import "./search.css";
 
 function harnessChip(h?: string) {
@@ -34,6 +35,7 @@ export default function Search() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const self = res?.self ?? "";
+  const building = (res?.indexed ?? []).filter((n) => !n.indexed).map((n) => n.node);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useHotkeys("search", [{ key: "/", handler: () => inputRef.current?.focus(), description: "focus the query box" }]);
   useEffect(() => {
@@ -64,11 +66,11 @@ export default function Search() {
         meta={
           res ? (
             <span title={`nodes asked: ${res.nodes.join(", ")}${res.nodes_failed.length ? ` · no answer from ${res.nodes_failed.join(", ")}` : ""}`}>
-              {res.sessions.length} session{res.sessions.length === 1 ? "" : "s"} · {res.scanned} scanned · {res.nodes.length} node{res.nodes.length === 1 ? "" : "s"} · {res.took_ms} ms
+              {res.results ? `${res.results.length} result${res.results.length === 1 ? "" : "s"}` : `${res.sessions.length} session${res.sessions.length === 1 ? "" : "s"} · ${res.scanned} scanned`} · {res.nodes.length} node{res.nodes.length === 1 ? "" : "s"} · {res.took_ms} ms
               {res.nodes_failed.length ? <span className="error-text"> · {res.nodes_failed.length} did not answer</span> : null}
             </span>
           ) : (
-            "every transcript on the mesh"
+            "transcripts, files, decisions, and work on the mesh"
           )
         }
       />
@@ -88,7 +90,7 @@ export default function Search() {
               className="mono search-input"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="A word or phrase from any session, anywhere on the mesh"
+              placeholder="Words from a transcript, a file, a decision, or a work item, anywhere on the mesh"
               aria-label="Search text"
               spellCheck={false}
             />
@@ -99,9 +101,15 @@ export default function Search() {
           </button>
         </form>
         <ErrorBar error={err} />
-        {!res && !busy && <Empty mark="?">Type a word or phrase you remember, such as a name, a decision, or an error. Aspen searches every transcript on the mesh.</Empty>}
-        {res && res.sessions.length === 0 && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}
-        {res?.sessions.map((s) => {
+        {!res && !busy && <Empty mark="?">Type words you remember, such as a name, a decision, or an error. Aspen searches transcripts, project files, Briefs, decisions, notes, work items, and messages on every node.</Empty>}
+        {res && (res.results ? res.results.length === 0 : res.sessions.length === 0) && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}
+        {res && building.length > 0 && (
+          <div className="mono-meta index-building">
+            Still building the search index on {building.join(", ")}: from there, transcripts only, unranked.
+          </div>
+        )}
+        {res?.results && res.results.length > 0 && <IndexResults results={res.results} self={self} />}
+        {!res?.results && res?.sessions.map((s) => {
           const open = target(s, self, null);
           return (
             <div className="search-session" key={`${s.node}:${s.session_id}`}>

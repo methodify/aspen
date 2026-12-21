@@ -88,6 +88,10 @@ a status update. The same key replaces the note. Types: project (how the work go
 (what the operator asked for), reference (where something lives).";
 const RECALL_DESC: &str = "Read the project's memory: every note, or those matching a word. Start \
 instructions carry the newest notes; this finds the older ones too.";
+const SEARCH_DESC: &str = "Search the project, across every node: its files, Brief, decisions, \
+notes, work items, messages, and its members' transcripts. Ranked, best first. Use it to find what \
+was said or decided before (\"why did we pick SQLite\"). `kind` narrows it: transcript, file, \
+brief, decision, memory, work, message.";
 const FORGET_DESC: &str = "Remove a note from the project's memory, by its key, when it is wrong \
 or no longer true.";
 
@@ -319,6 +323,20 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "project_search",
+                description: SEARCH_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "query": { "type": "string", "description": "Words to find; every word must appear." },
+                        "kind": { "type": "string", "description": "Kinds, comma-separated: transcript, file, brief, decision, memory, work, message. Leave it out for every kind." },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
+                    },
+                    "required": ["query"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_forget",
                 description: FORGET_DESC.into(),
                 input_schema: json!({
@@ -414,6 +432,25 @@ impl aspen_core::ToolProvider for BusTools {
                 crate::pins::remove(&self.inner, &b, id).map_err(|e| format!("{e:#}"))?;
                 Ok(format!("Unpinned pin:{id} in \u{201c}{}\u{201d}.", b.name))
             }
+            "project_search" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                let query = str_arg(&args, "query")?;
+                let limit = args
+                    .get("limit")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(15)
+                    .clamp(1, 50) as usize;
+                let p = crate::search::Params {
+                    q: query.to_owned(),
+                    limit: Some(limit),
+                    project: Some(b.id.clone()),
+                    kind: args.get("kind").and_then(|v| v.as_str()).map(str::to_owned),
+                    ..Default::default()
+                };
+                let v = crate::pins::block(crate::search::search_mesh(&self.inner, p, true))
+                    .map_err(|e| format!("{e:#}"))?;
+                Ok(search_text(&b.name, query, &v))
+            }
             "project_remember" | "project_recall" | "project_forget" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 memory_tool(&self.inner, &self.me, &b, name, &args)
@@ -425,6 +462,70 @@ impl aspen_core::ToolProvider for BusTools {
             other => Err(format!("unknown tool {other:?}")),
         }
     }
+}
+
+/// `project_search`'s answer as text: one line a result, with where it is.
+fn search_text(project: &str, query: &str, v: &Value) -> String {
+    let results = v["results"].as_array().cloned().unwrap_or_default();
+    let proj = format!("\u{201c}{project}\u{201d}");
+    if results.is_empty() {
+        let failed = v["nodes_failed"].as_array().map(|a| a.len()).unwrap_or(0);
+        return format!(
+            "Nothing in {proj} matches {query:?}.{}",
+            if failed > 0 {
+                format!(" ({failed} node(s) didn't answer.)")
+            } else {
+                String::new()
+            }
+        );
+    }
+    let mut out = format!(
+        "{} result{} in {proj} for {query:?}, best first:",
+        results.len(),
+        if results.len() == 1 { "" } else { "s" }
+    );
+    for (i, r) in results.iter().enumerate() {
+        let sn = &r["snippet"];
+        let text = format!(
+            "{}{}{}",
+            sn["before"].as_str().unwrap_or(""),
+            sn["match"].as_str().unwrap_or(""),
+            sn["after"].as_str().unwrap_or("")
+        );
+        let when = r["at"]
+            .as_f64()
+            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        let who = r["agent"]
+            .as_str()
+            .map(|a| format!("@{}", crate::addr::bare(a)));
+        let kind = r["kind"].as_str().unwrap_or("");
+        let place = r["place"].as_str().unwrap_or("");
+        let at = match kind {
+            "work" => place.to_owned(),
+            "file" => format!("{}:{place}", r["extra"]["path"].as_str().unwrap_or("")),
+            "memory" => format!("note {place}"),
+            "transcript" => format!("{} transcript", who.clone().unwrap_or_default()),
+            _ => r["title"].as_str().unwrap_or("").to_owned(),
+        };
+        let meta: Vec<String> = [
+            Some(at),
+            (kind != "transcript").then_some(who).flatten(),
+            Some(when),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
+        out.push_str(&format!(
+            "\n{}. [{kind}] {} ({})",
+            i + 1,
+            text.trim(),
+            meta.join(", ")
+        ));
+    }
+    out
 }
 
 /// The memory tools (PROPOSALS-2026-12-G §G2).

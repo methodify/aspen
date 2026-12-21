@@ -82,6 +82,12 @@ pub trait SessionStore: Send + Sync {
     /// Rehydrate any transcript file of this harness's format (a replica,
     /// a subagent's).
     fn rehydrate_file(&self, path: &Path) -> Result<Vec<Value>>;
+    /// Items from a slice of a transcript file that starts at a line and
+    /// ends at one: the search index reads files as they grow
+    /// (PROPOSALS-2026-12-I §I1). None: this store reads whole files only.
+    fn rehydrate_slice(&self, _path: &Path, _text: &str) -> Option<Vec<Value>> {
+        None
+    }
     /// The last page of a transcript, read from the end of its file
     /// (PROPOSALS-2026-10-Q.md Q-3): items, and the byte offset the page
     /// starts at when there is more before it. None: this store reads

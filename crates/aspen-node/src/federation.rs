@@ -3407,22 +3407,16 @@ async fn serve_api_req(
             Ok(json!({ "started": true, "pid": pid, "enabled": enabled }))
         }
         "search" => {
-            let q = body
-                .get("q")
-                .and_then(|q| q.as_str())
-                .unwrap_or("")
-                .to_owned();
-            let limit = body
-                .get("limit")
-                .and_then(|l| l.as_u64())
-                .unwrap_or(200)
-                .clamp(1, 1000) as usize;
+            // This node's answer only (the asker merges): from the index,
+            // ranked, every kind (PROPOSALS-2026-12-I §I1).
+            let mut p: crate::search::Params =
+                serde_json::from_value(body.clone()).unwrap_or_default();
+            p.repo = None;
             let inner2 = inner.clone();
-            let r = tokio::task::spawn_blocking(move || {
-                crate::search::search_local(&inner2, &q, limit, None)
-            })
-            .await?;
-            Ok(json!({ "sessions": r.sessions, "scanned": r.scanned }))
+            Ok(
+                tokio::task::spawn_blocking(move || crate::search::search_node(&inner2, &p))
+                    .await?,
+            )
         }
         "adoptions" => Ok(json!(inner
             .store

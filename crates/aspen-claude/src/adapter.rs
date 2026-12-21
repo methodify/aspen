@@ -432,6 +432,13 @@ impl SessionStore for ClaudeStore {
     fn rehydrate_file(&self, path: &Path) -> Result<Vec<Value>> {
         crate::transcript::rehydrate_file(path)
     }
+    fn rehydrate_slice(&self, path: &Path, text: &str) -> Option<Vec<Value>> {
+        let sidechain = path
+            .ancestors()
+            .skip(1)
+            .any(|a| a.file_name().is_some_and(|n| n == "subagents"));
+        Some(crate::transcript::rehydrate_text(text, sidechain))
+    }
     fn rehydrate_tail(
         &self,
         path: &Path,

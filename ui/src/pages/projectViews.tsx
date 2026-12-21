@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
 import { PathPicker } from "../pathPicker";
-import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession } from "../api";
+import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession, type IndexHit } from "../api";
+import { IndexResults } from "../searchResults";
 import { MemoryCard } from "./projectMemory";
 import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
@@ -791,7 +792,13 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
 export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean }) {
   const [data, setData] = useState<ProjectFiles | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<{ path: string; version: string | null; history: boolean } | null>(null);
+  // `?file=` (a search result) opens that file.
+  const [params] = useSearchParams();
+  const fileParam = params.get("file");
+  const [open, setOpen] = useState<{ path: string; version: string | null; history: boolean } | null>(fileParam ? { path: fileParam, version: null, history: false } : null);
+  useEffect(() => {
+    if (fileParam) setOpen({ path: fileParam, version: null, history: false });
+  }, [fileParam]);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [newPath, setNewPath] = useState<string | null>(null);
@@ -964,6 +971,8 @@ export function SearchView({ board, members }: { board: Board; members: string[]
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<{ q: string; mine: ProjectSearch; sessions: SearchSession[]; self: string } | null>(null);
+  // From the index (PROPOSALS-2026-12-I §I1): every kind, ranked.
+  const [ranked, setRanked] = useState<{ q: string; results: IndexHit[]; self: string } | null>(null);
   const run = (e: React.FormEvent) => {
     e.preventDefault();
     const needle = q.trim();
@@ -972,10 +981,21 @@ export function SearchView({ board, members }: { board: Board; members: string[]
     setErr(null);
     // A member is `bare@repo@node` (or `bare@repo` on this node).
     const keys = new Set(members);
-    Promise.all([api.projectSearch(board.id, needle), api.search(needle, { limit: 200 })])
-      .then(([mine, all]) => {
+    api
+      .search(needle, { limit: 200, project: board.id })
+      .then((r) => {
+        if (r.results) {
+          setRes(null);
+          setRanked({ q: needle, results: r.results, self: r.self });
+          return;
+        }
+        // A node before the index: the project's files and thread, and
+        // the members' transcripts.
+        setRanked(null);
+        return Promise.all([api.projectSearch(board.id, needle), api.search(needle, { limit: 200 })]).then(([mine, all]) => {
         const sessions = all.sessions.filter((s) => s.agent && (keys.has(`${s.agent}@${s.node}`) || keys.has(s.agent)));
         setRes({ q: needle, mine, sessions, self: all.self });
+        });
       })
       .catch((er) => setErr(er instanceof Error ? er.message : String(er)))
       .finally(() => setBusy(false));
@@ -984,10 +1004,12 @@ export function SearchView({ board, members }: { board: Board; members: string[]
   return (
     <div className="project-search">
       <form className="project-compose-row" onSubmit={run}>
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="search the agents' transcripts, the files, and the team thread" autoFocus />
+        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="search the transcripts, files, decisions, work, notes, and messages" autoFocus />
         <button type="submit" className="btn primary sm" disabled={busy || q.trim().length < 2}>{busy ? "searching…" : "search"}</button>
       </form>
       {err && <div className="error-text mono-meta">{err}</div>}
+      {ranked && ranked.results.length === 0 && <div className="empty">Nothing in this project mentions “{ranked.q}”.</div>}
+      {ranked && ranked.results.length > 0 && <IndexResults results={ranked.results} self={ranked.self} showProject={false} />}
       {nothing && <div className="empty">nothing in this project mentions “{res.q}”</div>}
       {res && res.mine.files.length > 0 && (
         <div className="project-search-group">

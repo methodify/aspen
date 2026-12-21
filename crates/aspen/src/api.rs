@@ -7726,143 +7726,49 @@ async fn get_activity(State(s): S) -> impl IntoResponse {
 struct SearchQuery {
     q: String,
     limit: Option<usize>,
-    /// Repo handle or path to restrict to (this node's repos only).
+    /// Repo handle or path (this node's repos only; reads the files).
     repo: Option<String>,
+    project: Option<String>,
+    agent: Option<String>,
+    /// Kinds, comma-separated.
+    kind: Option<String>,
+    since: Option<f64>,
+    until: Option<f64>,
     /// Include peers (default true).
     mesh: Option<bool>,
 }
 
+/// GET /api/search?q=&project=&agent=&kind=&since=&until=&limit= — ranked
+/// search over what every node holds (PROPOSALS-2026-12-I §I1): transcript
+/// items, project files, Briefs, decisions, notes, work items and
+/// messages. `results` is every kind by rank; `sessions` groups the
+/// transcript hits as before.
 async fn get_search(State(s): S, Query(q): Query<SearchQuery>) -> impl IntoResponse {
-    let needle = q.q.trim().to_owned();
-    if needle.len() < 2 {
+    // Spelled out: serde's flatten reads numbers in a query as strings.
+    let p = aspen_node::search::Params {
+        q: q.q.trim().to_owned(),
+        limit: q.limit,
+        repo: q.repo,
+        project: q.project,
+        agent: q.agent,
+        kind: q.kind,
+        since: q.since,
+        until: q.until,
+    };
+    if p.q.chars().count() < 2 {
         return err(
             StatusCode::BAD_REQUEST,
             anyhow::anyhow!("the query needs at least two characters"),
         )
         .into_response();
     }
-    let limit = q.limit.unwrap_or(200).clamp(1, 1000);
-    let me = self_node_name(&s);
     let started = std::time::Instant::now();
-    let local = {
-        let inner = s.node.inner.clone();
-        let needle = needle.clone();
-        let repo = q.repo.clone();
-        tokio::task::spawn_blocking(move || {
-            aspen_node::search::search_local(&inner, &needle, limit, repo.as_deref())
-        })
-        .await
-        .unwrap_or_default()
-    };
-    let mut sessions: Vec<Value> = local
-        .sessions
-        .into_iter()
-        .map(|mut v| {
-            v["node"] = json!(me);
-            v
-        })
-        .collect();
-    let mut scanned = local.scanned;
-    let mut nodes_asked = vec![me.clone()];
-    let mut nodes_failed: Vec<String> = Vec::new();
-    if q.mesh.unwrap_or(true) && q.repo.is_none() {
-        if let Some(mesh) = s.node.inner.mesh() {
-            let calls = mesh
-                .peers()
-                .into_iter()
-                .filter(|p| mesh.link_up(&p.cert.node))
-                .map(|peer| {
-                    let mesh = mesh.clone();
-                    let needle = needle.clone();
-                    async move {
-                        let name = peer.cert.node.clone();
-                        let r = mesh
-                            .api_call(
-                                &name,
-                                "search",
-                                "",
-                                json!({ "q": needle, "limit": limit }),
-                                std::time::Duration::from_secs(25),
-                            )
-                            .await
-                            .ok();
-                        (name, r)
-                    }
-                });
-            for (name, r) in futures_util::future::join_all(calls).await {
-                nodes_asked.push(name.clone());
-                let Some(v) = r else {
-                    nodes_failed.push(name);
-                    continue;
-                };
-                scanned += v.get("scanned").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
-                for sv in v
-                    .get("sessions")
-                    .and_then(|x| x.as_array())
-                    .cloned()
-                    .unwrap_or_default()
-                {
-                    let mut sv = sv;
-                    // A replica a peer holds of OUR session is ours: the
-                    // live copy is here, and the local pass already saw it.
-                    if sv.get("replica").and_then(|b| b.as_bool()) == Some(true)
-                        && sv.get("home").and_then(|h| h.as_str()) == Some(me.as_str())
-                    {
-                        continue;
-                    }
-                    sv["node"] = json!(name);
-                    sessions.push(sv);
-                }
-            }
-        }
-    }
-    // One row per (home node, session): a replica held elsewhere duplicates
-    // its home's live copy when the home answered.
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    sessions.sort_by(|a, b| {
-        let ra = a.get("replica").and_then(|x| x.as_bool()).unwrap_or(false);
-        let rb = b.get("replica").and_then(|x| x.as_bool()).unwrap_or(false);
-        ra.cmp(&rb).then_with(|| {
-            b["modified"]
-                .as_f64()
-                .unwrap_or(0.0)
-                .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
-        })
-    });
-    for sv in sessions {
-        let home = sv
-            .get("home")
-            .and_then(|h| h.as_str())
-            .or_else(|| sv.get("node").and_then(|h| h.as_str()))
-            .unwrap_or("")
-            .to_owned();
-        let sid = sv
-            .get("session_id")
-            .and_then(|h| h.as_str())
-            .unwrap_or("")
-            .to_owned();
-        if seen.insert((home, sid)) {
-            out.push(sv);
-        }
-    }
-    out.sort_by(|a, b| {
-        b["modified"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
-    });
-    out.truncate(limit);
-    Json(json!({
-        "q": needle,
-        "self": me,
-        "sessions": out,
-        "scanned": scanned,
-        "nodes": nodes_asked,
-        "nodes_failed": nodes_failed,
-        "took_ms": started.elapsed().as_millis() as u64,
-    }))
-    .into_response()
+    let needle = p.q.clone();
+    let mut v = aspen_node::search::search_mesh(&s.node.inner, p, q.mesh.unwrap_or(true)).await;
+    v["q"] = json!(needle);
+    v["self"] = json!(self_node_name(&s));
+    v["took_ms"] = json!(started.elapsed().as_millis() as u64);
+    Json(v).into_response()
 }
 
 // ---------------------------------------------------------------- history

@@ -477,6 +477,13 @@ impl SessionStore for AcpStore {
     fn rehydrate_file(&self, path: &Path) -> Result<Vec<Value>> {
         Ok(history(&journal::read(path)?))
     }
+    fn rehydrate_slice(&self, _path: &Path, text: &str) -> Option<Vec<Value>> {
+        let lines: Vec<Value> = text
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect();
+        Some(history(&lines))
+    }
     fn origin(&self, _repo: &Path, sid: &str) -> Option<SessionOrigin> {
         let p = self.path(sid);
         let meta = journal::meta(&p)?;
