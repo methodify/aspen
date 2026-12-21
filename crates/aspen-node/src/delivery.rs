@@ -73,6 +73,11 @@ async fn attempt(
     if pending.is_empty() || (!force && pending.iter().all(|m| m.urgency == "ambient")) {
         return Ok(());
     }
+    // The node's sign-in waits for the owner to confirm a new account:
+    // rows stay pending and go once it is confirmed (Part 2 §5.3).
+    if crate::signin::hold(inner, sess.harness.as_str()).is_some() {
+        return Ok(());
+    }
     let busy = sess.turn_state() == TurnState::Busy;
     let via = if busy { "mid-turn" } else { "wake" };
     let text = compose(&pending);

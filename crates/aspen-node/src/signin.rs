@@ -61,6 +61,15 @@ pub struct SignInStatus {
     #[serde(default)]
     pub ends_at: Option<f64>,
     pub checked_at: f64,
+    /// The account it is signed in to, when the runtime says (Claude's
+    /// email).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// A sign-in from a console changed the account from this one: the
+    /// node's agents start no turn until the owner confirms the new one
+    /// (PROPOSALS-2026-12-I Part 2 §5.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_from: Option<String>,
 }
 
 /// What a runtime reports about its sign-in, before the node stamps it.
@@ -70,6 +79,7 @@ pub struct Reading {
     pub method: Option<String>,
     pub plan: Option<String>,
     pub ends_at: Option<f64>,
+    pub account: Option<String>,
 }
 
 /// One runtime's sign-in commands. Codex (device sign-in) and others need
@@ -125,6 +135,7 @@ impl Runtime for Claude {
             method: text("authMethod"),
             plan: text("subscriptionType"),
             ends_at,
+            account: text("email"),
         })
     }
     fn login_args(&self) -> Vec<&'static str> {
@@ -219,6 +230,8 @@ pub struct JobView {
 
 struct Job {
     view: JobView,
+    /// The account before this sign-in, to compare with after it.
+    was: Option<String>,
     stdin: Option<Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
 }
@@ -231,7 +244,31 @@ pub struct SignInBook {
     job: Mutex<Option<Job>>,
     /// Notices already raised (`ends:<harness>:<at>`, `out:<harness>`).
     told: Mutex<HashSet<String>>,
+    /// The last account each runtime reported, and the holds (kept in
+    /// `signin-accounts.json`, so a hold survives a restart).
+    accounts: Mutex<Accounts>,
 }
+
+/// The last account each runtime reported, and a hold for each runtime a
+/// console signed in to a different account.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Accounts {
+    #[serde(default)]
+    pub last: HashMap<String, String>,
+    #[serde(default)]
+    pub held: HashMap<String, Hold>,
+}
+
+/// A console's sign-in changed the account; turns wait for the owner.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Hold {
+    pub was: String,
+    pub now: Option<String>,
+    pub by: String,
+    pub at: f64,
+}
+
+const ACCOUNTS_FILE: &str = "signin-accounts.json";
 
 impl SignInBook {
     pub fn mine(&self) -> Vec<SignInStatus> {
@@ -271,6 +308,162 @@ impl SignInBook {
     }
 }
 
+fn save_accounts(inner: &NodeInner, a: &Accounts) {
+    if let Some(d) = inner.data_dir.as_deref() {
+        if let Ok(text) = serde_json::to_string_pretty(a) {
+            let _ = std::fs::write(d.join(ACCOUNTS_FILE), text);
+        }
+    }
+}
+
+fn load_accounts(inner: &NodeInner) {
+    let Some(d) = inner.data_dir.as_deref() else {
+        return;
+    };
+    if let Some(a) = std::fs::read_to_string(d.join(ACCOUNTS_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Accounts>(&t).ok())
+    {
+        *inner.signin.accounts.lock().unwrap() = a;
+    }
+}
+
+/// The hold on `harness`, if a console signed this node in to another
+/// account and the owner hasn't confirmed it.
+pub fn hold(inner: &NodeInner, harness: &str) -> Option<Hold> {
+    inner
+        .signin
+        .accounts
+        .lock()
+        .unwrap()
+        .held
+        .get(harness)
+        .cloned()
+}
+
+/// Refuse a turn while the node's sign-in for this runtime waits for the
+/// owner to confirm a new account.
+pub fn gate(inner: &NodeInner, harness: &str, agent: &str) -> anyhow::Result<()> {
+    match hold(inner, harness) {
+        None => Ok(()),
+        Some(h) => anyhow::bail!(
+            "@{agent} waits: {} was signed in to {} instead of {}. To let its agents work, confirm the account on the Mesh page.",
+            inner.node_name(),
+            h.now.as_deref().unwrap_or("another account"),
+            h.was
+        ),
+    }
+}
+
+/// The owner confirmed the account: end the hold, and let the agents
+/// that waited carry on.
+pub fn confirm(inner: &Arc<NodeInner>, harness: &str) -> anyhow::Result<()> {
+    let removed = {
+        let mut a = inner.signin.accounts.lock().unwrap();
+        let removed = a.held.remove(harness);
+        if removed.is_some() {
+            save_accounts(inner, &a);
+        }
+        removed
+    };
+    let Some(h) = removed else {
+        anyhow::bail!(
+            "{harness}'s sign-in on {} isn't waiting for you",
+            inner.node_name()
+        );
+    };
+    let _ = inner.store.record_event(
+        "node",
+        "sign_in_confirmed",
+        serde_json::json!({ "harness": harness, "was": h.was, "now": h.now, "by": crate::caller::by(inner) }),
+    );
+    {
+        let mut mine = inner.signin.mine.lock().unwrap();
+        for st in mine.iter_mut().filter(|st| st.harness == harness) {
+            st.held_from = None;
+        }
+    }
+    crate::federation::broadcast_roster(inner);
+    resume_paused(inner, harness);
+    let names: Vec<String> = inner
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| s.harness.as_str() == harness)
+        .map(|s| s.name.clone())
+        .collect();
+    for n in names {
+        inner.tick_delivery(&n);
+    }
+    Ok(())
+}
+
+/// After a console's sign-in: compare the account with the one before,
+/// and hold turns when it changed. Signing back in to the account before
+/// ends a hold.
+fn check_account(inner: &Arc<NodeInner>, harness: &str, was: Option<String>, by: &str) {
+    let now = inner
+        .signin
+        .mine()
+        .into_iter()
+        .find(|st| st.harness == harness)
+        .and_then(|st| st.account);
+    let changed = {
+        let mut a = inner.signin.accounts.lock().unwrap();
+        let before = a.held.get(harness).map(|h| h.was.clone()).or(was);
+        let changed = match (&before, &now) {
+            (Some(b), Some(n)) if b == n => {
+                a.held.remove(harness);
+                None
+            }
+            (Some(b), n) => {
+                let h = Hold {
+                    was: b.clone(),
+                    now: n.clone(),
+                    by: by.to_owned(),
+                    at: crate::store::now_epoch(),
+                };
+                a.held.insert(harness.to_owned(), h.clone());
+                Some(h)
+            }
+            (None, _) => None,
+        };
+        save_accounts(inner, &a);
+        changed
+    };
+    {
+        let mut mine = inner.signin.mine.lock().unwrap();
+        for st in mine.iter_mut().filter(|st| st.harness == harness) {
+            st.held_from = changed.as_ref().map(|h| h.was.clone());
+        }
+    }
+    crate::federation::broadcast_roster(inner);
+    if let Some(h) = changed {
+        let node = inner.node_name();
+        let _ = inner.store.record_event(
+            "node",
+            "sign_in_account_changed",
+            serde_json::json!({ "harness": harness, "was": h.was, "now": h.now, "by": by }),
+        );
+        crate::notify::raise(
+            inner,
+            "sign-in",
+            crate::authz::TRUST_NOTICE,
+            &format!(
+                "{node} is signed in to {} now, not {}",
+                h.now.as_deref().unwrap_or("another account"),
+                h.was
+            ),
+            Some(&format!(
+                "Its {} agents start no turn until you confirm the account on the Mesh page.",
+                who(harness)
+            )),
+            Some(&mesh_link(inner)),
+        );
+    }
+}
+
 /// Read one runtime's status.
 async fn read_status(rt: &Arc<dyn Runtime>) -> Option<SignInStatus> {
     let mut cmd = tokio::process::Command::from(aspen_core::quiet_command(rt.program()));
@@ -289,6 +482,8 @@ async fn read_status(rt: &Arc<dyn Runtime>) -> Option<SignInStatus> {
         plan: r.plan,
         ends_at: r.ends_at,
         checked_at: crate::store::now_epoch(),
+        account: r.account,
+        held_from: None,
     })
 }
 
@@ -302,6 +497,23 @@ pub async fn refresh(inner: &Arc<NodeInner>) -> Vec<SignInStatus> {
         // with no Codex isn't "signed out of Codex").
         if let Some(st) = read_status(&rt).await {
             list.push(st);
+        }
+    }
+    {
+        // Remember the account each runtime reports, and mark the holds.
+        let mut a = inner.signin.accounts.lock().unwrap();
+        let mut dirty = false;
+        for st in list.iter_mut() {
+            if let Some(acc) = &st.account {
+                if a.last.get(&st.harness) != Some(acc) {
+                    a.last.insert(st.harness.clone(), acc.clone());
+                    dirty = true;
+                }
+            }
+            st.held_from = a.held.get(&st.harness).map(|h| h.was.clone());
+        }
+        if dirty {
+            save_accounts(inner, &a);
         }
     }
     let before = std::mem::replace(&mut *inner.signin.mine.lock().unwrap(), list.clone());
@@ -322,7 +534,7 @@ pub async fn refresh(inner: &Arc<NodeInner>) -> Vec<SignInStatus> {
                 Some(w) => !w.signed_in || w.ends_at != st.ends_at,
                 None => false,
             };
-            if renewed {
+            if renewed && st.held_from.is_none() {
                 resume_paused(inner, &st.harness);
             }
             if let Some(at) = st.ends_at.filter(|at| at - now < WARN_SECS) {
@@ -566,8 +778,17 @@ pub async fn start(inner: &Arc<NodeInner>, harness: &str, by: &str) -> anyhow::R
         started_at: crate::store::now_epoch(),
         by: by.to_owned(),
     };
+    let was = inner
+        .signin
+        .accounts
+        .lock()
+        .unwrap()
+        .last
+        .get(harness)
+        .cloned();
     *inner.signin.job.lock().unwrap() = Some(Job {
         view,
+        was,
         stdin,
         cancel: Some(cancel_tx),
     });
@@ -734,9 +955,22 @@ async fn drive(
             let list = refresh(&inner).await;
             let h = rt.harness().as_str();
             if list.iter().any(|st| st.harness == h && st.signed_in) {
+                // The account before, and who asked (§5.3: the account
+                // check after a sign-in).
+                let (was, by) = {
+                    let job = inner.signin.job.lock().unwrap();
+                    job.as_ref()
+                        .filter(|j| j.view.id == id)
+                        .map(|j| (j.was.clone(), j.view.by.clone()))
+                        .unwrap_or_default()
+                };
+                check_account(&inner, h, was, &by);
                 // A sign-in from the console always continues the paused
-                // agents, even when the status read the same before.
-                resume_paused(&inner, h);
+                // agents, even when the status read the same before, unless
+                // the account changed.
+                if hold(&inner, h).is_none() {
+                    resume_paused(&inner, h);
+                }
                 (JobState::Done, None)
             } else {
                 (
@@ -805,6 +1039,7 @@ pub fn status_json(inner: &NodeInner) -> serde_json::Value {
 
 /// Check now, then every [`CHECK_SECS`].
 pub fn spawn_loop(inner: Arc<NodeInner>) {
+    load_accounts(&inner);
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
         loop {
@@ -830,6 +1065,7 @@ mod tests {
         assert_eq!(r.method.as_deref(), Some("claude.ai"));
         assert_eq!(r.plan.as_deref(), Some("max"));
         assert_eq!(r.ends_at.map(|t| t as i64), Some(1_799_152_301));
+        assert_eq!(r.account.as_deref(), Some("x"));
         let out = c
             .parse_status(r#"{"loggedIn":false,"authMethod":"none","loginExpiresAt":null}"#)
             .unwrap();

@@ -408,17 +408,42 @@ The relay reads nothing.
 
 What crosses the link: `api_req {op: "http", body: {method, path,
 body, headers}}` — the node dispatches the request into its own axum
-router with its token set (the link already proved who is asking) and
-answers `{status, content_type, body | body_b64}`; and the existing
+router, naming the console the link proved, and answers `{status,
+content_type, body | body_b64}`; and the existing
 `sub`/`ev`/`sub_end` frames for a session's live events, which the node
 also proxies to a peer's session when the console asks for
 `bare@node`. `api.ts` switches every request and event stream to the
 tunnel when it is on; the status bar shows *via relay → node · up*.
 
 Consoles are links, not members: their certs are never written to
-disk, they are always the dialing side whatever their name sorts as,
-`GET /api/mesh` lists them under `consoles` rather than `peers`, and the
-node grants them observe + control, never spawn or trust (MESHES.md §4).
+disk, they are always the dialing side whatever their name sorts as, and
+`GET /api/mesh` lists them under `consoles` rather than `peers`.
+
+**What a console may do (PROPOSALS-2026-12-I Part 2 §5.3).** A console
+acts as its person, and one table (`aspen-node/src/authz.rs`) decides,
+whichever way the console comes in: the `http` op, a console token over
+https, or another op. The route middleware checks the matched route
+template against the table, and a route with no entry is refused.
+
+- The node owner's console may do everything the API offers, including
+  trust-class ops such as signing the node in and moving an agent to
+  another repo. Shell-only steps (`aspen mesh certify`, `people`,
+  `upgrade`, and `roles`) stay shell-only.
+- Each trust-class op a console does raises a notice that every console
+  of the owner sees, and a card in **Needs you**, naming the console, the
+  node, and the op.
+- After a console signs a node in, the node compares the account `claude
+  auth status` reports with the one before. When it changed, the console
+  shows the new account, and the node's agents start no turn until the
+  owner confirms it (**confirm account** on the Mesh page or the **Needs
+  you** card).
+- Anyone else's console gets what their role allows. Until role lists
+  arrive (T5), that is the mesh-member entries: the node's readout, the
+  mesh, the directory, and minting its own token. Node-scoped writes are
+  never allowed for another person.
+- A console of a mesh that hasn't upgraded keeps that mesh's policy
+  (MESHES.md §4): `full` allows everything but starting agents for anyone
+  but the owner, and `observe` allows reads.
 Binary bodies (the artifact viewer's images) come back base64 and may
 not render through the tunnel.
 

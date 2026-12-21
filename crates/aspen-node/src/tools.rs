@@ -405,6 +405,10 @@ impl aspen_core::ToolProvider for BusTools {
         ]
     }
     fn call(&self, name: &str, args: Value) -> std::result::Result<String, String> {
+        // Checked as the agent's owner, who is the owner of its node, by
+        // the same table as routes and ops (authz.rs; Part 2 §5.3, G9).
+        let need = crate::authz::tool_need(name).ok_or_else(|| format!("unknown tool '{name}'"))?;
+        crate::authz::allowed(&self.inner, need, &crate::caller::local(&self.inner))?;
         match name {
             "bus_send" => bus_send(&self.inner, &self.me, args),
             "bus_status" => bus_status(&self.inner, &self.me),
@@ -1740,5 +1744,30 @@ mod work_list_tests {
             work_list_head("all", None, Some("ui"), 3, p),
             "3 open items labeled \"ui\" in \u{201c}aspen\u{201d}:"
         );
+    }
+}
+
+#[cfg(test)]
+mod authz_tests {
+    /// Every tool this module offers has an entry in the authorization
+    /// table, so none is refused as unknown.
+    #[test]
+    fn every_tool_has_an_authorization_entry() {
+        let src = include_str!("tools.rs");
+        let src = &src[..src.find("mod authz_tests").unwrap()];
+        let mut n = 0;
+        for part in src.split("aspen_core::ToolDef {").skip(1) {
+            let name = part
+                .split("name: \"")
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .expect("a tool name");
+            assert!(
+                crate::authz::tool_need(name).is_some(),
+                "tool '{name}' has no entry in authz.rs"
+            );
+            n += 1;
+        }
+        assert!(n >= 20, "found only {n} tools");
     }
 }

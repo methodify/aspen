@@ -834,6 +834,11 @@ export interface SignInStatus {
   /** Epoch seconds; null when the runtime doesn't say. */
   ends_at?: number | null;
   checked_at: number;
+  /** The account it is signed in to, when the runtime says. */
+  account?: string | null;
+  /** A console's sign-in changed the account from this one: agents start
+   * no turn until the owner confirms (PROPOSALS-2026-12-I Part 2 §5.3). */
+  held_from?: string | null;
 }
 /** A sign-in running on a node. `address` is there only while it waits. */
 export interface SignInJob {
@@ -1810,8 +1815,10 @@ export interface Needs {
   inbox: (BusMessage & { node: string | null })[];
   adoptions?: Adoption[];
   memory?: MemoryConflict[];
-  /** Sign-ins that ended or end soon, on any node. */
+  /** Sign-ins that ended, end soon, or wait for you to confirm the account. */
   signin?: (SignInStatus & { node: string; self: boolean })[];
+  /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
+  trust?: Notice[];
   /** Which nodes answered, and how long ago (PROPOSALS-2026-11-D §D-2). */
   nodes?: MeshAnswer[];
 }
@@ -2557,6 +2564,8 @@ export const api = {
   signinCode: (node: string | undefined, id: string, code: string) =>
     post<{ job: SignInJob }>("/api/signin/code", { node, id, code }),
   signinCancel: (node: string | undefined, id: string) => post<{ job: SignInJob }>("/api/signin/cancel", { node, id }),
+  signinConfirm: (node: string | undefined, harness: string) => post<{ ok: boolean }>("/api/signin/confirm", { node, harness }),
+  trustSeen: () => post<Record<string, never>>("/api/needs/read", { trust: true }),
   history: (from: number, to: number, agent?: string) =>
     request<History>(
       `/api/history?from=${from}&to=${to}${agent ? `&agent=${enc(agent)}` : ""}`,

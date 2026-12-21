@@ -148,100 +148,9 @@ pub struct MeshState {
     pub reach: Mutex<HashMap<String, UrlReach>>,
 }
 
-/// What an op does to this node (MESHES.md §capabilities).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Capability {
-    Observe,
-    Control,
-    Spawn,
-    Trust,
-}
-
-/// Classify a mesh op. Anything not listed as a read is control.
-pub fn op_capability(op: &str) -> Capability {
-    match op {
-        "transcript"
-        | "activities"
-        | "workflow"
-        | "repo_export_preflight"
-        | "subagent"
-        | "artifacts"
-        | "file_stat"
-        | "file_read"
-        | "file_list"
-        | "file_find"
-        | "file_recent"
-        | "runtime"
-        | "context"
-        | "bookmarks"
-        | "plugins_effective"
-        | "boards"
-        | "project_files"
-        | "project_work"
-        | "project_blob"
-        | "project_activity"
-        | "plugin_registry"
-        | "plugins_registry_view"
-        | "plugins_status"
-        | "templates"
-        | "skills"
-        | "needs"
-        | "operator_mail"
-        | "dm_pairs"
-        | "dm_log"
-        | "node_repos"
-        | "node_sessions"
-        | "session_preview"
-        | "history"
-        | "node_update_status"
-        | "node_autostart"
-        | "node_logs"
-        | "signin_status"
-        | "adoptions"
-        | "usage"
-        | "fleet_activities"
-        | "notices"
-        | "memory_files"
-        | "memory_conflicts"
-        | "replica_offsets"
-        | "session_spec"
-        | "session_preflight"
-        | "node_preflight_target"
-        | "harness_defaults"
-        | "mcp_list"
-        | "processes"
-        | "search"
-        | "sub"
-        | "project_links"
-        | "queue_list"
-        | "changes"
-        | "changes_diff"
-        | "http"
-        | "cert_renew" => Capability::Observe,
-        "spawn" | "template_spawn" => Capability::Spawn,
-        "adoption"
-        | "node_repo_skip"
-        | "node_repo_add"
-        | "fs_mkdir"
-        | "served_root"
-        | "repo_import_preflight"
-        | "repo_import"
-        | "transfer_start"
-        | "transfer_install"
-        | "project_link_add"
-        | "worktree_add"
-        | "worktree_remove"
-        // Signing a node in changes which account its agents use: at
-        // least as guarded as a permission prompt, and on the fleet trail
-        // (PROPOSALS-2026-12-I §I2).
-        | "signin_start"
-        | "signin_code"
-        | "signin_cancel"
-        // Runs an agent in another folder (PROPOSALS-2026-12-I §I4).
-        | "move_repo" => Capability::Trust,
-        _ => Capability::Control,
-    }
-}
+/// What an op does to this node: the old mesh policy classes, now kept
+/// in the authorization table (authz.rs).
+pub use crate::authz::Capability;
 
 /// Reachability memory for one dial URL.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -2435,22 +2344,28 @@ async fn link_loop(
                 let inner = inner.clone();
                 let mesh = mesh.clone();
                 let peer = peer.to_owned();
-                // The capability layer (MESHES.md): what this peer's mesh
-                // policy grants, checked before dispatch; spawn/trust from a
-                // peer is audited on the fleet trail.
-                let cap = op_capability(&op);
-                if !mesh.allows(&peer, cap) {
-                    let m = mesh.mesh_of_peer(&peer).unwrap_or_default();
-                    let reply = json!({ "t": "api_res", "id": id, "ok": false,
-                        "error": format!("forbidden: {cap:?} not granted to mesh '{m}' here (policy {})", mesh.policy_of(&m)) });
+                // The authorization table (authz.rs, PROPOSALS-2026-12-I
+                // Part 2 §5.3): what this op needs, checked for the caller
+                // the link proves before dispatch. An op with no entry is
+                // refused. Spawn and trust from a peer are on the fleet
+                // trail.
+                let caller = crate::caller::for_peer(&inner, &peer, mesh.is_console(&peer));
+                let need = crate::authz::op_need(&op);
+                let verdict = match need {
+                    None => Err(format!("forbidden: unknown op '{op}'")),
+                    Some(n) => crate::authz::allowed(&inner, n, &caller),
+                };
+                if let Err(e) = verdict {
+                    let reply = json!({ "t": "api_res", "id": id, "ok": false, "error": e });
                     let _ = mesh.send_to(&peer, &reply);
                     continue;
                 }
-                if matches!(cap, Capability::Spawn | Capability::Trust) {
+                let need = need.expect("checked above");
+                if matches!(need.class, Capability::Spawn | Capability::Trust) {
                     let _ = inner.store.record_event(
                         "node",
                         "remote_control",
-                        json!({ "peer": peer, "mesh": mesh.mesh_of_peer(&peer), "op": op, "agent": agent }),
+                        json!({ "peer": peer, "mesh": mesh.mesh_of_peer(&peer), "op": op, "agent": agent, "by": caller.by() }),
                     );
                 }
                 tokio::spawn(async move {
@@ -2458,18 +2373,20 @@ async fn link_loop(
                     // its mesh is allowed to; checked before and after.
                     let peer_mesh = mesh.mesh_of_peer(&peer).unwrap_or_else(|| mesh.mesh_name());
                     // The caller is the peer node, speaking for its owner
-                    // (PROPOSALS-2026-12-I Part 2 §5.2).
-                    // A console's op is served here, for the console's person.
-                    let caller = crate::caller::for_peer(&inner, &peer, mesh.is_console(&peer));
+                    // (PROPOSALS-2026-12-I Part 2 §5.2), or a console, whose
+                    // op is served here for the console's person.
                     let res = match exposure_precheck(&inner, &peer_mesh, &op, &agent, &body) {
                         Err(e) => Err(e),
                         Ok(()) => crate::caller::scope(
-                            caller,
+                            caller.clone(),
                             serve_api_req(&inner, &peer, &op, &agent, body),
                         )
                         .await
                         .map(|v| exposure_filter(&inner, &peer_mesh, &op, v)),
                     };
+                    if res.is_ok() && need.trust() {
+                        crate::authz::trust_done(&inner, &caller, &op, &agent, None);
+                    }
                     let reply = match res {
                         Ok(body) => json!({ "t": "api_res", "id": id, "ok": true, "body": body }),
                         Err(e) => {
@@ -2974,13 +2891,11 @@ async fn serve_api_req(
         "fleet_activities" => Ok(json!(crate::node::fleet_activities(&node.inner))),
         "http" => {
             // A console peer's request, dispatched into this node's own
-            // router (RELAY.md §11). Only /api/ paths; the gateway sets the
-            // node token, since the link already authenticated the caller.
-            // The router has no per-route capability checks, so this op is
-            // the operator's own console only: a console of this node's
-            // primary mesh (full policy). It was classed a read and served
-            // any peer, so an observe-only mesh's member could POST to any
-            // route (the 2026-10 quality pass).
+            // router (RELAY.md §11). Only /api/ paths; the gateway names
+            // the console, and the route middleware checks the matched
+            // route against the authorization table for the console's
+            // person (authz.rs, Part 2 §5.3). Consoles of this node's
+            // primary mesh only: another mesh's console uses ops.
             let primary = node.inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
             let peer_mesh = node.inner.mesh().and_then(|m| m.mesh_of_peer(peer));
             let console = node.inner.mesh().is_some_and(|m| m.is_console(peer));
@@ -3374,6 +3289,7 @@ async fn serve_api_req(
             Ok(json!({
                 "prompts": prompts, "inbox": inbox, "adoptions": adoptions,
                 "memory": crate::memory::conflicts(inner),
+                "trust": crate::authz::trust_unseen(inner),
             }))
         }
         "operator_mail" => {
@@ -3968,6 +3884,18 @@ async fn serve_api_req(
         "signin_cancel" => {
             let id = body.get("id").and_then(|i| i.as_str()).unwrap_or_default();
             Ok(json!({ "job": crate::signin::cancel(inner, id)? }))
+        }
+        "signin_confirm" => {
+            let harness = body
+                .get("harness")
+                .and_then(|i| i.as_str())
+                .unwrap_or("claude");
+            crate::signin::confirm(inner, harness)?;
+            Ok(json!({ "ok": true }))
+        }
+        "trust_seen" => {
+            crate::authz::mark_trust_seen(inner);
+            Ok(json!({ "ok": true }))
         }
         "node_autostart" => Ok(crate::servicing::autostart_json(inner)),
         "node_autostart_set" => {
@@ -5133,14 +5061,50 @@ fn start_relay_link(
 mod capability_tests {
     use super::*;
 
+    /// Every op `serve_api_req` serves has an entry in the authorization
+    /// table (authz.rs), so none is refused as unknown, and none is served
+    /// unchecked.
     #[test]
-    fn ops_are_classed() {
-        assert_eq!(op_capability("transcript"), Capability::Observe);
-        assert_eq!(op_capability("http"), Capability::Observe);
-        assert_eq!(op_capability("message"), Capability::Control);
-        assert_eq!(op_capability("spawn"), Capability::Spawn);
-        assert_eq!(op_capability("adoption"), Capability::Trust);
-        assert_eq!(op_capability("something_new"), Capability::Control);
+    fn every_op_has_an_authorization_entry() {
+        let src = include_str!("federation.rs");
+        let start = src.find("async fn serve_api_req(").unwrap();
+        let body = &src[start..];
+        let end = body.find("\n}\n").unwrap();
+        let mut ops = Vec::new();
+        let mut pending = String::new();
+        for line in body[..end].lines() {
+            let arm = line.starts_with("        \"") || line.starts_with("        | \"");
+            if arm
+                || (!pending.is_empty()
+                    && line.starts_with("        ")
+                    && !line.starts_with("         "))
+            {
+                pending.push_str(line);
+                if let Some(pat) = pending
+                    .split("=>")
+                    .next()
+                    .filter(|_| pending.contains("=>"))
+                {
+                    for part in pat.split('"').skip(1).step_by(2) {
+                        ops.push(part.to_owned());
+                    }
+                    pending.clear();
+                }
+            } else {
+                pending.clear();
+            }
+        }
+        assert!(ops.len() > 100, "found only {} ops", ops.len());
+        for op in ops
+            .iter()
+            .map(String::as_str)
+            .chain(crate::transfer::OPS.iter().copied())
+        {
+            assert!(
+                crate::authz::op_need(op).is_some(),
+                "op '{op}' has no entry in authz.rs"
+            );
+        }
     }
 
     #[test]
@@ -5176,6 +5140,54 @@ mod capability_tests {
         // A "console-" name in an observe-policy mesh: reads only.
         assert!(st.allows("console-evil", Capability::Observe));
         assert!(!st.allows("console-evil", Capability::Control));
+        // The same through the authorization table (Part 2 §5.3): a console
+        // acts as its person. The owner's console may do everything the
+        // API offers, trust-class ops included; the shell-only steps stay
+        // shell-only.
+        use crate::authz::{check, op_need, route_need};
+        let phone = crate::caller::Caller {
+            console: Some("console-phone".into()),
+            owner: true,
+            node: "me".into(),
+            ..Default::default()
+        };
+        let home = st.policy_of("home");
+        for op in [
+            "spawn",
+            "template_spawn",
+            "signin_start",
+            "move_repo",
+            "message",
+        ] {
+            assert!(check(op_need(op).unwrap(), &phone, &home).is_ok(), "{op}");
+        }
+        assert!(check(route_need("POST", "/mesh/people").unwrap(), &phone, &home).is_err());
+        // Another mesh's console takes that mesh's policy: reads only.
+        let evil = crate::caller::Caller {
+            console: Some("console-evil".into()),
+            owner: false,
+            node: "me".into(),
+            ..Default::default()
+        };
+        let work = st.policy_of("work");
+        assert!(check(op_need("transcript").unwrap(), &evil, &work).is_ok());
+        assert!(check(op_need("message").unwrap(), &evil, &work).is_err());
+        assert!(check(op_need("http").unwrap(), &evil, &work).is_ok());
+        assert!(check(
+            route_need("POST", "/agents/{name}/message").unwrap(),
+            &evil,
+            &work
+        )
+        .is_err());
+        // Another person's console on an upgraded mesh: mesh-member
+        // entries only until role lists (T5), and never node-scoped writes.
+        let ana = crate::caller::Caller {
+            owner: false,
+            ..evil.clone()
+        };
+        assert!(check(route_need("GET", "/mesh").unwrap(), &ana, "roles").is_ok());
+        assert!(check(route_need("PUT", "/settings").unwrap(), &ana, "roles").is_err());
+        assert!(check(op_need("spawn").unwrap(), &ana, "roles").is_err());
     }
 
     #[test]

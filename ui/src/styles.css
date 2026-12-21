@@ -1014,9 +1014,11 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .signin-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .signin-row .spacer { flex: 1; }
 .signin-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sig-idle); flex: none; }
-.signin-out .signin-dot { background: var(--sig-error); }
+.signin-out .signin-dot,
+.signin-held .signin-dot { background: var(--sig-error); }
 .signin-ending .signin-dot { background: var(--sig-notice); }
-.signin-out .mono-meta { color: var(--sig-error); }
+.signin-out .mono-meta,
+.signin-held .mono-meta { color: var(--sig-error); }
 .signin-ending .mono-meta { color: var(--sig-notice); }
 .signin-dialog { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; max-width: 520px; }
 .signin-dialog p { margin: 0; }

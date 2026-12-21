@@ -6,7 +6,7 @@
 // leaves the node, and neither the address nor the code is kept.
 
 import { useEffect, useState } from "react";
-import { api, type SignInJob, type SignInStatus } from "./api";
+import { api, type Notice, type SignInJob, type SignInStatus } from "./api";
 import { Modal } from "./channels";
 
 /** "Claude", "Codex". */
@@ -25,8 +25,9 @@ function inTime(at: number): string {
 /** Ending within three days: the node raises a notice from then. */
 export const WARN_SECS = 3 * 86400;
 
-export function signInLevel(st: SignInStatus): "out" | "ending" | "ok" {
+export function signInLevel(st: SignInStatus): "out" | "held" | "ending" | "ok" {
   if (!st.signed_in) return "out";
+  if (st.held_from) return "held";
   if (st.ends_at != null && st.ends_at - Date.now() / 1000 < WARN_SECS) return "ending";
   return "ok";
 }
@@ -34,13 +35,14 @@ export function signInLevel(st: SignInStatus): "out" | "ending" | "ok" {
 /** "signed in · ends in 16d 4h" / "not signed in". */
 export function signInWords(st: SignInStatus): string {
   if (!st.signed_in) return "not signed in";
+  if (st.held_from) return `signed in to ${st.account ?? "another account"} · waits for you`;
   if (st.ends_at == null) return "signed in";
   if (st.ends_at <= Date.now() / 1000) return "sign-in ended";
   return `signed in · ends ${inTime(st.ends_at)}`;
 }
 
 function signInTitle(st: SignInStatus): string {
-  const how = [st.method, st.plan].filter(Boolean).join(", ");
+  const how = [st.account, st.method, st.plan].filter(Boolean).join(", ");
   const when = st.ends_at ? `\nEnds ${new Date(st.ends_at * 1000).toLocaleString()}.` : "";
   return `${runtimeName(st.harness)}${how ? ` (${how})` : ""}${when}\nChecked ${new Date(st.checked_at * 1000).toLocaleTimeString()}.`;
 }
@@ -58,6 +60,7 @@ export function SignInRows({ node, list, self, onSignIn }: { node: string; list:
             <span>{runtimeName(st.harness)}</span>
             <span className="mono-meta">{signInWords(st)}</span>
             <span className="spacer" />
+            {lv === "held" && <ConfirmAccount node={node} self={self} st={st} />}
             <button
               className={`btn sm${lv === "ok" ? " ghost" : ""}`}
               onClick={() => onSignIn(st.harness)}
@@ -68,6 +71,38 @@ export function SignInRows({ node, list, self, onSignIn }: { node: string; list:
           </div>
         );
       })}
+    </>
+  );
+}
+
+/** Confirm the account a console signed a node in to, so its agents carry
+ * on (PROPOSALS-2026-12-I Part 2 §5.3). */
+export function ConfirmAccount({ node, self, st, onDone }: { node: string; self: boolean; st: SignInStatus; onDone?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const confirm = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.signinConfirm(self ? undefined : node, st.harness);
+      onDone?.();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {err && <span className="error-text">{err}</span>}
+      <button
+        className="btn primary sm"
+        disabled={busy}
+        onClick={() => void confirm()}
+        title={`Let the agents on ${self ? "this node" : node} work with ${st.account ?? "the new account"}. To go back to ${st.held_from}, sign in again with it instead.`}
+      >
+        {busy ? "confirming…" : "confirm account"}
+      </button>
     </>
   );
 }
@@ -211,7 +246,7 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
         {job?.state === "done" && (
           <>
             <p>
-              {who} is signed in on {where}. Agents the sign-in paused continue.
+              {who} is signed in on {where}. Agents the sign-in paused continue, unless the account changed: then they wait until you confirm it.
             </p>
             <div className="signin-actions">
               <button className="btn primary sm" onClick={onClose}>Done</button>
@@ -234,21 +269,55 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
 }
 
 /** Now → Needs you: a node whose sign-in ended or ends soon. */
-export function SignInCard({ st }: { st: SignInStatus & { node: string; self: boolean } }) {
+export function SignInCard({ st, onDone }: { st: SignInStatus & { node: string; self: boolean }; onDone?: () => void }) {
   const [open, setOpen] = useState(false);
   const lv = signInLevel(st);
   const where = st.self ? "this node" : st.node;
   return (
     <div className="need-card need-cue" style={{ flexWrap: "wrap" }}>
-      <span className="chip mono" style={{ color: lv === "out" ? "var(--sig-error)" : "var(--sig-normal)" }}>sign-in</span>
+      <span className="chip mono" style={{ color: lv === "out" || lv === "held" ? "var(--sig-error)" : "var(--sig-normal)" }}>sign-in</span>
       <span>
         {lv === "out"
           ? `${runtimeName(st.harness)} isn't signed in on ${where}. Its agents there can't work until you sign in.`
-          : `${runtimeName(st.harness)}'s sign-in on ${where} ${signInWords(st).replace("signed in · ", "")}.`}
+          : lv === "held"
+            ? `A console signed ${where} in to ${st.account ?? "another account"}, not ${st.held_from}. Its ${runtimeName(st.harness)} agents start no turn until you confirm the account.`
+            : `${runtimeName(st.harness)}'s sign-in on ${where} ${signInWords(st).replace("signed in · ", "")}.`}
       </span>
       <span style={{ flex: 1 }} />
+      {lv === "held" && <ConfirmAccount node={st.node} self={st.self} st={st} onDone={onDone} />}
       <button className="btn sm" onClick={() => setOpen(true)}>sign in</button>
       {open && <SignInDialog node={st.node} self={st.self} harness={st.harness} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+/** Now → Needs you: trust-class actions done from a console (Part 2
+ * §5.3), so a quiet change from a lost console can't go unnoticed. */
+export function TrustCard({ list, onDone }: { list: Notice[]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  if (list.length === 0) return null;
+  const dismiss = async () => {
+    setBusy(true);
+    try {
+      await api.trustSeen();
+    } finally {
+      setBusy(false);
+      onDone();
+    }
+  };
+  return (
+    <div className="need-card need-cue" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
+      <span className="chip mono">console</span>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
+        {list.slice(-5).map((n) => (
+          <span key={`${n.node ?? ""}:${n.id}`} title={n.body ?? undefined}>
+            {n.title} <span className="mono-meta">{new Date(n.ts * 1000).toLocaleString()}</span>
+          </span>
+        ))}
+        {list.length > 5 && <span className="mono-meta">and {list.length - 5} more</span>}
+        <span className="mono-meta">If you didn't do this, remove that console with `aspen mesh consoles remove`.</span>
+      </div>
+      <button className="btn sm" disabled={busy} onClick={() => void dismiss()}>that was me</button>
     </div>
   );
 }

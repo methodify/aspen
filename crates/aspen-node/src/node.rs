@@ -1097,7 +1097,7 @@ fn spawn_boundary_guard(inner: Arc<NodeInner>, sess: Arc<ManagedSession>, turn_s
             .into_iter()
             .filter(|i| i.acked_at.is_none() && i.source != "boundary")
             .collect();
-        if held.is_empty() {
+        if held.is_empty() || crate::signin::hold(&inner, sess.harness.as_str()).is_some() {
             return;
         }
         let n = held.len();
@@ -2760,6 +2760,9 @@ impl Node {
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
+        // A console signed the node in to another account: no turn until
+        // the owner confirms it (PROPOSALS-2026-12-I Part 2 §5.3).
+        crate::signin::gate(&self.inner, sess.harness.as_str(), name)?;
         if !attachments.is_empty() {
             let sid = self
                 .agent_row(name)?
@@ -4575,6 +4578,10 @@ impl Node {
             });
         }
         let started = std::time::Instant::now();
+        if let Err(e) = crate::signin::gate(&self.inner, sess.harness.as_str(), &sess.name) {
+            sess.recap.lock().unwrap().take();
+            return Err(e);
+        }
         if let Err(e) = sess.handle.send_user("/recap".to_owned()).await {
             sess.recap.lock().unwrap().take();
             return Err(e);

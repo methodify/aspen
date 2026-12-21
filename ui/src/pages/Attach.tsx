@@ -67,7 +67,7 @@ export default function Attach() {
         {hosted && <div className="stage-head" style={{ padding: 0 }}><span className="label">Setting up: {activeProfile() ? profileName(activeProfile()!) : "this mesh"}</span></div>}
         <Connections relay={cfg.relay} node={cfg.node} certified={!!id?.cert} />
         <p className="dim" style={{ maxWidth: "80ch" }}>
-          Use this page to reach a node you cannot dial directly. This browser keeps its own keypair, and the mesh root certifies it once. After that, every console request goes through the relay to the node you attach to, encrypted end to end so the relay cannot read it. A console peer can read and control agents, but it cannot start agents or change mesh trust.
+          Use this page to reach a node you cannot dial directly. This browser keeps its own keypair, and the mesh root certifies it once. After that, every console request goes through the relay to the node you attach to, encrypted end to end so the relay cannot read it. The console acts as the person it is certified for: your own console can do everything the node offers, and your other consoles hear of sign-ins and other trust-class actions.
         </p>
         <ErrorBar error={err ?? tunnel.error} />
 

@@ -260,6 +260,7 @@ pub async fn serve(
         .route("/signin/start", post(post_signin_start))
         .route("/signin/code", post(post_signin_code))
         .route("/signin/cancel", post(post_signin_cancel))
+        .route("/signin/confirm", post(post_signin_confirm))
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
         .route("/mesh/people", get(get_mesh_people).post(post_mesh_people))
@@ -396,6 +397,13 @@ pub async fn serve(
         .route("/console/token", post(post_console_token))
         .route("/mesh/{node}/console-token", post(post_peer_console_token))
         .route("/tls/root.crt", get(get_tls_root))
+        // The authorization table on every matched route (authz.rs; Part 2
+        // §5.3). Runs inside the auth middleware below, so the caller is
+        // known.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            authz_middleware,
+        ))
         .with_state(state.clone());
 
     let api = api
@@ -1806,6 +1814,100 @@ async fn auth_middleware(
     }
 }
 
+/// The authorization table on the matched route (aspen_node::authz;
+/// PROPOSALS-2026-12-I Part 2 §5.3). A route with no entry is refused. A
+/// trust-class route that succeeds for a console raises the notice every
+/// other console of the owner sees.
+async fn authz_middleware(
+    State(s): S,
+    matched: Option<axum::extract::MatchedPath>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use aspen_node::authz;
+    let method = req.method().as_str().to_owned();
+    let template = matched
+        .as_ref()
+        .map(|m| {
+            m.as_str()
+                .strip_prefix("/api")
+                .unwrap_or(m.as_str())
+                .to_owned()
+        })
+        .unwrap_or_default();
+    let Some(need) = authz::route_need(&method, &template) else {
+        tracing::warn!(%method, %template, "route with no authorization entry refused");
+        return err(
+            StatusCode::FORBIDDEN,
+            format!("forbidden: {method} {template} has no entry in the authorization table"),
+        )
+        .into_response();
+    };
+    let caller =
+        aspen_node::caller::current().unwrap_or_else(|| aspen_node::caller::local(&s.node.inner));
+    if let Err(e) = authz::allowed(&s.node.inner, need, &caller) {
+        return err(StatusCode::FORBIDDEN, e).into_response();
+    }
+    if !need.trust() || caller.console.is_none() {
+        return next.run(req).await;
+    }
+    // A trust-class route from a console: read which node and agent it is
+    // about, then tell the owner's other consoles once it succeeds.
+    let agent = path_param(&template, req.uri().path(), "{name}")
+        .map(|a| fold_self(&s, &a))
+        .unwrap_or_default();
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(_) => {
+            return err(StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
+        }
+    };
+    let target = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|v| v.get("node").and_then(|n| n.as_str()).map(str::to_owned))
+        .filter(|n| !is_self_node(&s, n));
+    let req = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
+    let res = next.run(req).await;
+    if res.status().is_success() {
+        authz::trust_done(
+            &s.node.inner,
+            &caller,
+            &format!("{method} {template}"),
+            &agent,
+            target.as_deref(),
+        );
+    }
+    res
+}
+
+/// The value of `param` (like `{name}`) in `path`, by its place in
+/// `template`, percent-decoded.
+fn path_param(template: &str, path: &str, param: &str) -> Option<String> {
+    let path = path.strip_prefix("/api").unwrap_or(path);
+    let i = template.split('/').position(|seg| seg == param)?;
+    let raw = path.split('/').nth(i)?.as_bytes();
+    let mut out = Vec::with_capacity(raw.len());
+    let mut k = 0;
+    while k < raw.len() {
+        let hex = raw
+            .get(k + 1..k + 3)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (raw[k], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                k += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                k += 1;
+            }
+        }
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// Serve `req` as its caller (PROPOSALS-2026-12-I Part 2 §5.2): a console
 /// that came over its link or with a minted token, or the node's own token
 /// and the CLI. Code below reads it with `aspen_node::caller::current`.
@@ -2164,6 +2266,20 @@ async fn post_signin_code(State(s): S, Json(b): Json<SignInBody>) -> impl IntoRe
     }
     match aspen_node::signin::submit_code(&s.node.inner, &id, &code).await {
         Ok(job) => Json(json!({ "job": job })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/signin/confirm {node?, harness?}: the owner confirms the
+/// account a console signed the node in to, and its agents carry on
+/// (PROPOSALS-2026-12-I Part 2 §5.3).
+async fn post_signin_confirm(State(s): S, Json(b): Json<SignInBody>) -> impl IntoResponse {
+    let harness = b.harness.clone().unwrap_or_else(|| "claude".into());
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "signin_confirm", json!({ "harness": harness })).await;
+    }
+    match aspen_node::signin::confirm(&s.node.inner, &harness) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
 }
@@ -6165,8 +6281,15 @@ async fn fanout(
     };
     // Linked peers are asked; a known peer that is away keeps its last
     // answer and is named as not answering (its mail does not vanish).
-    let linked: std::collections::HashSet<String> =
-        mesh.links.lock().unwrap().keys().cloned().collect();
+    // Consoles hold no mail and answer no ops.
+    let linked: std::collections::HashSet<String> = mesh
+        .links
+        .lock()
+        .unwrap()
+        .keys()
+        .filter(|p| !mesh.is_console(p))
+        .cloned()
+        .collect();
     let mut peers: Vec<String> = linked.iter().cloned().collect();
     for p in mesh.peers() {
         let n = p.cert.node;
@@ -6419,6 +6542,8 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
             v
         })
         .collect();
+    // Trust-class ops done from a console (Part 2 §5.3), until dismissed.
+    let mut trust: Vec<Value> = aspen_node::authz::trust_unseen(&s.node.inner);
     // Every peer at once, each answer kept (PROPOSALS-2026-11-D §D-2):
     // asked one after another with 5 s each, a slow peer held the page.
     let parts = fanout(
@@ -6469,7 +6594,16 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
                 memory.push(m);
             }
         }
+        if let Some(ts) = v.get("trust").and_then(|m| m.as_array()) {
+            trust.extend(ts.iter().cloned());
+        }
     }
+    trust.sort_by(|a, b| {
+        a["ts"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&b["ts"].as_f64().unwrap_or(0.0))
+    });
     let nodes = nodes_status(&s, &parts);
     // Sign-ins that need a person: ended, or ending within the warning
     // window, on any node (from the roster; PROPOSALS-2026-12-I §I2).
@@ -6481,7 +6615,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
             let ending = st
                 .ends_at
                 .is_some_and(|at| at - now < aspen_node::signin::WARN_SECS);
-            if !st.signed_in || ending {
+            if !st.signed_in || ending || st.held_from.is_some() {
                 let mut v = serde_json::to_value(&st).unwrap_or_default();
                 v["node"] = Value::String(node.clone());
                 v["self"] = Value::Bool(node == me);
@@ -6490,7 +6624,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "nodes": nodes }))
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "trust": trust, "nodes": nodes }))
         .into_response()
 }
 
@@ -7215,6 +7349,10 @@ struct NeedsReadBody {
     /// every linked peer too).
     #[serde(default)]
     node: Option<String>,
+    /// Dismiss the trust-class cards instead (Part 2 §5.3): on `node`, or
+    /// on every node when absent.
+    #[serde(default)]
+    trust: bool,
 }
 
 /// POST /api/needs/read {ids?, node?} — mark the operator's mail read:
@@ -7223,6 +7361,34 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
     let Json(b) = body.unwrap_or_default();
     let store = &s.node.inner.store;
     let local = b.node.as_deref().is_none_or(|n| is_self_node(&s, n));
+    if b.trust {
+        if local {
+            aspen_node::authz::mark_trust_seen(&s.node.inner);
+        }
+        if let Some(mesh) = s.node.inner.mesh() {
+            let peers: Vec<String> = match &b.node {
+                Some(n) if !local => vec![n.clone()],
+                Some(_) => vec![],
+                None => mesh
+                    .up_peers()
+                    .into_iter()
+                    .filter(|p| !mesh.is_console(p))
+                    .collect(),
+            };
+            for peer in peers {
+                let _ = mesh
+                    .api_call(
+                        &peer,
+                        "trust_seen",
+                        "",
+                        json!({}),
+                        std::time::Duration::from_secs(5),
+                    )
+                    .await;
+            }
+        }
+        return Json(json!({})).into_response();
+    }
     if local {
         if let Ok(rows) = store.pending_for("operator") {
             let ids: Vec<i64> = rows
@@ -9213,5 +9379,109 @@ mod loopback_tests {
         ] {
             assert!(!is_loopback_host(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod authz_route_tests {
+    /// Every route the router serves, by method and template, read from
+    /// this file: the `.route(...)` calls of the API router.
+    fn routes() -> Vec<(String, String)> {
+        let src = include_str!("api.rs");
+        let start = src.find("let api = Router::new()").unwrap();
+        let end = start + src[start..].find(".with_state(state.clone());").unwrap();
+        let block = &src[start..end];
+        // Drop line comments so a commented-out route isn't counted.
+        let block: String = block
+            .lines()
+            .map(|l| match l.find("//") {
+                Some(i) if !l[..i].contains('"') => &l[..i],
+                _ => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut out = Vec::new();
+        let mut rest = block.as_str();
+        while let Some(i) = rest.find(".route(") {
+            rest = &rest[i + ".route(".len()..];
+            // The call's own text, to its closing parenthesis.
+            let mut depth = 1;
+            let mut end = 0;
+            for (k, c) in rest.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = k;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let call = &rest[..end];
+            let path = call.split('"').nth(1).expect("a route path").to_owned();
+            let handlers = &call[call.find(',').unwrap()..];
+            let mut any = false;
+            for (word, method) in [
+                ("get(", "GET"),
+                ("post(", "POST"),
+                ("put(", "PUT"),
+                ("delete(", "DELETE"),
+                ("patch(", "PATCH"),
+            ] {
+                let hit = handlers.match_indices(word).any(|(k, _)| {
+                    let before = handlers[..k].chars().last();
+                    !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                });
+                if hit {
+                    out.push((method.to_owned(), path.clone()));
+                    any = true;
+                }
+            }
+            assert!(any, "no method found for route {path}");
+            rest = &rest[end..];
+        }
+        out
+    }
+
+    #[test]
+    fn every_route_has_an_authorization_entry() {
+        let routes = routes();
+        assert!(routes.len() > 200, "found only {} routes", routes.len());
+        let missing: Vec<String> = routes
+            .iter()
+            .filter(|(m, p)| aspen_node::authz::route_need(m, p).is_none())
+            .map(|(m, p)| format!("{m} {p}"))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "no entry in aspen_node::authz::ROUTES, so these are refused: {missing:?}"
+        );
+        // And the table names no route the router doesn't serve.
+        let stale: Vec<String> = aspen_node::authz::ROUTES
+            .iter()
+            .filter(|(m, p, _)| !routes.iter().any(|(rm, rp)| rm == m && rp == p))
+            .map(|(m, p, _)| format!("{m} {p}"))
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "authz.rs lists routes the router doesn't serve: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn path_params_are_read_by_place() {
+        assert_eq!(
+            super::path_param(
+                "/agents/{name}/move-repo",
+                "/api/agents/main%40hub%40j3/move-repo",
+                "{name}"
+            )
+            .as_deref(),
+            Some("main@hub@j3")
+        );
+        assert_eq!(super::path_param("/repos", "/api/repos", "{name}"), None);
     }
 }

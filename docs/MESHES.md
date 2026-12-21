@@ -68,22 +68,70 @@ logs, links, adoptions) are likewise the primary mesh's.
 
 ## 4. Capabilities
 
-Every op is classed `observe` (transcripts, activities, artifacts,
-files, runtime, boards, registry, templates, needs, repo and session
-listings, history, usage, notices, replica offsets, preflight, event
-subscriptions, `http`), `spawn` (`spawn`, `template_spawn`), `trust`
-(`adoption`, `node_repo_skip`), or `control` (everything else). A mesh's
-**policy** says what its peers get here: `full` — all four, the default
-for the primary mesh; `observe` — reads only, the default for a mesh
-joined second. `aspen mesh policy <mesh> full|observe` changes it. The
-guard runs before dispatch (`forbidden: Control not granted to mesh
-'work' here (policy observe)`), bus rows from an observe-only peer are
-dropped, and every `spawn`/`trust` op from any peer is recorded on the
-fleet trail as `remote_control {peer, mesh, op, agent}`. A console peer
-(RELAY.md §11) gets what its mesh's policy grants, like any member (a
-`console-` name is not itself a credential). The `http` op, a console's
-passthrough to this node's whole API, serves consoles of the primary mesh
-only; other peers use named ops (v0.49.5).
+**One authorization table** (PROPOSALS-2026-12-I Part 2 T3). Every API
+route, mesh op, and agent tool maps to what it needs, in
+`aspen-node/src/authz.rs`:
+
+| Rule | Who may |
+|---|---|
+| `Project(cap)` | someone with that capability on the project: `read`, `message`, `write`, or `manage` |
+| `OwnAgentOr(cap)` | the caller's own agent, or that capability on its project |
+| `NodeOwner` | the node's owner only |
+| `MeshMember` | anyone the mesh admits |
+| `Shell` | the node's own token from a shell on the machine: `aspen mesh people` and the other shell-only steps |
+
+Four places check it:
+
+- **API routes.** A route middleware looks up the matched route template.
+  A route with no entry is refused, and a test reads the router and fails
+  when a route lacks an entry or the table lists one the router doesn't
+  serve. The `http` op and console tokens come through this middleware.
+- **Ops.** The op dispatcher checks the same table before it serves a
+  peer's or a console's op. An op with no entry is refused, and a test
+  fails when an op `serve_api_req` serves lacks one.
+- **Agent tools.** A tool call is checked as the agent's owner, who is the
+  owner of its node.
+- **Merging replicated records.** Comes with role lists (T5).
+
+The node's owner, from any of their consoles or nodes, may do everything.
+Anyone else gets what their mesh's **policy** allows:
+
+| Policy | Another person or mesh gets |
+|---|---|
+| `roles` (set by `aspen mesh upgrade`) | what their role on the project allows. Role lists come in T5; until then a project with no list allows only the owner, so they get the `MeshMember` entries. Node-scoped writes are never allowed for another person. |
+| `full` (the primary mesh before it upgrades) | everything but starting agents (`spawn`, `template_spawn`), which only the node's owner may do |
+| `observe` (the default for a mesh joined second) | reads only |
+
+Each entry also keeps its old class, `observe`, `control`, `spawn`, or
+`trust`, which is what `full` and `observe` go by. `aspen mesh policy
+<mesh> full|observe|roles` changes a mesh's policy. A refusal says why
+(`forbidden: only this node's owner may do that, not Ana Ruiz`). Bus rows
+from an observe-only peer are dropped, and every `spawn` or `trust` op
+from a peer is recorded on the fleet trail as `remote_control {peer,
+mesh, op, agent, by}`. A console (RELAY.md §11) acts as its person (a
+`console-` name isn't itself a credential). The `http` op, a console's
+way into this node's API, serves consoles of the primary mesh only;
+other peers use named ops.
+
+**Two protections on trust-class ops.** Trust-class entries include
+signing a node in, moving an agent to another repo, adding or skipping
+repos, worktrees, linking a folder to a project, adopting a session, and
+repo imports and transfers.
+
+1. **Every other console hears of it.** A trust-class route or op that a
+   console does raises a `trust_op` notice, for example "@phone started a
+   sign-in on anindor", that every console of the owner sees and that
+   pushes to devices that asked for it. It's also a card in **Needs you**
+   until you dismiss it with **that was me**, and an event on the fleet
+   trail (`trust_op {what, agent, node, by}`).
+2. **A sign-in shows the account.** The node remembers the last account
+   each runtime reported (`signin-accounts.json`). After a console's
+   sign-in, it compares the account `claude auth status` reports with the
+   one before. When it changed, the Mesh page and **Needs you** show the
+   new account, and the node's agents of that runtime start no turn, from
+   chat, the bus, or a queue, until the owner confirms it with **confirm
+   account** (`POST /api/signin/confirm`). Signing back in to the account
+   before ends the hold without a confirmation.
 
 **A node speaks only for itself** (PROPOSALS-2026-12-I Part 2 T1). A bus
 row from peer N, over a link or from a relay mailbox, is stored as

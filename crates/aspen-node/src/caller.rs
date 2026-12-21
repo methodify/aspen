@@ -26,6 +26,9 @@ pub struct Caller {
     /// every console this node serves and every node of its primary mesh
     /// is the owner's.
     pub owner: bool,
+    /// The request came with this node's own token (the CLI, a shell on
+    /// the machine, an agent's tools), not over a link or a console token.
+    pub local: bool,
     /// The node the request came from: this node for the API, the peer
     /// for a peer's op.
     pub node: String,
@@ -91,6 +94,7 @@ pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
     Caller {
         console: None,
         owner,
+        local: false,
         name: if owner {
             owner_name(inner)
         } else {
@@ -108,6 +112,7 @@ pub fn local(inner: &NodeInner) -> Caller {
     Caller {
         console: None,
         owner: true,
+        local: true,
         node: inner.node_name(),
         name: owner_name(inner),
         person: None,
@@ -126,6 +131,7 @@ pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
     Caller {
         console: console.then(|| peer.to_owned()),
         owner,
+        local: false,
         node: if console {
             inner.node_name()
         } else {
@@ -244,6 +250,7 @@ mod tests {
         let c = Caller {
             console: Some("console-x".into()),
             owner: false,
+            local: false,
             node: "mac".into(),
             name: "Ana".into(),
             person: None,
@@ -261,6 +268,7 @@ mod tests {
         let c = Caller {
             console: Some("console-ana".into()),
             owner: false,
+            local: false,
             node: "mac".into(),
             name: "x".into(),
             person: Some(aspen_wire::identity::Person {

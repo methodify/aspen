@@ -24,6 +24,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "exited", label: "exits", hint: "an agent stopped or crashed" },
   { kind: "usage_limit", label: "usage limits", hint: "a usage limit stopped agents until it resets" },
   { kind: "sign_in", label: "sign-in", hint: "a node's model sign-in ended or ends soon" },
+  { kind: "trust_op", label: "console actions", hint: "a console signed a node in, moved an agent to another repo, added a repo, or did another trust-class action" },
   { kind: "work_request", label: "work requests", hint: "a project asked another for work, or a request you sent was answered or closed" },
   { kind: "watch", label: "watchdog", hint: "an agent has been quiet, a tool has run long, the runtime keeps retrying, or an agent exited mid-turn" },
   { kind: "project_quiet", label: "project went quiet", hint: "the last busy agent on a project stopped working" },
@@ -221,6 +222,8 @@ function kindGlyph(kind: string): string {
       return "⏸";
     case "sign_in":
       return "⚿";
+    case "trust_op":
+      return "⚑";
     case "work_request":
       return "⇄";
     case "watch":
@@ -468,7 +471,7 @@ function consoleName(): string {
 }
 
 const PUSH_KINDS_KEY = "aspen.push.kinds";
-const PUSH_DEFAULT = ["question", "permission", "usage_limit", "sign_in", "watch", "project_quiet"];
+const PUSH_DEFAULT = ["question", "permission", "usage_limit", "sign_in", "trust_op", "watch", "project_quiet"];
 function loadPushKinds(): string[] {
   try {
     const raw = localStorage.getItem(scoped(PUSH_KINDS_KEY));

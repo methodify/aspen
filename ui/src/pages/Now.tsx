@@ -38,7 +38,7 @@ import { useHotkeys } from "../hotkeys";
 import { useLiveGate, useTrustedStart } from "../trust";
 import { openNewSession } from "../sessionStart";
 import { AdoptionCard, MemoryConflictCard, NodeChip, PermCard, QuestionCard } from "../needs";
-import { SignInCard } from "../signIn";
+import { SignInCard, TrustCard } from "../signIn";
 import { UpdateCard } from "../servicing";
 import {
   ClassSelect,
@@ -360,8 +360,9 @@ export default function Now() {
       : 0;
   const memoryConflicts = needsPoll.data?.memory?.length ?? 0;
   const signins = needsPoll.data?.signin ?? [];
+  const trustOps = needsPoll.data?.trust ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length;
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + (trustOps.length > 0 ? 1 : 0);
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -427,8 +428,9 @@ export default function Now() {
             <Link className="mono-meta" to="/flow?view=inbox" title="every message to you, read ones too">all mail →</Link>
           </div>
           <UpdateCard />
+          <TrustCard list={trustOps} onDone={() => void needsPoll.refresh()} />
           {signins.map((st) => (
-            <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} />
+            <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
           ))}
           {adoptions.map((a) => (
             <AdoptionCard key={`ad:${a.node ?? ""}:${a.id}`} a={a} onDone={() => void Promise.all([needsPoll.refresh(), refreshAgents()])} />

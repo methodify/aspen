@@ -10,6 +10,7 @@
 pub mod addr;
 pub mod adoption;
 pub mod artifacts;
+pub mod authz;
 pub mod boards;
 pub mod caller;
 pub mod changes;
