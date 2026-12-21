@@ -10,6 +10,7 @@ import { Modal } from "../channels";
 import { MarkdownBody } from "../fileBody";
 import { Segmented } from "../pageHead";
 import { relTime } from "../components";
+import { MentionField } from "../mentions";
 
 type Filter = "ready" | "progress" | "blocked" | "open" | "done";
 
@@ -505,7 +506,8 @@ function WorkRow({
               )}
               {!readOnly && (
                 <div className="work-note-add">
-                  <input
+                  <MentionField
+                    as="input"
                     value={noteText}
                     onChange={(e) => setNoteText(e.target.value)}
                     placeholder="Add a note (kept on the item, with your name and the time)"

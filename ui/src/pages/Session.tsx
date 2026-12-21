@@ -132,6 +132,7 @@ function base64Blob(data: string, type: string): Blob {
   return new Blob([bytes], { type });
 }
 import { AWAY_SECS, CatchUpBar, computeCatchUp, markerOf, readMarker, writeMarker, type SeenMarker } from "./catchUp";
+import { MentionField } from "../mentions";
 
 // ---------------------------------------------------------------------------
 // Transcript reducer (thin shell over the pure module)
@@ -2463,6 +2464,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     },
     { key: "Enter", description: "send (Shift+Enter for a newline)" },
     { key: "/", description: "slash-command autocomplete in the composer" },
+    { key: "@", description: "pick an agent, a person or (with #) a channel to address" },
   ]);
 
   async function stopSession() {
@@ -4022,8 +4024,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         )}
         <QueuePanel name={name} items={queue} setItems={setQueue} paused={!!agent?.summary?.limit} />
         <div className="composer-box">
-        <textarea
-          ref={composerRef}
+        <MentionField
+          ref={composerRef as React.Ref<HTMLTextAreaElement | HTMLInputElement>}
           value={draft}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={composerKeyDown}

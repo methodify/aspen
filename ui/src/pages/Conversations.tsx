@@ -26,6 +26,7 @@ import { Capsule, ClassBadge, ClassSelect, Empty, ErrorBar, MessageRow, relTime 
 import { Icon } from "../icons";
 import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./conversations.css";
+import { MentionField } from "../mentions";
 
 /* ── Shared delivery-state fragment for a BusMessage ────────────────── */
 
@@ -447,7 +448,7 @@ function Thread({ name, allChannels }: { name: string; allChannels: Channel[] })
         )}
         <div className="flow-compose-row">
           <ClassSelect value={cls} onChange={setCls} />
-          <textarea
+          <MentionField
             rows={2}
             placeholder={`message #${name}`}
             value={body}
@@ -593,7 +594,8 @@ function InboxView() {
               {replying === k ? (
                 <div className="need-reply">
                   <ClassSelect value={cls} onChange={setCls} />
-                  <input
+                  <MentionField
+                    as="input"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     placeholder={`reply to @${m.sender}`}
@@ -671,7 +673,7 @@ function DmThread({ a, b }: { a: string; b: string }) {
         <div className="flow-composer">
           <div className="flow-compose-row">
             <ClassSelect value={cls} onChange={setCls} />
-            <textarea
+            <MentionField
               rows={2}
               placeholder={`message @${other} directly`}
               value={body}

@@ -526,7 +526,7 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .table tr.zero td { color: var(--text-dim); }
 
 /* ── The panel: one popover skin (PROPOSALS-2026-09-L.md §2) ─────────── */
-.panel-frame, .artifacts-menu, .notices-menu, .ctx-pop, .ac-pop, .session-menu, .pal-panel {
+.panel-frame, .artifacts-menu, .notices-menu, .ctx-pop, .ac-pop, .mention-pop, .session-menu, .pal-panel {
   background: var(--bg-panel); border: 1px solid var(--line-hi); border-radius: var(--r-md); box-shadow: var(--shadow-panel);
 }
 .panel-frame, .artifacts-menu, .ctx-pop, .session-menu { animation: panel-in var(--dur-normal) var(--ease-seat); }
@@ -1031,3 +1031,47 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .move-repo-memory { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
 .move-repo-plan { display: flex; flex-direction: column; gap: 4px; }
 .move-repo-plan .warn-text { color: var(--sig-notice); }
+
+/* ── @ and # completion in any composer (mentions.tsx) ─────────────── */
+.mention-pop {
+  position: fixed;
+  z-index: 200;
+  width: min(440px, calc(100vw - 16px));
+  max-height: min(40vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: var(--shadow-sheet);
+}
+.mention-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3);
+  min-height: 30px;
+  cursor: pointer;
+  white-space: nowrap;
+  min-width: 0;
+}
+.mention-item.sel { background: var(--bg-strip-2); }
+.mention-item:hover { background: var(--bg-strip); }
+.mention-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--text-dim); }
+.mention-dot.on { background: var(--live); border-color: var(--live); }
+.mention-dot.none { border-color: transparent; }
+.mention-name { color: var(--text-hi); font-weight: 500; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mention-item.sel .mention-name { color: var(--accent); }
+.mention-kind { flex: none; color: var(--text-dim); font-size: 0.68rem; }
+.mention-where {
+  margin-left: auto;
+  color: var(--text-dim);
+  font: 400 0.75rem/1.3 var(--font-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 40%;
+  min-width: 0;
+  text-align: right;
+}
+.mention-foot { padding: var(--sp-1) var(--sp-3); border-top: 1px solid var(--line); font-size: 0.68rem; }
+@media (max-width: 720px) {
+  .mention-foot { display: none; }
+  .mention-item { min-height: 40px; }
+}

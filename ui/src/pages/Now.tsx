@@ -53,6 +53,7 @@ import "./command.css";
 import "./now.css";
 import { WatchLine } from "../watchMark";
 import { fmtElapsed, fmtTokens, meterMax } from "./sessionExtras";
+import { MentionField } from "../mentions";
 
 const FINISHED_WINDOW_S = 30 * 60;
 const LONG_IDLE_S = 2 * 60 * 60;
@@ -454,7 +455,8 @@ export default function Now() {
               {replyMsg === `${m.node ?? ""}:${m.id}` ? (
                 <div className="need-reply">
                   <ClassSelect value={replyClass} onChange={setReplyClass} />
-                  <input
+                  <MentionField
+                    as="input"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}
                     placeholder={`reply to @${m.sender}`}

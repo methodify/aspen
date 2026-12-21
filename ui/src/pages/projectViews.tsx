@@ -13,6 +13,7 @@ import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
+import { MentionField } from "../mentions";
 
 export interface TeamMember {
   agent: string;
@@ -162,7 +163,8 @@ function DecisionsCard({ board, readOnly, onChanged }: { board: Board; readOnly:
       {showOld && old.map((d) => row(d, null))}
       {!readOnly && (
         <div className="brief-compose">
-          <textarea
+          <MentionField
+            project={board.id}
             rows={2}
             value={draft}
             placeholder="A message to every agent on the team, on the project's thread. An idle agent starts a turn when it arrives."
