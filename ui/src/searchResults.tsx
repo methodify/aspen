@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import type { IndexHit, IndexKind } from "./api";
+import type { IndexHit, IndexKind, SearchResult } from "./api";
 import { relTime } from "./components";
 import "./pages/search.css";
 
@@ -126,6 +126,25 @@ export function IndexResults({ results, self, showProject = true }: { results: I
           );
         })}
       </div>
+    </div>
+  );
+}
+
+/** While a streamed search still waits on nodes: which ones, and a way to
+ *  stop waiting and keep what has come. */
+export function SearchWaiting({ res, onStop }: { res: SearchResult | null; onStop: () => void }) {
+  const pending = res && !res.done ? (res.pending ?? []) : [];
+  if (pending.length === 0) return null;
+  const answered = res!.nodes.length;
+  return (
+    <div className="search-waiting mono-meta" role="status">
+      <span>
+        Waiting on {pending.join(", ")}
+        {answered > 0 && ` · ${answered} node${answered === 1 ? "" : "s"} answered`}
+      </span>
+      <button type="button" className="btn ghost sm" onClick={onStop}>
+        stop waiting
+      </button>
     </div>
   );
 }

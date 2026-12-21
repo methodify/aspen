@@ -231,6 +231,10 @@ pub async fn serve(
         .route("/agents/{name}/glance", post(post_glance))
         .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
+        .route(
+            "/search/job/{id}",
+            get(get_search_job).delete(delete_search_job),
+        )
         .route("/agents/{name}/processes", get(get_processes))
         .route("/agents/{name}/processes/stop", post(post_process_stop))
         .route(
@@ -8479,6 +8483,9 @@ struct SearchQuery {
     until: Option<f64>,
     /// Include peers (default true).
     mesh: Option<bool>,
+    /// Answer at once with a job the console polls as nodes answer
+    /// (`GET /api/search/job/{id}`), not the whole answer at the end.
+    stream: Option<bool>,
 }
 
 /// GET /api/search?q=&project=&agent=&kind=&since=&until=&limit= — ranked
@@ -8507,11 +8514,49 @@ async fn get_search(State(s): S, Query(q): Query<SearchQuery>) -> impl IntoRespo
     }
     let started = std::time::Instant::now();
     let needle = p.q.clone();
+    if q.stream == Some(true) {
+        let mut v = aspen_node::search::search_start(&s.node.inner, p, q.mesh.unwrap_or(true));
+        v["q"] = json!(needle);
+        v["self"] = json!(self_node_name(&s));
+        return Json(v).into_response();
+    }
     let mut v = aspen_node::search::search_mesh(&s.node.inner, p, q.mesh.unwrap_or(true)).await;
     v["q"] = json!(needle);
     v["self"] = json!(self_node_name(&s));
     v["took_ms"] = json!(started.elapsed().as_millis() as u64);
     Json(v).into_response()
+}
+
+/// GET /api/search/job/{id} — a streamed search's answer so far: the
+/// merged results, `pending` (nodes not yet answered), and `done`.
+async fn get_search_job(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    match aspen_node::search::search_poll(&id) {
+        Some(mut v) => {
+            v["self"] = json!(self_node_name(&s));
+            Json(v).into_response()
+        }
+        None => err(
+            StatusCode::NOT_FOUND,
+            anyhow::anyhow!("no search {id}; it may have ended"),
+        )
+        .into_response(),
+    }
+}
+
+/// DELETE /api/search/job/{id} — stop waiting on the nodes that haven't
+/// answered; the answer so far, marked done.
+async fn delete_search_job(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    match aspen_node::search::search_cancel(&id) {
+        Some(mut v) => {
+            v["self"] = json!(self_node_name(&s));
+            Json(v).into_response()
+        }
+        None => err(
+            StatusCode::NOT_FOUND,
+            anyhow::anyhow!("no search {id}; it may have ended"),
+        )
+        .into_response(),
+    }
 }
 
 // ---------------------------------------------------------------- history

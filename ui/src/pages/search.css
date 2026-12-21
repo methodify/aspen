@@ -30,3 +30,5 @@ a.search-hit:hover { background: var(--bg-strip); color: var(--text-hi); }
 .index-kind { flex: none; min-width: 74px; justify-content: center; text-align: center; }
 .index-kind.k-decision { color: var(--sig-normal); border-color: var(--sig-normal); }
 .index-kind.k-work { color: var(--sig-info); border-color: var(--sig-info); }
+/* A streamed search still waiting on nodes (searchResults.tsx). */
+.search-waiting { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 2px; }

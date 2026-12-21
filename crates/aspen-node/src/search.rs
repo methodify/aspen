@@ -314,186 +314,329 @@ pub fn search_node(inner: &Arc<NodeInner>, p: &Params) -> Value {
     json!({ "sessions": sessions, "scanned": 0, "results": results, "indexed": true })
 }
 
-/// A search across the mesh: this node's answer and every linked peer's,
-/// merged. Results by rank; sessions one per (home, session), newest first.
-pub async fn search_mesh(inner: &Arc<NodeInner>, p: Params, mesh: bool) -> Value {
-    let limit = p.limit();
-    let me = inner
-        .mesh()
-        .map(|m| m.identity.node.clone())
-        .unwrap_or_else(|| "this node".into());
-    let local = {
-        let (inner, p) = (inner.clone(), p.clone());
-        tokio::task::spawn_blocking(move || search_node(&inner, &p))
-            .await
-            .unwrap_or(Value::Null)
-    };
-    let tag = |mut v: Value, node: &str| {
-        v["node"] = json!(node);
-        v
-    };
-    let mut sessions: Vec<Value> = local["sessions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| tag(v, &me))
-        .collect();
-    let mut results: Vec<Value> = local["results"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|v| tag(v, &me))
-        .collect();
-    let mut scanned = local["scanned"].as_u64().unwrap_or(0);
-    let mut indexed = vec![json!({ "node": me, "indexed": local["indexed"] })];
-    let mut nodes_asked = vec![me.clone()];
-    let mut nodes_failed: Vec<String> = Vec::new();
-    if mesh && p.repo.is_none() {
-        if let Some(m) = inner.mesh() {
-            let calls = m
-                .node_peers()
-                .into_iter()
-                .filter(|peer| m.link_up(&peer.cert.node))
-                .map(|peer| {
-                    let (m, p) = (m.clone(), p.clone());
-                    async move {
-                        let name = peer.cert.node.clone();
-                        let r = m
-                            .api_call(
-                                &name,
-                                "search",
-                                "",
-                                json!(p),
-                                std::time::Duration::from_secs(25),
-                            )
-                            .await
-                            .ok();
-                        (name, r)
-                    }
-                });
-            for (name, r) in futures_util::future::join_all(calls).await {
-                nodes_asked.push(name.clone());
-                let Some(v) = r else {
-                    nodes_failed.push(name);
-                    continue;
-                };
-                scanned += v["scanned"].as_u64().unwrap_or(0);
-                indexed.push(json!({ "node": name, "indexed": v.get("indexed").cloned().unwrap_or(json!(false)) }));
-                // A replica a peer holds of OUR session is ours: the live
-                // copy is here, and the local pass already saw it.
-                let ours = |x: &Value| {
-                    let rep = x["replica"]
-                        .as_bool()
-                        .or_else(|| x["extra"]["replica"].as_bool())
-                        == Some(true);
-                    let home = x["home"].as_str().or_else(|| x["extra"]["home"].as_str());
-                    rep && home == Some(me.as_str())
-                };
-                for sv in v["sessions"].as_array().cloned().unwrap_or_default() {
-                    if !ours(&sv) {
-                        sessions.push(tag(sv, &name));
-                    }
-                }
-                let theirs = v["results"].as_array().cloned();
-                // A peer before the index answers sessions only.
-                let theirs = theirs.unwrap_or_else(|| {
-                    v["sessions"].as_array().cloned().unwrap_or_default().iter().flat_map(|sv| {
-                        sv["hits"].as_array().cloned().unwrap_or_default().into_iter().map(move |h| json!({
-                            "kind": "transcript", "title": sv["title"], "snippet": h["snippet"],
-                            "agent": sv["agent"], "place": h["uuid"], "at": sv["modified"], "rank": 0.0,
-                            "extra": { "session_id": sv["session_id"], "repo": sv["repo"], "repo_handle": sv["repo_handle"],
-                                       "harness": sv["harness"], "replica": sv["replica"], "home": sv["home"],
-                                       "role": h["role"], "timestamp": h["timestamp"] },
-                        }))
-                    }).collect()
-                });
-                for r in theirs {
-                    if !ours(&r) {
-                        results.push(tag(r, &name));
-                    }
-                }
+/// What a mesh search has gathered so far: each node's answer, folded in
+/// as it arrives. `merged` gives the answer the console shows.
+#[derive(Default)]
+struct Gathered {
+    sessions: Vec<Value>,
+    results: Vec<Value>,
+    scanned: u64,
+    indexed: Vec<Value>,
+    nodes: Vec<String>,
+    failed: Vec<String>,
+}
+
+impl Gathered {
+    /// Fold in one node's answer; `None` when it failed or timed out.
+    fn add(&mut self, me: &str, name: &str, answer: Option<Value>) {
+        let tag = |mut v: Value| {
+            v["node"] = json!(name);
+            v
+        };
+        self.nodes.push(name.to_owned());
+        let Some(v) = answer else {
+            self.failed.push(name.to_owned());
+            return;
+        };
+        self.scanned += v["scanned"].as_u64().unwrap_or(0);
+        self.indexed.push(
+            json!({ "node": name, "indexed": v.get("indexed").cloned().unwrap_or(json!(false)) }),
+        );
+        let local = name == me;
+        // A replica a peer holds of OUR session is ours: the live copy is
+        // here, and the local pass already saw it.
+        let ours = |x: &Value| {
+            let rep = x["replica"]
+                .as_bool()
+                .or_else(|| x["extra"]["replica"].as_bool())
+                == Some(true);
+            let home = x["home"].as_str().or_else(|| x["extra"]["home"].as_str());
+            !local && rep && home == Some(me)
+        };
+        for sv in v["sessions"].as_array().cloned().unwrap_or_default() {
+            if !ours(&sv) {
+                self.sessions.push(tag(sv));
+            }
+        }
+        // A peer before the index answers sessions only.
+        let rows = v["results"].as_array().cloned().unwrap_or_else(|| {
+            v["sessions"].as_array().cloned().unwrap_or_default().iter().flat_map(|sv| {
+                sv["hits"].as_array().cloned().unwrap_or_default().into_iter().map(move |h| json!({
+                    "kind": "transcript", "title": sv["title"], "snippet": h["snippet"],
+                    "agent": sv["agent"], "place": h["uuid"], "at": sv["modified"], "rank": 0.0,
+                    "extra": { "session_id": sv["session_id"], "repo": sv["repo"], "repo_handle": sv["repo_handle"],
+                               "harness": sv["harness"], "replica": sv["replica"], "home": sv["home"],
+                               "role": h["role"], "timestamp": h["timestamp"] },
+                }))
+            }).collect()
+        });
+        for r in rows {
+            if !ours(&r) {
+                self.results.push(tag(r));
             }
         }
     }
-    // One row per (home node, session): a replica held elsewhere duplicates
-    // its home's live copy when the home answered.
-    let is_replica = |x: &Value| x["replica"].as_bool().unwrap_or(false);
-    sessions.sort_by(|a, b| {
-        is_replica(a).cmp(&is_replica(b)).then_with(|| {
+
+    /// The answer so far: sessions one per (home, session), newest first;
+    /// results by rank, each row once.
+    fn merged(&self, limit: usize) -> Value {
+        let is_replica = |x: &Value| x["replica"].as_bool().unwrap_or(false);
+        // One row per (home node, session): a replica held elsewhere
+        // duplicates its home's live copy when the home answered.
+        let mut sessions = self.sessions.clone();
+        sessions.sort_by(|a, b| {
+            is_replica(a).cmp(&is_replica(b)).then_with(|| {
+                b["modified"]
+                    .as_f64()
+                    .unwrap_or(0.0)
+                    .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
+            })
+        });
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for sv in sessions {
+            let home = sv["home"]
+                .as_str()
+                .or_else(|| sv["node"].as_str())
+                .unwrap_or("")
+                .to_owned();
+            let sid = sv["session_id"].as_str().unwrap_or("").to_owned();
+            if seen.insert((home, sid)) {
+                out.push(sv);
+            }
+        }
+        out.sort_by(|a, b| {
             b["modified"]
                 .as_f64()
                 .unwrap_or(0.0)
                 .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
+        });
+        out.truncate(limit);
+        // Results: a transcript row once (its live copy before a
+        // replica's), then by rank (bm25: lower is better).
+        let mut results = self.results.clone();
+        results.sort_by(|a, b| is_replica(&a["extra"]).cmp(&is_replica(&b["extra"])));
+        let mut seen = HashSet::new();
+        results.retain(|r| {
+            if r["kind"] == "message" {
+                // A notice goes to each member as its own message: one copy.
+                return seen.insert((
+                    r["kind"].to_string(),
+                    r["agent"].to_string(),
+                    String::new(),
+                    r["snippet"].to_string(),
+                ));
+            }
+            if r["kind"] != "transcript" {
+                // Project rows replicate to every member's node: one copy.
+                return seen.insert((
+                    r["kind"].to_string(),
+                    r["project"].to_string(),
+                    r["place"].to_string(),
+                    r["snippet"].to_string(),
+                ));
+            }
+            let e = &r["extra"];
+            seen.insert((
+                e["home"].to_string(),
+                e["session_id"].to_string(),
+                r["place"].to_string(),
+                String::new(),
+            ))
+        });
+        results.sort_by(|a, b| {
+            a["rank"]
+                .as_f64()
+                .unwrap_or(0.0)
+                .total_cmp(&b["rank"].as_f64().unwrap_or(0.0))
+        });
+        results.truncate(limit);
+        json!({
+            "sessions": out,
+            "results": results,
+            "scanned": self.scanned,
+            "indexed": self.indexed,
+            "nodes": self.nodes,
+            "nodes_failed": self.failed,
         })
-    });
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for sv in sessions {
-        let home = sv["home"]
-            .as_str()
-            .or_else(|| sv["node"].as_str())
-            .unwrap_or("")
-            .to_owned();
-        let sid = sv["session_id"].as_str().unwrap_or("").to_owned();
-        if seen.insert((home, sid)) {
-            out.push(sv);
+    }
+}
+
+type AnswerFut =
+    std::pin::Pin<Box<dyn std::future::Future<Output = (String, Option<Value>)> + Send>>;
+
+/// This node's name in its primary mesh.
+fn me_of(inner: &Arc<NodeInner>) -> String {
+    inner
+        .mesh()
+        .map(|m| m.identity.node.clone())
+        .unwrap_or_else(|| "this node".into())
+}
+
+/// One future per node to ask: this node, then every linked node (never
+/// a console) when `mesh`. Each yields the node's name and its answer.
+fn askers(inner: &Arc<NodeInner>, p: &Params, mesh: bool) -> Vec<AnswerFut> {
+    let me = me_of(inner);
+    let mut v: Vec<AnswerFut> = Vec::new();
+    {
+        let (inner, p, me) = (inner.clone(), p.clone(), me.clone());
+        v.push(Box::pin(async move {
+            let r = tokio::task::spawn_blocking(move || search_node(&inner, &p))
+                .await
+                .ok();
+            (me, r)
+        }));
+    }
+    if mesh && p.repo.is_none() {
+        if let Some(m) = inner.mesh() {
+            for peer in m
+                .node_peers()
+                .into_iter()
+                .filter(|peer| m.link_up(&peer.cert.node))
+            {
+                let (m, p) = (m.clone(), p.clone());
+                v.push(Box::pin(async move {
+                    let name = peer.cert.node.clone();
+                    let r = m
+                        .api_call(
+                            &name,
+                            "search",
+                            "",
+                            json!(p),
+                            std::time::Duration::from_secs(25),
+                        )
+                        .await
+                        .ok();
+                    (name, r)
+                }));
+            }
         }
     }
-    out.sort_by(|a, b| {
-        b["modified"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["modified"].as_f64().unwrap_or(0.0))
-    });
-    out.truncate(limit);
-    // Results: a transcript row once (its live copy before a replica's),
-    // then by rank (bm25: lower is better).
-    results.sort_by(|a, b| is_replica(&a["extra"]).cmp(&is_replica(&b["extra"])));
-    let mut seen = HashSet::new();
-    results.retain(|r| {
-        if r["kind"] == "message" {
-            // A notice goes to each member as its own message: one copy.
-            return seen.insert((
-                r["kind"].to_string(),
-                r["agent"].to_string(),
-                String::new(),
-                r["snippet"].to_string(),
-            ));
+    v
+}
+
+/// The nodes a search asks, in the order `askers` asks them.
+fn asked(inner: &Arc<NodeInner>, p: &Params, mesh: bool) -> Vec<String> {
+    let mut v = vec![me_of(inner)];
+    if mesh && p.repo.is_none() {
+        if let Some(m) = inner.mesh() {
+            v.extend(
+                m.node_peers()
+                    .into_iter()
+                    .map(|p| p.cert.node)
+                    .filter(|n| m.link_up(n)),
+            );
         }
-        if r["kind"] != "transcript" {
-            // Project rows replicate to every member's node: one copy.
-            return seen.insert((
-                r["kind"].to_string(),
-                r["project"].to_string(),
-                r["place"].to_string(),
-                r["snippet"].to_string(),
-            ));
+    }
+    v
+}
+
+/// A search across the mesh: this node's answer and every linked node's,
+/// merged. Results by rank; sessions one per (home, session), newest first.
+pub async fn search_mesh(inner: &Arc<NodeInner>, p: Params, mesh: bool) -> Value {
+    let me = me_of(inner);
+    let mut got = Gathered::default();
+    for (name, r) in futures_util::future::join_all(askers(inner, &p, mesh)).await {
+        got.add(&me, &name, r);
+    }
+    got.merged(p.limit())
+}
+
+/// A mesh search the console watches as it fills (w-771b): each node's
+/// answer is merged in when it arrives, and the console polls for the
+/// answer so far and the nodes still pending. Polling, not a streamed
+/// body, so it works the same through the relay.
+struct Job {
+    started: std::time::Instant,
+    limit: usize,
+    state: std::sync::Mutex<JobState>,
+    task: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+struct JobState {
+    got: Gathered,
+    pending: Vec<String>,
+    done: bool,
+}
+
+/// A job is dropped this long after it started.
+const JOB_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn jobs() -> &'static std::sync::Mutex<HashMap<String, Arc<Job>>> {
+    static JOBS: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Arc<Job>>>> =
+        std::sync::OnceLock::new();
+    JOBS.get_or_init(Default::default)
+}
+
+impl Job {
+    fn snapshot(&self, id: &str) -> Value {
+        let st = self.state.lock().unwrap();
+        let mut v = st.got.merged(self.limit);
+        v["job"] = json!(id);
+        v["pending"] = json!(st.pending);
+        v["done"] = json!(st.done);
+        v["took_ms"] = json!(self.started.elapsed().as_millis() as u64);
+        v
+    }
+}
+
+/// Start a mesh search and return its first snapshot, which carries the
+/// job id: nothing answered yet, every node asked pending.
+pub fn search_start(inner: &Arc<NodeInner>, p: Params, mesh: bool) -> Value {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let me = me_of(inner);
+    let job = Arc::new(Job {
+        started: std::time::Instant::now(),
+        limit: p.limit(),
+        state: std::sync::Mutex::new(JobState {
+            got: Gathered::default(),
+            pending: asked(inner, &p, mesh),
+            done: false,
+        }),
+        task: std::sync::Mutex::new(None),
+    });
+    {
+        let mut all = jobs().lock().unwrap();
+        all.retain(|_, j| j.started.elapsed() < JOB_TTL);
+        all.insert(id.clone(), job.clone());
+    }
+    let calls = askers(inner, &p, mesh);
+    let j = job.clone();
+    let handle = tokio::spawn(async move {
+        use futures_util::StreamExt;
+        let mut calls: futures_util::stream::FuturesUnordered<_> = calls.into_iter().collect();
+        while let Some((name, r)) = calls.next().await {
+            let mut st = j.state.lock().unwrap();
+            st.pending.retain(|n| *n != name);
+            st.got.add(&me, &name, r);
         }
-        let e = &r["extra"];
-        seen.insert((
-            e["home"].to_string(),
-            e["session_id"].to_string(),
-            r["place"].to_string(),
-            String::new(),
-        ))
+        let mut st = j.state.lock().unwrap();
+        st.pending.clear();
+        st.done = true;
     });
-    results.sort_by(|a, b| {
-        a["rank"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&b["rank"].as_f64().unwrap_or(0.0))
-    });
-    results.truncate(limit);
-    json!({
-        "sessions": out,
-        "results": results,
-        "scanned": scanned,
-        "indexed": indexed,
-        "nodes": nodes_asked,
-        "nodes_failed": nodes_failed,
-    })
+    *job.task.lock().unwrap() = Some(handle.abort_handle());
+    job.snapshot(&id)
+}
+
+/// A search job's answer so far; `None` when there is no such job (it
+/// finished long ago, or never was).
+pub fn search_poll(id: &str) -> Option<Value> {
+    let job = jobs().lock().unwrap().get(id).cloned()?;
+    Some(job.snapshot(id))
+}
+
+/// Stop a search job: the nodes not yet answered are no longer awaited.
+/// Its answer so far, marked done; `None` when there is no such job.
+pub fn search_cancel(id: &str) -> Option<Value> {
+    let job = jobs().lock().unwrap().remove(id)?;
+    if let Some(h) = job.task.lock().unwrap().take() {
+        h.abort();
+    }
+    {
+        let mut st = job.state.lock().unwrap();
+        st.done = true;
+    }
+    Some(job.snapshot(id))
 }
 
 /// The cheap gate: does the file contain the needle at all, case-folded?
@@ -613,5 +756,62 @@ mod tests {
         assert!(s["before"].as_str().unwrap().starts_with('…'));
         assert!(s["after"].as_str().unwrap().ends_with('…'));
         assert_eq!(s["match"], "needle");
+    }
+
+    /// Answers fold in one at a time, in any order, and the answer so far
+    /// is always merged: a peer's replica of our session is dropped, a
+    /// project row held by two nodes shows once, a failed node is named.
+    #[test]
+    fn gathered_merges_answers_as_they_come() {
+        let mut g = Gathered::default();
+        let row = |place: &str, rank: f64, extra: serde_json::Value| json!({ "kind": "transcript", "place": place, "rank": rank, "extra": extra });
+        // A peer answers first: its own session, and a replica of ours.
+        g.add(
+            "me",
+            "p1",
+            Some(json!({
+                "indexed": true,
+                "sessions": [],
+                "results": [
+                    row("a", 2.0, json!({ "home": "p1", "session_id": "s1" })),
+                    row("b", 1.0, json!({ "home": "me", "session_id": "s0", "replica": true })),
+                    { "kind": "work", "project": "x", "place": "w-1", "snippet": "t", "rank": 3.0 },
+                ],
+            })),
+        );
+        let v = g.merged(10);
+        assert_eq!(v["results"].as_array().unwrap().len(), 2);
+        assert_eq!(v["results"][0]["place"], "a");
+        assert_eq!(v["nodes"], json!(["p1"]));
+        // This node, then a node that never answers.
+        g.add(
+            "me",
+            "me",
+            Some(json!({
+                "indexed": true,
+                "results": [
+                    row("c", 0.5, json!({ "home": "me", "session_id": "s0" })),
+                    { "kind": "work", "project": "x", "place": "w-1", "snippet": "t", "rank": 3.0 },
+                ],
+            })),
+        );
+        g.add("me", "p2", None);
+        let v = g.merged(10);
+        let places: Vec<&str> = v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["place"].as_str().unwrap())
+            .collect();
+        assert_eq!(places, ["c", "a", "w-1"]);
+        assert_eq!(v["nodes"], json!(["p1", "me", "p2"]));
+        assert_eq!(v["nodes_failed"], json!(["p2"]));
+        assert_eq!(g.merged(1)["results"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_search_job_is_none() {
+        assert!(search_poll("nope").is_none());
+        assert!(search_cancel("nope").is_none());
     }
 }

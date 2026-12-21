@@ -6,12 +6,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type SearchResult, type SearchSession } from "../api";
+import type { SearchResult, SearchSession } from "../api";
 import { useHotkeys } from "../hotkeys";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { PageHeader } from "../pageHead";
-import { IndexResults } from "../searchResults";
+import { IndexResults, SearchWaiting } from "../searchResults";
+import { streamSearch, type SearchStream } from "../searchStream";
 import "./search.css";
 
 function harnessChip(h?: string) {
@@ -37,6 +38,8 @@ export default function Search() {
   const self = res?.self ?? "";
   const building = (res?.indexed ?? []).filter((n) => !n.indexed).map((n) => n.node);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const live = useRef<SearchStream | null>(null);
+  useEffect(() => () => live.current?.stop(), []);
   useHotkeys("search", [{ key: "/", handler: () => inputRef.current?.focus(), description: "focus the query box" }]);
   useEffect(() => {
     inputRef.current?.focus();
@@ -47,12 +50,20 @@ export default function Search() {
     setBusy(true);
     setErr(null);
     setParams({ q: t }, { replace: true });
+    live.current?.stop();
+    setRes(null);
+    // Each node's results join as it answers (w-771b). A replaced
+    // search's late words land nowhere.
+    const s: SearchStream = streamSearch(t, {}, (r) => {
+      if (live.current === s) setRes(r);
+    });
+    live.current = s;
     try {
-      setRes(await api.search(t));
+      await s.done;
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "search failed");
+      if (live.current === s) setErr(e instanceof Error ? e.message : "search failed");
     } finally {
-      setBusy(false);
+      if (live.current === s) setBusy(false);
     }
   };
   useEffect(() => {
@@ -68,6 +79,7 @@ export default function Search() {
             <span title={`nodes asked: ${res.nodes.join(", ")}${res.nodes_failed.length ? ` · no answer from ${res.nodes_failed.join(", ")}` : ""}`}>
               {res.results ? `${res.results.length} result${res.results.length === 1 ? "" : "s"}` : `${res.sessions.length} session${res.sessions.length === 1 ? "" : "s"} · ${res.scanned} scanned`} · {res.nodes.length} node{res.nodes.length === 1 ? "" : "s"} · {res.took_ms} ms
               {res.nodes_failed.length ? <span className="error-text"> · {res.nodes_failed.length} did not answer</span> : null}
+              {res.done && res.pending?.length ? <span> · stopped waiting on {res.pending.join(", ")}</span> : null}
             </span>
           ) : (
             "transcripts, files, decisions, and work on the mesh"
@@ -102,7 +114,8 @@ export default function Search() {
         </form>
         <ErrorBar error={err} />
         {!res && !busy && <Empty mark="?">Type words you remember, such as a name, a decision, or an error. Aspen searches transcripts, project files, Briefs, decisions, notes, work items, and messages on every node.</Empty>}
-        {res && (res.results ? res.results.length === 0 : res.sessions.length === 0) && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}
+        <SearchWaiting res={res} onStop={() => live.current?.stop()} />
+        {res && (!res.job || res.done) && (res.results ? res.results.length === 0 : res.sessions.length === 0) && <Empty mark="—">Nothing mentions “{res.q}”.</Empty>}
         {res && building.length > 0 && (
           <div className="mono-meta index-building">
             Still building the search index on {building.join(", ")}: from there, transcripts only, unranked.

@@ -281,6 +281,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/glance", AM),
     ("POST", "/agents/{name}/take", AW),
     ("GET", "/search", NR),
+    ("GET", "/search/job/{id}", NR),
+    ("DELETE", "/search/job/{id}", NR),
     ("GET", "/agents/{name}/processes", AR),
     ("POST", "/agents/{name}/processes/stop", AW),
     ("POST", "/agents/{name}/mcp/{server}/reconnect", AW),

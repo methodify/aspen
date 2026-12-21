@@ -6,8 +6,9 @@ import "./view.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
 import { PathPicker } from "../pathPicker";
-import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession, type IndexHit } from "../api";
-import { IndexResults } from "../searchResults";
+import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem, type ProjectDecision, type ProjectFile, type ProjectFiles, type ProjectSearch, type SearchSession, type IndexHit, type SearchResult } from "../api";
+import { IndexResults, SearchWaiting } from "../searchResults";
+import { streamSearch, type SearchStream } from "../searchStream";
 import { MemoryCard } from "./projectMemory";
 import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
@@ -978,22 +979,33 @@ export function SearchView({ board, members }: { board: Board; members: string[]
   const [res, setRes] = useState<{ q: string; mine: ProjectSearch; sessions: SearchSession[]; self: string } | null>(null);
   // From the index (PROPOSALS-2026-12-I §I1): every kind, ranked.
   const [ranked, setRanked] = useState<{ q: string; results: IndexHit[]; self: string } | null>(null);
+  // The streamed answer so far, for the "waiting on" line (w-771b).
+  const [live, setLive] = useState<SearchResult | null>(null);
+  const stream = useRef<SearchStream | null>(null);
+  useEffect(() => () => stream.current?.stop(), []);
   const run = (e: React.FormEvent) => {
     e.preventDefault();
     const needle = q.trim();
     if (needle.length < 2) return;
     setBusy(true);
     setErr(null);
+    setRes(null);
+    setRanked(null);
+    setLive(null);
+    stream.current?.stop();
     // A member is `bare@repo@node` (or `bare@repo` on this node).
     const keys = new Set(members);
-    api
-      .search(needle, { limit: 200, project: board.id })
+    // Each node's results join as it answers; a replaced search's late
+    // words land nowhere.
+    const s: SearchStream = streamSearch(needle, { limit: 200, project: board.id }, (r) => {
+      if (stream.current !== s) return;
+      setLive(r);
+      if (r.results) setRanked({ q: needle, results: r.results, self: r.self });
+    });
+    stream.current = s;
+    s.done
       .then((r) => {
-        if (r.results) {
-          setRes(null);
-          setRanked({ q: needle, results: r.results, self: r.self });
-          return;
-        }
+        if (stream.current !== s || r.results) return;
         // A node before the index: the project's files and thread, and
         // the members' transcripts.
         setRanked(null);
@@ -1002,9 +1014,14 @@ export function SearchView({ board, members }: { board: Board; members: string[]
         setRes({ q: needle, mine, sessions, self: all.self });
         });
       })
-      .catch((er) => setErr(er instanceof Error ? er.message : String(er)))
-      .finally(() => setBusy(false));
+      .catch((er) => {
+        if (stream.current === s) setErr(er instanceof Error ? er.message : String(er));
+      })
+      .finally(() => {
+        if (stream.current === s) setBusy(false);
+      });
   };
+  const waiting = !!live && !!live.job && !live.done;
   const nothing = res && res.mine.files.length === 0 && res.mine.messages.length === 0 && res.sessions.length === 0;
   return (
     <div className="project-search">
@@ -1013,7 +1030,8 @@ export function SearchView({ board, members }: { board: Board; members: string[]
         <button type="submit" className="btn primary sm" disabled={busy || q.trim().length < 2}>{busy ? "searching…" : "search"}</button>
       </form>
       {err && <div className="error-text mono-meta">{err}</div>}
-      {ranked && ranked.results.length === 0 && <div className="empty">Nothing in this project mentions “{ranked.q}”.</div>}
+      <SearchWaiting res={live} onStop={() => stream.current?.stop()} />
+      {ranked && !waiting && ranked.results.length === 0 && <div className="empty">Nothing in this project mentions “{ranked.q}”.</div>}
       {ranked && ranked.results.length > 0 && <IndexResults results={ranked.results} self={ranked.self} showProject={false} />}
       {nothing && <div className="empty">nothing in this project mentions “{res.q}”</div>}
       {res && res.mine.files.length > 0 && (

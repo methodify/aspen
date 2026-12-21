@@ -136,6 +136,12 @@ export interface SearchResult {
   nodes: string[];
   nodes_failed: string[];
   took_ms: number;
+  /** A streamed search (`stream=1`): its job, polled as nodes answer. */
+  job?: string;
+  /** Nodes asked that haven't answered yet (streamed search). */
+  pending?: string[];
+  /** Whether every node asked has answered or timed out (streamed search). */
+  done?: boolean;
 }
 
 export type Harness = "claude" | "codex" | "agy";
@@ -2551,10 +2557,14 @@ export const api = {
   glance: (name: string) => post<{ text: string; at: number }>(`/api/agents/${enc(name)}/glance`, {}),
   recap: (name: string) => post<{ text: string; took_ms: number; at: number }>(`/api/agents/${enc(name)}/recap`, {}),
   /** Text search over every session the mesh holds (PROPOSALS-2026-09-C.md §2). */
-  search: (q: string, opts?: { limit?: number; repo?: string; mesh?: boolean; project?: string; kind?: string }) =>
+  search: (q: string, opts?: { limit?: number; repo?: string; mesh?: boolean; project?: string; kind?: string; stream?: boolean }) =>
     request<SearchResult>(
-      `/api/search?q=${enc(q)}${opts?.limit ? `&limit=${opts.limit}` : ""}${opts?.repo ? `&repo=${enc(opts.repo)}` : ""}${opts?.mesh === false ? "&mesh=false" : ""}${opts?.project ? `&project=${enc(opts.project)}` : ""}${opts?.kind ? `&kind=${enc(opts.kind)}` : ""}`,
+      `/api/search?q=${enc(q)}${opts?.limit ? `&limit=${opts.limit}` : ""}${opts?.repo ? `&repo=${enc(opts.repo)}` : ""}${opts?.mesh === false ? "&mesh=false" : ""}${opts?.project ? `&project=${enc(opts.project)}` : ""}${opts?.kind ? `&kind=${enc(opts.kind)}` : ""}${opts?.stream ? "&stream=true" : ""}`,
     ),
+  /** A streamed search's answer so far. */
+  searchJob: (id: string) => request<SearchResult>(`/api/search/job/${enc(id)}`),
+  /** Stop waiting on the nodes that haven't answered. */
+  searchCancel: (id: string) => request<SearchResult>(`/api/search/job/${enc(id)}`, { method: "DELETE" }),
   autostart: (node?: string) => request<AutostartInfo>(`/api/node/autostart${node ? `?node=${enc(node)}` : ""}`),
   setAutostart: (enabled: boolean, node?: string) =>
     request<{ started: boolean; pid: number; enabled: boolean }>("/api/node/autostart", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, node }) }),
