@@ -293,8 +293,17 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   `project_charter`, `project_status`, `project_renamed`, `project_deleted`) and its team's messages
   (threads `project:<id>`, `board:<id>`, `pair:<id>:…`; ambient notices left out).
 - `DELETE /api/boards/{id}` — tombstone (the `deleted` field stamped; propagates across the mesh).
-- Roster field `boards_digest` (a hash over every row, values and stamps); mesh op `boards` returns
-  every row including tombstones.
+- Project state syncs project by project (Proposal 2026-12-J, J1). Each roster carries `sync: 2`
+  and `projects: {<id>: <digest>}`, one digest over the project's board, work items, and file
+  entries, cut for each peer to the projects its owner may read. On a mismatch the receiver sends
+  mesh op `project_pull {project, have: {record, work, files}}` and gets back
+  `{digest, record?, work?, files?}`: only the parts whose digest differs, nothing for a project
+  the asker may not read. A pull that leaves the copies different (a held write) isn't repeated
+  until either digest changes.
+- For an older node of the mesh owner's, the roster also carries the whole-table digests
+  (`boards_digest`, `work_digest`, `project_files_digest`), and mesh ops `boards`,
+  `project_work`, and `project_files` return whole tables filtered to what the caller may read. A
+  node pulls whole tables only from an older node of the mesh owner's.
 - A project the team shares (PROPOSALS-2026-11-A §5, BOARDS.md §13):
   - `POST /api/boards/{id}/post {body, kind?: "message"|"decision", urgency?}` — the operator posts
     on the team thread (`kind: "decision"` also pins it). `{ok, notes}`.
@@ -333,8 +342,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     `POST /api/boards/{id}/work/{wid}` patches it (`title`, `body`, `note` (appended), `kind`,
     `priority`, `status`, `reason`, `assignee` (`""` clears), `blocks`, `parent`, `labels`,
     `defer_until`, `deleted`). `POST …/work/import {jsonl}` brings in Beads items
-    (`{added, updated}`); `GET …/work/export` returns Beads JSONL. Mesh: roster `work_digest`, op
-    `project_work`.
+    (`{added, updated}`); `GET …/work/export` returns Beads JSONL. Mesh: in the roster's project
+    map and `project_pull` (above).
   - Requests (PROPOSALS-2026-12-I §I3): `POST /api/boards/{id}/work/request {to, title, body?}`
     asks project `to` for work on behalf of project `id`; the item lands in `to` with kind
     `request` and `metadata.request = {from, node, from_project, from_project_name, state,
@@ -353,8 +362,10 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     (`assigned_then_ready` | `assigned_only`), `take_agents` (`{agent: bool}`), `memory_budget`.
   - `GET /api/boards/{id}/activity` gathers the team thread from every reachable peer (mesh op
     `project_activity`).
-  - Mesh: roster field `project_files_digest`; ops `project_files` (the manifest),
-    `project_blob {sha, offset}` (`{size, data}` base64, 1 MB pieces). Roster agents carry `role`
+  - Mesh: in the roster's project map and `project_pull` (above); op
+    `project_blob {project, sha, offset}` (`{size, data}` base64, 1 MB pieces). A blob is served
+    only when a file of that project has it, as its contents or an earlier version, and the asker
+    may read the project. A request without `project` is served only to the mesh owner's nodes. Roster agents carry `role`
     (their charter's first line).
   - `POST /api/templates/{id}/spawn` takes `role` (an index into a project template's `roles`).
 - `POST /api/agents/{name}/effort` `{effort: low|medium|high|xhigh|max|null}` — the effort a Claude

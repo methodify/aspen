@@ -2773,6 +2773,67 @@ impl BusStore {
         format!("{acc:016x}")
     }
 
+    /// A digest of each project's three parts: its record (the board),
+    /// its work items, and its file entries (Proposal J §4.3). A part this
+    /// node holds nothing of is empty. Every project any part names is
+    /// listed.
+    pub fn project_digests(&self) -> std::collections::BTreeMap<String, ProjectDigest> {
+        let mut out: std::collections::BTreeMap<String, ProjectDigest> = Default::default();
+        for b in self.boards(true).unwrap_or_default() {
+            let text = serde_json::to_string(&b).unwrap_or_default();
+            out.entry(b.id.clone()).or_default().record = fnv_hex(&[text.as_bytes()]);
+        }
+        for (table, order, part) in [
+            ("project_work", "project, id", 1usize),
+            ("project_files", "project, path", 2usize),
+        ] {
+            let col = if part == 1 { "item" } else { "entry" };
+            let rows: Vec<(String, String)> = {
+                let conn = self.conn.lock().unwrap();
+                let Ok(mut stmt) = conn.prepare(&format!(
+                    "SELECT project, {col} FROM {table} ORDER BY {order}"
+                )) else {
+                    continue;
+                };
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map(|it| it.filter_map(|r| r.ok()).collect())
+                    .unwrap_or_default()
+            };
+            // Each row in one form, so two copies that hold the same data
+            // agree however each was written.
+            let canon = |t: &str| -> String {
+                let v = if part == 1 {
+                    serde_json::from_str::<crate::work::WorkItem>(t)
+                        .ok()
+                        .and_then(|w| serde_json::to_string(&w).ok())
+                } else {
+                    serde_json::from_str::<crate::projfiles::FileEntry>(t)
+                        .ok()
+                        .and_then(|e| serde_json::to_string(&e).ok())
+                };
+                v.unwrap_or_else(|| t.to_owned())
+            };
+            let mut i = 0;
+            while i < rows.len() {
+                let project = rows[i].0.clone();
+                let mut texts: Vec<String> = Vec::new();
+                while i < rows.len() && rows[i].0 == project {
+                    texts.push(canon(&rows[i].1));
+                    i += 1;
+                }
+                let refs: Vec<&[u8]> = texts.iter().map(|t| t.as_bytes()).collect();
+                let d = fnv_hex(&refs);
+                let e = out.entry(project).or_default();
+                if part == 1 {
+                    e.work = d;
+                } else {
+                    e.files = d;
+                }
+            }
+        }
+        out
+    }
+
     /// A digest over the whole manifest; rides the roster like boards'.
     pub fn project_files_digest(&self) -> String {
         let mut acc: u64 = 0xcbf29ce484222325;
@@ -4648,5 +4709,85 @@ mod plugin_library_tests {
             .map(|m| m.body)
             .collect();
         assert_eq!(bodies, ["kept", "quiet"]);
+    }
+}
+
+/// One project's digest, by part (Proposal J §4.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectDigest {
+    #[serde(default)]
+    pub record: String,
+    #[serde(default)]
+    pub work: String,
+    #[serde(default)]
+    pub files: String,
+}
+
+impl ProjectDigest {
+    /// The three parts in one, for the roster's project map.
+    pub fn combined(&self) -> String {
+        fnv_hex(&[
+            self.record.as_bytes(),
+            b"|",
+            self.work.as_bytes(),
+            b"|",
+            self.files.as_bytes(),
+        ])
+    }
+}
+
+/// FNV-64 over some byte strings, as 16 hex digits (the roster digests).
+pub fn fnv_hex(parts: &[&[u8]]) -> String {
+    let mut acc: u64 = 0xcbf29ce484222325;
+    for p in parts {
+        for byte in p.iter() {
+            acc ^= *byte as u64;
+            acc = acc.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{acc:016x}")
+}
+
+#[cfg(test)]
+mod project_digest_tests {
+    use super::*;
+
+    fn work(id: &str, project: &str, title: &str) -> crate::work::WorkItem {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project": project, "title": title, "kind": "task",
+            "priority": 2, "status": "open", "by": "operator", "at": 1.0,
+        }))
+        .unwrap()
+    }
+
+    fn file(project: &str, path: &str, sha: &str) -> crate::projfiles::FileEntry {
+        serde_json::from_value(serde_json::json!({
+            "project": project, "path": path, "rev": "r1", "sha": sha, "at": 1.0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn each_project_has_its_own_digest_by_part() {
+        let t = tempfile::tempdir().unwrap();
+        let a = BusStore::open(&t.path().join("a.db")).unwrap();
+        let b = BusStore::open(&t.path().join("b.db")).unwrap();
+        for st in [&a, &b] {
+            st.put_work(&work("w-1", "p1", "one")).unwrap();
+            st.put_work(&work("w-2", "p2", "two")).unwrap();
+            st.put_file_entry(&file("p1", "a.md", "s1")).unwrap();
+        }
+        let da = a.project_digests();
+        assert_eq!(da, b.project_digests());
+        assert!(da["p1"].files.len() == 16 && da["p2"].files.is_empty());
+
+        // A change to one project's work changes only that project, and
+        // only its work part.
+        b.put_work(&work("w-2", "p2", "two, edited")).unwrap();
+        let db = b.project_digests();
+        assert_eq!(da["p1"], db["p1"]);
+        assert_ne!(da["p2"].work, db["p2"].work);
+        assert_eq!(da["p2"].files, db["p2"].files);
+        assert_ne!(da["p2"].combined(), db["p2"].combined());
     }
 }

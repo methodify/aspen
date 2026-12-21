@@ -433,7 +433,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
-        "project_links" | "project_blob" | "project_activity" => PR,
+        "project_links" | "project_blob" | "project_activity" | "project_pull" => PR,
         "fleet_activities" | "search" => NR,
         "project_link_remove" => PA,
         // The console's own request into this node's router, where the
@@ -818,6 +818,21 @@ impl MergeGate {
             .is_ok()
     }
 
+    /// May the peer's owner read `project` (what a roster's project map
+    /// and a pull are cut to, Proposal J §4.3)?
+    pub fn may_read(&self, project: &str) -> bool {
+        self.trusted()
+            || check_about(
+                PR,
+                &self.caller,
+                &self.policy,
+                &About::project(project),
+                self,
+                self.now,
+            )
+            .is_ok()
+    }
+
     /// Whether a stamp isn't too far ahead of this node's clock.
     pub fn fresh(&self, stamp: f64) -> bool {
         stamp <= self.now_f + MAX_AHEAD
@@ -1022,6 +1037,7 @@ mod tests {
             "project_files",
             "project_work",
             "project_blob",
+            "project_pull",
             "project_activity",
             "plugin_registry",
             "plugins_registry_view",

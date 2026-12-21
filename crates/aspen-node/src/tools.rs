@@ -1141,8 +1141,9 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
             let inner = inner.clone();
             let node = e.node.clone();
             let sha = sha.clone();
+            let project = b.id.clone();
             h.spawn(async move {
-                let _ = crate::projfiles::fetch_blob(&inner, &sha, Some(&node)).await;
+                let _ = crate::projfiles::fetch_blob(&inner, &project, &sha, Some(&node)).await;
             });
         }
         return Err(format!(

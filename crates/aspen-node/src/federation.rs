@@ -1312,6 +1312,44 @@ fn relay_url_joinable(u: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback()))
 }
 
+/// Whether to serve blob `sha` to a peer (Proposal J §4.3): for a named
+/// project, when the caller may read it and a file of it has the blob;
+/// for none, only to the mesh owner's nodes (or a mesh that hasn't
+/// upgraded), so an older node of theirs still fetches during an update.
+fn blob_allowed(
+    caller: Option<&crate::caller::Caller>,
+    project: Option<&str>,
+    sha: &str,
+    may_read: impl Fn(&str) -> bool,
+    has: impl Fn(&str) -> bool,
+) -> Result<()> {
+    match project {
+        Some(p) if may_read(p) && has(p) => Ok(()),
+        Some(_) => bail!("no blob {sha} in that project here"),
+        None if caller.is_none_or(|c| c.mesh_owner || c.person.is_none()) => Ok(()),
+        None => bail!("name the project of blob {sha}"),
+    }
+}
+
+/// Cut a roster for one peer (Proposal J §4.3): its project map keeps
+/// only the projects the peer's owner may read, and the whole-table
+/// digests go only to the mesh owner's nodes (an older one of theirs pulls
+/// whole tables during an update). With one person, nothing is cut.
+fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
+    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    if gate.trusted() {
+        return;
+    }
+    if let Some(m) = payload.get_mut("projects").and_then(|m| m.as_object_mut()) {
+        m.retain(|id, _| gate.may_read(id));
+    }
+    if let Some(o) = payload.as_object_mut() {
+        for k in ["boards_digest", "project_files_digest", "work_digest"] {
+            o.remove(k);
+        }
+    }
+}
+
 pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
     let agents = inner.store.agents().unwrap_or_default();
     let primary = inner.mesh().map(|m| m.mesh_name());
@@ -1389,6 +1427,13 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         // with no root contact; verified against the root on receipt.
         "tls_ca": mesh.and_then(|m| inner.mesh().and_then(|st| st.tls_ca_of(m)))
             .or_else(|| inner.mesh().and_then(|st| st.tls_ca_of(&st.mesh_name()))),
+        // Project state, project by project (Proposal J §4.3): cut for
+        // each peer by `cut_roster_for`. The whole-table digests stay for
+        // an older node of the mesh owner's.
+        "sync": 2,
+        "projects": if for_primary {
+            Some(inner.store.project_digests().into_iter().map(|(id, d)| (id, Value::String(d.combined()))).collect::<serde_json::Map<String, Value>>())
+        } else { None },
         "boards_digest": if for_primary { Some(inner.store.boards_digest()) } else { None },
         "project_files_digest": if for_primary { Some(inner.store.project_files_digest()) } else { None },
         "work_digest": if for_primary { Some(inner.store.work_digest()) } else { None },
@@ -1687,10 +1732,11 @@ pub fn broadcast_roster(inner: &Arc<NodeInner>) {
     let mut by_mesh: HashMap<Option<String>, Value> = HashMap::new();
     for p in peers {
         let m = mesh.mesh_of_peer(&p);
-        let payload = by_mesh
+        let mut payload = by_mesh
             .entry(m.clone())
             .or_insert_with(|| roster_payload_for(inner, m.as_deref()))
             .clone();
+        cut_roster_for(inner, &p, &mut payload);
         if let Err(e) = mesh.send_to(&p, &payload) {
             tracing::debug!(peer = %p, error = %e, "roster push failed");
         }
@@ -2045,10 +2091,9 @@ pub async fn run_link(
         h.last_error = None;
         h.last_error_at = None;
     });
-    let _ = mesh.send_to(
-        &peer,
-        &roster_payload_for(&inner, mesh.mesh_of_peer(&peer).as_deref()),
-    );
+    let mut roster = roster_payload_for(&inner, mesh.mesh_of_peer(&peer).as_deref());
+    cut_roster_for(&inner, &peer, &mut roster);
+    let _ = mesh.send_to(&peer, &roster);
     // Anything pending for agents homed there can move now.
     let homed: Vec<String> = mesh
         .remote
@@ -2366,9 +2411,37 @@ async fn link_loop(
                             &mesh.relay_urls(),
                         );
                     }
-                    // Boards ride the mesh: a peer whose digest differs
-                    // from ours is pulled (last writer wins per board).
-                    if let Some(d) = payload.get("boards_digest").and_then(|d| d.as_str()) {
+                    // Project state (Proposal J §4.3): a peer that sends a
+                    // project map is pulled project by project, only where
+                    // a digest differs. An older node is pulled whole
+                    // tables, as before, only when it is the mesh owner's.
+                    let sync2 = payload.get("sync").and_then(|v| v.as_u64()).unwrap_or(1) >= 2;
+                    if sync2 {
+                        let theirs: Vec<(String, String)> = payload
+                            .get("projects")
+                            .and_then(|m| m.as_object())
+                            .map(|m| {
+                                m.iter()
+                                    .filter_map(|(k, v)| {
+                                        v.as_str().map(|d| (k.clone(), d.to_owned()))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if !theirs.is_empty() {
+                            let inner2 = inner.clone();
+                            let peer2 = peer.to_owned();
+                            tokio::spawn(async move {
+                                sync_projects_from(&inner2, &peer2, theirs).await;
+                            });
+                        }
+                    }
+                    let whole = !sync2 && crate::authz::MergeGate::for_peer(inner, peer).trusted();
+                    if let Some(d) = payload
+                        .get("boards_digest")
+                        .and_then(|d| d.as_str())
+                        .filter(|_| whole)
+                    {
                         if d != inner.store.boards_digest() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
@@ -2377,7 +2450,11 @@ async fn link_loop(
                             });
                         }
                     }
-                    if let Some(d) = payload.get("project_files_digest").and_then(|d| d.as_str()) {
+                    if let Some(d) = payload
+                        .get("project_files_digest")
+                        .and_then(|d| d.as_str())
+                        .filter(|_| whole)
+                    {
                         if d != inner.store.project_files_digest() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
@@ -2386,7 +2463,11 @@ async fn link_loop(
                             });
                         }
                     }
-                    if let Some(d) = payload.get("work_digest").and_then(|d| d.as_str()) {
+                    if let Some(d) = payload
+                        .get("work_digest")
+                        .and_then(|d| d.as_str())
+                        .filter(|_| whole)
+                    {
                         if d != inner.store.work_digest() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
@@ -2742,6 +2823,7 @@ fn exposure_precheck(
             "boards"
                 | "project_files"
                 | "project_work"
+                | "project_pull"
                 | "project_blob"
                 | "project_activity"
                 | "project_links"
@@ -3270,12 +3352,63 @@ async fn serve_api_req(
                 }
             }
         }
+        // One project's differing parts (Proposal J §4.3): the asker sends
+        // its digest of each, and gets back the parts that differ. Nothing
+        // for a project the asker may not read.
+        "project_pull" => {
+            let id = body
+                .get("project")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("missing project"))?
+                .to_owned();
+            if !crate::authz::may_read_project(&node.inner, &id) {
+                return Ok(json!({}));
+            }
+            let have: crate::store::ProjectDigest = body
+                .get("have")
+                .and_then(|h| serde_json::from_value(h.clone()).ok())
+                .unwrap_or_default();
+            let inner = node.inner.clone();
+            tokio::task::spawn_blocking(move || -> Result<Value> {
+                let ours = inner
+                    .store
+                    .project_digests()
+                    .remove(&id)
+                    .unwrap_or_default();
+                let mut out = json!({ "digest": ours });
+                if ours.record != have.record {
+                    out["record"] =
+                        json!(inner.store.boards(true)?.into_iter().find(|b| b.id == id));
+                }
+                if ours.work != have.work {
+                    out["work"] = json!(inner.store.work_items(Some(&id))?);
+                }
+                if ours.files != have.files {
+                    out["files"] = json!(inner.store.file_entries(Some(&id))?);
+                }
+                Ok(out)
+            })
+            .await?
+        }
+        // A blob is served for a project: a file of that project has it,
+        // and the asker may read the project (the op's need, checked on
+        // `project`). Before Proposal J the request named no project, so
+        // any peer with any role could fetch any blob; a request without
+        // one is now served only to the mesh owner's nodes (an older one
+        // of theirs, during an update).
         "project_blob" => {
             let sha = body
                 .get("sha")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("missing sha"))?;
             let offset = body.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
+            blob_allowed(
+                crate::caller::current().as_ref(),
+                body.get("project").and_then(|v| v.as_str()),
+                sha,
+                |p| crate::authz::may_read_project(&node.inner, p),
+                |p| crate::projfiles::project_has_blob(&node.inner, p, sha),
+            )?;
             crate::projfiles::blob_piece(&node.inner, sha, offset)
         }
         "project_activity" => {
@@ -4469,34 +4602,39 @@ fn spawn_relay_client(inner: Arc<NodeInner>, relay_url: String) {
 async fn sync_boards_from(inner: &Arc<NodeInner>, peer: &str) {
     let gate = crate::authz::MergeGate::for_peer(inner, peer);
     let refused = std::sync::atomic::AtomicUsize::new(0);
-    // Membership changes made on another console reach this node's agents
-    // the same way (boards.rs).
     pull_table(inner, peer, "boards", "boards", |v: &Value| {
-        let Some(b) = gate_board(inner, &gate, v) else {
+        merge_board(inner, &gate, v).unwrap_or_else(|| {
             refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return false;
-        };
-        let changed = crate::boards::upsert_and_notify(inner, &b).unwrap_or(false);
-        if changed {
-            if let Some(after) = crate::boards::find(inner, &b.id) {
-                note_via(
-                    inner,
-                    &gate,
-                    "board",
-                    &b.id,
-                    after
-                        .edited_by
-                        .as_ref()
-                        .and_then(|e| e.get("node"))
-                        .and_then(|n| n.as_str()),
-                    after.updated_at,
-                );
-            }
-        }
-        changed
+            false
+        })
     })
     .await;
     log_refused(&gate, "boards", refused.into_inner());
+}
+
+/// Merge one of a peer's boards: `None` when refused, else whether it
+/// changed anything. Membership changes made on another console reach
+/// this node's agents the same way (boards.rs).
+fn merge_board(inner: &Arc<NodeInner>, gate: &crate::authz::MergeGate, v: &Value) -> Option<bool> {
+    let b = gate_board(inner, gate, v)?;
+    let changed = crate::boards::upsert_and_notify(inner, &b).unwrap_or(false);
+    if changed {
+        if let Some(after) = crate::boards::find(inner, &b.id) {
+            note_via(
+                inner,
+                gate,
+                "board",
+                &b.id,
+                after
+                    .edited_by
+                    .as_ref()
+                    .and_then(|e| e.get("node"))
+                    .and_then(|n| n.as_str()),
+                after.updated_at,
+            );
+        }
+    }
+    Some(changed)
 }
 
 /// A peer's board as this node may take it: `None` when it is too far
@@ -4596,38 +4734,50 @@ async fn sync_project_files_from(inner: &Arc<NodeInner>, peer: &str) {
         "project_files",
         "project files",
         |e: &crate::projfiles::FileEntry| {
-            // What this node holds already isn't a write.
-            if inner
-                .store
-                .file_entry(&e.project, &e.path)
-                .ok()
-                .flatten()
-                .as_ref()
-                == Some(e)
-            {
-                return false;
-            }
-            if !gate.fresh(e.at) || !gate.may(&e.project, crate::authz::Cap::FilesWrite) {
+            merge_file(inner, &gate, e).unwrap_or_else(|| {
                 refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return false;
-            }
-            let changed = crate::projfiles::merge_incoming(inner, e);
-            if changed {
-                let made_on = e.edited_by.as_ref().map(|b| b.node.as_str());
-                note_via(
-                    inner,
-                    &gate,
-                    "file",
-                    &format!("{}\0{}", e.project, e.path),
-                    made_on,
-                    e.at,
-                );
-            }
-            changed
+                false
+            })
         },
     )
     .await;
     log_refused(&gate, "project files", refused.into_inner());
+}
+
+/// Merge one of a peer's file entries: `None` when refused, else whether
+/// it changed anything.
+fn merge_file(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    e: &crate::projfiles::FileEntry,
+) -> Option<bool> {
+    // What this node holds already isn't a write.
+    if inner
+        .store
+        .file_entry(&e.project, &e.path)
+        .ok()
+        .flatten()
+        .as_ref()
+        == Some(e)
+    {
+        return Some(false);
+    }
+    if !gate.fresh(e.at) || !gate.may(&e.project, crate::authz::Cap::FilesWrite) {
+        return None;
+    }
+    let changed = crate::projfiles::merge_incoming(inner, e);
+    if changed {
+        let made_on = e.edited_by.as_ref().map(|b| b.node.as_str());
+        note_via(
+            inner,
+            gate,
+            "file",
+            &format!("{}\0{}", e.project, e.path),
+            made_on,
+            e.at,
+        );
+    }
+    Some(changed)
 }
 
 /// Pull a peer's work ledger (PROPOSALS-2026-12-G §G1), merged per item.
@@ -4642,50 +4792,204 @@ async fn sync_work_from(inner: &Arc<NodeInner>, peer: &str) {
         "project_work",
         "work items",
         |w: &crate::work::WorkItem| {
-            let latest = w
-                .stamps
-                .values()
-                .copied()
-                .fold(w.edited.max(w.at), f64::max);
-            let held = inner.store.work_item(&w.id).ok().flatten();
-            if held.as_ref() == Some(w) {
-                return false;
-            }
-            let ok = gate.fresh(latest)
-                && (gate.trusted()
-                    || match &held {
-                        None => {
-                            gate.may(&w.project, crate::authz::Cap::WorkWrite)
-                                || gate.may(&w.project, crate::authz::Cap::WorkRequest)
-                        }
-                        Some(h) => {
-                            gate.may(&w.project, crate::authz::Cap::WorkWrite)
-                                && gate.may(&h.project, crate::authz::Cap::WorkWrite)
-                        }
-                    });
-            if !ok {
+            merge_work(inner, &gate, w).unwrap_or_else(|| {
                 refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                return false;
-            }
-            let changed = crate::work::merge_incoming(inner, w);
-            if changed {
-                if let Ok(Some(after)) = inner.store.work_item(&w.id) {
-                    let made_on = after.edited_by.as_ref().map(|b| b.node.as_str());
-                    note_via(
-                        inner,
-                        &gate,
-                        "work",
-                        &w.id,
-                        made_on,
-                        after.edited.max(after.at),
-                    );
-                }
-            }
-            changed
+                false
+            })
         },
     )
     .await;
     log_refused(&gate, "work items", refused.into_inner());
+}
+
+/// Merge one of a peer's work items: `None` when refused, else whether it
+/// changed anything.
+fn merge_work(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    w: &crate::work::WorkItem,
+) -> Option<bool> {
+    let latest = w
+        .stamps
+        .values()
+        .copied()
+        .fold(w.edited.max(w.at), f64::max);
+    let held = inner.store.work_item(&w.id).ok().flatten();
+    if held.as_ref() == Some(w) {
+        return Some(false);
+    }
+    let ok = gate.fresh(latest)
+        && (gate.trusted()
+            || match &held {
+                None => {
+                    gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                        || gate.may(&w.project, crate::authz::Cap::WorkRequest)
+                }
+                Some(h) => {
+                    gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                        && gate.may(&h.project, crate::authz::Cap::WorkWrite)
+                }
+            });
+    if !ok {
+        return None;
+    }
+    let changed = crate::work::merge_incoming(inner, w);
+    if changed {
+        if let Ok(Some(after)) = inner.store.work_item(&w.id) {
+            let made_on = after.edited_by.as_ref().map(|b| b.node.as_str());
+            note_via(
+                inner,
+                gate,
+                "work",
+                &w.id,
+                made_on,
+                after.edited.max(after.at),
+            );
+        }
+    }
+    Some(changed)
+}
+
+/// Pull, from a peer that sends a project map (`sync: 2`), each project
+/// whose digest differs from this node's, part by part (Proposal J §4.3).
+/// One pass for each peer at a time; the next roster starts another.
+async fn sync_projects_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String, String)>) {
+    static PULLING: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::OnceLock::new();
+    let pulling = PULLING.get_or_init(Default::default);
+    let inner2 = inner.clone();
+    let ours = tokio::task::spawn_blocking(move || inner2.store.project_digests())
+        .await
+        .unwrap_or_default();
+    // A pull that left the two copies different (a write the peer won't
+    // take is held here, Part 2 §5.3) isn't repeated until either side's
+    // digest moves.
+    /// (peer, project) → (the peer's digest, ours) after the last pull.
+    type Settled = Mutex<HashMap<(String, String), (String, String)>>;
+    static SETTLED: std::sync::OnceLock<Settled> = std::sync::OnceLock::new();
+    let settled = SETTLED.get_or_init(Default::default);
+    let want: Vec<(String, String, crate::store::ProjectDigest)> = theirs
+        .into_iter()
+        .filter_map(|(id, d)| {
+            let have = ours.get(&id).cloned().unwrap_or_default();
+            let mine = have.combined();
+            if ours.contains_key(&id) && mine == d {
+                return None;
+            }
+            let key = (peer.to_owned(), id.clone());
+            if settled.lock().unwrap().get(&key) == Some(&(d.clone(), mine)) {
+                return None;
+            }
+            Some((id, d, have))
+        })
+        .collect();
+    if want.is_empty() || !pulling.lock().unwrap().insert(peer.to_owned()) {
+        return;
+    }
+    tracing::debug!(
+        peer,
+        n = want.len(),
+        "projects differ from the peer's; pulling them"
+    );
+    struct Done<'a>(&'a Mutex<std::collections::HashSet<String>>, String);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().remove(&self.1);
+        }
+    }
+    let _done = Done(pulling, peer.to_owned());
+    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    let mut changed = false;
+    for (id, _, have) in &want {
+        changed |= pull_project(inner, &gate, peer, id, have).await;
+    }
+    let inner2 = inner.clone();
+    let after = tokio::task::spawn_blocking(move || inner2.store.project_digests())
+        .await
+        .unwrap_or_default();
+    {
+        let mut s = settled.lock().unwrap();
+        for (id, theirs, _) in want {
+            let mine = after.get(&id).map(|d| d.combined()).unwrap_or_default();
+            let key = (peer.to_owned(), id);
+            if mine == theirs {
+                s.remove(&key);
+            } else {
+                s.insert(key, (theirs, mine));
+            }
+        }
+    }
+    if changed {
+        broadcast_roster(inner);
+    }
+}
+
+/// Pull one project's differing parts from a peer and merge them row by
+/// row. Returns whether anything changed.
+async fn pull_project(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    peer: &str,
+    project: &str,
+    have: &crate::store::ProjectDigest,
+) -> bool {
+    let Some(mesh) = inner.mesh() else {
+        return false;
+    };
+    let v = match mesh
+        .api_call(
+            peer,
+            "project_pull",
+            "",
+            json!({ "project": project, "have": have }),
+            std::time::Duration::from_secs(20),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::info!(peer, project, error = %e, "project pull failed; the next roster pulls again");
+            return false;
+        }
+    };
+    let mut changed = false;
+    let mut refused = 0usize;
+    let mut tally = |r: Option<bool>| match r {
+        Some(c) => changed |= c,
+        None => refused += 1,
+    };
+    if let Some(b) = v.get("record").filter(|b| !b.is_null()) {
+        tally(merge_board(inner, gate, b));
+    }
+    for row in v
+        .get("files")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match serde_json::from_value::<crate::projfiles::FileEntry>(row.clone()) {
+            Ok(e) if e.project == project => tally(merge_file(inner, gate, &e)),
+            Ok(_) => tally(None),
+            Err(e) => tracing::warn!(peer, project, error = %e, "file entry skipped"),
+        }
+    }
+    for row in v
+        .get("work")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match serde_json::from_value::<crate::work::WorkItem>(row.clone()) {
+            Ok(w) if w.project == project => tally(merge_work(inner, gate, &w)),
+            Ok(_) => tally(None),
+            Err(e) => tracing::warn!(peer, project, error = %e, "work item skipped"),
+        }
+    }
+    log_refused(gate, "project rows", refused);
+    if changed {
+        tracing::info!(peer, project, "synced a project from peer");
+    }
+    changed
 }
 
 /// Pull a peer's skill library (PROPOSALS-2026-11-F); if anything changed,
@@ -5834,5 +6138,44 @@ mod sender_tests {
         assert_eq!(local_recipient("operator@me", "me"), "operator");
         assert_eq!(local_recipient("operator@mac", "me"), "operator@mac");
         assert_eq!(local_recipient("arch@hub", "me"), "arch@hub");
+    }
+}
+
+#[cfg(test)]
+mod blob_tests {
+    use super::*;
+
+    fn caller(mesh_owner: bool, person: Option<&str>) -> crate::caller::Caller {
+        crate::caller::Caller {
+            console: None,
+            owner: mesh_owner,
+            mesh_owner,
+            local: false,
+            node: "n".into(),
+            name: "x".into(),
+            person: person.map(|p| aspen_wire::identity::Person {
+                id: p.into(),
+                name: p.into(),
+            }),
+            serial: None,
+        }
+    }
+
+    #[test]
+    fn a_blob_is_served_only_for_a_project_the_asker_may_read() {
+        let ana = caller(false, Some("ana"));
+        let readable = |p: &str| p == "p1";
+        let has = |p: &str| p == "p1" || p == "p2";
+        // Her project, with the blob.
+        assert!(blob_allowed(Some(&ana), Some("p1"), "s", readable, has).is_ok());
+        // A project she may not read, though the blob is in it.
+        assert!(blob_allowed(Some(&ana), Some("p2"), "s", readable, has).is_err());
+        // Her project, but the blob isn't one of its files.
+        assert!(blob_allowed(Some(&ana), Some("p1"), "s", readable, |_| false).is_err());
+        // No project named: refused to her, served to the mesh owner's
+        // nodes and to a mesh that hasn't upgraded (an older node).
+        assert!(blob_allowed(Some(&ana), None, "s", readable, has).is_err());
+        assert!(blob_allowed(Some(&caller(true, Some("bryon"))), None, "s", readable, has).is_ok());
+        assert!(blob_allowed(Some(&caller(false, None)), None, "s", readable, has).is_ok());
     }
 }

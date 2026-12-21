@@ -26,9 +26,10 @@ Node  = { kind:"split", id, dir:"row"|"col", sizes:[%], children:[Node] }
 
 **Boards ride the mesh.** They are stored on the node (`boards` table;
 deletes are tombstones with a bumped `updated_at`). Every roster carries
-`boards_digest`, a hash over (id, updated_at) of all rows including
-tombstones; a peer whose digest differs is asked for its boards (`boards`
-op) and merged **last writer wins per id**. A change on any node reaches
+a digest for each project the peer may read, over its board, work items,
+and file entries; when one differs, the receiver pulls that project's
+differing parts (`project_pull`, API.md) and merges them **last writer
+wins per field**. A change on any node reaches
 every node within a roster tick, and every console shows one set of
 desks. `PUT /api/boards/{id}` and `DELETE` on the console's node are the
 only writes; a delete propagates as a tombstone.

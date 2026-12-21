@@ -241,7 +241,19 @@ pub fn store_blob(inner: &NodeInner, bytes: &[u8]) -> Result<String> {
     Ok(sha)
 }
 
-/// One piece of a blob, for a peer (`project_blob`).
+/// Whether a file of `project` has `sha`, as its contents now or an
+/// earlier version: the only blobs a peer may fetch for that project.
+pub fn project_has_blob(inner: &NodeInner, project: &str, sha: &str) -> bool {
+    inner
+        .store
+        .file_entries(Some(project))
+        .unwrap_or_default()
+        .iter()
+        .any(|e| e.sha == sha || e.history.iter().any(|h| h.sha == sha))
+}
+
+/// One piece of a blob, for a peer (`project_blob`). The caller has
+/// checked that the asker may have it.
 pub fn blob_piece(inner: &NodeInner, sha: &str, offset: u64) -> Result<Value> {
     use std::io::{Read, Seek, SeekFrom};
     let p = blob_path(inner, sha)?;
@@ -263,7 +275,15 @@ fn fetching() -> &'static Mutex<HashSet<String>> {
 
 /// Make sure a blob is here, pulling it from a peer if not: the writer's
 /// node first (`hint`), then every reachable peer.
-pub async fn fetch_blob(inner: &Arc<NodeInner>, sha: &str, hint: Option<&str>) -> Result<()> {
+/// Fetch a blob of `project` from a peer: the writer's node first, then
+/// any. The peer serves it only when a file of that project has it and
+/// this node may read the project (Proposal J §4.3).
+pub async fn fetch_blob(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    sha: &str,
+    hint: Option<&str>,
+) -> Result<()> {
     if has_blob(inner, sha) {
         return Ok(());
     }
@@ -299,7 +319,7 @@ pub async fn fetch_blob(inner: &Arc<NodeInner>, sha: &str, hint: Option<&str>) -
                     &peer,
                     "project_blob",
                     "",
-                    json!({ "sha": sha, "offset": buf.len() }),
+                    json!({ "project": project, "sha": sha, "offset": buf.len() }),
                     std::time::Duration::from_secs(60),
                 )
                 .await;
@@ -990,7 +1010,7 @@ pub async fn read(
         }
     };
     if !has_blob(inner, &sha) {
-        fetch_blob(inner, &sha, Some(&e.node)).await?;
+        fetch_blob(inner, project, &sha, Some(&e.node)).await?;
     }
     let bytes = read_blob(inner, &sha)?;
     Ok((e, bytes))
@@ -1168,8 +1188,8 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
             let wants = tokio::task::spawn_blocking(move || missing_blobs(&i))
                 .await
                 .unwrap_or_default();
-            for (sha, hint) in wants.into_iter().take(8) {
-                if let Err(e) = fetch_blob(&inner, &sha, Some(&hint)).await {
+            for (project, sha, hint) in wants.into_iter().take(8) {
+                if let Err(e) = fetch_blob(&inner, &project, &sha, Some(&hint)).await {
                     tracing::debug!(sha, err = %e, "project blob not fetched yet");
                 }
             }
@@ -1198,7 +1218,7 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
 
 /// Blobs the projects with a member here need and lack: (sha, the
 /// writer's node).
-fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String)> {
+fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
     let local: BTreeSet<String> = local_agents(inner).into_keys().collect();
     let mut out = Vec::new();
     for b in inner.store.boards(false).unwrap_or_default() {
@@ -1216,7 +1236,7 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String)> {
                 continue;
             }
             if member || link_of(&mine, &e.path).is_some() {
-                out.push((e.sha, e.node));
+                out.push((e.project, e.sha, e.node));
             }
         }
     }
