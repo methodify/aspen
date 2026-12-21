@@ -31,7 +31,9 @@ These steps run in a shell on the node that holds the root key.
    belongs to.
 2. To add someone, run `aspen people add "Ana Ruiz"`. Agents and people
    address her as `@person:ana`. The command is refused while a node on
-   the mesh runs a version without Part 2, and it names those nodes.
+   the mesh runs an older version, and it names those nodes. Giving her a
+   role waits the same way, since an older node would serve any project's
+   files to any node that asks.
 3. To certify her console or node, run
    `aspen mesh certify <blob> --person ana`.
 4. To give her a role on a project, run
@@ -134,6 +136,23 @@ Two things the rig showed:
   console is removed, its own **Needs you** can still show peers as
   answered from that cache, although its links are down.
 
+## A project home
+
+A project can have a home: a node that keeps every member's agent
+transcripts on the project, and every member's desk. Each person reads
+only their own transcripts there. On an organization's mesh, the home is a
+`service` node and the controller names it. On a personal mesh, the root
+names one with `aspen roles home <project> <node>`. To learn more, see
+[REPLICATION.md](REPLICATION.md) §6.
+
+## Your personal mesh beside an organization's
+
+If your node is in your personal mesh and an organization's, each mesh's
+projects stay in that mesh: the organization never gets your personal
+projects, and your personal mesh never gets the organization's. You make
+and change projects in your personal mesh as its owner, whatever your role
+in the organization.
+
 ## An organization's mesh
 
 An organization keeps its root key offline and signs certificates, role
@@ -144,11 +163,10 @@ nodes check them, see [Issuer keys in MESHES.md](MESHES.md#issuer-keys-2026-12-i
 
 These come after Part 2 (PROPOSALS-2026-12-I Part 2 §8):
 
-- Project state that replicates only to members. Peers send a person's
-  node only the boards, work, and files of projects they may read, but
-  that is a filter on what peers answer, not a rule each record carries.
-  A role governs what Aspen does and shows; it can't keep a node's owner
-  from reading their own disk. An organization needs scoped replication
-  before it uses projects.
+- A console page for the transcripts a project's home keeps. They're
+  reachable through the API (REPLICATION.md §6).
+- A role governs what Aspen does and shows. It can't keep a node's owner
+  from reading their own disk, so what reached a person's node before
+  they were removed may still be there.
 - Approvals signed by a console.
 - The write gate for a turn someone else started.

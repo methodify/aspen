@@ -161,6 +161,11 @@ CREATE TABLE IF NOT EXISTS replicas(
   updated_at REAL NOT NULL,
   PRIMARY KEY(node, agent, rel)
 );
+CREATE TABLE IF NOT EXISTS project_blobs(
+  project TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  PRIMARY KEY(project, sha)
+);
 CREATE TABLE IF NOT EXISTS project_replicas(
   project TEXT NOT NULL,
   person TEXT NOT NULL,
@@ -924,6 +929,10 @@ pub struct BusStore {
     /// issued or merged, so "last writer wins" on mesh-wide rows means
     /// causally last, not whose wall clock runs fast.
     clock: Arc<Mutex<f64>>,
+    /// This node's desk key (Proposal J §4.4): `owner` on the mesh
+    /// owner's nodes and before people, else its person's id. Set at
+    /// start.
+    desk_key: Arc<Mutex<String>>,
 }
 
 /// Columns added after a store was first created. New stores already have
@@ -1080,9 +1089,13 @@ impl BusStore {
                 path.display()
             );
         }
+        let blobs_new = !Self::has_table(&conn, "project_blobs");
         conn.execute_batch(SCHEMA)?;
         additive_columns(&conn)?;
         conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_repo_handle ON repos(handle)")?;
+        if blobs_new {
+            Self::seed_project_blobs(&conn)?;
+        }
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Self::normalize_stored_paths(&conn)?;
         Self::assign_repo_handles(&conn)?;
@@ -1091,7 +1104,55 @@ impl BusStore {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             clock: Arc::new(Mutex::new(seed)),
+            desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),
         })
+    }
+
+    fn has_table(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
+            params![name],
+            |_| Ok(()),
+        )
+        .is_ok()
+    }
+
+    /// Once, when `project_blobs` is new: every blob a project's files
+    /// name now (contents and earlier versions) counts as that project's.
+    /// From then on a pair is added only when the bytes arrive for the
+    /// project.
+    fn seed_project_blobs(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO project_blobs(project, sha)
+               SELECT project, json_extract(entry, '$.sha') FROM project_files
+               WHERE json_extract(entry, '$.sha') IS NOT NULL;
+             INSERT OR IGNORE INTO project_blobs(project, sha)
+               SELECT f.project, json_extract(h.value, '$.sha')
+               FROM project_files f, json_each(f.entry, '$.history') h
+               WHERE json_extract(h.value, '$.sha') IS NOT NULL;",
+        )?;
+        Ok(())
+    }
+
+    /// Record that `project` has blob `sha`: its bytes were written to the
+    /// project here or fetched for it (Proposal J §4.3).
+    pub fn add_project_blob(&self, project: &str, sha: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO project_blobs(project, sha) VALUES(?1, ?2)",
+            params![project, sha],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_project_blob(&self, project: &str, sha: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT 1 FROM project_blobs WHERE project=?1 AND sha=?2",
+            params![project, sha],
+            |_| Ok(()),
+        )
+        .is_ok()
     }
 
     /// The newest `updated_at` across the mesh-wide tables, to seed the
@@ -1268,6 +1329,7 @@ impl BusStore {
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
             clock: Arc::new(Mutex::new(0.0)),
+            desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),
         })
     }
 
@@ -2886,8 +2948,20 @@ impl BusStore {
                 );
             }
             d.insert("stamps".into(), serde_json::Value::Object(dst));
-            desk_changed =
-                self.merge_desk(&id, OWNER_DESK, &serde_json::Value::Object(d), console)?;
+            // A board with desk fields comes from this node's console or an
+            // older node of the owner's (before J4, a board carried the
+            // owner's layout). The console's go to this node's person; the
+            // older node's to the owner's desk, kept only on the owner's
+            // nodes (desks go to their person's nodes).
+            let mine = self.desk_key();
+            let to = if console {
+                Some(mine)
+            } else {
+                (mine == OWNER_DESK).then(|| OWNER_DESK.to_owned())
+            };
+            if let Some(to) = to {
+                desk_changed = self.merge_desk(&id, &to, &serde_json::Value::Object(d), console)?;
+            }
             stripped = v;
             &stripped
         } else {
@@ -2959,6 +3033,24 @@ impl BusStore {
     }
 
     /// Every desk held here: (project, person, desk).
+    /// This node's desk key (see the field).
+    pub fn desk_key(&self) -> String {
+        self.desk_key.lock().unwrap().clone()
+    }
+
+    pub fn set_desk_key(&self, key: &str) {
+        *self.desk_key.lock().unwrap() = key.to_owned();
+    }
+
+    pub fn delete_desk(&self, project: &str, person: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM desks WHERE project=?1 AND person=?2",
+            params![project, person],
+        )?;
+        Ok(())
+    }
+
     pub fn desks(&self) -> Vec<(String, String, serde_json::Value)> {
         let conn = self.conn.lock().unwrap();
         let Ok(mut stmt) =
@@ -3015,11 +3107,12 @@ impl BusStore {
             .collect()
     }
 
-    /// Move every board's desk fields to the owner's desk and fill its
-    /// `agents` from its panes and bench, once (Proposal J §4.4). With
-    /// one person the console reads the same desk it wrote. Returns how
-    /// many boards moved.
-    pub fn split_desks(&self) -> Result<usize> {
+    /// Move every board's desk fields to the desk of `key`, this node's
+    /// person (the owner's on the owner's nodes), and fill its `agents`
+    /// from its panes and bench, once (Proposal J §4.4). The console then
+    /// reads the same layout it showed before. Returns how many boards
+    /// moved.
+    pub fn split_desks(&self, key: &str) -> Result<usize> {
         let rows: Vec<(String, String)> = {
             let conn = self.conn.lock().unwrap();
             let mut stmt = conn.prepare(
@@ -3052,8 +3145,8 @@ impl BusStore {
                 }
             }
             d.insert("stamps".into(), serde_json::Value::Object(st));
-            if self.desk(&id, OWNER_DESK).is_none() {
-                self.merge_desk(&id, OWNER_DESK, &serde_json::Value::Object(d), false)?;
+            if self.desk(&id, key).is_none() {
+                self.merge_desk(&id, key, &serde_json::Value::Object(d), false)?;
             }
             let names = panes_and_bench(
                 v.get("layout").unwrap_or(&serde_json::Value::Null),
@@ -5338,6 +5431,80 @@ mod plugin_library_tests {
             .find(|b| b.id == "old")
             .unwrap();
         assert!(!crate::projects::work_on(&o));
+    }
+
+    #[test]
+    fn a_project_has_the_blobs_its_files_named_once_then_only_what_arrives() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bus.db");
+        {
+            let s = BusStore::open(&path).unwrap();
+            let entry = serde_json::json!({ "project": "p", "path": "a.md", "sha": "s1",
+                "history": [{ "sha": "s0" }] });
+            s.conn
+                .lock()
+                .unwrap()
+                .execute_batch(&format!(
+                    "INSERT INTO project_files(project, path, entry) VALUES('p', 'a.md', '{entry}');
+                     DROP TABLE project_blobs;"
+                ))
+                .unwrap();
+        }
+        // A store from before the table: what the files name counts, once.
+        let s = BusStore::open(&path).unwrap();
+        assert!(s.is_project_blob("p", "s1") && s.is_project_blob("p", "s0"));
+        assert!(!s.is_project_blob("q", "s1"));
+        // A later entry naming a sha adds nothing by itself.
+        s.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO project_files(project, path, entry) VALUES('q', 'x.md', '{"sha":"s1"}');"#,
+            )
+            .unwrap();
+        drop(s);
+        let s = BusStore::open(&path).unwrap();
+        assert!(!s.is_project_blob("q", "s1"));
+        s.add_project_blob("q", "s1").unwrap();
+        assert!(s.is_project_blob("q", "s1"));
+    }
+
+    #[test]
+    fn the_split_gives_the_old_layout_to_this_nodes_person() {
+        let s = BusStore::open_in_memory().unwrap();
+        s.upsert_board_from_console(&serde_json::json!({ "id": "p", "name": "proj" }))
+            .unwrap();
+        // A board as a node before J4 kept it: the layout on the record.
+        s.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE boards SET layout=?1 WHERE id='p'",
+                params![r#"{"kind":"pane","id":"x","agent":"a1@repo@n1"}"#],
+            )
+            .unwrap();
+        assert_eq!(s.split_desks("ana").unwrap(), 1);
+        assert_eq!(s.desk("p", "ana").unwrap()["layout"]["id"], "x");
+        assert!(s.desk("p", OWNER_DESK).is_none());
+        // Once: the record no longer carries a layout.
+        assert_eq!(s.split_desks("ana").unwrap(), 0);
+    }
+
+    #[test]
+    fn an_older_nodes_layout_is_kept_only_on_the_owners_nodes() {
+        let old = serde_json::json!({ "id": "p", "name": "proj", "updated_at": 5.0,
+            "layout": { "kind": "empty", "id": "o" } });
+        // On the owner's node it is the owner's desk.
+        let s = BusStore::open_in_memory().unwrap();
+        s.merge_board(&old, false).unwrap();
+        assert_eq!(s.desk("p", OWNER_DESK).unwrap()["layout"]["id"], "o");
+        // On Ana's node the record merges and the owner's layout doesn't.
+        let a = BusStore::open_in_memory().unwrap();
+        a.set_desk_key("ana");
+        a.merge_board(&old, false).unwrap();
+        assert!(a.desk("p", OWNER_DESK).is_none());
+        assert!(a.desk("p", "ana").is_none());
+        assert_eq!(a.boards(false).unwrap()[0].name, "proj");
     }
 
     #[test]

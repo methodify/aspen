@@ -261,10 +261,16 @@ pub fn on_removal(inner: &NodeInner, list: &RoleList) -> String {
     {
         return m.to_owned();
     }
+    default_removal(inner, &list.org)
+}
+
+/// The default for a mesh: `delete` in an organization (a membership with
+/// a controller), `hide` on a personal mesh (§8).
+fn default_removal(inner: &NodeInner, mesh: &str) -> String {
     let org = inner.mesh().is_some_and(|ms| {
         ms.configs()
             .iter()
-            .any(|c| c.mesh == list.org && c.controller.is_some())
+            .any(|c| c.mesh == mesh && c.controller.is_some())
     });
     if org { "delete" } else { "hide" }.to_owned()
 }
@@ -285,10 +291,17 @@ pub fn apply_removals(inner: &Arc<NodeInner>) -> usize {
         .collect();
     let mut n = 0;
     for (id, f) in &t.by_id {
+        let held = t.i_hold(inner, id);
         let Some(list) = f.list.as_ref() else {
+            // No list: only its creator's nodes hold it. A copy that came
+            // here before J3, when every node got every project, goes
+            // now: a project by its mesh's default, an owner's dynamic
+            // board (a view, no project data) quietly.
+            if !held && !removed.contains_key(id) {
+                n += remove_unlisted(inner, id, f);
+            }
             continue;
         };
-        let held = t.i_hold(inner, id);
         match (held, removed.get(id)) {
             (false, None) => {
                 let mode = on_removal(inner, list);
@@ -342,8 +355,83 @@ pub fn apply_removals(inner: &Arc<NodeInner>) -> usize {
             }
         }
     }
+    prune_desks(inner, &t);
     if n > 0 {
         crate::federation::broadcast_roster(inner);
+    }
+    n
+}
+
+/// Remove a copy of a project with no role list that this node doesn't
+/// hold (see [`apply_removals`]). Returns 1 when it went.
+fn remove_unlisted(inner: &Arc<NodeInner>, id: &str, f: &Facts) -> usize {
+    let mode = if f.query {
+        "delete".to_owned()
+    } else {
+        default_removal(inner, &f.mesh)
+    };
+    let shas = match inner.store.remove_project(id, &f.name, &f.mesh, &mode) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(project = %id, error = %e, "couldn't remove a copy of another person's project");
+            return 0;
+        }
+    };
+    let blobs = crate::projfiles::drop_unused_blobs(inner, &shas);
+    tracing::info!(project = %id, name = %f.name, mode, blobs, "removed a copy of another person's project");
+    if !f.query {
+        let node = inner.node_name();
+        let what = if mode == "delete" {
+            format!("{node} deleted its copy.")
+        } else {
+            format!("{node} keeps its copy, read-only, under Removed projects.")
+        };
+        let body = format!(
+            "{} isn't one of your projects: it reached {node} before projects synced only to their members, and it no longer syncs here. {what}",
+            f.name
+        );
+        crate::notify::raise(
+            inner,
+            "",
+            "project_removed",
+            &format!("{} no longer syncs here", f.name),
+            Some(&body),
+            Some("/projects/removed"),
+        );
+    }
+    1
+}
+
+/// Whether a node keeps the desk of person `desk` on a project: its own
+/// person's (`mine`), or any when it's the project's `service` holder
+/// (Proposal J §4.4).
+pub fn keeps_desk(desk: &str, mine: &str, serves: bool) -> bool {
+    desk == mine || serves
+}
+
+/// Drop the desks this node shouldn't keep: another person's, unless it
+/// is the project's `service` holder. Left by the J4 migration (which
+/// gave every node an `owner` desk) and by a node that stopped being a
+/// project's home. Returns how many went.
+pub fn prune_desks(inner: &NodeInner, t: &Projects) -> usize {
+    let primary = inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
+    let me_node = inner.node_name();
+    let mut n = 0;
+    for (project, person, _) in inner.store.desks() {
+        let mesh = t
+            .by_id
+            .get(&project)
+            .map(|f| f.mesh.clone())
+            .unwrap_or_else(|| primary.clone());
+        let mine = crate::boards::holder_key(&me(inner, &mesh));
+        if !keeps_desk(&person, &mine, t.serves(inner, &project, &me_node))
+            && inner.store.delete_desk(&project, &person).is_ok()
+        {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        tracing::info!(n, "dropped desks of other people");
     }
     n
 }
@@ -389,6 +477,14 @@ mod tests {
             mesh_owner: owner,
             service,
         }
+    }
+
+    #[test]
+    fn a_node_keeps_its_own_persons_desk_and_a_home_keeps_all() {
+        assert!(keeps_desk("ana", "ana", false));
+        assert!(!keeps_desk("owner", "ana", false));
+        assert!(!keeps_desk("ana", "owner", false));
+        assert!(keeps_desk("ana", "owner", true));
     }
 
     #[test]

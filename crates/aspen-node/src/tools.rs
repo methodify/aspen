@@ -1136,7 +1136,7 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
         Some(v) => return Err(format!("{path:?} has no version {v}")),
         None => e.sha.clone(),
     };
-    if !crate::projfiles::has_blob(inner, &sha) {
+    if !crate::projfiles::project_has_blob(inner, &b.id, &sha) {
         if let Ok(h) = tokio::runtime::Handle::try_current() {
             let inner = inner.clone();
             let node = e.node.clone();
@@ -1151,7 +1151,8 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
             e.node
         ));
     }
-    let bytes = crate::projfiles::read_blob(inner, &sha).map_err(|e| e.to_string())?;
+    let bytes =
+        crate::projfiles::read_project_blob(inner, &b.id, &sha).map_err(|e| e.to_string())?;
     match crate::projfiles::as_text(&bytes) {
         Some(t) => Ok(t.to_owned()),
         None => Err(format!(

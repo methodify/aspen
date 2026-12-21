@@ -231,6 +231,10 @@ pub struct PeerHealth {
     /// The peer knows version 2 certificates (Part 2), from its roster:
     /// `aspen people add` waits until every node does.
     pub certs_v2: Option<bool>,
+    /// The peer syncs project by project (Proposal J §4.3, `sync: 2`):
+    /// a person gets a role only once every node does, since an older
+    /// node serves any project file's blob to any peer that asks.
+    pub sync2: Option<bool>,
     /// Where the peer says it can be reached (from its roster).
     pub advertised: Option<Advertised>,
 }
@@ -1434,6 +1438,7 @@ fn primary_project(inner: &Arc<NodeInner>, id: &str) -> bool {
 /// upgraded), so an older node of theirs still fetches during an update.
 fn blob_allowed(
     caller: Option<&crate::caller::Caller>,
+    service: bool,
     project: Option<&str>,
     sha: &str,
     may_read: impl Fn(&str) -> bool,
@@ -1442,7 +1447,7 @@ fn blob_allowed(
     match project {
         Some(p) if may_read(p) && has(p) => Ok(()),
         Some(_) => bail!("no blob {sha} in that project here"),
-        None if caller.is_none_or(|c| c.mesh_owner || c.person.is_none()) => Ok(()),
+        None if caller.is_none_or(|c| c.mesh_owner || (c.person.is_none() && !service)) => Ok(()),
         None => bail!("name the project of blob {sha}"),
     }
 }
@@ -1614,8 +1619,9 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         }).unwrap_or_default(),
         // The mesh's TLS CA (docs/TLS.md), so members and consoles learn it
         // with no root contact; verified against the root on receipt.
+        // Only that mesh's: another mesh of this node's never learns it.
         "tls_ca": mesh.and_then(|m| inner.mesh().and_then(|st| st.tls_ca_of(m)))
-            .or_else(|| inner.mesh().and_then(|st| st.tls_ca_of(&st.mesh_name()))),
+            .or_else(|| if for_primary { inner.mesh().and_then(|st| st.tls_ca_of(&st.mesh_name())) } else { None }),
         // Project state, project by project (Proposal J §4.3): cut for
         // each peer by `cut_roster_for`. The whole-table digests stay for
         // an older node of the mesh owner's.
@@ -2587,6 +2593,7 @@ async fn link_loop(
                     let has_root = payload.get("has_root").and_then(|b| b.as_bool());
                     take_trust(inner, mesh, peer, &payload);
                     let certs_v2 = payload.get("certs_v2").and_then(|b| b.as_bool()) == Some(true);
+                    let sync2_seen = payload.get("sync").and_then(|v| v.as_u64()).unwrap_or(1) >= 2;
                     if let Some(ca) = payload.get("tls_ca").and_then(|c| {
                         serde_json::from_value::<aspen_wire::identity::TlsCa>(c.clone()).ok()
                     }) {
@@ -2773,6 +2780,7 @@ async fn link_loop(
                             h.has_root = has_root;
                         }
                         h.certs_v2 = Some(certs_v2);
+                        h.sync2 = Some(sync2_seen);
                         if adv.is_some() {
                             h.advertised = adv;
                         }
@@ -3742,6 +3750,8 @@ async fn serve_api_req(
             let offset = body.get("offset").and_then(|v| v.as_u64()).unwrap_or(0);
             blob_allowed(
                 crate::caller::current().as_ref(),
+                crate::caller::current()
+                    .is_some_and(|c| crate::holders::peer(&node.inner, &c.peer_name()).service),
                 body.get("project").and_then(|v| v.as_str()),
                 sha,
                 |p| {
@@ -6597,15 +6607,35 @@ mod blob_tests {
         let readable = |p: &str| p == "p1";
         let has = |p: &str| p == "p1" || p == "p2";
         // Her project, with the blob.
-        assert!(blob_allowed(Some(&ana), Some("p1"), "s", readable, has).is_ok());
+        assert!(blob_allowed(Some(&ana), false, Some("p1"), "s", readable, has).is_ok());
         // A project she may not read, though the blob is in it.
-        assert!(blob_allowed(Some(&ana), Some("p2"), "s", readable, has).is_err());
+        assert!(blob_allowed(Some(&ana), false, Some("p2"), "s", readable, has).is_err());
         // Her project, but the blob isn't one of its files.
-        assert!(blob_allowed(Some(&ana), Some("p1"), "s", readable, |_| false).is_err());
+        assert!(blob_allowed(Some(&ana), false, Some("p1"), "s", readable, |_| false).is_err());
         // No project named: refused to her, served to the mesh owner's
         // nodes and to a mesh that hasn't upgraded (an older node).
-        assert!(blob_allowed(Some(&ana), None, "s", readable, has).is_err());
-        assert!(blob_allowed(Some(&caller(true, Some("bryon"))), None, "s", readable, has).is_ok());
-        assert!(blob_allowed(Some(&caller(false, None)), None, "s", readable, has).is_ok());
+        assert!(blob_allowed(Some(&ana), false, None, "s", readable, has).is_err());
+        assert!(blob_allowed(
+            Some(&caller(true, Some("bryon"))),
+            false,
+            None,
+            "s",
+            readable,
+            has
+        )
+        .is_ok());
+        assert!(blob_allowed(Some(&caller(false, None)), false, None, "s", readable, has).is_ok());
+        // A project's home names no person either, but isn't a node from
+        // before people: it names the project, like Ana.
+        assert!(blob_allowed(Some(&caller(false, None)), true, None, "s", readable, has).is_err());
+        assert!(blob_allowed(
+            Some(&caller(false, None)),
+            true,
+            Some("p1"),
+            "s",
+            readable,
+            has
+        )
+        .is_ok());
     }
 }

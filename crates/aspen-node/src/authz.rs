@@ -674,6 +674,17 @@ pub fn check_about(
             if caller.mesh_owner {
                 return Ok(());
             }
+            // A project's home (a `service` node its list names) reads that
+            // project, and only reads it (Proposal J §4.2).
+            if caller.person.is_none()
+                && cap == ProjectRead
+                && about
+                    .projects
+                    .iter()
+                    .any(|p| roles.list(p).is_some_and(|l| l.names_service(&caller.node)))
+            {
+                return Ok(());
+            }
             let Some(person) = caller.person.as_ref().filter(|_| policy == "roles") else {
                 // No person named (a node that hasn't upgraded), or another
                 // mesh's person under that mesh's policy.
@@ -731,6 +742,17 @@ pub fn allowed_about(
     caller: &Caller,
     about: &About,
 ) -> Result<(), String> {
+    // This node's owner on a project of another mesh where they are that
+    // mesh's owner: their personal mesh, joined beside an organization's
+    // (Proposal J §4.1). The caller was worked out for the primary mesh.
+    if caller.owner
+        && !about.projects.is_empty()
+        && about.projects.iter().all(|p| {
+            crate::boards::project_mesh(inner, p).is_some_and(|m| owner_in_mesh(inner, &m))
+        })
+    {
+        return Ok(());
+    }
     let policy = policy_for(inner, caller);
     match inner.mesh() {
         Some(m) => check_about(
@@ -745,6 +767,26 @@ pub fn allowed_about(
             now(),
         ),
         None => check_about(need, caller, &policy, about, &NoRoles, now()),
+    }
+}
+
+/// Whether this node's person is the owner of `mesh`, one of this node's
+/// other meshes (never the primary, whose caller rules apply): its
+/// certificate there names no person (a mesh before people) or names the
+/// mesh's owner.
+pub fn owner_in_mesh(inner: &NodeInner, mesh: &str) -> bool {
+    let Some(ms) = inner.mesh() else {
+        return false;
+    };
+    if mesh == ms.mesh_name() {
+        return false;
+    }
+    match ms.cert_for(mesh) {
+        None => false,
+        Some(c) => match c.body() {
+            None => true,
+            Some(b) => b.kind != "service" && b.person.map(|p| p.id) == b.owner,
+        },
     }
 }
 
@@ -824,6 +866,8 @@ pub const MAX_AHEAD: f64 = 300.0;
 /// upgraded merges as before.
 pub struct MergeGate {
     caller: Caller,
+    /// The peer's certificate is a `service` one: no person, and no owner.
+    service: bool,
     policy: String,
     pub peer: String,
     roles: Vec<aspen_wire::identity::RoleList>,
@@ -834,6 +878,7 @@ pub struct MergeGate {
 impl MergeGate {
     pub fn for_peer(inner: &NodeInner, peer: &str) -> MergeGate {
         let caller = crate::caller::for_peer(inner, peer, false);
+        let service = crate::holders::peer(inner, peer).service;
         let policy = policy_for(inner, &caller);
         let roles = inner.mesh().map(|m| m.role_lists()).unwrap_or_default();
         let now_f = std::time::SystemTime::now()
@@ -842,6 +887,7 @@ impl MergeGate {
             .unwrap_or(0.0);
         MergeGate {
             caller,
+            service,
             policy,
             peer: peer.to_owned(),
             roles,
@@ -851,9 +897,10 @@ impl MergeGate {
     }
 
     /// The peer speaks for the mesh's owner, or for a mesh that hasn't
-    /// upgraded: its versions merge as before.
+    /// upgraded: its versions merge as before. A `service` node names no
+    /// person either, but speaks for no one.
     pub fn trusted(&self) -> bool {
-        self.caller.mesh_owner || self.caller.person.is_none()
+        self.caller.mesh_owner || (self.caller.person.is_none() && !self.service)
     }
 
     /// May the peer's owner make a write that needs `cap` on `project`?
@@ -1282,6 +1329,37 @@ mod tests {
             mesh_owner,
             ..caller(false, None, false)
         }
+    }
+
+    #[test]
+    fn a_project_home_reads_only_the_projects_that_name_it() {
+        let mut p1 = list("p1", &[("ana", "builder")], 1000);
+        p1.service = vec![aspen_wire::identity::ServiceEntry {
+            name: "h1".into(),
+            service: "project-home".into(),
+        }];
+        let lists = Lists(vec![p1, list("p2", &[("ana", "builder")], 1000)]);
+        let home = Caller {
+            node: "h1".into(),
+            owner: false,
+            mesh_owner: false,
+            ..caller(false, None, false)
+        };
+        let go = |need: Need, c: &Caller, p: &str| {
+            check_about(need, c, "roles", &About::project(p), &lists, 10).is_ok()
+        };
+        assert!(go(PR, &home, "p1"));
+        assert!(!go(PR, &home, "p2"));
+        // Reads only: no work, files, or agents.
+        assert!(!go(WW, &home, "p1"));
+        assert!(!go(FW, &home, "p1"));
+        assert!(!go(AR, &home, "p1"));
+        // Another node named nowhere gets nothing.
+        let other = Caller {
+            node: "h2".into(),
+            ..home.clone()
+        };
+        assert!(!go(PR, &other, "p1"));
     }
 
     #[test]

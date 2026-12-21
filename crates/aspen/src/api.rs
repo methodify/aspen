@@ -1889,8 +1889,19 @@ async fn authz_middleware(
     } else {
         authz::About::default()
     };
-    if let Err(e) = authz::allowed_about(&s.node.inner, need, &caller, &about) {
-        return err(StatusCode::FORBIDDEN, e).into_response();
+    // A new project (no record yet) is judged by the save itself, which
+    // reads the mesh it is made in (boards::patch_and_notify).
+    let new_project = method.eq_ignore_ascii_case("PUT")
+        && template == "/boards/{id}"
+        && caller.owner
+        && about
+            .projects
+            .first()
+            .is_some_and(|p| aspen_node::boards::project_mesh(&s.node.inner, p).is_none());
+    if !new_project {
+        if let Err(e) = authz::allowed_about(&s.node.inner, need, &caller, &about) {
+            return err(StatusCode::FORBIDDEN, e).into_response();
+        }
     }
     if !need.trust() || caller.console.is_none() {
         return next.run(req).await;
@@ -4380,7 +4391,7 @@ async fn get_project_files(State(s): S, Path(id): Path<String>) -> impl IntoResp
         .sum();
     let present: Vec<bool> = files
         .iter()
-        .map(|e| aspen_node::projfiles::has_blob(inner, &e.sha))
+        .map(|e| aspen_node::projfiles::project_has_blob(inner, &e.project, &e.sha))
         .collect();
     let rows: Vec<Value> = files
         .iter()
@@ -4587,7 +4598,7 @@ async fn get_project_search(
             continue;
         }
         let path_hit = e.path.to_lowercase().contains(&needle);
-        let Ok(bytes) = aspen_node::projfiles::read_blob(inner, &e.sha) else {
+        let Ok(bytes) = aspen_node::projfiles::read_project_blob(inner, &id, &e.sha) else {
             if path_hit {
                 files.push(json!({ "path": e.path, "lines": [] }));
             }
@@ -8766,6 +8777,22 @@ async fn delete_link(State(s): S, Path(id): Path<i64>) -> impl IntoResponse {
 /// The nodes of the primary mesh that don't run Part 2, with why: their
 /// last roster lacked `certs_v2`, or none came since this node started.
 fn nodes_without_part2(s: &AppState) -> Vec<String> {
+    nodes_behind(s, |h| h.certs_v2 == Some(true))
+}
+
+/// The nodes of the primary mesh that don't sync project by project yet
+/// (Proposal J, `sync: 2`). Such a node serves any project file's blob to
+/// any peer that names its sha, so people wait for every node.
+fn nodes_without_sync2(s: &AppState) -> Vec<String> {
+    nodes_behind(s, |h| h.sync2 == Some(true))
+}
+
+/// The primary mesh's nodes whose last roster fails `ok`, each with the
+/// version it runs, or not seen since this node started.
+fn nodes_behind(
+    s: &AppState,
+    ok: impl Fn(&aspen_node::federation::PeerHealth) -> bool,
+) -> Vec<String> {
     let Some(mesh) = s.node.inner.mesh() else {
         return Vec::new();
     };
@@ -8783,7 +8810,7 @@ fn nodes_without_part2(s: &AppState) -> Vec<String> {
     peers
         .into_iter()
         .filter_map(|n| match h.get(&n) {
-            Some(x) if x.certs_v2 == Some(true) => None,
+            Some(x) if ok(x) => None,
             Some(x) if x.last_roster.is_some() => Some(format!(
                 "{n} (runs {})",
                 x.version.as_deref().unwrap_or("an older version")
@@ -8844,6 +8871,7 @@ async fn get_mesh_people(State(s): S) -> impl IntoResponse {
         "min_cert": notice.map(|n| n.min_cert).unwrap_or(1),
         "my_cert_version": mesh.my_cert().map(|c| c.version()),
         "without_part2": nodes_without_part2(&s),
+        "without_sync2": nodes_without_sync2(&s),
     }))
     .into_response()
 }
@@ -9014,7 +9042,30 @@ struct RolesSetBody {
 /// POST /api/mesh/roles `{project, person, role}` — `aspen roles set`, on
 /// the root node, from its shell. Signs the project's new role list and
 /// spreads it at once.
+/// A refusal while a node of the mesh doesn't sync project by project yet
+/// (see [`nodes_without_sync2`]), for `what` (such as "people are added").
+fn sync2_refusal(s: &AppState, what: &str) -> Option<axum::response::Response> {
+    let behind = nodes_without_sync2(s);
+    (!behind.is_empty()).then(|| {
+        err(
+            StatusCode::CONFLICT,
+            format!(
+                "every node must sync project by project before {what}; update these first: {}",
+                behind.join(", ")
+            ),
+        )
+        .into_response()
+    })
+}
+
 async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoResponse {
+    // Giving a role lets another person's node ask for the project's
+    // files, which an older node would serve by sha alone.
+    if b.home.is_none() && b.role != "none" {
+        if let Some(r) = sync2_refusal(&s, "a person gets a role") {
+            return r;
+        }
+    }
     let Some(dd) = s.node.inner.data_dir.clone() else {
         return err(StatusCode::BAD_REQUEST, "no data folder").into_response();
     };
@@ -9101,6 +9152,9 @@ async fn post_mesh_people(State(s): S, Json(b): Json<PeopleAddBody>) -> impl Int
             ),
         )
         .into_response();
+    }
+    if let Some(r) = sync2_refusal(&s, "people are added") {
+        return r;
     }
     let Some(dd) = s.node.inner.data_dir.clone() else {
         return err(StatusCode::BAD_REQUEST, "no data folder").into_response();

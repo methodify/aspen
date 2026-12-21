@@ -148,6 +148,32 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
             }
         }
     }
+    // A new project: in another of this node's meshes, its owner's to make
+    // there; in the primary, `project.admin` (the route left it to this
+    // check, since the project had no record to judge).
+    if !held {
+        let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+        let primary = inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
+        let mesh = patch
+            .get("mesh")
+            .and_then(|m| m.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or(&primary)
+            .to_owned();
+        if mesh != primary {
+            if !(c.owner && crate::authz::owner_in_mesh(inner, &mesh)) {
+                anyhow::bail!("forbidden: only the owner of mesh '{mesh}' makes projects in it");
+            }
+        } else if c.local && !c.mesh_owner {
+            crate::authz::allowed_about(
+                inner,
+                crate::authz::ctl_need(crate::authz::Cap::ProjectAdmin),
+                &c,
+                &crate::authz::About::project(&id),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+    }
     // A desk is its person's own; each shared field needs its capability
     // (the route needs only `project.read`), and a new project
     // `project.admin` as before.
@@ -157,7 +183,12 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
             crate::authz::allowed_about(inner, crate::authz::ctl_need(cap), &c, &about)
                 .map_err(|e| anyhow::anyhow!("{e}"))
         };
-        if !held {
+        let primary = inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
+        let other_mesh = patch
+            .get("mesh")
+            .and_then(|m| m.as_str())
+            .is_some_and(|m| !m.is_empty() && m != primary);
+        if !held && !other_mesh {
             check(crate::authz::Cap::ProjectAdmin)?;
         }
         for f in patch

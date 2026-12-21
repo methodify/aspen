@@ -137,9 +137,16 @@ pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
 pub fn local(inner: &NodeInner) -> Caller {
     let mesh = inner.mesh();
     let person = mesh.as_ref().and_then(|m| m.my_person());
+    // A `service` certificate (a project home) names no person, like a
+    // node from before people, but speaks for no one: not the mesh's
+    // owner (Proposal J §4.2).
+    let service = mesh
+        .as_ref()
+        .and_then(|m| m.my_cert())
+        .is_some_and(|c| c.kind() == "service");
     let mesh_owner = match (&mesh, &person) {
         (Some(m), Some(p)) => m.is_mesh_owner(&p.id),
-        _ => true,
+        _ => !service,
     };
     Caller {
         console: None,

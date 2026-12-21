@@ -261,15 +261,26 @@ pub fn store_blob(inner: &NodeInner, bytes: &[u8]) -> Result<String> {
     Ok(sha)
 }
 
-/// Whether a file of `project` has `sha`, as its contents now or an
-/// earlier version: the only blobs a peer may fetch for that project.
+/// Whether `project` has blob `sha` here: its bytes were written to the
+/// project on this node or fetched for it, and are on disk. The only blobs
+/// served or read for that project.
+///
+/// A file entry naming a sha is not enough: any member may write an entry,
+/// and one who knows the sha of another project's file (from a project
+/// they were on) could name it, so a node holding that file for the other
+/// project would serve it here (found on the J6 rig). A pair is added only
+/// when someone supplies the bytes for this project.
 pub fn project_has_blob(inner: &NodeInner, project: &str, sha: &str) -> bool {
-    inner
-        .store
-        .file_entries(Some(project))
-        .unwrap_or_default()
-        .iter()
-        .any(|e| e.sha == sha || e.history.iter().any(|h| h.sha == sha))
+    inner.store.is_project_blob(project, sha) && has_blob(inner, sha)
+}
+
+/// Read blob `sha` for `project`: refused unless the project has it here
+/// (see [`project_has_blob`]).
+pub fn read_project_blob(inner: &NodeInner, project: &str, sha: &str) -> Result<Vec<u8>> {
+    if !project_has_blob(inner, project, sha) {
+        bail!("no blob {sha} for that project here");
+    }
+    read_blob(inner, sha)
 }
 
 /// One piece of a blob, for a peer (`project_blob`). The caller has
@@ -304,7 +315,7 @@ pub async fn fetch_blob(
     sha: &str,
     hint: Option<&str>,
 ) -> Result<()> {
-    if has_blob(inner, sha) {
+    if project_has_blob(inner, project, sha) {
         return Ok(());
     }
     let mesh = inner
@@ -371,6 +382,7 @@ pub async fn fetch_blob(
                 continue;
             }
             store_blob(inner, &buf)?;
+            inner.store.add_project_blob(project, sha)?;
             return Ok(());
         }
     }
@@ -961,6 +973,7 @@ pub fn write(
         .unwrap_or(0);
     check_cap(&b, &entries, &path, held, bytes.len() as u64)?;
     let sha = store_blob(inner, bytes)?;
+    inner.store.add_project_blob(project, &sha)?;
     if let Some(c) = cur.as_ref().filter(|c| !c.deleted && c.sha == sha) {
         return Ok(c.clone());
     }
@@ -1029,10 +1042,10 @@ pub async fn read(
             e.sha.clone()
         }
     };
-    if !has_blob(inner, &sha) {
+    if !project_has_blob(inner, project, &sha) {
         fetch_blob(inner, project, &sha, Some(&e.node)).await?;
     }
-    let bytes = read_blob(inner, &sha)?;
+    let bytes = read_project_blob(inner, project, &sha)?;
     Ok((e, bytes))
 }
 
@@ -1252,7 +1265,7 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
             continue;
         }
         for e in inner.store.file_entries(Some(&b.id)).unwrap_or_default() {
-            if e.deleted || has_blob(inner, &e.sha) {
+            if e.deleted || project_has_blob(inner, &b.id, &e.sha) {
                 continue;
             }
             if member || link_of(&mine, &e.path).is_some() {
@@ -1638,12 +1651,12 @@ fn sync_dir(
                 store.set_link_pending(&l.scope(&b.id), &rel, None)?;
             }
         }
-        if on_disk.as_deref() == Some(e.sha.as_str()) || !has_blob(inner, &e.sha) {
+        if on_disk.as_deref() == Some(e.sha.as_str()) || !project_has_blob(inner, &b.id, &e.sha) {
             continue;
         }
         // A file there that this node never wrote nor saw (on_disk None):
         // the scan above already took it as a change, so it is safe.
-        let bytes = read_blob(inner, &e.sha)?;
+        let bytes = read_project_blob(inner, &b.id, &e.sha)?;
         if link.is_some() {
             write_quiet(&full, &bytes)?;
         } else {

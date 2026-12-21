@@ -1716,13 +1716,16 @@ impl Node {
                 Err(e) => tracing::warn!(error = %e, "couldn't record projects' mesh"),
             }
         }
-        // Each board's desk fields become the owner's desk, and its panes
-        // and bench its `agents` (Proposal J §4.4), once.
-        match node.inner.store.split_desks() {
+        // Each board's desk fields become this node's person's desk (the
+        // owner's on the owner's nodes), and its panes and bench its
+        // `agents` (Proposal J §4.4), once.
+        let key = crate::boards::desk_key(&node.inner, None);
+        node.inner.store.set_desk_key(&key);
+        match node.inner.store.split_desks(&key) {
             Ok(0) => {}
             Ok(n) => tracing::info!(
                 n,
-                "projects split into a shared record and the owner's desk"
+                "projects split into a shared record and this node's person's desk"
             ),
             Err(e) => tracing::warn!(error = %e, "couldn't split projects' desks"),
         }
@@ -1822,6 +1825,9 @@ impl Node {
                 *mesh.cert.write().unwrap() = Some(c);
             }
         }
+        self.inner
+            .store
+            .set_desk_key(&crate::boards::desk_key(&self.inner, None));
         crate::federation::trust_sweep(&self.inner);
         crate::federation::broadcast_roster(&self.inner);
         pin_exposure_on_first_extra(&self.inner);

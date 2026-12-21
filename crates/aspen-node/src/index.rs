@@ -769,7 +769,7 @@ fn index_files(inner: &Arc<NodeInner>, ix: &Index) -> Result<()> {
         if ix.source(&source).1 == e.rev {
             continue;
         }
-        let Ok(bytes) = crate::projfiles::read_blob(inner, &e.sha) else {
+        let Ok(bytes) = crate::projfiles::read_project_blob(inner, &e.project, &e.sha) else {
             continue;
         };
         let docs = match std::str::from_utf8(&bytes) {

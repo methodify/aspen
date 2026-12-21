@@ -21,6 +21,8 @@ export interface MeshPeople {
   min_cert?: number;
   my_cert_version?: number | null;
   without_part2: string[];
+  /** Nodes that don't sync project by project yet (Proposal J); absent from older nodes. */
+  without_sync2?: string[];
 }
 
 export interface NodeInfo {

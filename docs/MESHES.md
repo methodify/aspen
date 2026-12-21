@@ -509,6 +509,56 @@ returns to the lists, and a deleted one is pulled again.
 
 `aspen people remove` also takes the person off every list.
 
+### Project homes and service nodes (Proposal J)
+
+A project home is a `service` node: its certificate names no person, and
+it holds only the projects whose role list names it in `service`. It
+keeps every desk of those projects and every member's agent transcripts
+on them (docs/REPLICATION.md §6).
+
+- **Who certifies one.** An issuer key: an organization's controller, or
+  on a rig `issuer_rig certify <issuer.json> <enroll blob> service -`. A
+  personal mesh's root signs only nodes and consoles, and a node refuses a
+  root-signed `service` certificate.
+- **What it may do.** It reads a project whose list names it, and only
+  reads it: no work, files, agents, or project changes. It is never the
+  mesh's owner, neither to itself nor to its peers, and what it sends
+  isn't merged as the owner's. A blob request from it must name a
+  project, like anyone else's.
+- **Naming one.** An organization's controller puts the entry in every
+  list it signs. On a personal mesh, the root runs
+  `aspen roles home <project> <node>` (`--off` stops it).
+- **Reaching it.** Every node that sends it transcripts or reads from it
+  needs a link to it: a relay, or `aspen mesh peers-add`.
+
+**A project's blobs.** A node serves or reads a blob for a project only
+when the bytes arrived for that project: written to it on this node, or
+fetched for it from a peer that had them for it (the `project_blobs`
+table). A file entry naming a sha isn't enough, because any member may
+write an entry, and one who knows another project's sha could name it.
+When the table is new, every blob a project's files name counts as that
+project's, once.
+
+**Mixed versions.** A node from before J1 serves any project file's blob to
+any peer that names its sha. So `aspen people add` and giving a person a
+role (`aspen roles set`, not `none`) are refused while any node of the
+mesh doesn't sync project by project yet, and the refusal names those
+nodes. `GET /api/mesh/people` lists them in `without_sync2`.
+
+**Copies a node shouldn't keep.** At start and whenever role lists change,
+a node removes a project with no role list that it doesn't hold (a copy
+from before J3, when every node got every project) by its mesh's default
+(`hide` on a personal mesh), with a notice. It also drops another person's
+desks, unless it is that project's home. When J4 split each board, the
+layout went to the desk of the node's own person, so another person's
+console reads the layout it showed before.
+
+**Another of this node's meshes.** This node's owner may make and change
+projects in another mesh the node is in when their certificate there makes
+them that mesh's owner, or names no person (a mesh before people): their
+personal mesh beside an organization's. A roster carries a mesh's TLS CA
+only to that mesh.
+
 ### Attention for each person (Part 2 T7)
 
 Each person sees what is theirs (`aspen-node/src/attention.rs`). With one
@@ -623,6 +673,32 @@ reach j8. Adding her back brought the project back in 0.7 seconds, with
 both changes. Removing her again and deleting the kept copy removed its
 record, work items, and file entries; adding her back pulled it again,
 18 work items as on j2.
+
+**Project-scoped replication (J6 rig, 2026-12-21).** One mesh
+(`rigmesh`, root `anindor`) with two people: Bryon (the owner: `anindor`,
+`j3`, and the console `j6c`) and Ana (`j8` and the console `j7c`). `h1`
+was a `service` node certified by an issuer key, named home of
+`racetest`. `j8` also joined Ana's personal mesh `ana-home` (root `ap`).
+A separate one-person mesh (`o1` on this build, `o2` on the released
+v0.68.0) tested a mixed update.
+
+| Check | Result |
+|---|---|
+| Ana's nodes hold only her projects | `j8` held only `racetest`, with only its files, work, role list, and Ana's desk. A secret file and work item added to `pinrig` reached neither `j8` nor `h1`. `j7c` hid its five copies from before J3 at start. |
+| Including by blob | Ana's node forged a `racetest` entry naming the `pinrig` file's sha, and the entry spread, since a builder may write files. No node served the blob for `racetest`, `anindor`'s own read and search refused it, and asking for it under `pinrig` was refused. Before the fix, the rig found two leaks: `anindor` served it because a `racetest` file named it, and `j3`, still before J1, served it by sha alone. |
+| Removal | Taking Ana off `racetest` hid it on `j8` and `j7c` 0.5 seconds later. A charter edit afterward reached `anindor` and `h1`, not Ana's nodes. Adding her back was refused while `j3` ran a version before J1, naming it, then allowed once `j3` updated, and `j8` caught up on the edit. |
+| Desks stay apart | Ana's tab change on `j8` reached `j7c` and `h1`. The owner's change on `anindor` reached `j6c` and `h1`. Neither reached the other person's nodes, even with `j3` (before J4) sending whole boards. |
+| The home | `h1` held only `racetest`, its role list, and both desks. Ana's transcript arrived within 6 seconds of a link to `h1`. Ana read only hers, the owner only theirs, and nothing after Ana was removed. |
+| Personal and organization projects | Two `ana-home` projects (one made on `j8`, one on `ap`) stayed on `j8` and `ap`. No `rigmesh` project, file, or work item reached `ap`. |
+| A one-person mesh through a mixed update | `o1` and `o2` showed the same boards, desks, files, and work before, during, and after `o2` updated, including a desk edit on the new node and a charter edit on the old one while mixed. |
+| Drop test | `kill -9` on `j8`, then `h1`, then the root: every other node's `/api/mesh` answered within 0.04 seconds, and each relinked on restart. |
+
+Other things the rig found and fixed: a `service` node counted itself the
+mesh's owner and pulled owner-only tables, and its peers merged what it
+sent as the owner's; nobody could read a project as its home; J4's split
+gave Ana's nodes an `owner` desk; Ana couldn't make a project in her
+personal mesh from a node whose primary is the organization's; and a
+roster sent the organization's TLS CA to the personal mesh.
 
 ## 7. Not built
 

@@ -91,10 +91,17 @@ export default function MeshPeople() {
   }
   return (
     <div className="mesh-people">
-      {d.without_part2.length > 0 && (
+      {d.without_part2.length > 0 ? (
         <p className="mach-note">
           People can't be added until every node runs this version. Update first: {d.without_part2.join(", ")}.
         </p>
+      ) : (
+        (d.without_sync2 ?? []).length > 0 && (
+          <p className="mach-note">
+            People can't be added or given roles until every node runs this version. Update first:{" "}
+            {(d.without_sync2 ?? []).join(", ")}.
+          </p>
+        )
       )}
       <section className="mach mach-calm">
         <div className="mach-head">
