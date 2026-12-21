@@ -669,6 +669,8 @@ pub struct Notice {
     pub title: String,
     pub body: Option<String>,
     pub link: Option<String>,
+    /// The person it is for, `person:<id>`; none is the node owner's.
+    pub person: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -811,6 +813,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE harness_defaults ADD COLUMN compact_window INTEGER",
         "ALTER TABLE inputs ADD COLUMN by_json TEXT",
         "ALTER TABLE boards ADD COLUMN edited_by TEXT",
+        // The person a notice is for (Part 2 §5.6); none is the node owner's.
+        "ALTER TABLE notices ADD COLUMN person TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -1954,12 +1958,13 @@ impl BusStore {
         title: &str,
         body: Option<&str>,
         link: Option<&str>,
+        person: Option<&str>,
     ) -> Result<Notice> {
         let conn = self.conn.lock().unwrap();
         let ts = now_epoch();
         conn.execute(
-            "INSERT INTO notices(ts, agent, kind, title, body, link) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![ts, agent, kind, title, body, link],
+            "INSERT INTO notices(ts, agent, kind, title, body, link, person) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![ts, agent, kind, title, body, link, person],
         )?;
         let id = conn.last_insert_rowid();
         let _ = conn.execute(
@@ -1974,6 +1979,7 @@ impl BusStore {
             title: title.to_owned(),
             body: body.map(str::to_owned),
             link: link.map(str::to_owned),
+            person: person.map(str::to_owned),
         })
     }
 
@@ -1981,7 +1987,7 @@ impl BusStore {
     pub fn notices_since(&self, since: i64, limit: i64) -> Result<Vec<Notice>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, ts, agent, kind, title, body, link FROM notices WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+            "SELECT id, ts, agent, kind, title, body, link, person FROM notices WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![since, limit], |r| {
             Ok(Notice {
@@ -1992,6 +1998,7 @@ impl BusStore {
                 title: r.get(4)?,
                 body: r.get(5)?,
                 link: r.get(6)?,
+                person: r.get(7)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -3889,38 +3896,63 @@ impl BusStore {
     /// `operator` on this node, read or not, newest first. Read is
     /// `delivered_at` set; nothing is removed.
     pub fn operator_mail(&self, limit: i64) -> Result<Vec<StoredMessage>> {
+        self.mail_for(&["operator".to_owned()], limit)
+    }
+
+    /// A person's mail on this node (Part 2 §5.6): every message to any of
+    /// `recipients` (`operator`, `person:<id>`), read or not, newest first.
+    pub fn mail_for(&self, recipients: &[String], limit: i64) -> Result<Vec<StoredMessage>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id,uuid,thread,sender,recipient,to_display,urgency,body,record_ref,
                     created_at,delivered_at,delivered_via,ingested_at,post
-             FROM messages WHERE recipient = 'operator' AND urgency != 'ambient'
-             ORDER BY id DESC LIMIT ?1",
+             FROM messages WHERE recipient = ?1 AND urgency != 'ambient'
+             ORDER BY id DESC LIMIT ?2",
         )?;
-        let rows = stmt
-            .query_map(params![limit], row_to_message)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut rows = Vec::new();
+        for r in recipients {
+            rows.extend(
+                stmt.query_map(params![r, limit], row_to_message)?
+                    .collect::<std::result::Result<Vec<_>, _>>()?,
+            );
+        }
+        rows.sort_by_key(|m| std::cmp::Reverse(m.id));
+        rows.truncate(limit.max(0) as usize);
         Ok(rows)
     }
 
     /// Mark operator mail read (by the operator) or unread again.
     pub fn set_mail_read(&self, ids: &[i64], read: bool) -> Result<usize> {
+        self.set_mail_read_for(&["operator".to_owned()], ids, read)
+    }
+
+    /// Mark mail to any of `recipients` read or unread again: each
+    /// person's read state is their own.
+    pub fn set_mail_read_for(
+        &self,
+        recipients: &[String],
+        ids: &[i64],
+        read: bool,
+    ) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         let now = now_epoch();
         let mut n = 0;
         for id in ids {
-            n += if read {
-                conn.execute(
-                    "UPDATE messages SET delivered_at=?1, delivered_via='operator-ui'
-                     WHERE id=?2 AND recipient='operator' AND delivered_at IS NULL",
-                    params![now, id],
-                )?
-            } else {
-                conn.execute(
-                    "UPDATE messages SET delivered_at=NULL, delivered_via=NULL
-                     WHERE id=?1 AND recipient='operator'",
-                    params![id],
-                )?
-            };
+            for r in recipients {
+                n += if read {
+                    conn.execute(
+                        "UPDATE messages SET delivered_at=?1, delivered_via='operator-ui'
+                         WHERE id=?2 AND recipient=?3 AND delivered_at IS NULL",
+                        params![now, id, r],
+                    )?
+                } else {
+                    conn.execute(
+                        "UPDATE messages SET delivered_at=NULL, delivered_via=NULL
+                         WHERE id=?1 AND recipient=?2",
+                        params![id, r],
+                    )?
+                };
+            }
         }
         Ok(n)
     }

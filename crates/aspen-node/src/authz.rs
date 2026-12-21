@@ -172,7 +172,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/agents/{name}/activities", AR),
     ("GET", "/agents/{name}/workflows/{run}", AR),
     ("GET", "/activities", NR),
-    ("GET", "/notices", NR),
+    ("GET", "/notices", MR),
     ("GET", "/push/vapid", MR),
     ("GET", "/push/subscriptions", NR),
     ("POST", "/push/subscribe", NW),
@@ -278,10 +278,10 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/mode", AX),
     ("POST", "/agents/{name}/title", AW),
     ("POST", "/agents/{name}/charter", AW),
-    ("GET", "/needs", NR),
-    ("GET", "/operator/mail", NR),
-    ("POST", "/operator/mail/read", NW),
-    ("POST", "/needs/read", NW),
+    ("GET", "/needs", MR),
+    ("GET", "/operator/mail", MR),
+    ("POST", "/operator/mail/read", ctl(MeshMember)),
+    ("POST", "/needs/read", ctl(MeshMember)),
     ("GET", "/dms", NR),
     ("GET", "/dm", NR),
     ("GET", "/bus/post/{post}", NR),
@@ -439,6 +439,9 @@ pub fn op_need(op: &str) -> Option<Need> {
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,
+        // Each answers for the person it is asked for (attention.rs, §5.6).
+        "needs" | "operator_mail" | "notices" => MR,
+        "mail_read" | "inbox_read" => ctl(MeshMember),
         "cert_renew" => MR,
         "console_token" => ctl(MeshMember),
         "templates"
@@ -448,13 +451,10 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "memory_files"
         | "memory_conflicts"
         | "usage"
-        | "notices"
         | "plugin_registry"
         | "plugins_status"
         | "plugins_registry_view"
         | "plugins_effective"
-        | "needs"
-        | "operator_mail"
         | "dm_pairs"
         | "dm_log"
         | "repo_export_preflight"
@@ -471,10 +471,10 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_logs" => NR,
         "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
-        | "mail_read" | "inbox_read" | "repo_export" | "tls_csr" | "node_discover" | "link_add"
-        | "link_del" | "node_repo_rename" | "node_repo_forget" | "node_evacuate"
-        | "node_update" | "node_update_cancel" | "node_update_check" | "move_repo_plan"
-        | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen" => NW,
+        | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
+        | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "node_update"
+        | "node_update_cancel" | "node_update_check" | "move_repo_plan" | "signin_check"
+        | "node_autostart_set" | "node_update_policy" | "trust_seen" => NW,
         "spawn" | "template_spawn" => SPAWN,
         "project_link_add"
         | "served_root"

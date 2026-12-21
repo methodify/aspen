@@ -21,13 +21,36 @@ pub fn raise(
     body: Option<&str>,
     link: Option<&str>,
 ) {
-    let notice = match inner.store.add_notice(agent, kind, title, body, link) {
+    raise_for(inner, None, agent, kind, title, body, link)
+}
+
+/// [`raise`] for one person (`person:<id>`), or for the node's owner with
+/// `None` (Part 2 §5.6). A person's notice goes to their consoles only, so
+/// it skips this node's own hooks.
+pub fn raise_for(
+    inner: &Arc<NodeInner>,
+    person: Option<&str>,
+    agent: &str,
+    kind: &str,
+    title: &str,
+    body: Option<&str>,
+    link: Option<&str>,
+) {
+    let notice = match inner
+        .store
+        .add_notice(agent, kind, title, body, link, person)
+    {
         Ok(n) => n,
         Err(e) => {
             tracing::warn!(%e, "storing notice");
             return;
         }
     };
+    // Push devices and hooks belong to the node's owner: a person's notice
+    // reaches them in their console's Needs you and notice list only.
+    if person.is_some() {
+        return;
+    }
     let Some(data_dir) = inner.data_dir.clone() else {
         return;
     };
@@ -97,6 +120,7 @@ pub fn notice_json(n: &Notice, node: Option<&str>) -> Value {
         "title": n.title,
         "body": n.body,
         "link": n.link,
+        "person": n.person,
     })
 }
 

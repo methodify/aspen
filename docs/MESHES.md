@@ -321,6 +321,48 @@ projects they may read.
 
 `aspen people remove` also takes the person off every list.
 
+### Attention for each person (Part 2 T7)
+
+Each person sees what is theirs (`aspen-node/src/attention.rs`). With one
+person, everyone a node serves is the owner, so nothing changes.
+
+**Mail.** `@operator` is the owner of the node the message is kept on. A
+message to another person goes to `@person:<handle>` and is kept as
+`person:<id>` on the sender's node; on that person's own node it is plain
+`operator`. A person's console sends as `operator` on their own node and as
+`person:<id>` elsewhere, so a reply finds them. A peer may forward a
+`person:<id>` sender only when it is that person's node or a node of the
+mesh's owner, which serves their console. Read state is kept per
+recipient, so one person marking mail read doesn't change another's.
+
+**Needs you** shows a person:
+
+| Card | When |
+|---|---|
+| Prompts and questions, adoptions, memory conflicts, trust-class ops | from nodes they own (only a node's owner starts agents on it) |
+| Mail | to them, on every node |
+| Sign-in | for nodes they own |
+| Work | items assigned to them that aren't done |
+| Requests | open requests to projects where they are owner or builder |
+
+The node that serves the console asks each peer with `for: {person,
+mesh_owner}`; a peer honors `for` only from a node of the mesh's owner,
+and otherwise answers for the asking node's own owner. A peer older than T7
+answers for its owner, so its answer is shown only to a person who owns
+that node.
+
+**Notices** carry an optional person (`person:<id>`). A notice with a
+person is theirs; one with none is for the owner of the node it was raised
+on. A person's notice goes to their console only, not to the node owner's
+push devices or hooks.
+
+**Work items** can be assigned to a person: `person:<handle>` or
+`person:<id>`, kept as `person:<id>` and shown by name. `operator` still
+means the owner. The person gets a notice, and the item is in their
+**Needs you**.
+
+The `@` picker lists the mesh's other people as `@person:<handle>`.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

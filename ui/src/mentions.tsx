@@ -22,6 +22,7 @@ import { useAppData } from "./App";
 import { api, type Board } from "./api";
 import { useProjectId } from "./agentRoutes";
 import { filterMentions, mentionAt, mentionCandidates, type MentionCandidate, type MentionToken } from "./mentionsLib";
+import { peopleSoon, type Person } from "./people";
 
 // ------------------------------------------------------------ boards, once
 
@@ -121,11 +122,15 @@ export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, T
     if (document.activeElement === inner.current) recompute();
   }, [value, recompute]);
 
+  const [people, setPeople] = useState<Person[]>([]);
   useEffect(() => {
-    if (tok) void boardsSoon().then(setBoards);
+    if (tok) {
+      void boardsSoon().then(setBoards);
+      void peopleSoon().then(setPeople);
+    }
   }, [tok !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const all = useMemo(() => mentionCandidates(agents, boards, projectId ?? null), [agents, boards, projectId]);
+  const all = useMemo(() => mentionCandidates(agents, boards, projectId ?? null, people), [agents, boards, projectId, people]);
   const matches = useMemo(
     () => (tok && tok.start !== dismissed ? filterMentions(all, tok) : []),
     [all, tok, dismissed],

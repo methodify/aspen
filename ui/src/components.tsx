@@ -137,7 +137,8 @@ export function MessageRow({
       <div className="msg-inner">
         <div className="msg-head">
           <ClassBadge urgency={urgency} />
-          <span className="sender mono">@{sender}</span>
+          {/* A person's name (from `person:<id>`) has a space and no `@`. */}
+          <span className="sender mono">{sender.includes(" ") ? sender : `@${sender}`}</span>
           <span style={{ flex: 1 }} />
           {meta}
         </div>

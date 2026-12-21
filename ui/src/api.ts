@@ -1847,6 +1847,10 @@ export interface Needs {
   signin?: (SignInStatus & { node: string; self: boolean })[];
   /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
   trust?: Notice[];
+  /** Work items assigned to you that aren't done (Part 2 §5.6). */
+  work?: (WorkItem & { project_name?: string })[];
+  /** Open requests to projects where you are owner or builder. */
+  requests?: (WorkItem & { project_name?: string })[];
   /** Which nodes answered, and how long ago (PROPOSALS-2026-11-D §D-2). */
   nodes?: MeshAnswer[];
 }

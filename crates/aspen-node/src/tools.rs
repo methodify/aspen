@@ -114,7 +114,7 @@ fn bus_send_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "to": { "type": "string", "description": "'@agent', '#channel', or '@operator'. bus_status lists who exists." },
+            "to": { "type": "string", "description": "'@agent', '#channel', '@operator', or '@person:<handle>'. bus_status lists who exists." },
             "body": { "type": "string", "description": "The whole message." },
             "urgency": { "type": "string", "enum": ["gating", "normal", "notice"], "default": "normal" },
             "thread": { "type": "string", "description": "Optional thread id grouping an exchange; no effect on delivery." },
@@ -1208,11 +1208,15 @@ pub fn send_message(
     // Resolve the address to concrete recipients.
     let recipients: Vec<String> = if to == "@operator" {
         vec!["operator".into()]
+    } else if let Some(handle) = to.strip_prefix("@person:") {
+        // A person (Part 2 §5.6): their mail on this node.
+        vec![crate::attention::resolve_person(inner, handle)?]
     } else if let Some(name) = to.strip_prefix('@') {
         let target = resolve_agent(inner, from, name)?;
         // Topology: inside the sender's neighborhood, or a reply to someone
         // who messaged them — fine. Outside it: note (open) or refuse (closed).
         if from != "operator"
+            && !from.starts_with("person:")
             && target != "operator"
             && !crate::topology::in_neighborhood(inner, from, &target)
             && !inner.store.has_messaged(&target, from).unwrap_or(false)
@@ -1269,7 +1273,7 @@ pub fn send_message(
         others
     } else {
         return Err(format!(
-            "'to' must be '@agent', '#channel', or '@operator', not {to:?}"
+            "'to' must be '@agent', '#channel', '@operator', or '@person:<handle>', not {to:?}"
         ));
     };
 
@@ -1277,12 +1281,19 @@ pub fn send_message(
     // logical message for conversation views.
     let post = uuid::Uuid::new_v4().to_string();
     let mut out = Vec::new();
-    if recipients.iter().any(|r| r == "operator") && from != "operator" {
-        crate::notify::raise(
+    for r in recipients
+        .iter()
+        .filter(|r| (*r == "operator" || r.starts_with("person:")) && *r != from)
+    {
+        crate::notify::raise_for(
             inner,
+            r.starts_with("person:").then_some(r.as_str()),
             from,
             "inbox",
-            &format!("@{from} wrote to you"),
+            &format!(
+                "{} wrote to you",
+                crate::attention::sender_display(inner, from)
+            ),
             Some(&body.chars().take(200).collect::<String>()),
             Some("/"),
         );
@@ -1501,6 +1512,11 @@ pub fn canonical_member(addr: &str) -> String {
 fn delivery_note(inner: &Arc<NodeInner>, recipient: &str, urgency: &str) -> String {
     if recipient == "operator" {
         return "→ @operator: lands in the operator inbox; the operator reads it on their own schedule.".into();
+    }
+    if recipient.starts_with("person:") {
+        let name =
+            crate::attention::person_name(inner, recipient).unwrap_or_else(|| recipient.to_owned());
+        return format!("→ {name}: lands in their inbox; they read it on their own schedule.");
     }
     match inner.live(recipient) {
         None => {

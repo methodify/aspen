@@ -40,6 +40,17 @@ describe("mentionCandidates", () => {
     expect(addrs).toContain("worker@hub@j3");
     expect(addrs.some((a) => a.startsWith("old@"))).toBe(false);
   });
+  it("lists the mesh's other people as @person:<handle>", () => {
+    const people = [
+      { id: "p-b", name: "Bryon Williams", handle: "bryon", owner: true },
+      { id: "p-a", name: "Ana Ruiz", handle: "ana", owner: false },
+    ];
+    const withPeople = mentionCandidates(agents, boards, "p1", people);
+    const persons = withPeople.filter((c) => c.kind === "person").map((c) => c.address);
+    expect(persons).toEqual(["operator", "person:ana"]);
+    const m = filterMentions(withPeople, { start: 0, sigil: "@", query: "person:a" });
+    expect(m[0]?.address).toBe("person:ana");
+  });
   it("lists the project's members first, then operator and channels", () => {
     const m = filterMentions(all, { start: 0, sigil: "@", query: "as" });
     expect(m.map((c) => c.address)).toEqual(["aspen-mac@aspen", "aspen-main@hub"]);

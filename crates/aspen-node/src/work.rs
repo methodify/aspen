@@ -390,6 +390,28 @@ fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
 
 /// Tell a local agent about an item, as an ambient notice.
 fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
+    // A person: a notice for them; the item is in their Needs you (§5.6).
+    if agent.starts_with("person:") {
+        // In their words: names, not `@person:<id>` or `@operator`.
+        let mut text = body.replacen(
+            "@operator",
+            &crate::attention::sender_display(inner, "operator"),
+            1,
+        );
+        if let Some(name) = crate::attention::person_name(inner, agent) {
+            text = text.replace(&format!("@{agent}"), &name);
+        }
+        crate::notify::raise_for(
+            inner,
+            Some(agent),
+            "work",
+            "work",
+            "Work for you",
+            Some(&text),
+            Some(&format!("/project/{project}?view=work")),
+        );
+        return;
+    }
     let local = inner.store.agents().unwrap_or_default();
     if !local.iter().any(|a| a.name == agent) {
         return;
@@ -483,7 +505,10 @@ fn add_with(
         priority: n.priority.unwrap_or(2).min(3),
         status: "open".into(),
         reason: None,
-        assignee: n.assignee.filter(|a| !a.trim().is_empty()),
+        assignee: match n.assignee.filter(|a| !a.trim().is_empty()) {
+            Some(a) => Some(crate::attention::assignee(inner, &a).map_err(|e| anyhow!(e))?),
+            None => None,
+        },
         claimed_on: None,
         claimed_at: None,
         blocks: n.blocks.unwrap_or_default(),
@@ -605,6 +630,11 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
     }
     if let Some(v) = p.assignee {
         let v = v.trim().trim_start_matches('@').to_owned();
+        let v = if v.is_empty() {
+            v
+        } else {
+            crate::attention::assignee(inner, &v).map_err(|e| anyhow!(e))?
+        };
         item.assignee = (!v.is_empty()).then_some(v);
         item.claimed_on = None;
         item.claimed_at = None;

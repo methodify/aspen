@@ -28,8 +28,8 @@ use crate::store::StoredMessage;
 
 pub async fn run(inner: Arc<NodeInner>, mut rx: mpsc::UnboundedReceiver<String>) {
     while let Some(recipient) = rx.recv().await {
-        if recipient == "operator" {
-            continue; // operator mail is read from the store/UI, not injected
+        if recipient == "operator" || recipient.starts_with("person:") {
+            continue; // a person's mail is read from the store/UI, not injected
         }
         let Some(sess) = inner.live(&recipient) else {
             // Not running here. A node-qualified address (`name@node`) or a

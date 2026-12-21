@@ -50,12 +50,13 @@ function repoOf(a: Agent): string {
 }
 
 /** Everyone addressable from here: agents (the current project's first),
- *  `@operator`, and channels. Agents get the shortest address the bus
+ *  `@operator`, the mesh's other people, and channels. Agents get the shortest address the bus
  *  resolves: `name@repo`, plus `@node` when that repo is on several nodes. */
 export function mentionCandidates(
   agents: Agent[],
   boards: Board[],
   projectId: string | null,
+  people: { id: string; name: string; handle: string; owner: boolean }[] = [],
 ): MentionCandidate[] {
   const shown = agents.filter((a) => !a.moved_to);
   const count = new Map<string, number>();
@@ -84,6 +85,10 @@ export function mentionCandidates(
     });
   }
   out.push({ address: "operator", sigil: "@", kind: "person", where: "you", live: true, member: true });
+  // The mesh's other people (Part 2 §5.6), as `@person:<handle>`.
+  for (const p of people.filter((p) => !p.owner)) {
+    out.push({ address: `person:${p.handle}`, sigil: "@", kind: "person", where: p.name, live: true, member: true });
+  }
   const channels = new Set<string>();
   for (const a of shown) if (a.channel) channels.add(a.channel);
   for (const c of [...channels].sort()) {

@@ -17,6 +17,7 @@
 // This replaces Command, Sessions, and the rail's fleet list.
 
 import { PausedChip } from "../usageLimit";
+import { usePeople, whoLabel } from "../people";
 import { useEffect, useMemo, useState } from "react";
 import { scoped } from "../profiles";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -361,8 +362,11 @@ export default function Now() {
   const memoryConflicts = needsPoll.data?.memory?.length ?? 0;
   const signins = needsPoll.data?.signin ?? [];
   const trustOps = needsPoll.data?.trust ?? [];
+  const myWork = needsPoll.data?.work ?? [];
+  const people = usePeople();
+  const requests = needsPoll.data?.requests ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + (trustOps.length > 0 ? 1 : 0);
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -449,7 +453,7 @@ export default function Now() {
             <div key={m.id} className="need-card">
               <MessageRow
                 urgency={m.urgency}
-                sender={m.sender}
+                sender={whoLabel(m.sender, people)}
                 meta={<span className="mono-meta">{relTime(m.created_at)} ago</span>}
               >
                 {m.body}
@@ -477,6 +481,22 @@ export default function Now() {
                   <button className="btn ghost sm" title="mark as read and remove the card from this page; the message stays in the session and the message log" onClick={() => markRead(m)}>dismiss</button>
                 </div>
               )}
+            </div>
+          ))}
+          {myWork.map((w) => (
+            <div key={`work:${w.id}`} className="need-card need-cue">
+              <span className="chip mono">for you</span>
+              <span className="wc-ask" style={{ flex: 1, minWidth: 0 }}>{w.title}</span>
+              <span className="mono-meta">{w.project_name ?? w.project} · {w.id}</span>
+              <button className="btn sm" onClick={() => nav(`/project/${encodeURIComponent(w.project)}?view=work&item=${encodeURIComponent(w.id)}`)}>open</button>
+            </div>
+          ))}
+          {requests.map((w) => (
+            <div key={`req:${w.id}`} className="need-card need-cue">
+              <span className="chip mono">request</span>
+              <span className="wc-ask" style={{ flex: 1, minWidth: 0 }}>{w.title}</span>
+              <span className="mono-meta">to {w.project_name ?? w.project}{w.metadata?.request ? ` from @${w.metadata.request.from.split("@")[0]}${w.metadata.request.from_project_name ? ` on ${w.metadata.request.from_project_name}` : ""}` : ""}</span>
+              <button className="btn sm" onClick={() => nav(`/project/${encodeURIComponent(w.project)}?view=work&item=${encodeURIComponent(w.id)}`)}>open</button>
             </div>
           ))}
           {waiting.map((w) => (

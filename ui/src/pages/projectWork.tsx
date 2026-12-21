@@ -3,6 +3,7 @@
 // and you use this view. Requests from other projects sit apart until a
 // member or you accepts or declines them (PROPOSALS-2026-12-I §I3).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { personKey, usePeople, whoLabel } from "../people";
 import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
 import { api, type Board, type WorkItem, type WorkKind, type WorkRequestInfo, type WorkStatus } from "../api";
@@ -53,6 +54,7 @@ export function WorkView({
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("open");
   const [who, setWho] = useState("");
+  const people = usePeople();
   const [open, setOpen] = useState<string | null>(null);
   // `?item=` (a search result) opens that item, in the list that holds it.
   const [params] = useSearchParams();
@@ -206,7 +208,7 @@ export function WorkView({
           <option value="">anyone</option>
           <option value="-">nobody yet</option>
           {assignees.map((a) => (
-            <option key={a} value={a}>{bare(a)}</option>
+            <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
           ))}
         </select>
         <span className="spacer" />
@@ -341,6 +343,7 @@ function WorkRow({
   onSave: (p: Parameters<typeof api.projectWorkUpdate>[2]) => Promise<void>;
 }) {
   const waits = waitingOn(w, all);
+  const people = usePeople();
   const [edit, setEdit] = useState<{ title: string; body: string; blocks: string; labels: string } | null>(null);
   const [noteText, setNoteText] = useState("");
   const [closing, setClosing] = useState<string | null>(null);
@@ -376,7 +379,7 @@ function WorkRow({
             </span>
           )}
           {readOnly || done ? (
-            <span className="mono-meta">{w.assignee ? bare(w.assignee) : "nobody"}</span>
+            <span className="mono-meta">{w.assignee ? whoLabel(bare(w.assignee), people) : "nobody"}</span>
           ) : (
             <select
               className="work-assignee"
@@ -386,8 +389,8 @@ function WorkRow({
               title="who it is for"
             >
               <option value="">nobody</option>
-              {[...new Set([...assignees, "operator"])].map((a) => (
-                <option key={a} value={a}>{bare(a)}</option>
+              {[...new Set([...assignees, "operator", ...people.map(personKey)])].map((a) => (
+                <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
               ))}
             </select>
           )}
@@ -719,6 +722,7 @@ function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; as
   const [kind, setKind] = useState<WorkKind>("task");
   const [priority, setPriority] = useState(2);
   const [assignee, setAssignee] = useState("");
+  const people = usePeople();
   const [blocks, setBlocks] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -773,8 +777,8 @@ function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; as
             <span className="label">For</span>
             <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
               <option value="">anyone on the team</option>
-              {[...new Set([...assignees, "operator"])].map((a) => (
-                <option key={a} value={a}>{bare(a)}</option>
+              {[...new Set([...assignees, "operator", ...people.map(personKey)])].map((a) => (
+                <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
               ))}
             </select>
           </label>

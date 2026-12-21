@@ -978,6 +978,19 @@ pub(crate) fn sender_from(sender: &str, peer: &str, same_owner: bool) -> Option<
     }
 }
 
+/// The sender a bus row from `peer` is stored under, or `None` to refuse
+/// it: [`sender_from`], and a `person:<id>` sender kept as it is when the
+/// peer speaks for that person, being their own node or a node of the
+/// mesh's owner, which serves their console (Part 2 §5.6).
+fn bus_sender(mesh: &MeshState, sender: &str, peer: &str) -> Option<String> {
+    match sender.strip_prefix("person:") {
+        Some(id) => (mesh.mesh_owner_peer(peer)
+            || mesh.person_of(peer).is_some_and(|p| p.id == id))
+        .then(|| sender.to_owned()),
+        None => sender_from(sender, peer, mesh.same_owner(peer)),
+    }
+}
+
 /// A recipient as this node stores it: `operator@<this node>` is plain
 /// `operator`.
 fn local_recipient(recipient: &str, me: &str) -> String {
@@ -2124,7 +2137,7 @@ async fn link_loop(
                 // A node speaks only for itself (PROPOSALS-2026-12-I Part 2
                 // §5.2): the sender is qualified with the peer it came
                 // from, and a row claiming another node's sender is refused.
-                let Some(sender) = sender_from(sender, peer, mesh.same_owner(peer)) else {
+                let Some(sender) = bus_sender(mesh, sender, peer) else {
                     refuse_bus_row(inner, peer, sender, uuid, "link");
                     let _ = mesh.send_to(peer, &json!({ "t": "bus_ack", "uuid": uuid }));
                     continue;
@@ -3068,11 +3081,18 @@ async fn serve_api_req(
                 return Ok(json!({ "head": node.inner.store.notices_head(), "notices": [] }));
             }
             let rows = node.inner.store.notices_since(since, 200)?;
+            // Only the notices of the person this is for (Part 2 §5.6).
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+            let v = crate::attention::viewer_for_op(&caller, &body);
+            let owns = v.owns_here(inner);
             let out: Vec<Value> = rows
                 .iter()
+                .filter(|n| v.sees_notice(n.person.as_deref(), owns))
                 .map(|n| crate::notify::notice_json(n, None))
                 .collect();
-            Ok(json!({ "head": rows.last().map(|n| n.id).unwrap_or(since), "notices": out }))
+            Ok(
+                json!({ "head": rows.last().map(|n| n.id).unwrap_or(since), "notices": out, "for_viewer": true }),
+            )
         }
         "activities" => Ok(json!(node.activities(agent).await?)),
         "workflow" => {
@@ -3345,56 +3365,33 @@ async fn serve_api_req(
             Ok(json!({}))
         }
         // Node-level ops (the `agent` field is ignored):
+        // What needs the person this is for, on this node (Part 2 §5.6).
         "needs" => {
-            let prompts: Vec<Value> = node
-                .open_prompts()
-                .into_iter()
-                .map(|(agent, p)| {
-                    json!({
-                        "agent": agent, "request_id": p.request_id,
-                        "tool_name": p.tool_name, "input": p.input,
-                        "suggestions": p.suggestions, "asked_at": p.asked_at,
-                        "is_question": p.is_question,
-                        "prompt_kind": p.prompt_kind, "tool_kind": p.tool_kind,
-                        "decisions": p.decisions, "questions": p.questions,
-                    })
-                })
-                .collect();
-            let inbox: Vec<Value> = inner
-                .store
-                .pending_for("operator")
-                .unwrap_or_default()
-                .iter()
-                .map(|m| {
-                    json!({
-                        "id": m.id, "sender": m.sender, "recipient": m.recipient,
-                        "to_display": m.to_display, "urgency": m.urgency,
-                        "body": m.body, "thread": m.thread, "record": m.record_ref,
-                        "created_at": m.created_at,
-                    })
-                })
-                .collect();
-            let adoptions: Vec<Value> = inner
-                .store
-                .adoptions(true)
-                .unwrap_or_default()
-                .iter()
-                .map(crate::adoption::adoption_json)
-                .collect();
-            Ok(json!({
-                "prompts": prompts, "inbox": inbox, "adoptions": adoptions,
-                "memory": crate::memory::conflicts(inner),
-                "trust": crate::authz::trust_unseen(inner),
-            }))
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+            let v = crate::attention::viewer_for_op(&caller, &body);
+            Ok(crate::attention::needs_here(&node, &v))
         }
         "operator_mail" => {
             let limit = body.get("limit").and_then(|l| l.as_i64()).unwrap_or(300);
-            Ok(json!(inner
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+            let v = crate::attention::viewer_for_op(&caller, &body);
+            let mail: Vec<Value> = inner
                 .store
-                .operator_mail(limit.clamp(1, 2000))?
+                .mail_for(&v.recipients(inner), limit.clamp(1, 2000))?
                 .iter()
-                .map(|m| m.to_json())
-                .collect::<Vec<_>>()))
+                .map(|m| {
+                    let mut j = m.to_json();
+                    crate::attention::fix_sender(inner, &v, &mut j);
+                    j
+                })
+                .collect();
+            // Asked for a person: say so, so the asker can tell this from an
+            // older node's list, which is always its owner's.
+            Ok(if body.get("for").is_some() {
+                json!({ "mail": mail })
+            } else {
+                json!(mail)
+            })
         }
         "mail_read" => {
             let ids: Vec<i64> = body
@@ -3402,7 +3399,11 @@ async fn serve_api_req(
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
             let read = body.get("read").and_then(|r| r.as_bool()).unwrap_or(true);
-            Ok(json!({ "changed": inner.store.set_mail_read(&ids, read)? }))
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+            let v = crate::attention::viewer_for_op(&caller, &body);
+            Ok(
+                json!({ "changed": inner.store.set_mail_read_for(&v.recipients(inner), &ids, read)? }),
+            )
         }
         "dm_pairs" => Ok(json!(inner
             .store
@@ -3423,7 +3424,12 @@ async fn serve_api_req(
         "inbox_read" => {
             // All of the operator's pending mail, or just the ids named
             // (a card dismissed on the Now page).
-            let rows = inner.store.pending_for("operator")?;
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+            let v = crate::attention::viewer_for_op(&caller, &body);
+            let mut rows = Vec::new();
+            for r in v.recipients(inner) {
+                rows.extend(inner.store.pending_for(&r)?);
+            }
             let only: Option<Vec<i64>> = body
                 .get("ids")
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -5217,7 +5223,7 @@ fn receive_mail(inner: &Arc<NodeInner>, mesh: &Arc<MeshState>, from: &str, id: &
                 .and_then(|s| s.as_str())
                 .unwrap_or("?");
             // The envelope's signer is the node it came from (§5.2).
-            let Some(sender) = sender_from(sender, from, mesh.same_owner(from)) else {
+            let Some(sender) = bus_sender(mesh, sender, from) else {
                 refuse_bus_row(inner, from, sender, uuid, "mailbox");
                 let ack = json!({ "t": "bus_ack", "uuid": uuid });
                 if mesh.send_to(from, &ack).is_err() {

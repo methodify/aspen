@@ -1836,7 +1836,7 @@ async fn authz_middleware(
                 .to_owned()
         })
         .unwrap_or_default();
-    let Some(need) = authz::route_need(&method, &template) else {
+    let Some(mut need) = authz::route_need(&method, &template) else {
         tracing::warn!(%method, %template, "route with no authorization entry refused");
         return err(
             StatusCode::FORBIDDEN,
@@ -1870,7 +1870,14 @@ async fn authz_middleware(
             .and_then(|v| v.get("to").and_then(|t| t.as_str()).map(str::to_owned))
             .unwrap_or_default();
         req = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
-        authz::about_agent(&s.node.inner, &fold_self(&s, &to))
+        let to = to.trim().trim_start_matches('@');
+        if to == "operator" || to.starts_with("person:") {
+            // Writing to a person is anyone's on the mesh (Part 2 §5.6).
+            need = authz::route_need("POST", "/console/token").unwrap_or(need);
+            authz::About::default()
+        } else {
+            authz::about_agent(&s.node.inner, &fold_self(&s, to))
+        }
     } else {
         authz::About::default()
     };
@@ -5095,6 +5102,9 @@ async fn get_notices(State(s): S, Query(q): Query<NoticesQuery>) -> impl IntoRes
         .unwrap_or_else(|| "local".to_owned());
     let mut notices: Vec<Value> = Vec::new();
     let mut heads: serde_json::Map<String, Value> = serde_json::Map::new();
+    // Each person's notices (Part 2 §5.6).
+    let viewer = aspen_node::attention::Viewer::current(&s.node.inner);
+    let owns_here = viewer.owns_here(&s.node.inner);
     match cursors.get(&me) {
         Some(&since) => {
             let rows = s
@@ -5105,7 +5115,10 @@ async fn get_notices(State(s): S, Query(q): Query<NoticesQuery>) -> impl IntoRes
                 .unwrap_or_default();
             let head = rows.last().map(|n| n.id).unwrap_or(since);
             heads.insert(me.clone(), json!(head));
-            for n in &rows {
+            for n in rows
+                .iter()
+                .filter(|n| viewer.sees_notice(n.person.as_deref(), owns_here))
+            {
                 notices.push(aspen_node::notify::notice_json(n, Some(&me)));
             }
         }
@@ -5120,15 +5133,18 @@ async fn get_notices(State(s): S, Query(q): Query<NoticesQuery>) -> impl IntoRes
                 let mesh = mesh.clone();
                 let p = p.clone();
                 let since = cursors.get(&p).copied().unwrap_or(-1);
+                let body = json!({ "since": since, "for": viewer.to_json() });
                 async move {
-                    let r = mesh
-                        .api_call(&p, "notices", "", json!({ "since": since }), LIST_TIMEOUT)
-                        .await;
+                    let r = mesh.api_call(&p, "notices", "", body, LIST_TIMEOUT).await;
                     (p, r)
                 }
             });
             for (p, r) in futures_util::future::join_all(calls).await {
                 if let Ok(v) = r {
+                    // A node older than T7 sends its owner's notices.
+                    if v.get("for_viewer").is_none() && !viewer.owns_node(&s.node.inner, &p) {
+                        continue;
+                    }
                     if let Some(h) = v.get("head") {
                         heads.insert(p.clone(), h.clone());
                     }
@@ -6411,15 +6427,18 @@ struct MailQuery {
 async fn get_operator_mail(State(s): S, Query(q): Query<MailQuery>) -> impl IntoResponse {
     let limit = q.limit.unwrap_or(300).clamp(1, 2000);
     let me = self_node_name(&s);
+    // The viewer's own mail (Part 2 §5.6).
+    let viewer = aspen_node::attention::Viewer::current(&s.node.inner);
     let mut mail: Vec<Value> = s
         .node
         .inner
         .store
-        .operator_mail(limit)
+        .mail_for(&viewer.recipients(&s.node.inner), limit)
         .unwrap_or_default()
         .iter()
         .map(|m| {
             let mut v = m.to_json();
+            aspen_node::attention::fix_sender(&s.node.inner, &viewer, &mut v);
             v["node"] = json!(me);
             v["self"] = json!(true);
             v
@@ -6428,19 +6447,20 @@ async fn get_operator_mail(State(s): S, Query(q): Query<MailQuery>) -> impl Into
     let parts = fanout(
         &s,
         "operator_mail",
-        json!({ "limit": limit }),
+        json!({ "limit": limit, "for": viewer.to_json() }),
         std::time::Duration::from_secs(4),
         std::time::Duration::from_millis(1500),
     )
     .await;
     for p in &parts {
-        for m in p
-            .answer
-            .as_ref()
-            .and_then(|a| a.as_array())
-            .into_iter()
-            .flatten()
-        {
+        // `{mail}` from a node that filtered for the viewer; a bare list
+        // from an older node, which is its owner's mail.
+        let list = match p.answer.as_ref() {
+            Some(a) if a.get("mail").is_some() => a.get("mail"),
+            Some(a) if viewer.owns_node(&s.node.inner, &p.node) => Some(a),
+            _ => None,
+        };
+        for m in list.and_then(|a| a.as_array()).into_iter().flatten() {
             let mut m = m.clone();
             // A sender on that node is named from here with its node.
             if let Some(snd) = m.get("sender").and_then(|x| x.as_str()) {
@@ -6486,9 +6506,18 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
         by.entry(node).or_default().push(it.id);
     }
     let mut changed = 0usize;
+    // Each person's read state is their own (Part 2 §5.6).
+    let viewer = aspen_node::attention::Viewer::current(&s.node.inner);
     for (node, ids) in by {
         match node {
-            None => changed += s.node.inner.store.set_mail_read(&ids, b.read).unwrap_or(0),
+            None => {
+                changed += s
+                    .node
+                    .inner
+                    .store
+                    .set_mail_read_for(&viewer.recipients(&s.node.inner), &ids, b.read)
+                    .unwrap_or(0)
+            }
             Some(n) => {
                 if let Some(mesh) = s.node.inner.mesh() {
                     match mesh
@@ -6496,7 +6525,7 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
                             &n,
                             "mail_read",
                             "",
-                            json!({ "ids": ids, "read": b.read }),
+                            json!({ "ids": ids, "read": b.read, "for": viewer.to_json() }),
                             std::time::Duration::from_secs(8),
                         )
                         .await
@@ -6506,7 +6535,7 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
                         // marks read with `inbox_read` (no unread). Without
                         // this, a card dismissed here came back on the next
                         // poll from that node, again and again.
-                        Err(_) if b.read => {
+                        Err(_) if b.read && viewer.owns_node(&s.node.inner, &n) => {
                             if let Ok(v) = mesh
                                 .api_call(
                                     &n,
@@ -6540,63 +6569,38 @@ async fn post_operator_mail_read(State(s): S, Json(b): Json<MailReadBody>) -> im
 /// prompts and questions (local + every connected peer) and @operator mail
 /// from every node's store. The console's Command surface is built on this.
 async fn get_needs(State(s): S) -> impl IntoResponse {
-    let mut prompts: Vec<Value> = s
-        .node
-        .open_prompts()
-        .into_iter()
-        .map(|(agent, p)| {
-            json!({
-                "agent": agent, "node": Value::Null, "request_id": p.request_id,
-                "tool_name": p.tool_name, "input": p.input,
-                "suggestions": p.suggestions, "asked_at": p.asked_at,
-                "is_question": p.is_question,
-                "prompt_kind": p.prompt_kind, "tool_kind": p.tool_kind,
-                "decisions": p.decisions, "questions": p.questions,
+    use aspen_node::attention;
+    // Who is asking (Part 2 §5.6): each person sees what is theirs.
+    let viewer = attention::Viewer::current(&s.node.inner);
+    let here = attention::needs_here(&s.node, &viewer);
+    let local = |k: &str| -> Vec<Value> {
+        here.get(k)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut v| {
+                v["node"] = Value::Null;
+                v
             })
-        })
-        .collect();
-    let mut inbox: Vec<Value> = s
-        .node
-        .inner
-        .store
-        .pending_for("operator")
-        .unwrap_or_default()
-        .iter()
-        .map(|m| {
-            let mut v = message_json(m);
-            v["node"] = Value::Null;
-            v
-        })
-        .collect();
-    let mut adoptions: Vec<Value> = s
-        .node
-        .inner
-        .store
-        .adoptions(true)
-        .unwrap_or_default()
-        .iter()
-        .map(|a| {
-            let mut v = aspen_node::adoption::adoption_json(a);
-            v["node"] = Value::Null;
-            v
-        })
-        .collect();
-
-    let mut memory: Vec<Value> = aspen_node::memory::conflicts(&s.node.inner)
-        .into_iter()
-        .map(|mut v| {
-            v["node"] = Value::Null;
-            v
-        })
-        .collect();
+            .collect()
+    };
+    let mut prompts = local("prompts");
+    let mut inbox = local("inbox");
+    let mut adoptions = local("adoptions");
+    let mut memory = local("memory");
     // Trust-class ops done from a console (Part 2 §5.3), until dismissed.
-    let mut trust: Vec<Value> = aspen_node::authz::trust_unseen(&s.node.inner);
+    let mut trust: Vec<Value> = here
+        .get("trust")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
     // Every peer at once, each answer kept (PROPOSALS-2026-11-D §D-2):
     // asked one after another with 5 s each, a slow peer held the page.
     let parts = fanout(
         &s,
         "needs",
-        json!({}),
+        json!({ "for": viewer.to_json() }),
         std::time::Duration::from_secs(2),
         std::time::Duration::from_millis(1200),
     )
@@ -6606,6 +6610,10 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         let Some(v) = part.answer.as_ref() else {
             continue;
         };
+        // A node older than T7 answers for its owner whoever asks.
+        if v.get("for_viewer").is_none() && !viewer.owns_node(&s.node.inner, peer) {
+            continue;
+        }
         if let Some(ps) = v.get("prompts").and_then(|p| p.as_array()) {
             for p in ps {
                 let mut p = p.clone();
@@ -6658,6 +6666,10 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     let me = s.node.inner.node_name();
     let mut signin: Vec<Value> = Vec::new();
     for (node, list) in s.node.inner.signin.all(&me) {
+        // Sign-in for nodes the viewer owns.
+        if !viewer.owns_node(&s.node.inner, &node) {
+            continue;
+        }
         for st in list {
             let ending = st
                 .ends_at
@@ -6671,7 +6683,10 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "trust": trust, "nodes": nodes }))
+    // Work assigned to the viewer, and requests to their projects.
+    let work = attention::assigned_work(&s.node.inner, &viewer);
+    let requests = attention::open_requests(&s.node.inner, &viewer);
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }
 
@@ -7408,8 +7423,10 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
     let Json(b) = body.unwrap_or_default();
     let store = &s.node.inner.store;
     let local = b.node.as_deref().is_none_or(|n| is_self_node(&s, n));
+    let viewer = aspen_node::attention::Viewer::current(&s.node.inner);
     if b.trust {
-        if local {
+        // Trust cards are the node owner's (Part 2 §5.6).
+        if local && viewer.owns_here(&s.node.inner) {
             aspen_node::authz::mark_trust_seen(&s.node.inner);
         }
         if let Some(mesh) = s.node.inner.mesh() {
@@ -7422,6 +7439,10 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
                     .filter(|p| !mesh.is_console(p))
                     .collect(),
             };
+            let peers: Vec<String> = peers
+                .into_iter()
+                .filter(|p| viewer.owns_node(&s.node.inner, p))
+                .collect();
             for peer in peers {
                 let _ = mesh
                     .api_call(
@@ -7437,13 +7458,15 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
         return Json(json!({})).into_response();
     }
     if local {
-        if let Ok(rows) = store.pending_for("operator") {
-            let ids: Vec<i64> = rows
-                .iter()
-                .map(|m| m.id)
-                .filter(|id| b.ids.is_empty() || b.ids.contains(id))
-                .collect();
-            let _ = store.mark_delivered(&ids, "operator-ui", None);
+        for r in viewer.recipients(&s.node.inner) {
+            if let Ok(rows) = store.pending_for(&r) {
+                let ids: Vec<i64> = rows
+                    .iter()
+                    .map(|m| m.id)
+                    .filter(|id| b.ids.is_empty() || b.ids.contains(id))
+                    .collect();
+                let _ = store.mark_delivered(&ids, "operator-ui", None);
+            }
         }
     }
     if let Some(mesh) = s.node.inner.mesh() {
@@ -7452,13 +7475,19 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
             Some(_) => vec![],
             None => mesh.links.lock().unwrap().keys().cloned().collect(),
         };
+        // All of a person's mail on a node older than T7 would be its
+        // owner's: only a card's own ids go to a node the viewer doesn't own.
+        let peers: Vec<String> = peers
+            .into_iter()
+            .filter(|p| !b.ids.is_empty() || viewer.owns_node(&s.node.inner, p))
+            .collect();
         for peer in peers {
             let _ = mesh
                 .api_call(
                     &peer,
                     "inbox_read",
                     "",
-                    json!({ "ids": if b.ids.is_empty() { Value::Null } else { json!(b.ids) } }),
+                    json!({ "ids": if b.ids.is_empty() { Value::Null } else { json!(b.ids) }, "for": viewer.to_json() }),
                     std::time::Duration::from_secs(5),
                 )
                 .await;
@@ -9502,9 +9531,12 @@ struct BusSendBody {
 }
 
 async fn post_bus_send(State(s): S, Json(b): Json<BusSendBody>) -> impl IntoResponse {
+    // The console's person: `operator` on their own node, else
+    // `person:<id>`, so a reply finds them (Part 2 §5.6).
+    let from = aspen_node::attention::Viewer::current(&s.node.inner).sender(&s.node.inner);
     match aspen_node::tools::send_message(
         &s.node.inner,
-        "operator",
+        &from,
         b.to.trim(),
         &b.body,
         b.urgency.as_deref().unwrap_or("normal"),
