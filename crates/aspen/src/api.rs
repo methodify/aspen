@@ -3098,12 +3098,7 @@ async fn post_plugins_sync(
             let mut v: Vec<String> = me.iter().cloned().collect();
             if let Some(mesh) = inner.mesh() {
                 // Consoles enrol as peers; they hold no plugins.
-                v.extend(
-                    mesh.peers()
-                        .into_iter()
-                        .map(|p| p.cert.node)
-                        .filter(|n| !n.starts_with("console-")),
-                );
+                v.extend(mesh.node_peers().into_iter().map(|p| p.cert.node));
             }
             v.sort();
             v.dedup();
@@ -3164,12 +3159,7 @@ async fn get_plugins_status(State(s): S) -> impl IntoResponse {
         json!({ "node": me, "ok": true, "local": true, "status": aspen_node::plugins::node_status(&inner) }),
     ];
     if let Some(mesh) = inner.mesh() {
-        let mut peers: Vec<String> = mesh
-            .peers()
-            .into_iter()
-            .map(|p| p.cert.node)
-            .filter(|n| !n.starts_with("console-"))
-            .collect();
+        let mut peers: Vec<String> = mesh.node_peers().into_iter().map(|p| p.cert.node).collect();
         peers.sort();
         peers.dedup();
         let calls = peers.into_iter().map(|p| {
@@ -3585,7 +3575,7 @@ async fn project_messages_mesh(s: &AppState, id: &str) -> Vec<Value> {
         let pm =
             aspen_node::boards::project_mesh(&s.node.inner, id).unwrap_or_else(|| mesh.mesh_name());
         let calls = mesh
-            .peers()
+            .node_peers()
             .into_iter()
             .filter(|p| mesh.link_up(&p.cert.node))
             .filter(|p| {
@@ -4968,7 +4958,7 @@ async fn get_fleet_activities(State(s): S) -> impl IntoResponse {
         v["node"] = json!(me);
     }
     if let Some(mesh) = s.node.inner.mesh() {
-        let peers: Vec<String> = mesh.up_peers();
+        let peers: Vec<String> = mesh.up_nodes();
         let calls = peers.iter().map(|p| {
             let mesh = mesh.clone();
             let p = p.clone();
@@ -5044,7 +5034,7 @@ async fn get_usage(State(s): S, Query(q): Query<UsageQuery>) -> impl IntoRespons
     }
     if q.mesh.unwrap_or(true) {
         if let Some(mesh) = s.node.inner.mesh() {
-            let peers = mesh.up_peers();
+            let peers = mesh.up_nodes();
             let calls = peers.iter().map(|p| {
                 let mesh = mesh.clone();
                 let p = p.clone();
@@ -5270,7 +5260,7 @@ async fn get_notices(State(s): S, Query(q): Query<NoticesQuery>) -> impl IntoRes
     }
     if q.mesh.unwrap_or(true) {
         if let Some(mesh) = s.node.inner.mesh() {
-            let peers = mesh.up_peers();
+            let peers = mesh.up_nodes();
             let calls = peers.iter().map(|p| {
                 let mesh = mesh.clone();
                 let p = p.clone();
@@ -6496,9 +6486,9 @@ async fn fanout(
         .cloned()
         .collect();
     let mut peers: Vec<String> = linked.iter().cloned().collect();
-    for p in mesh.peers() {
+    for p in mesh.node_peers() {
         let n = p.cert.node;
-        if !n.starts_with("console-") && !peers.contains(&n) {
+        if !peers.contains(&n) {
             peers.push(n);
         }
     }
@@ -6865,8 +6855,8 @@ async fn get_harness_defaults(State(s): S) -> impl IntoResponse {
     let me = s.node.inner.node_name();
     let mut nodes: Vec<String> = vec![me.clone()];
     if let Some(mesh) = s.node.inner.mesh() {
-        for p in mesh.peers() {
-            if !p.cert.node.starts_with("console-") && !nodes.contains(&p.cert.node) {
+        for p in mesh.node_peers() {
+            if !nodes.contains(&p.cert.node) {
                 nodes.push(p.cert.node.clone());
             }
         }
@@ -7890,9 +7880,8 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
         .cloned()
         .collect();
     let peers: Vec<Value> = mesh
-        .peers()
+        .node_peers()
         .iter()
-        .filter(|p| !p.cert.node.starts_with("console-"))
         .map(|p| {
             let name = &p.cert.node;
             let h = health.get(name).cloned().unwrap_or_default();
@@ -8201,10 +8190,10 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
     push(me.clone(), true, None, Some(version), &mut all);
     if let Some(mesh) = inner.mesh() {
         let peers: Vec<String> = mesh
-            .peers()
+            .node_peers()
             .iter()
             .map(|p| p.cert.node.clone())
-            .filter(|n| !n.starts_with("console-") && *n != me)
+            .filter(|n| *n != me)
             .collect();
         let up: std::collections::HashSet<String> =
             mesh.links.lock().unwrap().keys().cloned().collect();
@@ -8578,7 +8567,7 @@ async fn get_history(State(s): S, Query(q): Query<HistoryQuery>) -> impl IntoRes
     if q.mesh.unwrap_or(true) {
         if let Some(mesh) = s.node.inner.mesh() {
             let calls = mesh
-                .peers()
+                .node_peers()
                 .into_iter()
                 .filter(|p| mesh.link_up(&p.cert.node))
                 .map(|peer| {
@@ -9227,7 +9216,7 @@ async fn get_mesh_repos(State(s): S) -> impl IntoResponse {
     if let Some(mesh) = s.node.inner.mesh() {
         // All peers at once, with a listing-appropriate timeout — one slow
         // or wedged peer must not hold the whole Library hostage.
-        let calls = mesh.peers().into_iter().map(|peer| {
+        let calls = mesh.node_peers().into_iter().map(|peer| {
             let mesh = mesh.clone();
             async move {
                 let name = peer.cert.node.clone();

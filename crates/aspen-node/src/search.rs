@@ -353,7 +353,7 @@ pub async fn search_mesh(inner: &Arc<NodeInner>, p: Params, mesh: bool) -> Value
     if mesh && p.repo.is_none() {
         if let Some(m) = inner.mesh() {
             let calls = m
-                .peers()
+                .node_peers()
                 .into_iter()
                 .filter(|peer| m.link_up(&peer.cert.node))
                 .map(|peer| {

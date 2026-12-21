@@ -336,7 +336,7 @@ pub async fn fetch_blob(
     if let Some(h) = hint.filter(|h| *h != me && !h.is_empty()) {
         peers.push(h.to_owned());
     }
-    for p in mesh.peers() {
+    for p in mesh.node_peers() {
         if !peers.contains(&p.cert.node) {
             peers.push(p.cert.node.clone());
         }

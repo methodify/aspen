@@ -525,6 +525,15 @@ impl MeshState {
         }
         v
     }
+    /// Every peer that is a node, not a console. A console links to read
+    /// and drive a node; it answers none of the calls a node answers, so a
+    /// fan-out that waits for answers asks these only.
+    pub fn node_peers(&self) -> Vec<crate::mesh::PeerConfig> {
+        self.peers()
+            .into_iter()
+            .filter(|p| p.cert.kind() != "console")
+            .collect()
+    }
     /// Every mesh config, the primary first.
     pub fn configs(&self) -> Vec<MeshConfig> {
         let mut v = vec![self.config.read().unwrap().clone()];
@@ -839,6 +848,13 @@ impl MeshState {
     /// Every peer with a link up right now.
     pub fn up_peers(&self) -> Vec<String> {
         self.links.lock().unwrap().keys().cloned().collect()
+    }
+
+    /// Every node with a link up right now: `up_peers` without consoles,
+    /// for fan-outs that wait for answers (see `node_peers`).
+    pub fn up_nodes(&self) -> Vec<String> {
+        let up = self.up_peers();
+        up.into_iter().filter(|p| !self.is_console(p)).collect()
     }
 
     /// A copy of the remote rosters. Iterate this, never the guard, when
@@ -6459,6 +6475,62 @@ mod capability_tests {
             .insert("console-w".into(), "work".into());
         st.extra.write().unwrap()[0].policy = Some("observe".into());
         assert!(!st.allows("console-w", Capability::Control));
+    }
+    /// A fan-out that waits for answers asks nodes only: a console linked
+    /// to us answers none of a node's calls (a search once waited out its
+    /// whole timeout on one, 2026-12-21).
+    #[test]
+    fn node_peers_leave_consoles_out() {
+        let root = aspen_wire::identity::MeshRoot::create("home");
+        let mut me = NodeIdentity::create("me");
+        me.install_cert(root.certify(&me.join_request()).unwrap())
+            .unwrap();
+        let person = || aspen_wire::identity::Person {
+            id: "p1".into(),
+            name: "Ana".into(),
+        };
+        let node = NodeIdentity::create("n1");
+        // A console whose name doesn't say so: the certificate decides.
+        let tab = NodeIdentity::create("work-laptop");
+        let peers = vec![
+            crate::mesh::PeerConfig {
+                cert: root
+                    .certify_v2(&node.join_request(), "node", person(), "p1")
+                    .unwrap(),
+                url: None,
+            },
+            crate::mesh::PeerConfig {
+                cert: root
+                    .certify_v2(&tab.join_request(), "console", person(), "p1")
+                    .unwrap(),
+                url: None,
+            },
+        ];
+        let st = MeshState::new(
+            me,
+            MeshConfig {
+                mesh: "home".into(),
+                root_public: root.root_public.clone(),
+                peers,
+                relay: None,
+                relays: vec![],
+                policy: None,
+                tls_ca: None,
+                revocations: None,
+                directory: None,
+                roles: Default::default(),
+                issuers: Vec::new(),
+                controller: None,
+            },
+        );
+        let names = |v: Vec<crate::mesh::PeerConfig>| -> Vec<String> {
+            v.into_iter().map(|p| p.cert.node).collect()
+        };
+        assert_eq!(names(st.peers()), ["n1", "work-laptop"]);
+        assert_eq!(names(st.node_peers()), ["n1"]);
+        assert!(st.is_console("work-laptop"));
+        assert!(st.is_console("console-gone"));
+        assert!(!st.is_console("n1"));
     }
 }
 
