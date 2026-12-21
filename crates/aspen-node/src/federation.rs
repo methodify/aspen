@@ -5066,7 +5066,8 @@ mod capability_tests {
     /// unchecked.
     #[test]
     fn every_op_has_an_authorization_entry() {
-        let src = include_str!("federation.rs");
+        // A Windows checkout has CRLF line endings.
+        let src = include_str!("federation.rs").replace("\r\n", "\n");
         let start = src.find("async fn serve_api_req(").unwrap();
         let body = &src[start..];
         let end = body.find("\n}\n").unwrap();
