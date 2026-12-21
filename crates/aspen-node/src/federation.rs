@@ -2056,11 +2056,27 @@ async fn link_loop(
                     // Exposure (MESHES.md): a peer sees and acts on only what
                     // its mesh is allowed to; checked before and after.
                     let peer_mesh = mesh.mesh_of_peer(&peer).unwrap_or_else(|| mesh.mesh_name());
+                    // The caller is the peer node, speaking for its owner
+                    // (PROPOSALS-2026-12-I Part 2 §5.2).
+                    let owner = mesh.same_owner(&peer);
+                    let caller = crate::caller::Caller {
+                        console: None,
+                        owner,
+                        node: peer.clone(),
+                        name: if owner {
+                            crate::caller::owner_name(&inner)
+                        } else {
+                            format!("the owner of {peer}")
+                        },
+                    };
                     let res = match exposure_precheck(&inner, &peer_mesh, &op, &agent, &body) {
                         Err(e) => Err(e),
-                        Ok(()) => serve_api_req(&inner, &peer, &op, &agent, body)
-                            .await
-                            .map(|v| exposure_filter(&inner, &peer_mesh, &op, v)),
+                        Ok(()) => crate::caller::scope(
+                            caller,
+                            serve_api_req(&inner, &peer, &op, &agent, body),
+                        )
+                        .await
+                        .map(|v| exposure_filter(&inner, &peer_mesh, &op, v)),
                     };
                     let reply = match res {
                         Ok(body) => json!({ "t": "api_res", "id": id, "ok": true, "body": body }),

@@ -133,6 +133,10 @@ pub struct WorkItem {
     pub at: f64,
     #[serde(default)]
     pub edited: f64,
+    /// Who made the last change: person, console, and node
+    /// (PROPOSALS-2026-12-I Part 2 §5.2). Part 2 T5 checks it on merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<crate::caller::By>,
     #[serde(default)]
     pub stamps: BTreeMap<String, f64>,
     #[serde(default)]
@@ -262,6 +266,10 @@ pub fn merge(cur: &WorkItem, inc: &WorkItem) -> WorkItem {
     let edited = stamps.values().copied().fold(0.0_f64, f64::max);
     out["stamps"] = json!(stamps);
     out["edited"] = json!(edited);
+    // The last change's author goes with the later version.
+    if inc.edited > cur.edited {
+        out["edited_by"] = json!(inc.edited_by);
+    }
     serde_json::from_value(out).unwrap_or_else(|_| cur.clone())
 }
 
@@ -364,7 +372,9 @@ pub fn next_for(
 // ----------------------------------------------------------------- writes
 
 fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
-    inner.store.put_work(item)?;
+    let mut stamped = item.clone();
+    stamped.edited_by = Some(crate::caller::by(inner));
+    inner.store.put_work(&stamped)?;
     // Something may have become ready for an idle member (§G4).
     if item.status != "in_progress" {
         crate::take::poke_project(inner, &item.project);
@@ -485,6 +495,7 @@ fn add_with(
         by: by.to_owned(),
         at,
         edited: at,
+        edited_by: None,
         stamps: BTreeMap::new(),
         deleted: false,
     };
@@ -1049,8 +1060,9 @@ pub fn import_beads(
         }
         let v: Value =
             serde_json::from_str(line).map_err(|e| anyhow!("line {}: not JSON ({e})", n + 1))?;
-        let item = from_beads(&v, b, by, inner.store.hlc_now())
+        let mut item = from_beads(&v, b, by, inner.store.hlc_now())
             .ok_or_else(|| anyhow!("line {}: no id or title", n + 1))?;
+        item.edited_by = Some(crate::caller::by(inner));
         match inner.store.work_item(&item.id)? {
             Some(cur) if cur.project != b.id => {
                 bail!("{} already belongs to another project", item.id)
@@ -1160,6 +1172,7 @@ fn from_beads(v: &Value, b: &Board, by: &str, t: f64) -> Option<WorkItem> {
         by: by.to_owned(),
         at,
         edited: t,
+        edited_by: None,
         stamps: BTreeMap::new(),
         deleted: false,
     };
@@ -1281,6 +1294,7 @@ mod tests {
             by: "operator".into(),
             at: t,
             edited: t,
+            edited_by: None,
             stamps: BTreeMap::new(),
             deleted: false,
         };

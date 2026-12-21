@@ -108,6 +108,31 @@ console's request unless the console is the owner's. Until certificates
 name people, every console a node serves is its owner's, so this changes
 nothing yet.
 
+**Each write records who made it** (Part 2 T2). The caller is recorded
+as `by: {person, name, console, node}`:
+
+| How the request arrived | `person` | `console` | `node` |
+|---|---|---|---|
+| The node's token (CLI, or a browser on the same machine) | `owner` | none | this node |
+| A console over a console link | `owner` | the console | this node |
+| An op from peer node N | `owner` if N is the owner's, else `owner@N` | none | N |
+
+`name` is the owner's name: `aspen config owner-name`, else
+`git config --global user.name`, else the login name. The console shows it
+where it showed `@operator`; the address stays `@operator`. Work that runs
+on its own, such as a take-work nudge, records this node's owner.
+
+These writes record it:
+
+- Chat input: the `inputs` row (`by_json`) and the `ask` event. The turn
+  that input starts keeps it as `started_by` in the agent summary; bus
+  input starts a turn with its sender's node.
+- Permission and question answers: the `prompt_answered` event.
+- Work items, memory notes, project files, decisions, and boards: an
+  `edited_by` field, merged with the record (last writer wins). On a
+  board, a change to `edited_by` alone isn't a change.
+- Update and evacuate requests and their cancels: the event's `caller`.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

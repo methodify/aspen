@@ -14,6 +14,8 @@ export interface NodeInfo {
   listen?: string;
   loopback_only?: boolean;
   hostname?: string;
+  /** The owner's name, shown where the console used to say "operator". */
+  owner_name?: string;
   /** Servicing summary (GET /api/update has the rest). */
   update_available?: string | null;
   update_skipped?: boolean;

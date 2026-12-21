@@ -178,6 +178,7 @@ pub fn add_decision(inner: &Arc<NodeInner>, b: &Board, by: &str, text: &str) -> 
         "id": uuid::Uuid::new_v4().to_string(),
         "at": at,
         "by": by,
+        "edited_by": crate::caller::by(inner),
         "text": text,
         "pinned": true,
     });

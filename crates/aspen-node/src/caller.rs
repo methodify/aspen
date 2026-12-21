@@ -1,19 +1,141 @@
 //! Who an API request comes from, as this node worked it out
 //! (PROPOSALS-2026-12-I Part 2 §5.2). The API's auth middleware sets it
-//! for the length of a request; code below it reads it with [`current`].
+//! for the length of a request, and so does the op dispatcher for a peer's
+//! request; code below reads it with [`current`] and records it with
+//! [`by`].
 //!
-//! T1 carries only the console, for the proxy rule. T2 adds the person
-//! and records it on every write.
+//! Until certificates name people (Part 2 T4), a person is "the owner of
+//! this node's machines": `owner` for this node's owner, `owner@<node>`
+//! for another mesh's node. Their name comes from `aspen config
+//! owner-name`, else git's `user.name`, else the login name.
+
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use crate::node::NodeInner;
 
 /// The caller of the request being served.
 #[derive(Clone, Debug, Default)]
 pub struct Caller {
     /// The console a request came from, over its link or with a token it
-    /// was minted over that link. `None` for the node token and the CLI.
+    /// was minted over that link. `None` for the node token, the CLI, and
+    /// a peer node's op.
     pub console: Option<String>,
-    /// The console belongs to this node's owner. Until certificates name
-    /// people (Part 2 T4), every console this node serves is the owner's.
+    /// The caller is this node's owner. Until certificates name people,
+    /// every console this node serves and every node of its primary mesh
+    /// is the owner's.
     pub owner: bool,
+    /// The node the request came from: this node for the API, the peer
+    /// for a peer's op.
+    pub node: String,
+    /// The person's name, for display.
+    pub name: String,
+}
+
+/// Who made a change, as recorded on it (§5.2): the person, the console,
+/// and the node it came from. Shown, never trusted from another node.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct By {
+    /// The person's id: `owner` until people exist (T4), `owner@<node>` for
+    /// another mesh's node.
+    pub person: String,
+    /// Their name, for display.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub console: Option<String>,
+    pub node: String,
+    /// The certificate it came over (T4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<String>,
+}
+
+impl Caller {
+    pub fn by(&self) -> By {
+        By {
+            person: if self.owner {
+                "owner".into()
+            } else {
+                format!("owner@{}", self.node)
+            },
+            name: self.name.clone(),
+            console: self.console.clone(),
+            node: self.node.clone(),
+            serial: None,
+        }
+    }
+}
+
+/// Who a change is by: the caller of the request being served, else this
+/// node's owner on this node (an agent's own write, a timer).
+pub fn by(inner: &NodeInner) -> By {
+    current()
+        .map(|c| c.by())
+        .unwrap_or_else(|| local(inner).by())
+}
+
+/// Who a bus row's sender speaks for: the owner of the node it came from
+/// (the sender was qualified with that node on arrival, §5.2).
+pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
+    let me = inner.node_name();
+    let node = crate::addr::home_node(sender).unwrap_or(&me).to_owned();
+    let owner = node == me || inner.mesh().map(|m| m.same_owner(&node)).unwrap_or(true);
+    Caller {
+        console: None,
+        owner,
+        name: if owner {
+            owner_name(inner)
+        } else {
+            format!("the owner of {node}")
+        },
+        node,
+    }
+    .by()
+}
+
+/// This node's owner on this node, with no console.
+pub fn local(inner: &NodeInner) -> Caller {
+    Caller {
+        console: None,
+        owner: true,
+        node: inner.node_name(),
+        name: owner_name(inner),
+    }
+}
+
+/// The owner's name: `aspen config owner-name`, else git's `user.name`,
+/// else the login name. Read again at most once a minute.
+pub fn owner_name(inner: &NodeInner) -> String {
+    static CACHE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+    if let Some((at, n)) = CACHE.lock().unwrap().as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return n.clone();
+        }
+    }
+    let set = inner
+        .data_dir
+        .as_deref()
+        .and_then(|d| crate::settings::load(d).owner_name)
+        .filter(|n| !n.trim().is_empty());
+    let name = set
+        .or_else(git_user_name)
+        .or_else(|| {
+            std::env::var("USER")
+                .ok()
+                .or_else(|| std::env::var("USERNAME").ok())
+        })
+        .unwrap_or_else(|| "operator".into());
+    *CACHE.lock().unwrap() = Some((std::time::Instant::now(), name.clone()));
+    name
+}
+
+fn git_user_name() -> Option<String> {
+    let out = crate::gitstate::quiet_command("git")
+        .args(["config", "--global", "user.name"])
+        .output()
+        .ok()?;
+    let n = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !n.is_empty()).then_some(n)
 }
 
 tokio::task_local! {
@@ -43,6 +165,7 @@ fn may_forward_as(c: Option<&Caller>) -> Result<(), String> {
         Some(Caller {
             console: Some(console),
             owner: false,
+            ..
         }) => Err(format!(
             "this node forwards only its owner's requests; connect {console} to that node directly"
         )),
@@ -62,11 +185,13 @@ mod tests {
         let mine = Caller {
             console: Some("console-a".into()),
             owner: true,
+            ..Default::default()
         };
         assert!(may_forward_as(Some(&mine)).is_ok());
         let theirs = Caller {
             console: Some("console-b".into()),
             owner: false,
+            ..Default::default()
         };
         assert!(may_forward_as(Some(&theirs))
             .unwrap_err()
@@ -79,9 +204,13 @@ mod tests {
         let c = Caller {
             console: Some("console-x".into()),
             owner: false,
+            node: "mac".into(),
+            name: "Ana".into(),
         };
         let seen = scope(c, async { current() }).await;
-        assert_eq!(seen.unwrap().console.as_deref(), Some("console-x"));
+        let seen = seen.unwrap();
+        assert_eq!(seen.console.as_deref(), Some("console-x"));
+        assert_eq!(seen.by().person, "owner@mac");
         assert!(may_forward().is_ok());
     }
 }

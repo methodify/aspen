@@ -501,7 +501,7 @@ pub fn request(inner: &Arc<NodeInner>, when: &str, by: &str) -> Result<NodeState
     let _ = inner.store.record_event(
         NODE_AGENT,
         "update_requested",
-        json!({ "to": target, "when": when, "by": by }),
+        json!({ "to": target, "when": when, "by": by, "caller": crate::caller::by(inner) }),
     );
     s.wake.notify_one();
     Ok(snapshot)
@@ -518,7 +518,7 @@ pub fn cancel(inner: &Arc<NodeInner>, by: &str) -> Result<bool> {
             let _ = inner.store.record_event(
                 NODE_AGENT,
                 "update_cancelled",
-                json!({ "to": target, "by": by }),
+                json!({ "to": target, "by": by, "caller": crate::caller::by(inner) }),
             );
             Ok(true)
         }
@@ -532,7 +532,7 @@ pub fn cancel(inner: &Arc<NodeInner>, by: &str) -> Result<bool> {
             let _ = inner.store.record_event(
                 NODE_AGENT,
                 "evacuate_cancelled",
-                json!({ "to": to, "moved": n, "by": by }),
+                json!({ "to": to, "moved": n, "by": by, "caller": crate::caller::by(inner) }),
             );
             Ok(true)
         }
@@ -573,7 +573,7 @@ pub fn evacuate(inner: &Arc<NodeInner>, to: &str, by: &str) -> Result<NodeState>
     let _ = inner.store.record_event(
         NODE_AGENT,
         "evacuate_requested",
-        json!({ "to": to, "by": by }),
+        json!({ "to": to, "by": by, "caller": crate::caller::by(inner) }),
     );
     let inner2 = inner.clone();
     let to2 = to.to_owned();

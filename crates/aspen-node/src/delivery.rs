@@ -99,11 +99,19 @@ async fn attempt(
             sess.name
         )
     })??;
+    if !busy {
+        // A bus row woke it: the turn is started by the first sender's
+        // owner (PROPOSALS-2026-12-I Part 2 §5.2).
+        if let Some(m) = pending.iter().find(|m| m.urgency != "ambient") {
+            sess.summary.lock().unwrap().started_by =
+                Some(crate::caller::by_sender(inner, &m.sender));
+        }
+    }
     let ids: Vec<i64> = pending.iter().map(|m| m.id).collect();
     inner.store.mark_delivered(&ids, via, Some(&ingest_uuid))?;
     let _ = inner
         .store
-        .record_input(&sess.name, &ingest_uuid, "bus", &text, busy);
+        .record_input(&sess.name, &ingest_uuid, "bus", &text, busy, None);
     Ok(())
 }
 

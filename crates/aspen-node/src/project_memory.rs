@@ -205,7 +205,8 @@ pub fn remember(
     let old = notes(b).into_iter().find(|n| n.key == key);
     let now = inner.store.hlc_now();
     let at = old.as_ref().map(|n| n.at).unwrap_or(now);
-    let note = json!({ "id": key, "key": key, "text": text, "type": kind, "by": by, "at": at, "edited": now });
+    let note = json!({ "id": key, "key": key, "text": text, "type": kind, "by": by, "at": at, "edited": now,
+                       "edited_by": crate::caller::by(inner) });
     save(inner, b, note)?;
     Ok(old.is_some())
 }
@@ -219,6 +220,7 @@ pub fn forget(inner: &Arc<NodeInner>, b: &Board, by: &str, key: &str) -> Result<
     let note = json!({
         "id": key, "key": key, "text": old.text, "type": old.kind, "by": by,
         "at": old.at, "edited": inner.store.hlc_now(), "removed": true,
+        "edited_by": crate::caller::by(inner),
     });
     save(inner, b, note)?;
     Ok(old)

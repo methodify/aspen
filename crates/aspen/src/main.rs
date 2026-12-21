@@ -102,8 +102,8 @@ enum Command {
     /// and the update policy.
     Config {
         /// Setting name: headless | listen | topology | claude-args |
-        /// advertise | console-origins | update | update-window | update-soak | update-skip |
-        /// update-check.
+        /// advertise | console-origins | owner-name | update | update-window | update-soak |
+        /// update-skip | update-check.
         /// Omit to list all.
         key: Option<String>,
         /// New value. Omit to show the current value; "-" clears it.
@@ -1346,6 +1346,10 @@ fn config_command(
             u.skip.clone().unwrap_or_else(|| "(none)".into())
         );
         println!(
+            "owner-name  {}   (your name, shown where the console said operator; unset uses git's user.name)",
+            s.owner_name.clone().unwrap_or_else(|| "(unset)".into())
+        );
+        println!(
             "advertise   {}   (extra dial URLs peers may use for this node, comma-separated)",
             s.advertise.clone().unwrap_or_else(|| "(none)".into())
         );
@@ -1470,6 +1474,13 @@ fn config_command(
             }
             s.advertise = if clear { None } else { Some(value.clone()) };
         }
+        "owner-name" => {
+            s.owner_name = if clear {
+                None
+            } else {
+                Some(value.trim().to_owned())
+            };
+        }
         "console-origins" => {
             if !clear {
                 for o in value.split(',').map(str::trim).filter(|o| !o.is_empty()) {
@@ -1496,7 +1507,7 @@ fn config_command(
         }
         other => {
             anyhow::bail!(
-                "unknown setting '{other}' (headless | listen | tls-listen | tls-names | topology | claude-args | advertise | console-origins | replicate | memory-sync | update | update-window | update-soak | update-skip | update-check)"
+                "unknown setting '{other}' (headless | listen | tls-listen | tls-names | topology | claude-args | advertise | console-origins | owner-name | replicate | memory-sync | update | update-window | update-soak | update-skip | update-check)"
             )
         }
     }

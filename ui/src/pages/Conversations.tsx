@@ -27,6 +27,7 @@ import { Icon } from "../icons";
 import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./conversations.css";
 import { MentionField } from "../mentions";
+import { operatorLabel } from "../agentAddr";
 
 /* ── Shared delivery-state fragment for a BusMessage ────────────────── */
 
@@ -47,7 +48,7 @@ function DeliveryState({ m }: { m: BusMessage }) {
 /** The agent and its repo, without the node; the full address is in the
  *  row's title. */
 function whoLabel(name: string): ReactNode {
-  if (name === "operator") return <span className="who op">@operator</span>;
+  if (name === "operator") return <span className="who op" title="@operator">{operatorLabel()}</span>;
   return <span className="who">@{name.split("@").slice(0, 2).join("@")}</span>;
 }
 
@@ -362,7 +363,7 @@ function ReceiptPanel({ post }: { post: string }) {
       {rows !== null && rows.length === 0 && <div className="dstate">no recipients recorded</div>}
       {(rows ?? []).map((r) => (
         <div key={r.id} className="receipt-row">
-          <span className="who">{r.recipient === "operator" ? "@operator" : `@${r.recipient}`}</span>
+          <span className="who">{r.recipient === "operator" ? operatorLabel() : `@${r.recipient}`}</span>
           <DeliveryState m={r} />
         </div>
       ))}
@@ -888,7 +889,7 @@ function ContextPane({ channel, onChanged }: { channel: Channel; onChanged: () =
       <div className="flow-chips">
         {channel.members.map((m) => (
           <span key={m} className={`chip${m === "operator" ? " op" : ""}`}>
-            {m === "operator" ? "@operator" : m.includes("@") ? m : `@${m}`}
+            {m === "operator" ? operatorLabel() : m.includes("@") ? m : `@${m}`}
             {isCustom && <span className="rm" onClick={() => removeMember(m)} title="remove">×</span>}
           </span>
         ))}

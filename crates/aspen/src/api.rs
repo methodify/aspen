@@ -1826,7 +1826,13 @@ async fn as_caller(
         (Some(c), Some(m)) => m.same_owner(c),
         _ => true,
     };
-    aspen_node::caller::scope(aspen_node::caller::Caller { console, owner }, next.run(req)).await
+    let caller = aspen_node::caller::Caller {
+        console,
+        owner,
+        node: s.node.inner.node_name(),
+        name: aspen_node::caller::owner_name(&s.node.inner),
+    };
+    aspen_node::caller::scope(caller, next.run(req)).await
 }
 
 /// One definition (aspen-node), which also reads %COMPUTERNAME%: this
@@ -2021,6 +2027,9 @@ async fn get_node(State(s): S) -> Json<Value> {
         // spawn per request sat on a runtime worker (Windows: with a pipe
         // read that can outlive the request).
         "hostname": s.node_name,
+        // The owner's name, shown where the console used to say "operator"
+        // (PROPOSALS-2026-12-I Part 2 §5.2).
+        "owner_name": aspen_node::caller::owner_name(&s.node.inner),
         // Servicing summary for the badge; GET /api/update has the rest.
         "update_available": newer.as_ref().map(|r| r.version.clone()),
         "update_skipped": newer.as_ref().is_some_and(|r| policy.skip.as_deref() == Some(r.version.as_str())),
@@ -3870,6 +3879,7 @@ async fn post_project_decision_pin(
     };
     d["pinned"] = json!(b.pinned);
     d["edited"] = json!(s.node.inner.store.hlc_now());
+    d["edited_by"] = json!(aspen_node::caller::by(&s.node.inner));
     match aspen_node::boards::patch_and_notify(
         &s.node.inner,
         &json!({ "id": id, "decisions": [d] }),

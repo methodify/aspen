@@ -23,6 +23,7 @@ import { Modal } from "../channels";
 import { HeadFilter } from "../pageHead";
 import { Icon } from "../icons";
 import { ServicingPanel, useMeshVersions, versionLabel } from "../servicing";
+import { operatorLabel } from "../agentAddr";
 
 function errText(e: unknown): string {
   return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
@@ -1678,7 +1679,7 @@ function SkillsSection({ repos }: { repos: Repo[] }) {
 // ── Mesh list and setup ────────────────────────────────────────────────────
 
 function humanEndpoint(ep: string): string {
-  if (ep === "operator") return "@operator";
+  if (ep === "operator") return operatorLabel();
   if (ep.startsWith("agent:")) return `@${ep.slice(6)}`;
   if (ep.startsWith("repo:")) return `#${ep.slice(5)}`;
   if (ep.startsWith("node:")) return `node ${ep.slice(5)}`;

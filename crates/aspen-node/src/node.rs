@@ -36,6 +36,11 @@ pub struct WorkSummary {
     /// The operator's last ask (snippet) and when.
     pub last_ask: Option<String>,
     pub last_ask_at: Option<f64>,
+    /// Who started the current (or last) turn: the input that woke it
+    /// (PROPOSALS-2026-12-I Part 2 §5.2). Nothing uses it yet; the write
+    /// gate and consult copies will.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_by: Option<crate::caller::By>,
     /// The runtime's last result text (snippet).
     pub last_reply: Option<String>,
     /// Turns completed since spawn.
@@ -1086,7 +1091,7 @@ fn spawn_boundary_guard(inner: Arc<NodeInner>, sess: Arc<ManagedSession>, turn_s
             Ok(uuid) => {
                 let _ = inner
                     .store
-                    .record_input(&sess.name, &uuid, "boundary", &carrier, false);
+                    .record_input(&sess.name, &uuid, "boundary", &carrier, false, None);
                 let _ = inner.store.record_event(
                     &sess.name,
                     "boundary_nudge",
@@ -1538,6 +1543,8 @@ pub fn summary_json(s: &ManagedSession) -> serde_json::Value {
         "context_window": w.context_window,
         "compact_window": w.compact_window,
         "compact_source": w.compact_source,
+        // Who started the current or last turn (Part 2 §5.2).
+        "started_by": w.started_by,
         "files_touched": files.len(),
         "files": files.iter().rev().take(8).collect::<Vec<_>>(),
         "tool_calls": w.tool_calls,
@@ -2731,18 +2738,22 @@ impl Node {
                 s.idle_since = None;
                 s.limit = None;
             }
+            let by = crate::caller::by(&self.inner);
             let _ = self.inner.store.record_event(
                 name,
                 "ask",
-                serde_json::json!({ "from": "operator", "text": snippet(&plain, 200), "attachments": attachments.len() }),
+                serde_json::json!({ "from": "operator", "text": snippet(&plain, 200), "attachments": attachments.len(), "by": by }),
             );
             let mid_turn = sess.turn_state() == TurnState::Busy;
+            if !mid_turn {
+                sess.summary.lock().unwrap().started_by = Some(by.clone());
+            }
             sess.mark_busy();
             let uuid = sess.handle.send_user_content(content).await?;
-            let _ = self
-                .inner
-                .store
-                .record_input(name, &uuid, "operator", &plain, mid_turn);
+            let _ =
+                self.inner
+                    .store
+                    .record_input(name, &uuid, "operator", &plain, mid_turn, Some(&by));
             return Ok(uuid);
         }
         delivery::flush_notices(&self.inner, &sess).await;
@@ -2753,12 +2764,16 @@ impl Node {
             s.idle_since = None;
             s.limit = None;
         }
+        let by = crate::caller::by(&self.inner);
         let _ = self.inner.store.record_event(
             name,
             "ask",
-            serde_json::json!({ "from": "operator", "text": snippet(&text, 200) }),
+            serde_json::json!({ "from": "operator", "text": snippet(&text, 200), "by": by }),
         );
         let mid_turn = sess.turn_state() == TurnState::Busy;
+        if !mid_turn {
+            sess.summary.lock().unwrap().started_by = Some(by.clone());
+        }
         sess.mark_busy();
         let uuid = sess.handle.send_user(text.clone()).await?;
         // The record (PROPOSALS-2026-09-H.md §4): mid-turn input the
@@ -2767,7 +2782,7 @@ impl Node {
         let _ = self
             .inner
             .store
-            .record_input(name, &uuid, "operator", &text, mid_turn);
+            .record_input(name, &uuid, "operator", &text, mid_turn, Some(&by));
         Ok(uuid)
     }
 
@@ -4938,6 +4953,7 @@ impl Node {
             .broker
             .as_ref()
             .ok_or_else(|| anyhow!("@{name} was not spawned interactively"))?;
+        let question = updated_input.is_some();
         if broker.answer_with(
             request_id,
             allow,
@@ -4946,6 +4962,14 @@ impl Node {
             updated_permissions,
             decision_id,
         ) {
+            // Who answered (PROPOSALS-2026-12-I Part 2 §5.2).
+            let _ = self.inner.store.record_event(
+                name,
+                "prompt_answered",
+                serde_json::json!({ "request_id": request_id, "allow": allow,
+                    "kind": if question { "question" } else { "permission" },
+                    "by": crate::caller::by(&self.inner) }),
+            );
             Ok(())
         } else {
             Err(anyhow!(

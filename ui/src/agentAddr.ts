@@ -6,6 +6,18 @@
 import type { Agent } from "./api";
 
 let selfNode = "";
+let ownerName = "";
+
+/** The owner's name (App sets it from `/api/node`). */
+export function setOwnerName(name: string | null | undefined) {
+  ownerName = name ?? "";
+}
+
+/** How the console shows `operator`: the owner's name, else `@operator`.
+ *  The address stays `@operator`; this is only the label. */
+export function operatorLabel(): string {
+  return ownerName && ownerName !== "operator" ? ownerName : "@operator";
+}
 
 /** The node this console talks to (App sets it from `/api/node`). */
 export function setSelfNode(node: string | null | undefined) {

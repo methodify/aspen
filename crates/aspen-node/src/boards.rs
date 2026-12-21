@@ -52,7 +52,15 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
         .unwrap_or("")
         .to_owned();
     let before = find(inner, &id).filter(|x| !x.deleted);
-    let changed = inner.store.upsert_board_from_console(patch)?;
+    // Who made it (PROPOSALS-2026-12-I Part 2 §5.2).
+    let mut patch = patch.clone();
+    if let Some(o) = patch.as_object_mut() {
+        o.insert(
+            "edited_by".into(),
+            serde_json::json!(crate::caller::by(inner)),
+        );
+    }
+    let changed = inner.store.upsert_board_from_console(&patch)?;
     if changed {
         if let Some(after) = find(inner, &id) {
             notify(inner, before.as_ref(), &after);

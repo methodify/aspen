@@ -32,6 +32,11 @@ pub struct Settings {
     /// Plugin library (docs/PLUGINS.md).
     #[serde(default)]
     pub plugins: PluginSettings,
+    /// The owner's name, shown where the console said "operator"
+    /// (PROPOSALS-2026-12-I Part 2 §5.2). Unset: git's `user.name`, else
+    /// the login name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_name: Option<String>,
     /// Extra federation dial URLs this node advertises to peers (a tailnet
     /// name, a port-forward…), comma-separated. Rides the roster.
     #[serde(default, skip_serializing_if = "Option::is_none")]

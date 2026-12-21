@@ -68,6 +68,10 @@ pub struct FileEntry {
     #[serde(default)]
     pub node: String,
     pub at: f64,
+    /// Who wrote it: person, console, and node (PROPOSALS-2026-12-I
+    /// Part 2 §5.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<crate::caller::By>,
     /// The revisions this one descends from, newest first.
     #[serde(default)]
     pub ancestors: Vec<String>,
@@ -886,6 +890,7 @@ fn next_entry(
         by: by.to_owned(),
         node: self_node(inner),
         at: inner.store.hlc_now(),
+        edited_by: Some(crate::caller::by(inner)),
         ancestors,
         history,
         conflict: false,
@@ -1874,6 +1879,7 @@ mod tests {
             by: "arch@nl".into(),
             node: "a".into(),
             at,
+            edited_by: None,
             ancestors: anc.iter().map(|s| s.to_string()).collect(),
             history: Vec::new(),
             conflict: false,

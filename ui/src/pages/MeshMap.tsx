@@ -15,6 +15,7 @@ import { Modal, NewChannelDialog } from "../channels";
 import { MeshPanel } from "../meshPanel";
 import { useMeshVersions, versionLabel } from "../servicing";
 import type { Presence } from "../components";
+import { operatorLabel } from "../agentAddr";
 
 // ── Layout constants (SVG user units) ─────────────────────────────────────
 const PAD = 28;
@@ -420,7 +421,7 @@ export default function MeshMap() {
 
   const allAgents = selected.every((ep) => ep.startsWith("agent:"));
   const humanEp = (ep: string) => {
-    if (ep === "operator") return "@operator";
+    if (ep === "operator") return operatorLabel();
     if (ep.startsWith("agent:")) return `@${ep.slice(6)}`;
     if (ep.startsWith("repo:")) return `#${ep.slice(5)}`;
     if (ep.startsWith("node:")) return `node ${ep.slice(5)}`;
@@ -785,7 +786,7 @@ export default function MeshMap() {
                 return (
                   <g key={`wait:${w.agent}:${w.on}:${i}`}>
                     <title>{`@${w.agent.replace(/^@/, "")} likely waiting on ${
-                      w.on === "operator" ? "@operator" : `@${w.on.replace(/^@/, "")}`
+                      w.on === "operator" ? operatorLabel() : `@${w.on.replace(/^@/, "")}`
                     } for ${relTime(w.since)}${w.snippet ? ` — ${w.snippet}` : ""}`}</title>
                     <path
                       d={g.d}
@@ -892,7 +893,7 @@ export default function MeshMap() {
 
               {/* Operator marker (distinct, --sig-normal) */}
               <g style={{ cursor: "pointer" }} onClick={() => toggleEndpoint("operator")}>
-                <title>@operator · you, in this console. Click to select as a link endpoint.</title>
+                <title>{operatorLabel()} (@operator) · you, in this console. Click to select as a link endpoint.</title>
                 {selected.includes("operator") && (
                   <path
                     d={`M ${layout.operator.x} ${layout.operator.y - OPERATOR_R - 6} L ${
@@ -922,7 +923,7 @@ export default function MeshMap() {
                   fill="var(--sig-normal)"
                   style={{ font: "600 11px/1 var(--font-mono)", letterSpacing: "0.04em" }}
                 >
-                  @operator
+                  {operatorLabel()}
                 </text>
                 <text
                   x={layout.operator.x}

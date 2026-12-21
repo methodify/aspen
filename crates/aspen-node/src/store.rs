@@ -385,6 +385,11 @@ pub struct Board {
     /// the key; a set merged by id like the decisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<serde_json::Value>,
+    /// Who made the last change: person, console, and node
+    /// (PROPOSALS-2026-12-I Part 2 §5.2). Merged like any field; a write
+    /// that changes nothing else doesn't change it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<serde_json::Value>,
     /// Field-level last-writer-wins (A-9): each field's hybrid-clock
     /// stamp. Absent on a row from a node before v0.53.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -412,6 +417,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "pins",
     "settings",
     "memory",
+    "edited_by",
     "deleted",
 ];
 
@@ -803,6 +809,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN settings TEXT",
         "ALTER TABLE boards ADD COLUMN memory TEXT",
         "ALTER TABLE harness_defaults ADD COLUMN compact_window INTEGER",
+        "ALTER TABLE inputs ADD COLUMN by_json TEXT",
+        "ALTER TABLE boards ADD COLUMN edited_by TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -1808,11 +1816,13 @@ impl BusStore {
         source: &str,
         text: &str,
         mid_turn: bool,
+        by: Option<&crate::caller::By>,
     ) -> Result<()> {
+        let by = by.and_then(|b| serde_json::to_string(b).ok());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT OR IGNORE INTO inputs(agent, ingest_uuid, ts, source, text, mid_turn) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![agent, ingest_uuid, now_epoch(), source, text, mid_turn as i64],
+            "INSERT OR IGNORE INTO inputs(agent, ingest_uuid, ts, source, text, mid_turn, by_json) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![agent, ingest_uuid, now_epoch(), source, text, mid_turn as i64, by],
         )?;
         Ok(())
     }
@@ -2385,7 +2395,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2440,6 +2450,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     memory: r
                         .get::<_, Option<String>>(19)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    edited_by: r
+                        .get::<_, Option<String>>(20)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -2497,9 +2510,20 @@ impl BusStore {
             inc
         };
         let merged = merge_board_json(cur.as_ref(), inc, console, now);
+        // Who wrote it isn't a change by itself.
+        let without = |v: Option<&serde_json::Value>| {
+            v.and_then(|s| s.as_object()).map(|o| {
+                let mut o = o.clone();
+                o.remove("edited_by");
+                o
+            })
+        };
         let unchanged = cur.as_ref().is_some_and(|c| {
-            BOARD_FIELDS.iter().all(|f| c.get(*f) == merged.get(*f))
-                && c.get("stamps") == merged.get("stamps")
+            BOARD_FIELDS
+                .iter()
+                .filter(|f| **f != "edited_by")
+                .all(|f| c.get(*f) == merged.get(*f))
+                && without(c.get("stamps")) == without(merged.get("stamps"))
         });
         if unchanged {
             return Ok(false);
@@ -2513,10 +2537,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21",
             params![
                 b.id,
                 b.name,
@@ -2537,7 +2561,8 @@ impl BusStore {
                 j(&b.links),
                 j(&b.pins),
                 j(&b.settings),
-                j(&b.memory)
+                j(&b.memory),
+                j(&b.edited_by)
             ],
         )?;
         Ok(())
@@ -4331,6 +4356,7 @@ mod plugin_library_tests {
             pins: None,
             settings: None,
             memory: None,
+            edited_by: None,
             updated_at: 1.0,
             deleted: false,
         })
