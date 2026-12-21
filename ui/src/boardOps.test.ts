@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Board, BoardNode } from "./api";
-import { addMember, benchPane, benchSwap, boardPatch, panesOf, stageBench, unbench } from "./boardOps";
+import { addMember, benchPane, benchSwap, boardPatch, panesOf, projectsOf, stageBench, unbench, withoutMember } from "./boardOps";
 
 const s = (id: string, agent: string): BoardNode => ({ kind: "session", id, agent });
 const board = (layout: BoardNode, bench: Board["bench"] = []): Board => ({ id: "b", name: "t", layout, bench, updated_at: 0 });
@@ -63,5 +63,30 @@ describe("boardPatch", () => {
     const next = { ...base, settings: { work: true, memory: true } } as Board;
     expect(boardPatch(base, next)).toEqual({ settings: { work: true, memory: true } });
     expect(boardPatch(next, next)).toEqual({});
+  });
+});
+
+describe("one project per agent", () => {
+  const two: BoardNode = { kind: "split", id: "root", dir: "row", sizes: [50, 50], children: [s("p1", "me@r@n"), s("p2", "you@r@n")] };
+
+  it("finds the projects an agent is on, stage or bench", () => {
+    const a = { ...board(two), id: "a", name: "A" };
+    const b = { ...board({ kind: "empty", id: "e" }, [{ agent: "me@r@n", at: 0, slot: null }]), id: "b", name: "B" };
+    const c = { ...board(s("x", "other@r@n")), id: "c", name: "C" };
+    const gone = { ...board(s("y", "me@r@n")), id: "d", name: "D", deleted: true };
+    expect(projectsOf([a, b, c, gone], "me@r@n").map((x) => x.name)).toEqual(["A", "B"]);
+  });
+
+  it("takes an agent off a project: pane, bench, tab and pair", () => {
+    const b: Board = { ...board(two, [{ agent: "me@r@n", at: 0, slot: null }]), tab_order: ["me@r@n", "you@r@n"], pairs: [["p1", "p2"]] };
+    const out = withoutMember(b, "me@r@n");
+    expect(agentsOf(out)).toEqual(["you@r@n"]);
+    expect(out.bench).toEqual([]);
+    expect(out.tab_order).toEqual(["you@r@n"]);
+    expect(out.pairs).toEqual([]);
+  });
+
+  it("leaves an empty pane when it was the only member", () => {
+    expect(withoutMember(board(s("p1", "me@r@n")), "me@r@n").layout.kind).toBe("empty");
   });
 });

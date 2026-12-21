@@ -12,16 +12,16 @@ import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
 import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components";
 import { scoped } from "../profiles";
-import { boardStatus, describeStatus, matchQuery, projectStatus, type DynamicQuery } from "../boardStatus";
+import { boardStatus, describeStatus, matchQuery, projectStatus, useBoards, type DynamicQuery } from "../boardStatus";
 import { BriefView, SearchView, type TeamMember } from "./projectViews";
 import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
-import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
+import { MenuGroup, MenuRow, PanelFrame, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
 import { findAgent } from "../agentAddr";
 import { SessionView } from "./Session";
 import View from "./View";
-import { addMember, benchPane, benchSwap, boardPatch, mapTree, panesOf, placeOnBoardId, removePane, stageBench, unbench } from "../boardOps";
+import { addMember, benchPane, benchSwap, boardPatch, leaveOtherProjects, mapTree, panesOf, placeOnBoard, placeOnBoardId, projectsOf, removePane, stageBench, unbench } from "../boardOps";
 import { useTrustedStart } from "../trust";
 import "./board.css";
 import "./projects.css";
@@ -181,6 +181,8 @@ export default function BoardPage() {
   // Pair mode (BOARDS.md §pairs): the pane whose ⇄ was clicked first, and
   // per-pair mirroring of the operator's messages to the partner.
   const [pairFrom, setPairFrom] = useState<string | null>(null);
+  // "move to another project…" (PROPOSALS-2026-12-H): the agent it moves.
+  const [moving, setMoving] = useState<string | null>(null);
   const [mirror, setMirror] = useState<Record<string, boolean>>({});
   const [picker, setPicker] = useState<string | null>(null); // pane id being filled
   const [attention, setAttention] = useState<Set<string>>(new Set());
@@ -709,6 +711,9 @@ export default function BoardPage() {
         )}
         {!locked && p.kind === "session" && p.agent && (
           <MenuRow label="move to the bench" hint="off the desk, still on the team; it keeps running" onClick={() => update((b) => benchPane(b, p.id))} />
+        )}
+        {!locked && !dynamic && p.kind === "session" && p.agent && (
+          <MenuRow label="move to another project…" hint="it leaves this project and joins the one you pick; it keeps running" onClick={() => setMoving(p.agent!)} />
         )}
       </MenuGroup>
     );
@@ -1475,6 +1480,7 @@ export default function BoardPage() {
           })}
         </div>
       )}
+      {moving && <MoveToProject agent={moving} from={board} onClose={() => setMoving(null)} />}
       {picker && (
         <Picker
           agents={agents}
@@ -1483,6 +1489,7 @@ export default function BoardPage() {
           project={dynamic ? undefined : { id: board.id, name: board.name }}
           members={new Set([...sessionPanes.map((p) => p.agent!), ...bench.map((e) => e.agent)])}
           onPick={(pane) => {
+            if (pane.agent && !dynamic) void leaveOtherProjects(pane.agent, board.id).then((left) => left.length && window.dispatchEvent(new Event("aspen:boards")));
             if (picker === ADD) {
               update((b) => addMember(b, pane));
               if (pane.agent) setSelectAgent(pane.agent);
@@ -1562,6 +1569,36 @@ function SplitBox({
 
 // ------------------------------------------------------------ picker
 
+/** Move a member to another project (PROPOSALS-2026-12-H): it joins that
+ *  project's desk and leaves this one. */
+function MoveToProject({ agent, from, onClose }: { agent: string; from: Board; onClose: () => void }) {
+  const boards = useBoards();
+  const [err, setErr] = useState<string | null>(null);
+  const targets = boards.filter((b) => b.id !== from.id && !b.deleted && !b.query && projectStatus(b) !== "archived");
+  async function move(to: Board) {
+    try {
+      await placeOnBoard(to, agent, "fill");
+      window.dispatchEvent(new Event("aspen:boards"));
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
+  return (
+    <PanelFrame at={{ top: 96, left: Math.max(8, window.innerWidth / 2 - 180) }} width={360} title={`move @${agent.split("@")[0]} to`} onClose={onClose}>
+      <div className="row mono-meta">It leaves “{from.name}” and takes work from the project you pick.</div>
+      {targets.map((b) => (
+        <div className="row" key={b.id}>
+          <span className="mono" style={{ flex: 1 }}>{b.name}</span>
+          <button className="btn sm" onClick={() => void move(b)}>move here</button>
+        </div>
+      ))}
+      {targets.length === 0 && <div className="row dim">No other active project.</div>}
+      {err && <div className="row error-text mono-meta">{err}</div>}
+    </PanelFrame>
+  );
+}
+
 function Picker({
   agents,
   attention,
@@ -1582,6 +1619,10 @@ function Picker({
   project?: { id: string; name: string };
 }) {
   const [q, setQ] = useState("");
+  // One project per agent (PROPOSALS-2026-12-H): picking one that is on
+  // another project moves it here, so the row says where it is now.
+  const allBoards = useBoards();
+  const elsewhere = (name: string) => (project ? projectsOf(allBoards, name).filter((b) => b.id !== project.id) : []);
   const [viewPath, setViewPath] = useState("");
   const [viewAgent, setViewAgent] = useState("");
   // A new agent, started into the board (T §4): a repo on any node, a name.
@@ -1643,6 +1684,11 @@ function Picker({
               <span className="mono-meta">{a.node}</span>
               {attention.has(a.name) && <span className="chip chip-error">needs you</span>}
               {members?.has(a.name) && <span className="chip mono" title="already on this project; picking it shows it">on the project</span>}
+              {!members?.has(a.name) && elsewhere(a.name).length > 0 && (
+                <span className="chip mono" title="an agent belongs to one project: picking it moves it here, and it leaves that desk">
+                  moves from {elsewhere(a.name).map((b) => b.name).join(", ")}
+                </span>
+              )}
             </button>
           ))}
           {list.length === 0 && <div className="dim" style={{ padding: 8 }}>no agents match</div>}

@@ -123,9 +123,10 @@ question waits.
 
 ### Agents that arrive from outside the console
 
-`aspen spawn` gains `--project <name>`. Without it, the agent arrives with no project and the rules
-above apply. An adopted session, a moved session, and a branch inherit the project of the agent
-they came from.
+The start API already takes `project`; a start without one arrives with no project and the rules
+above apply. A moved agent keeps its place: the node re-addresses its panes. A copy, and a branch
+started as a new agent, join the project of the agent they came from. An adopted session has no
+agent it came from, so it arrives with no project.
 
 ## What the node gets to simplify
 
@@ -140,12 +141,14 @@ stops needing a policy:
   the agent's own project. It stays accepted, for reading other projects you can see.
 
 The node doesn't reject a second membership, because a reject can't hold across replicated boards.
-It reports doubles in the agent row (`projects: [...]`) and lets the console ask.
+The console works out an agent's projects from the boards, which every node has, and asks.
 
 ## Tranches
 
-1. **H1: membership.** Add is move, with the confirmation; remove offers move; the agent row gains
-   `projects`; `aspen spawn --project`; adopted, moved, and branched sessions inherit the project.
+1. **H1: membership.** Add is move, said on the button ("move here", "moves from cyberdeck");
+   **move to another project…** in a pane's menu; a start into a project takes the agent off any
+   other; a moved agent keeps its project at its new address; a copy and a branch join the
+   source's project.
 2. **H2: navigation.** Project-scoped agent routes, redirects from `/session` and `/view`, the
    header trail, `?agent=` kept, and start, move, rename, and branch landing in the project. Also
    fixes `scopeForPath`, which misses `/project/…` today, so the board's hotkeys are off on the

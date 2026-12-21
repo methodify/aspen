@@ -39,6 +39,7 @@ export async function placeOnBoard(b: Board, agent: string, how: PlaceMode): Pro
   if (b.query) return; // dynamic boards compute their own panes
   const next = (b.bench ?? []).some((e) => sameAgent(e.agent, agent)) ? unbench(b, (b.bench ?? []).find((e) => sameAgent(e.agent, agent))!.agent) : { ...b, layout: placeInLayout(b.layout, agent, how) };
   await api.patchBoard(b.id, boardPatch(b, next));
+  await leaveOtherProjects(agent, b.id);
 }
 
 /** The fields a console writes: the node's `BOARD_FIELDS` but `deleted`,
@@ -237,4 +238,41 @@ export function benchSwap(b: Board, paneId: string, agent: string): Board {
     layout: mapTree(b.layout, (p) => (p.id === paneId ? { kind: "session", id: paneId, agent } : p)),
     pairs: (b.pairs ?? []).filter(([x, y]) => x !== paneId && y !== paneId),
   };
+}
+
+// ------------------------------------------------------------ one project
+// (PROPOSALS-2026-12-H §H1): an agent belongs to one project, so adding it
+// to a project moves it there.
+
+/** The laid-out projects `agent` is a member of: on the stage or the bench. */
+export function projectsOf(boards: Board[], agent: string): Board[] {
+  return boards.filter(
+    (b) =>
+      !b.deleted &&
+      !b.query &&
+      (panesOf(b.layout).some((p) => p.kind === "session" && !!p.agent && sameAgent(p.agent, agent)) ||
+        (b.bench ?? []).some((e) => sameAgent(e.agent, agent))),
+  );
+}
+
+/** `b` without `agent`: its panes, bench entry, tab, and pairs go. */
+export function withoutMember(b: Board, agent: string): Board {
+  const gone = panesOf(b.layout).filter((p) => p.kind === "session" && !!p.agent && sameAgent(p.agent, agent)).map((p) => p.id);
+  let layout: BoardNode | null = b.layout;
+  for (const id of gone) layout = layout ? removePane(layout, id) : null;
+  return {
+    ...b,
+    layout: layout ?? { kind: "empty", id: newPaneId() },
+    bench: b.bench ? b.bench.filter((e) => !sameAgent(e.agent, agent)) : b.bench,
+    tab_order: b.tab_order ? b.tab_order.filter((t) => !(t.startsWith("pane:") ? gone.includes(t.slice(5)) : sameAgent(t, agent))) : b.tab_order,
+    pairs: b.pairs ? b.pairs.filter(([x, y]) => !gone.includes(x) && !gone.includes(y)) : b.pairs,
+  };
+}
+
+/** Take `agent` off every project but `keepId`; returns the names it left. */
+export async function leaveOtherProjects(agent: string, keepId: string, boards?: Board[]): Promise<string[]> {
+  const all = boards ?? (await api.boards());
+  const others = projectsOf(all, agent).filter((b) => b.id !== keepId);
+  for (const b of others) await api.patchBoard(b.id, boardPatch(b, withoutMember(b, agent)));
+  return others.map((b) => b.name);
 }

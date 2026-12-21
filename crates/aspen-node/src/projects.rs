@@ -335,3 +335,213 @@ pub fn place_member(inner: &Arc<NodeInner>, board_id: &str, key: &str) -> anyhow
     crate::boards::patch_and_notify(inner, &json!({ "id": b.id, "layout": layout }))?;
     Ok(true)
 }
+
+/// A layout without the panes `gone` says to drop; a split left with one
+/// child becomes that child, and one left with none goes too.
+fn strip_panes(n: &Value, gone: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    if n.get("kind").and_then(|k| k.as_str()) != Some("split") {
+        return (!gone(n)).then(|| n.clone());
+    }
+    let kids = n
+        .get("children")
+        .and_then(|c| c.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let sizes = n
+        .get("sizes")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut kept = Vec::new();
+    let mut kept_sizes = Vec::new();
+    for (i, c) in kids.iter().enumerate() {
+        if let Some(k) = strip_panes(c, gone) {
+            kept.push(k);
+            kept_sizes.push(sizes.get(i).and_then(|v| v.as_f64()).unwrap_or(50.0));
+        }
+    }
+    match kept.len() {
+        0 => None,
+        1 => kept.pop(),
+        _ => {
+            let total: f64 = kept_sizes.iter().sum::<f64>().max(1.0);
+            let mut out = n.clone();
+            out["children"] = Value::Array(kept);
+            out["sizes"] = json!(kept_sizes
+                .iter()
+                .map(|s| s / total * 100.0)
+                .collect::<Vec<_>>());
+            Some(out)
+        }
+    }
+}
+
+/// One project per agent (PROPOSALS-2026-12-H §H1): take a local agent
+/// off every laid-out project but `keep` (its panes, bench entry, tab and
+/// pairs). Returns the names of the projects it left.
+pub fn leave_others(inner: &Arc<NodeInner>, keep: &str, key: &str) -> anyhow::Result<Vec<String>> {
+    let addr = match inner.mesh() {
+        Some(m) => format!("{key}@{}", m.identity.node),
+        None => key.to_owned(),
+    };
+    let is_it = |a: &str| a == key || a == addr;
+    let mut left = Vec::new();
+    for b in inner.store.boards(false)? {
+        if b.id == keep || b.query.is_some() {
+            continue;
+        }
+        let mut on = Vec::new();
+        crate::topology::layout_agents(&b.layout, &mut on);
+        on.extend(crate::topology::bench_agents(&b));
+        if !on.iter().any(|a| is_it(a)) {
+            continue;
+        }
+        let mut gone_ids: Vec<String> = Vec::new();
+        let gone = |p: &Value| {
+            p.get("kind").and_then(|k| k.as_str()) == Some("session")
+                && p.get("agent").and_then(|a| a.as_str()).is_some_and(is_it)
+        };
+        fn ids(n: &Value, gone: &dyn Fn(&Value) -> bool, out: &mut Vec<String>) {
+            if let Some(cs) = n.get("children").and_then(|c| c.as_array()) {
+                cs.iter().for_each(|c| ids(c, gone, out));
+            } else if gone(n) {
+                out.extend(n.get("id").and_then(|i| i.as_str()).map(str::to_owned));
+            }
+        }
+        ids(&b.layout, &gone, &mut gone_ids);
+        let short = uuid::Uuid::new_v4().simple().to_string();
+        let layout = strip_panes(&b.layout, &gone)
+            .unwrap_or_else(|| json!({ "kind": "empty", "id": format!("p{}", &short[..8]) }));
+        let mut patch = json!({ "id": b.id, "layout": layout });
+        if let Some(Value::Array(bench)) = &b.bench {
+            let kept: Vec<&Value> = bench
+                .iter()
+                .filter(|e| !e.get("agent").and_then(|a| a.as_str()).is_some_and(is_it))
+                .collect();
+            patch["bench"] = json!(kept);
+        }
+        if let Some(Value::Array(tabs)) = &b.tab_order {
+            let kept: Vec<&Value> = tabs
+                .iter()
+                .filter(|t| {
+                    let t = t.as_str().unwrap_or("");
+                    match t.strip_prefix("pane:") {
+                        Some(id) => !gone_ids.iter().any(|g| g == id),
+                        None => !is_it(t),
+                    }
+                })
+                .collect();
+            patch["tab_order"] = json!(kept);
+        }
+        if let Some(Value::Array(pairs)) = &b.pairs {
+            let kept: Vec<&Value> = pairs
+                .iter()
+                .filter(|p| {
+                    !p.as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|x| x.as_str().is_some_and(|x| gone_ids.iter().any(|g| g == x)))
+                })
+                .collect();
+            patch["pairs"] = json!(kept);
+        }
+        crate::boards::patch_and_notify(inner, &patch)?;
+        left.push(b.name.clone());
+    }
+    Ok(left)
+}
+
+/// After a local agent moves to another node, its projects name the new
+/// address (PROPOSALS-2026-12-H: it stays on its project). Returns the
+/// names of the projects changed.
+pub fn readdress(inner: &Arc<NodeInner>, key: &str, new_full: &str) -> anyhow::Result<Vec<String>> {
+    let addr = match inner.mesh() {
+        Some(m) => format!("{key}@{}", m.identity.node),
+        None => key.to_owned(),
+    };
+    let is_it = |a: &str| a == key || a == addr;
+    fn walk(n: &mut Value, is_it: &dyn Fn(&str) -> bool, to: &str) -> bool {
+        if let Some(cs) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
+            let mut any = false;
+            for c in cs {
+                any |= walk(c, is_it, to);
+            }
+            return any;
+        }
+        if n.get("agent").and_then(|a| a.as_str()).is_some_and(is_it) {
+            n["agent"] = json!(to);
+            return true;
+        }
+        false
+    }
+    let mut changed = Vec::new();
+    for b in inner.store.boards(false)? {
+        if b.query.is_some() {
+            continue;
+        }
+        let mut layout = b.layout.clone();
+        let mut hit = walk(&mut layout, &is_it, new_full);
+        let mut patch = json!({ "id": b.id, "layout": layout });
+        if let Some(Value::Array(bench)) = &b.bench {
+            let mut bench = bench.clone();
+            for e in bench.iter_mut() {
+                if e.get("agent").and_then(|a| a.as_str()).is_some_and(is_it) {
+                    e["agent"] = json!(new_full);
+                    hit = true;
+                }
+            }
+            patch["bench"] = json!(bench);
+        }
+        if let Some(Value::Array(tabs)) = &b.tab_order {
+            let tabs: Vec<Value> = tabs
+                .iter()
+                .map(|t| match t.as_str() {
+                    Some(s) if is_it(s) => json!(new_full),
+                    _ => t.clone(),
+                })
+                .collect();
+            patch["tab_order"] = json!(tabs);
+        }
+        if hit {
+            crate::boards::patch_and_notify(inner, &patch)?;
+            changed.push(b.name.clone());
+        }
+    }
+    Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_collapses_splits() {
+        let layout = json!({
+            "kind": "split", "id": "s1", "dir": "row", "sizes": [50, 25, 25],
+            "children": [
+                { "kind": "session", "id": "a", "agent": "x@r@n" },
+                { "kind": "split", "id": "s2", "dir": "col", "sizes": [50, 50], "children": [
+                    { "kind": "session", "id": "b", "agent": "me@r@n" },
+                    { "kind": "view", "id": "c" },
+                ]},
+                { "kind": "session", "id": "d", "agent": "me@r@n" },
+            ],
+        });
+        let gone = |p: &Value| p["agent"] == "me@r@n";
+        let out = strip_panes(&layout, &gone).unwrap();
+        // s2 collapses to its view; d goes; sizes rescale to 100.
+        assert_eq!(out["children"][0]["id"], "a");
+        assert_eq!(out["children"][1]["id"], "c");
+        assert_eq!(out["children"].as_array().unwrap().len(), 2);
+        let sizes: f64 = out["sizes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .sum();
+        assert!((sizes - 100.0).abs() < 1e-9);
+        // A layout of only that agent goes entirely.
+        let solo = json!({ "kind": "session", "id": "z", "agent": "me@r@n" });
+        assert!(strip_panes(&solo, &gone).is_none());
+    }
+}

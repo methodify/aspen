@@ -1,3 +1,4 @@
+import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { QueuePanel, useQueue } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { WatchLine } from "../watchMark";
@@ -34,7 +35,6 @@ import {
   type HistoryImage,
   type OutgoingAttachment,
   type Board,
-  type BoardNode,
   type ActivePlugin,
   type PluginUpdate,
   type CatalogPlugin,
@@ -1210,6 +1210,17 @@ function CompactionDivider({ item, tui }: { item: CompactionItem; tui?: boolean 
   );
 }
 
+/** A new agent made from `from` (a copy, a branch) joins its project
+ *  (PROPOSALS-2026-12-H); best effort. */
+async function joinProjectOf(from: string, agent: string) {
+  try {
+    const home = projectsOf(await api.boards(), from)[0];
+    if (home) await placeOnBoard(home, agent, "right");
+  } catch {
+    /* the agent still runs; it can be added from the project */
+  }
+}
+
 /** "add to board": put this session in a board's first empty pane, or
  *  split its last pane. */
 function AddToBoard({ agent, openSignal }: { agent: string; openSignal?: number }) {
@@ -1224,33 +1235,13 @@ function AddToBoard({ agent, openSignal }: { agent: string; openSignal?: number 
     api.boards().then(setBoards).catch(() => setBoards([]));
   }, [openSignal]);
   const nav = useNavigate();
-  async function add(b: Board, how: "fill" | "right" | "down") {
-    const fill = (n: BoardNode): [BoardNode, boolean] => {
-      if (n.kind === "split") {
-        let done = false;
-        const children = n.children.map((c) => {
-          if (done) return c;
-          const [r, d] = fill(c);
-          done = d;
-          return r;
-        });
-        return [{ ...n, children }, done];
-      }
-      if (n.kind === "empty") return [{ kind: "session", id: n.id, agent }, true];
-      return [n, false];
-    };
-    let layout: BoardNode = b.layout;
-    let placed = false;
-    if (how === "fill") [layout, placed] = fill(layout);
-    if (!placed) {
-      const dir = how === "down" ? "col" : "row";
-      const pane: BoardNode = { kind: "session", id: `${Date.now().toString(36)}`, agent };
-      layout = { kind: "split", id: `${Date.now().toString(36)}s`, dir, sizes: [50, 50], children: [layout, pane] };
-    }
-    await api.patchBoard(b.id, { layout }).catch(() => {});
+  async function add(b: Board, how: PlaceMode) {
+    // One project per agent (PROPOSALS-2026-12-H): this moves it here.
+    await placeOnBoard(b, agent, how).catch(() => {});
     setOpen(false);
     nav(`/project/${b.id}`);
   }
+  const mine = boards ? projectsOf(boards, agent) : [];
   return (
     <span className="artifacts-wrap">
       <button
@@ -1271,12 +1262,23 @@ function AddToBoard({ agent, openSignal }: { agent: string; openSignal?: number 
               <div className="row dim">loading…</div>
             ) : (
               <>
-                {boards.filter((b) => !b.query).map((b) => (
+                <div className="row mono-meta">
+                  {mine.length === 0
+                    ? "Not on a project. An agent belongs to one project."
+                    : `On ${mine.map((m) => `“${m.name}”`).join(" and ")}. Adding it to another project moves it there.`}
+                </div>
+                {boards.filter((b) => !b.query && !b.deleted).map((b) => (
                   <div className="row" key={b.id}>
                     <span className="mono" style={{ flex: 1 }}>{b.name}</span>
-                    <button className="btn sm" onClick={() => void add(b, "fill")} title="put it in the first empty pane, or in a new pane on the right when none is empty">add</button>
+                    {mine.some((m) => m.id === b.id) ? (
+                      <Link to={`/project/${b.id}?agent=${encodeURIComponent(agent)}`} className="btn sm" onClick={() => setOpen(false)} title="its project; open it there">open</Link>
+                    ) : (
+                    <>
+                    <button className="btn sm" onClick={() => void add(b, "fill")} title={mine.length ? `move it here from ${mine.map((m) => m.name).join(" and ")}: it leaves that desk and takes work from this project` : "put it in the first empty pane, or in a new pane on the right when none is empty"}>{mine.length ? "move here" : "add"}</button>
                     <button className="btn sm" onClick={() => void add(b, "right")} title="put it in a new pane on the right">⫿</button>
                     <button className="btn sm" onClick={() => void add(b, "down")} title="put it in a new pane at the bottom">⫽</button>
+                    </>
+                    )}
                   </div>
                 ))}
                 <div className="row">
@@ -1742,6 +1744,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       setMoveOpen(false);
       const target = r.node === (nodes.find((n) => n.me)?.node ?? "") ? r.name : `${r.name}@${r.node}`;
       setCtlNote(`${moveMode === "copy" ? "copied" : "moved"} to ${r.node} · ${r.files} files · ${Math.round(r.bytes / 1024)} KB${r.notes.length ? ` · ${r.notes.length} note(s)` : ""}`);
+      // A copy joins this agent's project (a move keeps its place there:
+      // the node re-addresses it).
+      if (moveMode === "copy") await joinProjectOf(name, target);
       void refreshAgents();
       nav(`/session/${encodeURIComponent(target)}`);
     } catch (e) {
@@ -2372,6 +2377,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       setBranchCard(null);
       if (asName) {
         setCtlNote(`started @${res.name.split("@")[0]} on a branch of this transcript — @${bareName} is unchanged`);
+        await joinProjectOf(name, res.name);
         refreshAgents();
         nav(`/session/${encodeURIComponent(res.name)}`);
         return;

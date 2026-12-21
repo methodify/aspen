@@ -2629,7 +2629,21 @@ impl Node {
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
-                match crate::projects::place_member(&node.inner, pid, &key) {
+                let placed = crate::projects::place_member(&node.inner, pid, &key);
+                // One project per agent (PROPOSALS-2026-12-H): starting it
+                // into this project takes it off any other.
+                if placed.is_ok() {
+                    match crate::projects::leave_others(&node.inner, pid, &key) {
+                        Ok(left) if !left.is_empty() => {
+                            tracing::info!(agent = %key, left = ?left, "moved to the project it started in")
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            tracing::warn!(agent = %key, err = %e, "not taken off its other projects")
+                        }
+                    }
+                }
+                match placed {
                     Ok(true) => crate::federation::broadcast_roster(&node.inner),
                     Ok(false) => {}
                     Err(e) => {
@@ -3992,6 +4006,10 @@ impl Node {
         // changed with the target repo's handle.
         let full = format!("{new_name}@{to_node}");
         self.inner.store.set_moved_to(name, Some(&full))?;
+        // It stays on its project, at its new address (PROPOSALS-2026-12-H).
+        if let Err(e) = crate::projects::readdress(&self.inner, name, &full) {
+            tracing::warn!(agent = %name, err = %e, "its projects still name the old address");
+        }
         let n = self
             .inner
             .store
