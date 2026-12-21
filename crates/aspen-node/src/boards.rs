@@ -95,6 +95,7 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     let mut patch = patch.clone();
     if let Some(o) = patch.as_object_mut() {
         let asked = o.remove("mesh").and_then(|m| m.as_str().map(str::to_owned));
+        o.remove("creator");
         if !held {
             if let Some(mesh) = inner.mesh() {
                 let names = mesh.mesh_names();
@@ -103,6 +104,14 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
                     Some(m) => anyhow::bail!("this node isn't in a mesh named {m:?}"),
                     None => mesh.mesh_name(),
                 };
+                // Who made it: until it has a role list, only their nodes
+                // hold it (Proposal J §4.2).
+                let creator = crate::caller::current()
+                    .and_then(|c| c.person.map(|p| p.id))
+                    .or_else(|| crate::holders::me(inner, &m).person);
+                if let Some(c) = creator {
+                    o.insert("creator".into(), Value::String(c));
+                }
                 o.insert("mesh".into(), Value::String(m));
             }
         }

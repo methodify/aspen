@@ -521,9 +521,56 @@ pub struct RoleList {
     pub not_after: u64,
     pub roles: std::collections::BTreeMap<String, Vec<String>>,
     pub members: Vec<RoleMember>,
+    /// The `service` nodes that hold the project, by certificate name
+    /// (Proposal 2026-12-J §4.2): a project home. A `service` certificate
+    /// alone grants nothing; a node holds only the projects whose list
+    /// names it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub service: Vec<ServiceEntry>,
+    /// What the signer decided for the project (§4.5, §7).
+    #[serde(default, skip_serializing_if = "RoleSettings::is_empty")]
+    pub settings: RoleSettings,
+}
+
+/// A `service` node a role list names.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServiceEntry {
+    /// The node's certificate name.
+    pub name: String,
+    /// What it does for the project, such as `project-home`.
+    #[serde(default)]
+    pub service: String,
+}
+
+/// A role list's settings. A field a node doesn't know is kept, so a list
+/// signed by a newer signer still says the same when shown.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RoleSettings {
+    /// What a removed member's node does with its copy: `hide` or
+    /// `delete`. Absent: `delete` in an organization, `hide` on a
+    /// personal mesh (§8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_removal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_retention_days: Option<u64>,
+    #[serde(flatten)]
+    pub other: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl RoleSettings {
+    pub fn is_empty(&self) -> bool {
+        self.on_removal.is_none()
+            && self.transcript_retention_days.is_none()
+            && self.other.is_empty()
+    }
 }
 
 impl RoleList {
+    /// Whether the list names node `name` as a `service` holder.
+    pub fn names_service(&self, name: &str) -> bool {
+        self.service.iter().any(|s| s.name == name)
+    }
+
     /// The role a person holds here, if any.
     pub fn role_of(&self, person: &str) -> Option<&str> {
         self.members
@@ -1292,6 +1339,8 @@ mod tests {
             issued_at: 100,
             not_after: 1000,
             roles: starting_roles(),
+            service: vec![],
+            settings: Default::default(),
             members: vec![RoleMember {
                 person: "ana".into(),
                 name: "Ana".into(),
@@ -1358,6 +1407,8 @@ mod tests {
             issued_at: 100,
             not_after: u64::MAX,
             roles: starting_roles(),
+            service: vec![],
+            settings: Default::default(),
             members: vec![],
         }
     }

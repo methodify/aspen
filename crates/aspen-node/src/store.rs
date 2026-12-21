@@ -403,6 +403,22 @@ pub struct Board {
     /// from before J2: the primary mesh's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<String>,
+    /// The person who made the project (their id), set once like `mesh`.
+    /// Until the project has a role list, only their nodes hold it
+    /// (Proposal J §4.2). None on a project from before J3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creator: Option<String>,
+}
+
+/// A project this node was removed from (Proposal J §4.5).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RemovedProject {
+    pub id: String,
+    pub name: String,
+    pub mesh: String,
+    pub at: f64,
+    /// `hide` (the copy is kept, read-only) or `delete`.
+    pub mode: String,
 }
 
 /// The fields a board merges one by one (PROPOSALS-2026-11-A §A-9).
@@ -582,14 +598,16 @@ pub fn merge_board_json(
     if !out.contains_key("deleted") {
         out.insert("deleted".into(), json!(false));
     }
-    // The mesh is set once (Proposal J §4.1): the one held wins, else the
-    // incoming one.
-    if let Some(m) = cur
-        .and_then(|c| c.get("mesh"))
-        .filter(|m| m.is_string())
-        .or_else(|| inc.get("mesh").filter(|m| m.is_string()))
-    {
-        out.insert("mesh".into(), m.clone());
+    // The mesh and the creator are set once (Proposal J §4.1, §4.2): the
+    // one held wins, else the incoming one.
+    for f in ["mesh", "creator"] {
+        if let Some(m) = cur
+            .and_then(|c| c.get(f))
+            .filter(|m| m.is_string())
+            .or_else(|| inc.get(f).filter(|m| m.is_string()))
+        {
+            out.insert(f.into(), m.clone());
+        }
     }
     out.insert("stamps".into(), Value::Object(stamps));
     out.insert("updated_at".into(), json!(updated));
@@ -832,6 +850,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE notices ADD COLUMN person TEXT",
         // The mesh a project belongs to (Proposal J §4.1).
         "ALTER TABLE boards ADD COLUMN mesh TEXT",
+        // The person who made it: its holder until it has a role list (§4.2).
+        "ALTER TABLE boards ADD COLUMN creator TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -861,6 +881,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);
+         CREATE TABLE IF NOT EXISTS removed_projects(
+           id TEXT PRIMARY KEY, name TEXT NOT NULL, mesh TEXT NOT NULL,
+           at REAL NOT NULL, mode TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS merged_via(
            kind TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL, at REAL NOT NULL,
            PRIMARY KEY(kind, id));",
@@ -2422,7 +2445,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2482,13 +2505,96 @@ impl BusStore {
                         .get::<_, Option<String>>(20)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     mesh: r.get::<_, Option<String>>(21)?,
+                    creator: r.get::<_, Option<String>>(22)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        // A project this node was removed from is out of every list
+        // (Proposal J §4.5); with tombstones, sync and the Removed
+        // projects view still see it.
+        let removed: std::collections::HashSet<String> = if with_deleted {
+            Default::default()
+        } else {
+            Self::removed_ids(&conn)
+        };
         Ok(rows
             .into_iter()
-            .filter(|b| with_deleted || !b.deleted)
+            .filter(|b| with_deleted || (!b.deleted && !removed.contains(&b.id)))
             .collect())
+    }
+
+    /// The ids in `removed_projects`, on a connection the caller holds
+    /// (the store's lock isn't reentrant).
+    fn removed_ids(conn: &rusqlite::Connection) -> std::collections::HashSet<String> {
+        let Ok(mut stmt) = conn.prepare("SELECT id FROM removed_projects") else {
+            return Default::default();
+        };
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The projects this node was removed from (Proposal J §4.5): `hide`
+    /// kept the copy, `delete` didn't.
+    pub fn removed_projects(&self) -> Result<Vec<RemovedProject>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT id, name, mesh, at, mode FROM removed_projects ORDER BY at DESC")?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(RemovedProject {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    mesh: r.get(2)?,
+                    at: r.get(3)?,
+                    mode: r.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Record that this node was removed from a project. With `delete`,
+    /// its rows go too: the board, work items, and file entries, never
+    /// tombstoned, so no peer takes the delete. Returns the shas of the
+    /// file entries removed, for the caller to drop unused blobs.
+    pub fn remove_project(
+        &self,
+        id: &str,
+        name: &str,
+        mesh: &str,
+        mode: &str,
+    ) -> Result<Vec<String>> {
+        let shas: Vec<String> = if mode == "delete" {
+            self.file_entries(Some(id))?
+                .into_iter()
+                .map(|e| e.sha)
+                .filter(|s| !s.is_empty())
+                .collect()
+        } else {
+            vec![]
+        };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO removed_projects(id, name, mesh, at, mode) VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET mode = excluded.mode",
+            params![id, name, mesh, now_epoch(), mode],
+        )?;
+        if mode == "delete" {
+            conn.execute("DELETE FROM boards WHERE id = ?1", params![id])?;
+            conn.execute("DELETE FROM project_work WHERE project = ?1", params![id])?;
+            conn.execute("DELETE FROM project_files WHERE project = ?1", params![id])?;
+            conn.execute("DELETE FROM project_disk WHERE project = ?1", params![id])?;
+        }
+        Ok(shas)
+    }
+
+    /// Forget a removal: the node holds the project again, or the person
+    /// deleted the hidden copy (then `purge` deletes its rows too).
+    pub fn forget_removal(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM removed_projects WHERE id = ?1", params![id])?;
+        Ok(())
     }
 
     /// Merge a board from a peer, field by field (A-9); returns whether
@@ -2552,6 +2658,7 @@ impl BusStore {
                 .filter(|f| **f != "edited_by")
                 .all(|f| c.get(*f) == merged.get(*f))
                 && c.get("mesh") == merged.get("mesh")
+                && c.get("creator") == merged.get("creator")
                 && without(c.get("stamps")) == without(merged.get("stamps"))
         });
         if unchanged {
@@ -2577,10 +2684,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23",
             params![
                 b.id,
                 b.name,
@@ -2603,7 +2710,8 @@ impl BusStore {
                 j(&b.settings),
                 j(&b.memory),
                 j(&b.edited_by),
-                b.mesh
+                b.mesh,
+                b.creator
             ],
         )?;
         Ok(())
@@ -4513,6 +4621,7 @@ mod plugin_library_tests {
             updated_at: 1.0,
             deleted: false,
             mesh: None,
+            creator: None,
         })
         .unwrap();
         let bench = |s: &BusStore| s.boards(false).unwrap()[0].bench.clone().unwrap();
@@ -4616,6 +4725,37 @@ mod plugin_library_tests {
             "work"
         );
         assert_eq!(merge_board_json(None, &a, false, 10.0)["mesh"], "home");
+    }
+
+    #[test]
+    fn a_removed_project_is_hidden_or_deleted_here_only() {
+        let st = BusStore::open_in_memory().unwrap();
+        for id in ["p1", "p2"] {
+            st.merge_board(&serde_json::json!({ "id": id, "name": id, "layout": { "kind": "empty", "id": "e1" } }), false)
+                .unwrap();
+        }
+        // Hidden: out of the lists, kept with tombstones, never stamped
+        // deleted (a peer would take that).
+        st.remove_project("p1", "p1", "home", "hide").unwrap();
+        assert_eq!(
+            st.boards(false)
+                .unwrap()
+                .iter()
+                .map(|b| b.id.as_str())
+                .collect::<Vec<_>>(),
+            ["p2"]
+        );
+        let kept = st.boards(true).unwrap();
+        assert!(kept.iter().any(|b| b.id == "p1" && !b.deleted));
+        // Deleted: the rows go, the removal stays listed.
+        st.remove_project("p1", "p1", "home", "delete").unwrap();
+        assert!(!st.boards(true).unwrap().iter().any(|b| b.id == "p1"));
+        let r = st.removed_projects().unwrap();
+        assert_eq!((r.len(), r[0].mode.as_str()), (1, "delete"));
+        // On it again: back in the lists.
+        st.remove_project("p2", "p2", "home", "hide").unwrap();
+        st.forget_removal("p2").unwrap();
+        assert!(st.boards(false).unwrap().iter().any(|b| b.id == "p2"));
     }
 
     #[test]

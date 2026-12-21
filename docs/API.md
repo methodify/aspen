@@ -295,6 +295,12 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   message}]}`, oldest first: the project's events on this node (`project_joined`, `project_left`,
   `project_charter`, `project_status`, `project_renamed`, `project_deleted`) and its team's messages
   (threads `project:<id>`, `board:<id>`, `pair:<id>:…`; ambient notices left out).
+- `GET /api/projects/removed` — `{projects: [{id, name, mesh, at, mode, record?, work?, files?}]}`, the
+  projects this node was taken off (Proposal 2026-12-J §4.5), newest first. `mode` is `hide` (the copy is
+  kept: `record`, `work`, and `files` paths, read-only) or `delete`. Node owner only.
+- `DELETE /api/projects/removed/{id}` — delete a kept copy: its record, work items, file entries, and the
+  blobs nothing else uses. It stays listed, as `delete`. `{ok, blobs}`; `404` for a project this node
+  wasn't removed from.
 - `DELETE /api/boards/{id}` — tombstone (the `deleted` field stamped; propagates across the mesh).
 - Project state syncs project by project (Proposal 2026-12-J, J1). Each roster carries `sync: 2`
   and `projects: {<id>: <digest>}`, one digest over the project's board, work items, and file
@@ -307,6 +313,10 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   (`boards_digest`, `work_digest`, `project_files_digest`), and mesh ops `boards`,
   `project_work`, and `project_files` return whole tables filtered to what the caller may read. A
   node pulls whole tables only from an older node of the mesh owner's.
+- A project's holders (J3): the nodes whose person is on its role list, the `service` nodes the list names,
+  and with no list the nodes of its `creator` (set once when it's made). Each roster's `projects`, `roles`,
+  and `agents` are cut to what the peer holds, and `project_pull` and `project_blob` answer only a holder
+  (MESHES.md §4, Holders).
 - A project belongs to one mesh (J2). A roster carries in `projects`, and its role lists in
   `roles`, only the link's mesh's projects; a node takes a project's record, work, and files only
   over a link of the project's mesh, and fills a record with no `mesh` (from a node before J2)

@@ -1716,6 +1716,9 @@ impl Node {
                 Err(e) => tracing::warn!(error = %e, "couldn't record projects' mesh"),
             }
         }
+        // Removals from lists that arrived while the node was down
+        // (Proposal J §4.5).
+        crate::holders::apply_removals(&node.inner);
         Ok(node)
     }
 

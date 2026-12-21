@@ -212,6 +212,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/plugins/library/{marketplace}/{plugin}", NW),
     ("POST", "/plugins/marketplaces/{name}/library", NW),
     ("GET", "/boards", MR),
+    // Projects this node was removed from (Proposal J §4.5): its owner's.
+    ("GET", "/projects/removed", NR),
+    ("DELETE", "/projects/removed/{id}", NW),
     ("PUT", "/boards/{id}", PA),
     ("DELETE", "/boards/{id}", PA),
     ("POST", "/agents/{name}/export", AX),
@@ -1212,6 +1215,8 @@ mod tests {
             issued_at: 0,
             not_after,
             roles: aspen_wire::identity::starting_roles(),
+            service: vec![],
+            settings: Default::default(),
             members: members
                 .iter()
                 .map(|(p, r)| aspen_wire::identity::RoleMember {

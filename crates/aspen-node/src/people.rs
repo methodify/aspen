@@ -657,6 +657,14 @@ fn sign_roles(
         issued_at: now,
         not_after: now + aspen_wire::identity::ROLES_LIFETIME,
         roles: aspen_wire::identity::starting_roles(),
+        service: vec![],
+        // A personal mesh hides a removed member's copy (Proposal J §8).
+        // The value is written into every list, so a node reads it from
+        // the list it holds.
+        settings: aspen_wire::identity::RoleSettings {
+            on_removal: Some("hide".into()),
+            ..Default::default()
+        },
         members: members
             .into_iter()
             .map(|mut m| {

@@ -205,6 +205,26 @@ fn blob_path(inner: &NodeInner, sha: &str) -> Result<PathBuf> {
     Ok(blobs_dir(inner)?.join(&sha[..2]).join(sha))
 }
 
+/// Delete the blobs among `shas` that no file entry here still uses
+/// (after a project's copy is deleted, Proposal J §4.5). Returns how many
+/// went.
+pub fn drop_unused_blobs(inner: &NodeInner, shas: &[String]) -> usize {
+    if shas.is_empty() {
+        return 0;
+    }
+    let used: std::collections::HashSet<String> = inner
+        .store
+        .file_entries(None)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| e.sha)
+        .collect();
+    shas.iter()
+        .filter(|s| !used.contains(*s))
+        .filter(|s| blob_path(inner, s).is_ok_and(|p| std::fs::remove_file(p).is_ok()))
+        .count()
+}
+
 pub fn has_blob(inner: &NodeInner, sha: &str) -> bool {
     blob_path(inner, sha).map(|p| p.is_file()).unwrap_or(false)
 }

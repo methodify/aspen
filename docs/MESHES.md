@@ -396,7 +396,12 @@ joins its first mesh; after that, the name is fixed.
 
 **Role lists.** Each project has at most one root-signed list: `{v, org,
 project, serial, issued_at, not_after, roles, members: [{person, name,
-role}]}`, with `aspen-roles-v1\0` in front of the signed bytes. Roles are
+role}], service?, settings?}`, with `aspen-roles-v1\0` in front of the
+signed bytes. `service: [{name, service}]` names the `service` nodes that
+hold the project, such as a project home. `settings` carries what the
+signer decided: `on_removal` (`hide` or `delete`) and
+`transcript_retention_days`. A personal mesh's root writes
+`on_removal: "hide"` into every list it signs. Roles are
 data: a role names a set of capabilities from the vocabulary in
 `aspen-wire/src/identity.rs` (`project.read`, `project.admin`,
 `files.write`, `memory.write`, `work.write`, `work.request`,
@@ -409,9 +414,12 @@ rest). Capabilities are code. The starting roles are:
 | `builder` | reading, writing files, memory, and work, requests, decisions, messaging agents, and reading other members' agents |
 | `observer` | `project.read` |
 
-Every roster carries the lists, and each node keeps them in `mesh.json`. A
-node takes a list only when its `serial` is higher than the one it holds,
-so an old list can't bring back a removed member.
+A roster carries a project's list only to the project's holders (below),
+and to a node that listed the project last time, which is how a removed
+node learns it was removed. Each node keeps the lists in its mesh's file
+(`mesh.json`, or `meshes/<name>.json`). A node takes a list only when its
+`serial` is higher than the one it holds, so an old list can't bring back
+a removed member.
 
 **Lifetime.** A list lasts 30 days. The root node re-issues any list more
 than a day old at start and every 6 hours, so a list runs out only when the
@@ -422,7 +430,8 @@ warn when 7 days are left. A list past its end allows existing members only
 **Defaults.**
 
 - With one person, the owner is owner of everything, and nothing changes.
-- With more than one person, a project with no list allows only the owner.
+- With more than one person, a project with no list allows only the owner,
+  and only its creator's nodes hold it.
 - The mesh's owner is always owner of every project.
 - A person always controls their own agents on their own node.
 
@@ -450,6 +459,45 @@ that note; it isn't replicated).
 The lists a person's node is sent (`boards`, `project_work`,
 `project_files`) and the console's `/boards` and `/agents` hold only the
 projects they may read.
+
+**Holders** (Proposal 2026-12-J §4.2, J3; `aspen-node/src/holders.rs`). A
+node keeps a copy of a project only when it holds the project:
+
+- its person is on the project's list, in any role;
+- the list names it in `service` (a `service` certificate alone holds
+  nothing);
+- the project has no list and its person made it (the project's
+  `creator`, set once when it's made);
+- its person is the mesh's owner, who holds every project; or the mesh
+  has no people yet, and every node holds everything, as before.
+
+A node works this out from the list and the peer's certificate, never from
+the peer's word. Each roster is cut for the peer it goes to: its project
+map keeps the projects both nodes hold, and its agent list keeps the
+agents of projects the peer holds, plus every agent when the peer is the
+same person's node. An agent on no project goes only to its own person's
+nodes. `project_pull` and `project_blob` answer only a node that holds the
+project, and a node pulls a project only from a peer that holds it.
+
+**Removal** (§4.5). When a new list leaves this node's person off a
+project, the node applies it as soon as the list arrives:
+
+1. Sync stops: the project leaves its project map, and no holder sends it
+   to the node or takes it from it.
+2. The project leaves every list here, so its agents here are on no
+   project and their project tools refuse.
+3. The copy follows the list's `settings.on_removal`: `hide` keeps it,
+   read-only, under **Removed projects** (`/projects/removed`), where its
+   owner can delete it; `delete` deletes its record, work items, file
+   entries, and the blobs nothing else uses. Without a setting, it's
+   `delete` in an organization (a membership with a controller) and `hide`
+   on a personal mesh. Nothing is tombstoned, so no peer takes a delete.
+4. The node's owner gets a `project_removed` notice. It says deleting is a
+   courtesy, not a protection: what was on the machine, checkouts
+   included, may still be on it.
+
+A list that names the node again brings the project back: a kept copy
+returns to the lists, and a deleted one is pulled again.
 
 **Commands** (where the root key lives):
 
@@ -563,6 +611,17 @@ beta project to `alpha` left its mesh alone and applied the rest; a
 mesh the node isn't in was refused. Work items and files followed their
 project, and `rb` asking `x` for an alpha project's activity got
 nothing while `ra` got the post.
+
+**Holders and removal (rig, 2026-12-21).** j2 (the root, the owner's) and
+j8 (Ana's node, observer on `racetest`). j8 held only `racetest` and saw
+only its two agents from j2; a project made on j2 with no list stayed on
+j2. Taking Ana off `racetest` hid it on j8 0.2 seconds later, with its 20
+work items and 3 files kept under **Removed projects** and a
+`project_removed` notice; a charter edit and a new work item on j2 didn't
+reach j8. Adding her back brought the project back in 0.7 seconds, with
+both changes. Removing her again and deleting the kept copy removed its
+record, work items, and file entries; adding her back pulled it again,
+18 work items as on j2.
 
 ## 7. Not built
 

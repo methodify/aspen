@@ -1082,6 +1082,18 @@ export interface ProjectSettings {
   take?: "assigned_then_ready" | "assigned_only";
 }
 
+/** A project this node was removed from. `hide` keeps the copy, read-only. */
+export interface RemovedProject {
+  id: string;
+  name: string;
+  mesh: string;
+  at: number;
+  mode: "hide" | "delete";
+  record?: Board | null;
+  work?: WorkItem[];
+  files?: string[];
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -2437,6 +2449,9 @@ export const api = {
   pluginsEffective: (agent: string) =>
     request<{ would_start_with: ActivePlugin[]; missing: string[]; running: ActivePlugin[]; updates: PluginUpdate[] }>(`/api/plugins/effective?agent=${enc(agent)}`),
   boards: () => request<Board[]>("/api/boards"),
+  /** Projects this node was removed from (PROPOSALS-2026-12-J §4.5). */
+  removedProjects: () => request<{ projects: RemovedProject[] }>("/api/projects/removed"),
+  deleteRemovedProject: (id: string) => request<{ ok: boolean; blobs: number }>(`/api/projects/removed/${enc(id)}`, { method: "DELETE" }),
   /** A whole board (create, import). */
   putBoard: async (b: Board) => {
     const r = await request<{ ok: boolean }>(`/api/boards/${enc(b.id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });

@@ -51,7 +51,15 @@ A person has at most one role on each project:
 | `observer` | read the project |
 
 The mesh's owner is owner of every project. With more than one person, a
-project with no role list allows only the owner.
+project with no role list allows only the owner, and stays on the nodes of
+the person who made it.
+
+A person's nodes keep a copy only of the projects the person is on. When
+you're taken off a project, it stops syncing to your nodes at once, its
+agents on your nodes leave it, and your node hides or deletes its copy, as
+the project's role list says (a personal mesh hides it; see it under
+**Removed projects**). Deleting is a courtesy, not a protection: what was
+on your machine, checkouts included, may still be on it.
 
 Some things never depend on a role:
 

@@ -1391,15 +1391,57 @@ fn blob_allowed(
 /// whole tables during an update). With one person, nothing is cut.
 fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
     let gate = crate::authz::MergeGate::for_peer(inner, peer);
-    if gate.trusted() {
+    let who = crate::holders::peer(inner, peer);
+    // A mesh before people: every node holds everything, as before.
+    if who.person.is_none() && !who.service {
         return;
     }
+    let t = crate::holders::Projects::load(inner);
+    // The project map: the projects both this node and the peer hold
+    // (Proposal J §4.3).
     if let Some(m) = payload.get_mut("projects").and_then(|m| m.as_object_mut()) {
-        m.retain(|id, _| gate.may_read(id));
+        m.retain(|id, _| t.holds(inner, id, &who) && t.i_hold(inner, id));
     }
-    if let Some(o) = payload.as_object_mut() {
-        for k in ["boards_digest", "project_files_digest", "work_digest"] {
-            o.remove(k);
+    // Role lists go to holders only (§4.2, §8): to a peer that holds the
+    // project under the list, or listed it last time (how a removed node
+    // learns it was removed).
+    if let Some(a) = payload.get_mut("roles").and_then(|m| m.as_array_mut()) {
+        a.retain(|s| {
+            let Some(l) = serde_json::from_value::<aspen_wire::identity::Signed>(s.clone())
+                .ok()
+                .and_then(|s| s.peek::<aspen_wire::identity::RoleList>())
+            else {
+                return false;
+            };
+            crate::holders::holds(Some(&l), None, &who)
+                || crate::holders::peer_had(peer, &l.project)
+        });
+    }
+    // The agent list: agents of projects the peer holds, and every agent
+    // of its own person; an agent on no project goes only to its own
+    // person's nodes (§4.3).
+    let same_person = who.person.is_some()
+        && who.person
+            == crate::holders::me(
+                inner,
+                &inner.mesh().map(|m| m.mesh_name()).unwrap_or_default(),
+            )
+            .person;
+    if !same_person {
+        let on = crate::holders::agent_projects(inner);
+        if let Some(a) = payload.get_mut("agents").and_then(|m| m.as_array_mut()) {
+            a.retain(|ag| {
+                let name = ag.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                on.get(name)
+                    .is_some_and(|ps| ps.iter().any(|p| t.holds(inner, p, &who)))
+            });
+        }
+    }
+    if !gate.trusted() {
+        if let Some(o) = payload.as_object_mut() {
+            for k in ["boards_digest", "project_files_digest", "work_digest"] {
+                o.remove(k);
+            }
         }
     }
 }
@@ -1655,6 +1697,10 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
         if notice {
             trust_sweep(inner);
         }
+        // A new role list may remove this node from a project, or bring it
+        // back (Proposal J §4.5).
+        let inner2 = inner.clone();
+        tokio::task::spawn_blocking(move || crate::holders::apply_removals(&inner2));
         broadcast_roster(inner);
     }
     // The peer's own certificate, newer than the one on file.
@@ -2521,6 +2567,10 @@ async fn link_loop(
                                     .collect()
                             })
                             .unwrap_or_default();
+                        crate::holders::note_peer_map(
+                            peer,
+                            theirs.iter().map(|(id, _)| id.clone()),
+                        );
                         if !theirs.is_empty() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
@@ -3485,7 +3535,16 @@ async fn serve_api_req(
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("missing project"))?
                 .to_owned();
-            if !crate::authz::may_read_project(&node.inner, &id) {
+            // Only to a node that holds the project, from one that does
+            // (Proposal J §4.3).
+            let asker = crate::caller::current().map(|c| c.node);
+            let t = crate::holders::Projects::load(&node.inner);
+            if !crate::authz::may_read_project(&node.inner, &id)
+                || !t.i_hold(&node.inner, &id)
+                || asker.is_some_and(|a| {
+                    !t.holds(&node.inner, &id, &crate::holders::peer(&node.inner, &a))
+                })
+            {
                 return Ok(json!({}));
             }
             let have: crate::store::ProjectDigest = body
@@ -3530,7 +3589,11 @@ async fn serve_api_req(
                 crate::caller::current().as_ref(),
                 body.get("project").and_then(|v| v.as_str()),
                 sha,
-                |p| crate::authz::may_read_project(&node.inner, p),
+                |p| {
+                    crate::authz::may_read_project(&node.inner, p)
+                        && crate::caller::current()
+                            .is_none_or(|c| crate::holders::peer_holds(&node.inner, &c.node, p))
+                },
                 |p| crate::projfiles::project_has_blob(&node.inner, p, sha),
             )?;
             crate::projfiles::blob_piece(&node.inner, sha, offset)
@@ -4987,14 +5050,28 @@ async fn sync_projects_from(
         std::sync::OnceLock::new();
     let pulling = PULLING.get_or_init(Default::default);
     let inner2 = inner.clone();
-    let (ours, meshes) = tokio::task::spawn_blocking(move || {
+    let peer2 = peer.to_owned();
+    let ids: Vec<String> = theirs.iter().map(|(id, _)| id.clone()).collect();
+    let (ours, meshes, holding) = match tokio::task::spawn_blocking(move || {
+        // The projects both this node and the peer hold (Proposal J
+        // §4.3): nothing else is taken from it.
+        let t = crate::holders::Projects::load(&inner2);
+        let who = crate::holders::peer(&inner2, &peer2);
+        let holding: std::collections::HashSet<String> = ids
+            .into_iter()
+            .filter(|id| t.i_hold(&inner2, id) && t.holds(&inner2, id, &who))
+            .collect();
         (
             inner2.store.project_digests(),
             crate::boards::project_meshes(&inner2),
+            holding,
         )
     })
     .await
-    .unwrap_or_default();
+    {
+        Ok(v) => v,
+        Err(_) => return,
+    };
     // A pull that left the two copies different (a write the peer won't
     // take is held here, Part 2 §5.3) isn't repeated until either side's
     // digest moves.
@@ -5005,8 +5082,9 @@ async fn sync_projects_from(
     let want: Vec<(String, String, crate::store::ProjectDigest)> = theirs
         .into_iter()
         .filter_map(|(id, d)| {
-            // A project of another mesh never comes over this link.
-            if meshes.get(&id).is_some_and(|m| m != link_mesh) {
+            // A project of another mesh never comes over this link, nor
+            // one this node or the peer doesn't hold.
+            if meshes.get(&id).is_some_and(|m| m != link_mesh) || !holding.contains(&id) {
                 return None;
             }
             let have = ours.get(&id).cloned().unwrap_or_default();

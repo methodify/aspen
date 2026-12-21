@@ -167,6 +167,8 @@ pub async fn serve(
             post(post_marketplace_library),
         )
         .route("/boards", get(get_boards))
+        .route("/projects/removed", get(get_removed_projects))
+        .route("/projects/removed/{id}", delete(delete_removed_project))
         .route(
             "/boards/{id}",
             axum::routing::put(put_board).delete(delete_board),
@@ -8820,6 +8822,68 @@ struct RolesQuery {
 /// node holds them).
 async fn get_mesh_roles(State(s): S, Query(q): Query<RolesQuery>) -> impl IntoResponse {
     Json(roles_json(&s, q.project.as_deref())).into_response()
+}
+
+/// GET /api/projects/removed — the projects this node was removed from
+/// (Proposal J §4.5), newest first. A hidden one carries its copy,
+/// read-only: the record, its work items, and its files' paths.
+async fn get_removed_projects(State(s): S) -> impl IntoResponse {
+    let inner = s.node.inner.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let boards = inner.store.boards(true).unwrap_or_default();
+        inner
+            .store
+            .removed_projects()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| {
+                let mut v = json!(r);
+                if r.mode == "hide" {
+                    v["record"] = json!(boards.iter().find(|b| b.id == r.id));
+                    v["work"] = json!(inner.store.work_items(Some(&r.id)).unwrap_or_default());
+                    v["files"] = json!(inner
+                        .store
+                        .file_entries(Some(&r.id))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|e| !e.deleted)
+                        .map(|e| e.path)
+                        .collect::<Vec<_>>());
+                }
+                v
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    Json(json!({ "projects": out }))
+}
+
+/// DELETE /api/projects/removed/{id} — delete a hidden copy: its record,
+/// work items, files, and the blobs nothing else uses. It stays listed,
+/// as deleted.
+async fn delete_removed_project(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let inner = s.node.inner.clone();
+    let r = tokio::task::spawn_blocking(move || -> anyhow::Result<usize> {
+        let Some(r) = inner
+            .store
+            .removed_projects()?
+            .into_iter()
+            .find(|r| r.id == id)
+        else {
+            anyhow::bail!("this node wasn't removed from a project {id:?}");
+        };
+        let shas = inner
+            .store
+            .remove_project(&r.id, &r.name, &r.mesh, "delete")?;
+        Ok(aspen_node::projfiles::drop_unused_blobs(&inner, &shas))
+    })
+    .await;
+    match r {
+        Ok(Ok(blobs)) => Json(json!({ "ok": true, "blobs": blobs })).into_response(),
+        Ok(Err(e)) => err(StatusCode::NOT_FOUND, e.to_string()).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
 }
 
 #[derive(Deserialize)]

@@ -1,0 +1,392 @@
+//! Who holds a project (Proposal 2026-12-J §4.2, §4.5): the nodes that
+//! keep a copy of it. A node works this out from the project's role list
+//! and the peers' certificates, never from a peer's word.
+//!
+//! A project's holders are the nodes whose person is on its role list (in
+//! any role), the `service` nodes the list names, and, with no list, the
+//! nodes of the person who made it. The mesh's owner is owner of every
+//! project, so their nodes hold every project; a mesh before people (no
+//! person on a certificate) holds every project on every node, as before.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use aspen_wire::identity::RoleList;
+
+use crate::node::NodeInner;
+
+/// A node a holder test is about, as its certificate names it.
+#[derive(Debug, Clone, Default)]
+pub struct Holder {
+    pub node: String,
+    /// The person the certificate names (version 2), else none.
+    pub person: Option<String>,
+    /// The person is the mesh's owner.
+    pub mesh_owner: bool,
+    /// A `service` certificate: it holds only what a list names.
+    pub service: bool,
+}
+
+/// Whether `who` holds a project with role list `list` (None: no list
+/// yet) made by `creator`.
+pub fn holds(list: Option<&RoleList>, creator: Option<&str>, who: &Holder) -> bool {
+    if list.is_some_and(|l| l.names_service(&who.node)) {
+        return true;
+    }
+    if who.service {
+        return false;
+    }
+    let Some(p) = who.person.as_deref() else {
+        return true;
+    };
+    if who.mesh_owner {
+        return true;
+    }
+    match list {
+        Some(l) => l.role_of(p).is_some(),
+        None => creator == Some(p),
+    }
+}
+
+/// A peer, by its certificate.
+pub fn peer(inner: &NodeInner, peer: &str) -> Holder {
+    let Some(mesh) = inner.mesh() else {
+        return Holder {
+            node: peer.to_owned(),
+            ..Default::default()
+        };
+    };
+    Holder {
+        node: peer.to_owned(),
+        person: mesh.person_of(peer).map(|p| p.id),
+        mesh_owner: mesh.mesh_owner_peer(peer),
+        service: mesh.peer_cert(peer).is_some_and(|c| c.kind() == "service"),
+    }
+}
+
+/// This node, by its certificate in mesh `mesh_name`.
+pub fn me(inner: &NodeInner, mesh_name: &str) -> Holder {
+    let node = inner.node_name();
+    let Some(body) = inner
+        .mesh()
+        .and_then(|m| m.cert_for(mesh_name))
+        .and_then(|c| c.body())
+    else {
+        return Holder {
+            node,
+            ..Default::default()
+        };
+    };
+    let person = body.person.map(|p| p.id);
+    Holder {
+        node,
+        mesh_owner: person.is_some() && person == body.owner,
+        person,
+        service: body.kind == "service",
+    }
+}
+
+/// What a holder test needs about one project.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub mesh: String,
+    pub name: String,
+    pub creator: Option<String>,
+    pub list: Option<RoleList>,
+}
+
+/// Every project this node knows of, with its mesh, creator, and role
+/// list: loaded once for a roster or a sync pass.
+pub struct Projects {
+    pub by_id: HashMap<String, Facts>,
+    primary: String,
+    mine: HashMap<String, Holder>,
+}
+
+impl Projects {
+    pub fn load(inner: &NodeInner) -> Projects {
+        let mesh = inner.mesh();
+        let primary = mesh.as_ref().map(|m| m.mesh_name()).unwrap_or_default();
+        let mut by_id = HashMap::new();
+        for b in inner.store.boards(true).unwrap_or_default() {
+            let m = b.mesh.clone().unwrap_or_else(|| primary.clone());
+            // A list counts only when it names the project's mesh (§4.1).
+            let list = mesh
+                .as_ref()
+                .and_then(|ms| ms.role_list(&b.id))
+                .filter(|l| l.org == m);
+            by_id.insert(
+                b.id.clone(),
+                Facts {
+                    mesh: m,
+                    name: b.name.clone(),
+                    creator: b.creator.clone(),
+                    list,
+                },
+            );
+        }
+        let mut mine = HashMap::new();
+        if let Some(ms) = &mesh {
+            for n in ms.mesh_names() {
+                mine.insert(n.clone(), me(inner, &n));
+            }
+        }
+        Projects {
+            by_id,
+            primary,
+            mine,
+        }
+    }
+
+    /// The facts of project `id`; one this node has no record of (only
+    /// its work or files, or nothing) is the primary mesh's, with the
+    /// list held for it.
+    fn facts(&self, inner: &NodeInner, id: &str) -> Facts {
+        self.by_id.get(id).cloned().unwrap_or_else(|| Facts {
+            mesh: self.primary.clone(),
+            name: String::new(),
+            creator: None,
+            list: inner
+                .mesh()
+                .and_then(|m| m.role_list(id))
+                .filter(|l| l.org == self.primary),
+        })
+    }
+
+    /// Whether `who` holds project `id`.
+    pub fn holds(&self, inner: &NodeInner, id: &str, who: &Holder) -> bool {
+        let f = self.facts(inner, id);
+        holds(f.list.as_ref(), f.creator.as_deref(), who)
+    }
+
+    /// Whether this node holds project `id`. With no record here and no
+    /// list, a project made by someone else can't be told apart from one
+    /// of this person's, so it counts as held: what arrives is still
+    /// checked against the record's creator once it's here.
+    pub fn i_hold(&self, inner: &NodeInner, id: &str) -> bool {
+        let f = self.facts(inner, id);
+        let Some(me) = self.mine.get(&f.mesh) else {
+            return true;
+        };
+        if f.list.is_none() && !self.by_id.contains_key(id) {
+            return true;
+        }
+        holds(f.list.as_ref(), f.creator.as_deref(), me)
+    }
+}
+
+/// Whether this node holds project `id`.
+pub fn i_hold(inner: &NodeInner, id: &str) -> bool {
+    Projects::load(inner).i_hold(inner, id)
+}
+
+/// Whether peer `node` holds project `id`.
+pub fn peer_holds(inner: &NodeInner, node: &str, id: &str) -> bool {
+    Projects::load(inner).holds(inner, id, &peer(inner, node))
+}
+
+/// The projects each agent of this node is on, by agent name.
+pub fn agent_projects(inner: &Arc<NodeInner>) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for b in inner.store.boards(false).unwrap_or_default() {
+        for a in crate::topology::board_panes(inner, &b) {
+            out.entry(a).or_default().push(b.id.clone());
+        }
+    }
+    out
+}
+
+/// The projects a peer's last roster listed (its project map), so a list
+/// that removes it still reaches it (§4.2).
+fn last_maps() -> &'static std::sync::Mutex<HashMap<String, HashSet<String>>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashSet<String>>>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Record the projects a peer's roster listed.
+pub fn note_peer_map(peer: &str, ids: impl IntoIterator<Item = String>) {
+    last_maps()
+        .lock()
+        .unwrap()
+        .insert(peer.to_owned(), ids.into_iter().collect());
+}
+
+/// Whether a peer's last roster listed project `id`.
+pub fn peer_had(peer: &str, id: &str) -> bool {
+    last_maps()
+        .lock()
+        .unwrap()
+        .get(peer)
+        .is_some_and(|s| s.contains(id))
+}
+
+/// What a removed node does with its copy: the list's `on_removal`, else
+/// `delete` in an organization (a mesh with a controller) and `hide` on
+/// a personal mesh (§8).
+pub fn on_removal(inner: &NodeInner, list: &RoleList) -> String {
+    if let Some(m) = list
+        .settings
+        .on_removal
+        .as_deref()
+        .filter(|m| *m == "hide" || *m == "delete")
+    {
+        return m.to_owned();
+    }
+    let org = inner.mesh().is_some_and(|ms| {
+        ms.configs()
+            .iter()
+            .any(|c| c.mesh == list.org && c.controller.is_some())
+    });
+    if org { "delete" } else { "hide" }.to_owned()
+}
+
+/// Apply every removal the held role lists say (§4.5): for each project
+/// here whose list no longer names this node, sync has already stopped
+/// (the holder tests); the copy is hidden or deleted and the owner told.
+/// A hidden project whose list names this node again comes back. Returns
+/// how many projects changed.
+pub fn apply_removals(inner: &Arc<NodeInner>) -> usize {
+    let t = Projects::load(inner);
+    let removed: HashMap<String, crate::store::RemovedProject> = inner
+        .store
+        .removed_projects()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| (r.id.clone(), r))
+        .collect();
+    let mut n = 0;
+    for (id, f) in &t.by_id {
+        let Some(list) = f.list.as_ref() else {
+            continue;
+        };
+        let held = t.i_hold(inner, id);
+        match (held, removed.get(id)) {
+            (false, None) => {
+                let mode = on_removal(inner, list);
+                match inner.store.remove_project(id, &f.name, &f.mesh, &mode) {
+                    Ok(shas) => {
+                        let blobs = crate::projfiles::drop_unused_blobs(inner, &shas);
+                        tracing::info!(project = %id, name = %f.name, mode, blobs, "removed from a project");
+                        let node = inner.node_name();
+                        let what = if mode == "delete" {
+                            format!("{node} deleted its copy.")
+                        } else {
+                            format!("{node} keeps its copy, read-only, under Removed projects.")
+                        };
+                        let body = format!(
+                            "You're no longer on {}. It stopped syncing to {node}, and its agents on {node} are off the project. {what} Deleting a copy is a courtesy, not a protection: what was on {node}, checkouts included, may still be on it.",
+                            f.name
+                        );
+                        crate::notify::raise(
+                            inner,
+                            "",
+                            "project_removed",
+                            &format!("Removed from {}", f.name),
+                            Some(&body),
+                            Some("/projects/removed"),
+                        );
+                        n += 1;
+                    }
+                    Err(e) => {
+                        tracing::warn!(project = %id, error = %e, "couldn't apply a removal")
+                    }
+                }
+            }
+            (true, Some(r)) if inner.store.forget_removal(id).is_ok() => {
+                tracing::info!(project = %id, mode = %r.mode, "on a project again");
+                n += 1;
+            }
+            _ => {}
+        }
+    }
+    // A deleted copy has no record left, so its removal is undone only
+    // when a list names this node again.
+    for (id, r) in &removed {
+        if r.mode == "delete" && !t.by_id.contains_key(id) {
+            let back = inner
+                .mesh()
+                .and_then(|m| m.role_list(id))
+                .filter(|l| l.org == r.mesh)
+                .is_some_and(|l| holds(Some(&l), None, &me(inner, &r.mesh)));
+            if back && inner.store.forget_removal(id).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    if n > 0 {
+        crate::federation::broadcast_roster(inner);
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aspen_wire::identity::{RoleMember, ServiceEntry};
+
+    fn list(members: &[&str], service: &[&str]) -> RoleList {
+        RoleList {
+            v: 1,
+            org: "home".into(),
+            project: "p".into(),
+            serial: 1,
+            issued_at: 0,
+            not_after: u64::MAX,
+            roles: aspen_wire::identity::starting_roles(),
+            members: members
+                .iter()
+                .map(|p| RoleMember {
+                    person: (*p).into(),
+                    name: String::new(),
+                    role: "observer".into(),
+                    via: None,
+                })
+                .collect(),
+            service: service
+                .iter()
+                .map(|n| ServiceEntry {
+                    name: (*n).into(),
+                    service: "project-home".into(),
+                })
+                .collect(),
+            settings: Default::default(),
+        }
+    }
+
+    fn who(person: Option<&str>, owner: bool, service: bool, node: &str) -> Holder {
+        Holder {
+            node: node.into(),
+            person: person.map(Into::into),
+            mesh_owner: owner,
+            service,
+        }
+    }
+
+    #[test]
+    fn holders_come_from_the_list_the_creator_and_the_owner() {
+        let l = list(&["ana"], &["home1"]);
+        // On the list, in any role.
+        assert!(holds(Some(&l), None, &who(Some("ana"), false, false, "a1")));
+        assert!(!holds(Some(&l), None, &who(Some("bo"), false, false, "b1")));
+        // The mesh's owner holds every project; a node before people too.
+        assert!(holds(Some(&l), None, &who(Some("own"), true, false, "o1")));
+        assert!(holds(Some(&l), None, &who(None, false, false, "old")));
+        // A service node only when the list names it.
+        assert!(holds(Some(&l), None, &who(None, false, true, "home1")));
+        assert!(!holds(Some(&l), None, &who(None, false, true, "home2")));
+        assert!(!holds(None, Some("ana"), &who(None, false, true, "home1")));
+        // No list: the creator's nodes.
+        assert!(holds(
+            None,
+            Some("bo"),
+            &who(Some("bo"), false, false, "b1")
+        ));
+        assert!(!holds(
+            None,
+            Some("bo"),
+            &who(Some("ana"), false, false, "a1")
+        ));
+        assert!(!holds(None, None, &who(Some("ana"), false, false, "a1")));
+    }
+}

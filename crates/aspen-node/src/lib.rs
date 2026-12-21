@@ -20,6 +20,7 @@ pub mod federation;
 pub mod gitstate;
 pub mod goals;
 pub mod grove;
+pub mod holders;
 pub mod hoststats;
 pub mod index;
 pub mod limits;

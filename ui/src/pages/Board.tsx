@@ -1766,6 +1766,14 @@ export function BoardsPage() {
   const [ptLines, setPtLines] = useState<string[]>([]);
   const [ptBusy, setPtBusy] = useState(false);
   const [ptMade, setPtMade] = useState<string | null>(null);
+  // Projects this node was taken off (PROPOSALS-2026-12-J §4.5).
+  const [removedCount, setRemovedCount] = useState(0);
+  useEffect(() => {
+    api
+      .removedProjects()
+      .then((r) => setRemovedCount(r.projects.length))
+      .catch(() => setRemovedCount(0));
+  }, []);
   useEffect(() => {
     api
       .templates()
@@ -1872,16 +1880,23 @@ export function BoardsPage() {
           </>
         }
         actions={
-          <button className="btn primary" onClick={openNew}>
-            <Icon name="plus" size={15} />
-            New project
-          </button>
+          <>
+            {removedCount > 0 && (
+              <Link to="/projects/removed" className="mono-meta">
+                Removed projects ({removedCount})
+              </Link>
+            )}
+            <button className="btn primary" onClick={openNew}>
+              <Icon name="plus" size={15} />
+              New project
+            </button>
+          </>
         }
       />
       <div className="stage-body boards-page projects-page">
         <p className="page-lede">
-          A project is a place for work: its team, on the desk or the bench, a charter every member reads, and your notes. Projects sync across the mesh,
-          so every console shows the same set in the same order. An agent can be on any number of them.
+          A project is a place for work: its team, on the desk or the bench, a charter every member reads, and your notes. Each project syncs to the nodes
+          of the people on it, so their consoles show the same project in the same order. An agent is on one project.
         </p>
         <ErrorBar error={err} />
         {(() => {
