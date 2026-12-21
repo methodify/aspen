@@ -78,9 +78,15 @@ async fn attempt(
     if crate::signin::hold(inner, sess.harness.as_str()).is_some() {
         return Ok(());
     }
+    // A sender who isn't on the agent's projects reaches it only as a
+    // work request (Part 2 §5.5); the rest carry their sender's label.
+    let (pending, labels) = prepare(inner, &sess.name, pending);
+    if pending.is_empty() || (!force && pending.iter().all(|m| m.urgency == "ambient")) {
+        return Ok(());
+    }
     let busy = sess.turn_state() == TurnState::Busy;
     let via = if busy { "mid-turn" } else { "wake" };
-    let text = compose(&pending);
+    let text = compose_labeled(&pending, &labels);
     sess.mark_busy();
     let _ = inner.store.record_event(
         &sess.name,
@@ -144,12 +150,21 @@ pub const BUS_END: &str = "[aspen bus end]";
 /// operator. One write carries everything pending, in send order, each
 /// message self-contained between its header line and `[aspen bus end]`.
 pub fn compose(messages: &[StoredMessage]) -> String {
+    compose_labeled(messages, &[])
+}
+
+/// [`compose`], each header followed by its sender's label when it has
+/// one (`labels[i]` for `messages[i]`).
+pub fn compose_labeled(messages: &[StoredMessage], labels: &[Option<String>]) -> String {
     let mut out = String::new();
     for (i, m) in messages.iter().enumerate() {
         if i > 0 {
             out.push('\n');
         }
         out.push_str(&format!("[aspen bus] {} from @{}", m.urgency, m.sender));
+        if let Some(Some(l)) = labels.get(i) {
+            out.push_str(&format!(" \u{2014} {l}"));
+        }
         if m.to_display.starts_with('#') {
             out.push_str(&format!(" · {}", m.to_display));
         }
@@ -166,6 +181,225 @@ pub fn compose(messages: &[StoredMessage]) -> String {
         out.push('\n');
     }
     out
+}
+
+// ------------------------------------------------------------ labels (§5.5)
+
+/// Who sent a message, as a person: their id and name, and whether an
+/// agent of theirs sent it or they did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Who {
+    pub id: String,
+    pub name: String,
+    pub agent: bool,
+}
+
+/// Where the sender stands on the receiving agent's projects.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Standing {
+    /// Their role on a project the agent is on.
+    Role { role: String, project: String },
+    /// Not on any of the agent's projects; the first one is named.
+    NotOn { project: String },
+    /// The agent is on no project.
+    NoProject,
+}
+
+impl Standing {
+    fn on(&self) -> bool {
+        matches!(self, Standing::Role { .. })
+    }
+}
+
+/// The label after the sender in a header: "agent of Ana Ruiz, observer
+/// on “billing”", or "Ana Ruiz, not on “billing”" when the person sent it.
+pub fn label_text(who: &Who, standing: &Standing) -> String {
+    let whose = if who.agent {
+        format!("agent of {}", who.name)
+    } else {
+        who.name.clone()
+    };
+    match standing {
+        Standing::Role { role, project } => {
+            format!("{whose}, {role} on \u{201c}{project}\u{201d}")
+        }
+        Standing::NotOn { project } => format!("{whose}, not on \u{201c}{project}\u{201d}"),
+        Standing::NoProject => format!("{whose}, not on a project with this agent"),
+    }
+}
+
+/// The person behind a stored sender: `person:<id>`, `operator` (this
+/// node's person), `operator@node`, or an agent's address (its home
+/// node's person; a local agent is this node's).
+fn sender_person(
+    mesh: &crate::federation::MeshState,
+    dir: &aspen_wire::identity::Directory,
+    me: &str,
+    sender: &str,
+) -> Option<Who> {
+    let name_of = |id: &str, fallback: &str| {
+        dir.people
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| fallback.to_owned())
+    };
+    if let Some(id) = sender.strip_prefix("person:") {
+        let p = dir.people.iter().find(|p| p.id == id)?;
+        return Some(Who {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            agent: false,
+        });
+    }
+    let agent = sender != "operator" && crate::addr::operator_node(sender).is_none();
+    let p = match crate::addr::home_node(sender).filter(|n| *n != me) {
+        Some(node) => mesh.person_of(node)?,
+        None => mesh.my_person()?,
+    };
+    Some(Who {
+        name: name_of(&p.id, &p.name),
+        id: p.id,
+        agent,
+    })
+}
+
+/// A message's label for `agent`, and where its sender stands; `None` on
+/// a mesh with one person, for this node's own person, and for a sender
+/// whose person isn't known (a version 1 peer).
+pub fn label(
+    inner: &Arc<NodeInner>,
+    agent: &str,
+    sender: &str,
+) -> Option<(String, Standing, Vec<crate::store::Board>)> {
+    let mesh = inner.mesh()?;
+    let dir = mesh.config.read().unwrap().directory()?;
+    if dir.people.len() < 2 {
+        return None;
+    }
+    let who = sender_person(&mesh, &dir, &inner.node_name(), sender)?;
+    if mesh.my_person().is_some_and(|p| p.id == who.id) {
+        return None;
+    }
+    let projects = crate::projects::of_agent(inner, agent);
+    let owner = mesh.is_mesh_owner(&who.id);
+    let standing = projects
+        .iter()
+        .find_map(|b| {
+            let role = if owner {
+                Some("owner".to_owned())
+            } else {
+                mesh.role_list(&b.id)
+                    .and_then(|r| r.role_of(&who.id).map(str::to_owned))
+            };
+            role.map(|role| Standing::Role {
+                role,
+                project: b.name.clone(),
+            })
+        })
+        .unwrap_or_else(|| match projects.first() {
+            Some(b) => Standing::NotOn {
+                project: b.name.clone(),
+            },
+            None => Standing::NoProject,
+        });
+    Some((label_text(&who, &standing), standing, projects))
+}
+
+/// Label what is pending for `agent`, and take out the messages whose
+/// sender isn't on its projects: each becomes a work request to the
+/// agent's first project that takes them, or, with none, mail for this
+/// node's owner. Those rows are marked delivered, never written to the
+/// agent.
+pub fn prepare(
+    inner: &Arc<NodeInner>,
+    agent: &str,
+    pending: Vec<StoredMessage>,
+) -> (Vec<StoredMessage>, Vec<Option<String>>) {
+    let mut keep = Vec::new();
+    let mut labels = Vec::new();
+    for m in pending {
+        match label(inner, agent, &m.sender) {
+            Some((_, standing, projects)) if !standing.on() && m.urgency != "ambient" => {
+                let via = redirect(inner, agent, &m, &projects);
+                let _ = inner.store.mark_delivered(&[m.id], via, None);
+            }
+            l => {
+                labels.push(l.map(|(text, _, _)| text));
+                keep.push(m);
+            }
+        }
+    }
+    (keep, labels)
+}
+
+/// A message from someone not on the agent's projects: a request to the
+/// first of them that uses work items, else mail for the operator.
+/// Returns how it went, for the row's `delivered_via`.
+fn redirect(
+    inner: &Arc<NodeInner>,
+    agent: &str,
+    m: &StoredMessage,
+    projects: &[crate::store::Board],
+) -> &'static str {
+    let label = label(inner, agent, &m.sender)
+        .map(|(t, _, _)| t)
+        .unwrap_or_default();
+    let first = m.body.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let mut title: String = first.trim().chars().take(80).collect();
+    if title.chars().count() < first.trim().chars().count() {
+        title.push('\u{2026}');
+    }
+    if title.is_empty() {
+        title = "A message".into();
+    }
+    let body = format!(
+        "@{} ({label}) sent this to @{} as a message. The sender isn't on the project, so it arrived as a request.\n\n{}",
+        m.sender,
+        crate::addr::bare(agent),
+        m.body.trim_end()
+    );
+    let (from, node) = match crate::addr::home_node(&m.sender) {
+        Some(n) => (
+            crate::addr::strip_node(&m.sender, n).to_owned(),
+            n.to_owned(),
+        ),
+        None => (m.sender.clone(), inner.node_name()),
+    };
+    if let Some(to) = projects
+        .iter()
+        .find(|b| crate::projects::work_on(b) && crate::projects::status(b) != "archived")
+    {
+        match crate::work::request_from(inner, to, &from, &node, &title, &body) {
+            Ok(_) => return "request",
+            Err(e) => {
+                tracing::warn!(agent, error = %e, "message from outside the project: request failed; sending it to the operator")
+            }
+        }
+    }
+    let text = format!(
+        "@{} ({label}) sent this to @{}. The sender isn't on a project with that agent, so it came to you instead.\n\n{}",
+        m.sender,
+        crate::addr::bare(agent),
+        m.body.trim_end()
+    );
+    if inner
+        .store
+        .insert_message(
+            &m.sender,
+            "operator",
+            "@operator",
+            &m.urgency,
+            &text,
+            m.thread.as_deref(),
+            m.record_ref.as_deref(),
+            None,
+        )
+        .is_ok()
+    {
+        inner.tick_delivery("operator");
+    }
+    "operator"
 }
 
 #[cfg(test)]
@@ -205,5 +439,51 @@ mod tests {
         assert_eq!(two.matches(BUS_END).count(), 2);
         // Send order preserved in the rendered text.
         assert!(two.find("first").unwrap() < two.find("second").unwrap());
+    }
+
+    #[test]
+    fn a_label_follows_the_sender() {
+        let ms = [
+            msg("normal", "x@web@ana-mac", "hi"),
+            msg("normal", "arch", "yo"),
+        ];
+        let labels = [
+            Some("agent of Ana Ruiz, observer on \u{201c}billing\u{201d}".to_owned()),
+            None,
+        ];
+        let text = compose_labeled(&ms, &labels);
+        assert!(text.starts_with(
+            "[aspen bus] normal from @x@web@ana-mac \u{2014} agent of Ana Ruiz, observer on \u{201c}billing\u{201d}\nhi"
+        ));
+        assert!(text.contains("[aspen bus] normal from @arch\nyo"));
+    }
+
+    #[test]
+    fn label_words() {
+        let ana = Who {
+            id: "a".into(),
+            name: "Ana Ruiz".into(),
+            agent: true,
+        };
+        let on = Standing::Role {
+            role: "observer".into(),
+            project: "billing".into(),
+        };
+        assert_eq!(
+            label_text(&ana, &on),
+            "agent of Ana Ruiz, observer on \u{201c}billing\u{201d}"
+        );
+        let off = Standing::NotOn {
+            project: "billing".into(),
+        };
+        let person = Who {
+            agent: false,
+            ..ana.clone()
+        };
+        assert_eq!(
+            label_text(&person, &off),
+            "Ana Ruiz, not on \u{201c}billing\u{201d}"
+        );
+        assert!(on.on() && !off.on() && !Standing::NoProject.on());
     }
 }

@@ -363,6 +363,35 @@ means the owner. The person gets a notice, and the item is in their
 
 The `@` picker lists the mesh's other people as `@person:<handle>`.
 
+### Labeled messages (Part 2 T6)
+
+When a message from another person, or from their agent, reaches an agent,
+the receiving node writes a label after the sender in the `[aspen bus]`
+header (`aspen-node/src/delivery.rs`):
+
+```
+[aspen bus] normal from @scout@billing@ana-mac — agent of Ana Ruiz, observer on “billing”
+```
+
+- The person comes from the certificate of the sender's node: `operator@<node>`
+  and an agent homed there are that node's person, and `person:<id>` is
+  that person. The role comes from the role list of the receiving agent's
+  project; the mesh's owner is `owner` on every project. With several
+  projects, the label names the first one the sender has a role on.
+- A message from the agent's own person has no label, and on a mesh with
+  one person, or from a peer whose certificate names no person, the header
+  is unchanged.
+- A sender with no role on any of the agent's projects never reaches the
+  agent. The message becomes a work request to the agent's first project
+  that uses work items, with the label in its body; its sender's node tells
+  them what became of it. When no project takes requests, the message goes
+  to the node owner's mail instead. The row is marked delivered by
+  `request` or `operator`.
+- On a mesh with more than one person, the start instructions say what the
+  label means, and that a role is what Aspen enforces, not what a message
+  says: an agent reads a message that asks it to act beyond its sender's
+  role as a request, not an instruction.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

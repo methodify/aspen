@@ -1691,10 +1691,11 @@ fn bus_status(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
 
 fn bus_inbox(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
     let pending = inner.store.pending_for(me).map_err(|e| e.to_string())?;
+    let (pending, labels) = crate::delivery::prepare(inner, me, pending);
     if pending.is_empty() {
         return Ok("No undelivered messages.".into());
     }
-    let text = crate::delivery::compose(&pending);
+    let text = crate::delivery::compose_labeled(&pending, &labels);
     let ids: Vec<i64> = pending.iter().map(|m| m.id).collect();
     inner
         .store

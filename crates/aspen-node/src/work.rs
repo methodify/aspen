@@ -789,6 +789,48 @@ pub fn request(
     )
 }
 
+/// A request on behalf of a sender on another node: a message to an agent
+/// from someone not on its project arrives as one (Part 2 §5.5). `node`
+/// is the sender's node, which tells them what became of it.
+pub fn request_from(
+    inner: &Arc<NodeInner>,
+    to: &Board,
+    from: &str,
+    node: &str,
+    title: &str,
+    body: &str,
+) -> Result<WorkItem> {
+    if !crate::projects::work_on(to) {
+        bail!(
+            "\u{201c}{}\u{201d} doesn't use work items, so it takes no requests",
+            to.name
+        );
+    }
+    let info = RequestInfo {
+        from: from.to_owned(),
+        node: node.to_owned(),
+        from_project: None,
+        from_project_name: None,
+        state: "open".into(),
+        decided_by: None,
+        reason: None,
+    };
+    add_with(
+        inner,
+        to,
+        from,
+        NewItem {
+            title: title.to_owned(),
+            body: Some(body.to_owned()),
+            ..Default::default()
+        },
+        |w| {
+            w.kind = REQUEST.into();
+            w.set_request(&info);
+        },
+    )
+}
+
 /// Accept a request: it becomes an ordinary task (or `kind`), ready for
 /// the team.
 pub fn accept(
