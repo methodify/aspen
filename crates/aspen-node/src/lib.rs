@@ -41,6 +41,7 @@ pub mod repobundle;
 pub mod search;
 pub mod servicing;
 pub mod settings;
+pub mod signin;
 pub mod skilllib;
 pub mod skills;
 pub mod store;

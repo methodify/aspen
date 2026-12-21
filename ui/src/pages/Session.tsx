@@ -3931,7 +3931,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           ) : (
             <>
               {agent?.summary?.limit ? (
-                <LimitLine name={name} limit={agent.summary.limit} harness={agent.harness} onContinueNow={() => void send(CONTINUE_TEXT)} />
+                <LimitLine name={name} limit={agent.summary.limit} harness={agent.harness} node={agent.remote ? agent.node : null} onContinueNow={() => void send(CONTINUE_TEXT)} />
               ) : (
                 <span className="dim">{lastTurn ? `last turn: ${lastTurn.subtype}` : "idle"}</span>
               )}

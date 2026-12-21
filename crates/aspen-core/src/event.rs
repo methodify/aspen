@@ -97,6 +97,10 @@ pub enum SessionEvent {
         blocked: bool,
         resets_at: Option<f64>,
     },
+    /// A turn failed because the runtime's sign-in ended or was refused
+    /// (Claude's `authentication_failed`; PROPOSALS-2026-12-I §I2). The
+    /// node pauses the agent the way a usage limit does.
+    SignInFailed,
     /// Runtime status traffic worth mirroring (mode changes, compaction…).
     Status { raw: Value },
     /// A line from the runtime's stderr — the debug channel.

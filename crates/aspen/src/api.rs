@@ -250,6 +250,11 @@ pub async fn serve(
         .route("/repos/discover", post(post_repos_discover))
         .route("/repos/rename", post(post_repo_rename))
         .route("/mesh/hosts", get(get_mesh_hosts))
+        .route("/signin", get(get_signin))
+        .route("/signin/check", post(post_signin_check))
+        .route("/signin/start", post(post_signin_start))
+        .route("/signin/code", post(post_signin_code))
+        .route("/signin/cancel", post(post_signin_cancel))
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
         .route("/mesh/inspect", post(post_mesh_inspect))
@@ -2048,6 +2053,91 @@ async fn put_autostart(State(s): S, Json(b): Json<AutostartBody>) -> impl IntoRe
             Json(json!({ "started": true, "pid": pid, "enabled": b.enabled })).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct SignInBody {
+    node: Option<String>,
+    harness: Option<String>,
+    id: Option<String>,
+    code: Option<String>,
+}
+
+/// A sign-in op on another node: up to a minute, since the program may
+/// take that long to print its address or finish.
+async fn signin_proxy(s: &AppState, node: &str, op: &str, body: Value) -> axum::response::Response {
+    let Some(mesh) = s.node.inner.mesh() else {
+        return err(StatusCode::NOT_FOUND, "this node is not in a mesh").into_response();
+    };
+    match mesh
+        .api_call(node, op, "", body, std::time::Duration::from_secs(60))
+        .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_GATEWAY, format!("via node '{node}': {e}")).into_response(),
+    }
+}
+
+/// A node's model sign-ins and the sign-in running there
+/// (PROPOSALS-2026-12-I §I2).
+async fn get_signin(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    if let Some(node) = q.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "signin_status", json!({})).await;
+    }
+    Json(aspen_node::signin::status_json(&s.node.inner)).into_response()
+}
+
+/// Check a node's sign-ins now.
+async fn post_signin_check(State(s): S, Json(b): Json<SignInBody>) -> impl IntoResponse {
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "signin_check", json!({})).await;
+    }
+    aspen_node::signin::refresh(&s.node.inner).await;
+    Json(aspen_node::signin::status_json(&s.node.inner)).into_response()
+}
+
+/// Start the provider's sign-in on a node; answers with the address to
+/// open. The address and the code are never logged.
+async fn post_signin_start(State(s): S, Json(b): Json<SignInBody>) -> impl IntoResponse {
+    let harness = b.harness.clone().unwrap_or_else(|| "claude".into());
+    let by = format!("operator@{}", s.node_name);
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(
+            &s,
+            node,
+            "signin_start",
+            json!({ "harness": harness, "by": by }),
+        )
+        .await;
+    }
+    match aspen_node::signin::start(&s.node.inner, &harness, &by).await {
+        Ok(job) => Json(json!({ "job": job })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// Pass the code from the sign-in page to the program.
+async fn post_signin_code(State(s): S, Json(b): Json<SignInBody>) -> impl IntoResponse {
+    let id = b.id.clone().unwrap_or_default();
+    let code = b.code.clone().unwrap_or_default();
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "signin_code", json!({ "id": id, "code": code })).await;
+    }
+    match aspen_node::signin::submit_code(&s.node.inner, &id, &code).await {
+        Ok(job) => Json(json!({ "job": job })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+async fn post_signin_cancel(State(s): S, Json(b): Json<SignInBody>) -> impl IntoResponse {
+    let id = b.id.clone().unwrap_or_default();
+    if let Some(node) = b.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "signin_cancel", json!({ "id": id })).await;
+    }
+    match aspen_node::signin::cancel(&s.node.inner, &id) {
+        Ok(job) => Json(json!({ "job": job })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
 }
 
@@ -6140,7 +6230,26 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     let nodes = nodes_status(&s, &parts);
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "nodes": nodes }))
+    // Sign-ins that need a person: ended, or ending within the warning
+    // window, on any node (from the roster; PROPOSALS-2026-12-I §I2).
+    let now = aspen_node::store::now_epoch();
+    let me = s.node.inner.node_name();
+    let mut signin: Vec<Value> = Vec::new();
+    for (node, list) in s.node.inner.signin.all(&me) {
+        for st in list {
+            let ending = st
+                .ends_at
+                .is_some_and(|at| at - now < aspen_node::signin::WARN_SECS);
+            if !st.signed_in || ending {
+                let mut v = serde_json::to_value(&st).unwrap_or_default();
+                v["node"] = Value::String(node.clone());
+                v["self"] = Value::Bool(node == me);
+                signin.push(v);
+            }
+        }
+    }
+    signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "nodes": nodes }))
         .into_response()
 }
 
@@ -7428,6 +7537,8 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
     let inner = &s.node.inner;
     let me = inner.node_name();
     let mut all = inner.host.all();
+    // Model sign-ins, from the roster (PROPOSALS-2026-12-I §I2).
+    let mut signins = inner.signin.all(&me);
     let mut nodes: Vec<Value> = Vec::new();
     let mut push = |name: String,
                     own: bool,
@@ -7438,7 +7549,8 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
         Vec<aspen_node::hoststats::HostSample>,
     >| {
         let samples = all.remove(&name).unwrap_or_default();
-        nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "samples": samples }));
+        let signin = signins.remove(&name).unwrap_or_default();
+        nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "samples": samples, "signin": signin }));
     };
     let (version, _) = aspen_node::federation::VERSION
         .get()

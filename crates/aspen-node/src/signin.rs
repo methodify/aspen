@@ -1,0 +1,866 @@
+//! Model sign-in from the console (PROPOSALS-2026-12-I §I2).
+//!
+//! A provider sign-in lasts a few weeks. When it ends on a node nobody is
+//! sitting at, every agent there fails until someone reaches a terminal on
+//! it. This module lets the console see each node's sign-in and renew it
+//! from anywhere, inside the provider's rules:
+//!
+//! - The credential stays where the provider's program puts it. Aspen never
+//!   reads, copies, or moves it; it only runs the program's own commands.
+//! - Aspen carries only what a person would see and type in a terminal: the
+//!   sign-in address the program prints, and the code the person pastes
+//!   back. Both travel over the console's encrypted link, are held in
+//!   memory only while the program runs, and are never logged.
+//!
+//! Each runtime plugs in through [`Runtime`]: how to read its status, how
+//! to start its sign-in, and how to find the address in what it prints.
+//! Claude is the first.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aspen_core::Harness;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+use crate::node::{ManagedSession, Node, NodeInner, TurnState};
+
+/// How often each node checks its sign-in.
+pub const CHECK_SECS: u64 = 30 * 60;
+
+/// How far ahead of the end the node raises a notice.
+pub const WARN_SECS: f64 = 3.0 * 86400.0;
+
+/// How long a sign-in may wait for its code before the node stops it.
+const JOB_SECS: u64 = 15 * 60;
+
+/// How long the start call waits for the program to print its address.
+const ADDRESS_SECS: u64 = 30;
+
+/// What a paused agent is told once the node is signed in again.
+pub const CONTINUE_TEXT: &str = "You are signed in again. Continue where you left off.";
+
+/// The `limit` a sign-in pause carries in [`crate::limits::LimitState`].
+pub const PAUSE: &str = "sign_in";
+
+/// One runtime's sign-in on one node, as the roster carries it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SignInStatus {
+    /// `claude`, `codex`, …
+    pub harness: String,
+    pub signed_in: bool,
+    /// How it is signed in, as the runtime names it (`claude.ai`,
+    /// `console`, `api_key`, …).
+    #[serde(default)]
+    pub method: Option<String>,
+    /// The subscription, when the runtime says (`max`, `pro`, …).
+    #[serde(default)]
+    pub plan: Option<String>,
+    /// When the sign-in ends, epoch seconds, when the runtime says.
+    #[serde(default)]
+    pub ends_at: Option<f64>,
+    pub checked_at: f64,
+}
+
+/// What a runtime reports about its sign-in, before the node stamps it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Reading {
+    pub signed_in: bool,
+    pub method: Option<String>,
+    pub plan: Option<String>,
+    pub ends_at: Option<f64>,
+}
+
+/// One runtime's sign-in commands. Codex (device sign-in) and others need
+/// only another implementation.
+pub trait Runtime: Send + Sync {
+    fn harness(&self) -> Harness;
+    /// The program to run.
+    fn program(&self) -> String;
+    /// Arguments that print the sign-in status.
+    fn status_args(&self) -> Vec<&'static str>;
+    /// The status from what those printed (stdout; exit codes vary).
+    fn parse_status(&self, out: &str) -> Option<Reading>;
+    /// Arguments that start the provider's own sign-in.
+    fn login_args(&self) -> Vec<&'static str>;
+    /// The sign-in address in a line the program printed.
+    fn address_in(&self, line: &str) -> Option<String>;
+    /// Whether the person types a code back (Claude), or only enters one
+    /// on the provider's page (a device sign-in).
+    fn takes_code(&self) -> bool;
+}
+
+/// Claude Code: `claude auth status` (JSON) and `claude auth login`.
+pub struct Claude {
+    pub program: String,
+}
+
+impl Runtime for Claude {
+    fn harness(&self) -> Harness {
+        Harness::Claude
+    }
+    fn program(&self) -> String {
+        self.program.clone()
+    }
+    fn status_args(&self) -> Vec<&'static str> {
+        vec!["auth", "status", "--json"]
+    }
+    fn parse_status(&self, out: &str) -> Option<Reading> {
+        let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+        let signed_in = v.get("loggedIn")?.as_bool()?;
+        let text = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty() && *s != "none")
+                .map(str::to_owned)
+        };
+        let ends_at = v
+            .get("loginExpiresAt")
+            .and_then(|x| x.as_str())
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.timestamp_millis() as f64 / 1000.0);
+        Some(Reading {
+            signed_in,
+            method: text("authMethod"),
+            plan: text("subscriptionType"),
+            ends_at,
+        })
+    }
+    fn login_args(&self) -> Vec<&'static str> {
+        vec!["auth", "login"]
+    }
+    fn address_in(&self, line: &str) -> Option<String> {
+        first_https(line)
+    }
+    fn takes_code(&self) -> bool {
+        true
+    }
+}
+
+/// The first `https://` address in a line, ANSI codes removed.
+fn first_https(line: &str) -> Option<String> {
+    let clean = strip_ansi(line);
+    let at = clean.find("https://")?;
+    let url: String = clean[at..]
+        .chars()
+        .take_while(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    (url.len() > "https://".len()).then_some(url)
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for d in chars.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The runtimes this node can sign in: those it has an adapter for.
+pub fn runtimes(inner: &NodeInner) -> Vec<Arc<dyn Runtime>> {
+    let mut out: Vec<Arc<dyn Runtime>> = Vec::new();
+    if let Some(a) = inner.adapter(Harness::Claude) {
+        out.push(Arc::new(Claude {
+            program: a.binary().to_owned(),
+        }));
+    }
+    out
+}
+
+fn runtime_for(inner: &NodeInner, harness: &str) -> anyhow::Result<Arc<dyn Runtime>> {
+    runtimes(inner)
+        .into_iter()
+        .find(|r| r.harness().as_str() == harness)
+        .ok_or_else(|| anyhow::anyhow!("this node can't sign in to {harness} from the console"))
+}
+
+/// Where a sign-in is.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    /// The program is starting; no address yet.
+    Starting,
+    /// The address is out; waiting for the person (and, for Claude, the
+    /// code).
+    Waiting,
+    /// The code went in; waiting for the program to finish.
+    Checking,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// A sign-in in progress, as the console sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct JobView {
+    pub id: String,
+    pub harness: String,
+    pub state: JobState,
+    /// The address to open. Only while the program waits; gone after.
+    pub address: Option<String>,
+    pub takes_code: bool,
+    pub error: Option<String>,
+    pub started_at: f64,
+    pub by: String,
+}
+
+struct Job {
+    view: JobView,
+    stdin: Option<Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>>,
+    cancel: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+/// This node's sign-ins and its peers', and the one sign-in running here.
+#[derive(Default)]
+pub struct SignInBook {
+    mine: Mutex<Vec<SignInStatus>>,
+    peers: Mutex<HashMap<String, Vec<SignInStatus>>>,
+    job: Mutex<Option<Job>>,
+    /// Notices already raised (`ends:<harness>:<at>`, `out:<harness>`).
+    told: Mutex<HashSet<String>>,
+}
+
+impl SignInBook {
+    pub fn mine(&self) -> Vec<SignInStatus> {
+        self.mine.lock().unwrap().clone()
+    }
+    pub fn of(&self, node: &str, me: &str) -> Vec<SignInStatus> {
+        if node == me {
+            self.mine()
+        } else {
+            self.peers
+                .lock()
+                .unwrap()
+                .get(node)
+                .cloned()
+                .unwrap_or_default()
+        }
+    }
+    /// A peer's sign-ins, from its roster.
+    pub fn record(&self, peer: &str, list: Vec<SignInStatus>) {
+        self.peers.lock().unwrap().insert(peer.to_owned(), list);
+    }
+    /// Every node's, this one's included.
+    pub fn all(&self, me: &str) -> HashMap<String, Vec<SignInStatus>> {
+        let mut m = self.peers.lock().unwrap().clone();
+        m.insert(me.to_owned(), self.mine());
+        m
+    }
+    pub fn job(&self) -> Option<JobView> {
+        self.job.lock().unwrap().as_ref().map(|j| j.view.clone())
+    }
+    fn set_job(&self, id: &str, f: impl FnOnce(&mut Job)) {
+        if let Some(j) = self.job.lock().unwrap().as_mut() {
+            if j.view.id == id {
+                f(j);
+            }
+        }
+    }
+}
+
+/// Read one runtime's status.
+async fn read_status(rt: &Arc<dyn Runtime>) -> Option<SignInStatus> {
+    let mut cmd = tokio::process::Command::from(aspen_core::quiet_command(rt.program()));
+    cmd.args(rt.status_args())
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(30), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let r = rt.parse_status(&String::from_utf8_lossy(&out.stdout))?;
+    Some(SignInStatus {
+        harness: rt.harness().as_str().to_owned(),
+        signed_in: r.signed_in,
+        method: r.method,
+        plan: r.plan,
+        ends_at: r.ends_at,
+        checked_at: crate::store::now_epoch(),
+    })
+}
+
+/// Check every runtime now: keep the result, tell peers, raise a notice
+/// when a sign-in is about to end or has ended, and continue paused agents
+/// when a new sign-in appears (from the console or a terminal).
+pub async fn refresh(inner: &Arc<NodeInner>) -> Vec<SignInStatus> {
+    let mut list = Vec::new();
+    for rt in runtimes(inner) {
+        // A runtime that isn't installed here reports nothing (a node
+        // with no Codex isn't "signed out of Codex").
+        if let Some(st) = read_status(&rt).await {
+            list.push(st);
+        }
+    }
+    let before = std::mem::replace(&mut *inner.signin.mine.lock().unwrap(), list.clone());
+    if before != list {
+        crate::federation::broadcast_roster(inner);
+    }
+    let now = crate::store::now_epoch();
+    for st in &list {
+        let was = before.iter().find(|b| b.harness == st.harness);
+        if st.signed_in {
+            inner
+                .signin
+                .told
+                .lock()
+                .unwrap()
+                .remove(&format!("out:{}", st.harness));
+            let renewed = match was {
+                Some(w) => !w.signed_in || w.ends_at != st.ends_at,
+                None => false,
+            };
+            if renewed {
+                resume_paused(inner, &st.harness);
+            }
+            if let Some(at) = st.ends_at.filter(|at| at - now < WARN_SECS) {
+                notice_ending(inner, st, at, now);
+            }
+        } else {
+            notice_signed_out(inner, &st.harness);
+        }
+    }
+    list
+}
+
+fn who(harness: &str) -> &'static str {
+    match harness {
+        "codex" => "Codex",
+        "agy" => "agy",
+        _ => "Claude",
+    }
+}
+
+fn mesh_link(inner: &NodeInner) -> String {
+    format!(
+        "/mesh?view=machines&signin={}",
+        urlencode(&inner.node_name())
+    )
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn notice_ending(inner: &Arc<NodeInner>, st: &SignInStatus, at: f64, now: f64) {
+    let key = format!("ends:{}:{}", st.harness, at as i64);
+    if !inner.signin.told.lock().unwrap().insert(key) {
+        return;
+    }
+    let node = inner.node_name();
+    let when = if at <= now {
+        "has ended".to_owned()
+    } else {
+        format!("ends {}", crate::limits::until(at, now))
+    };
+    crate::notify::raise(
+        inner,
+        "sign-in",
+        "sign_in",
+        &format!("{}'s sign-in on {node} {when}", who(&st.harness)),
+        Some("To keep its agents working, sign in again from the Mesh page before then."),
+        Some(&mesh_link(inner)),
+    );
+}
+
+fn notice_signed_out(inner: &Arc<NodeInner>, harness: &str) {
+    if !inner
+        .signin
+        .told
+        .lock()
+        .unwrap()
+        .insert(format!("out:{harness}"))
+    {
+        return;
+    }
+    let node = inner.node_name();
+    let paused = paused_names(inner, harness);
+    let body = match paused.len() {
+        0 => format!("Its agents on {node} can't work until you sign in."),
+        1 => format!("@{} is paused until you sign in.", paused[0]),
+        n => format!("{n} agents are paused until you sign in."),
+    };
+    crate::notify::raise(
+        inner,
+        "sign-in",
+        "sign_in",
+        &format!("{} isn't signed in on {node}", who(harness)),
+        Some(&body),
+        Some(&mesh_link(inner)),
+    );
+}
+
+fn paused_names(inner: &NodeInner, harness: &str) -> Vec<String> {
+    let mut v: Vec<String> = inner
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| s.harness.as_str() == harness && paused_by_signin(s))
+        .map(|s| s.name.clone())
+        .collect();
+    v.sort();
+    v
+}
+
+fn paused_by_signin(s: &ManagedSession) -> bool {
+    s.summary
+        .lock()
+        .unwrap()
+        .limit
+        .as_ref()
+        .is_some_and(|l| l.limit == PAUSE)
+}
+
+/// A turn failed on the sign-in: pause the agent the way a usage limit
+/// does, and check the sign-in now so the Mesh page shows it at once.
+pub fn on_failed(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) {
+    let now = crate::store::now_epoch();
+    {
+        let mut s = sess.summary.lock().unwrap();
+        if s.limit.as_ref().is_some_and(|l| l.limit == PAUSE) {
+            return;
+        }
+        let mid_turn = sess.turn_state() == TurnState::Busy;
+        s.limit = Some(crate::limits::LimitState {
+            limit: PAUSE.to_owned(),
+            resets_at: None,
+            since: now,
+            mid_turn,
+            // Work it was doing continues once the node is signed in.
+            continue_at_reset: mid_turn,
+            by_project: false,
+        });
+    }
+    let _ = inner
+        .store
+        .record_event(&sess.name, "sign_in_failed", serde_json::json!({}));
+    crate::federation::broadcast_roster(inner);
+    let inner = inner.clone();
+    let h = sess.harness.as_str().to_owned();
+    tokio::spawn(async move {
+        // The status may still read "signed in" (a sign-in the provider
+        // revoked); say so anyway, once.
+        let list = refresh(&inner).await;
+        if list.iter().any(|s| s.harness == h && s.signed_in) {
+            notice_signed_out(&inner, &h);
+        }
+    });
+}
+
+/// The node is signed in again: end every sign-in pause for the runtime,
+/// and tell agents that were mid-work to continue.
+fn resume_paused(inner: &Arc<NodeInner>, harness: &str) {
+    let sessions: Vec<Arc<ManagedSession>> = inner
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|s| s.harness.as_str() == harness)
+        .cloned()
+        .collect();
+    let mut any = false;
+    for sess in sessions {
+        let go = {
+            let mut s = sess.summary.lock().unwrap();
+            match s.limit.as_ref() {
+                Some(l) if l.limit == PAUSE => {
+                    let go = l.continue_at_reset;
+                    s.limit = None;
+                    go
+                }
+                _ => continue,
+            }
+        };
+        any = true;
+        if go && sess.turn_state() != TurnState::Busy {
+            let node = Node {
+                inner: inner.clone(),
+            };
+            let name = sess.name.clone();
+            tokio::spawn(async move {
+                match node
+                    .send_operator_message(&name, CONTINUE_TEXT.to_owned())
+                    .await
+                {
+                    Ok(_) => tracing::info!(agent = %name, "continued after sign-in"),
+                    Err(e) => {
+                        tracing::warn!(agent = %name, err = %e, "not continued after sign-in")
+                    }
+                }
+            });
+        } else {
+            crate::queue::after_turn(inner.clone(), sess.clone());
+        }
+    }
+    if any {
+        crate::federation::broadcast_roster(inner);
+    }
+}
+
+/// Start the provider's sign-in on this node. Answers once the program
+/// has printed its address (or failed to).
+pub async fn start(inner: &Arc<NodeInner>, harness: &str, by: &str) -> anyhow::Result<JobView> {
+    let rt = runtime_for(inner, harness)?;
+    {
+        let job = inner.signin.job.lock().unwrap();
+        if let Some(j) = job.as_ref() {
+            if matches!(
+                j.view.state,
+                JobState::Starting | JobState::Waiting | JobState::Checking
+            ) {
+                anyhow::bail!(
+                    "a sign-in started by {} is already running on this node; finish or cancel it first",
+                    j.view.by
+                );
+            }
+        }
+    }
+    let mut cmd = tokio::process::Command::from(aspen_core::quiet_command(rt.program()));
+    cmd.args(rt.login_args())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    // The person is at the console, not at this machine: no browser here.
+    #[cfg(unix)]
+    cmd.env("BROWSER", "true");
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("couldn't start {}: {e}", rt.program()))?;
+    let id = format!(
+        "{:016x}",
+        rand_core::RngCore::next_u64(&mut rand_core::OsRng)
+    );
+    let stdin = child
+        .stdin
+        .take()
+        .map(|s| Arc::new(tokio::sync::Mutex::new(s)));
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let view = JobView {
+        id: id.clone(),
+        harness: harness.to_owned(),
+        state: JobState::Starting,
+        address: None,
+        takes_code: rt.takes_code(),
+        error: None,
+        started_at: crate::store::now_epoch(),
+        by: by.to_owned(),
+    };
+    *inner.signin.job.lock().unwrap() = Some(Job {
+        view,
+        stdin,
+        cancel: Some(cancel_tx),
+    });
+    // Recorded like any trust action; the address and code never are.
+    let _ = inner.store.record_event(
+        "node",
+        "sign_in_started",
+        serde_json::json!({ "harness": harness, "by": by }),
+    );
+    tracing::info!(%harness, %by, "sign-in started");
+    tokio::spawn(drive(inner.clone(), rt, id.clone(), child, cancel_rx));
+    // Wait for the address (or the end).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(ADDRESS_SECS);
+    loop {
+        if let Some(v) = inner.signin.job().filter(|v| v.id == id) {
+            if v.state != JobState::Starting {
+                return Ok(v);
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            cancel(inner, &id)?;
+            anyhow::bail!("the sign-in program printed no address in {ADDRESS_SECS} seconds");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Pass the code the person pasted to the program.
+pub async fn submit_code(inner: &Arc<NodeInner>, id: &str, code: &str) -> anyhow::Result<JobView> {
+    let code = code.trim();
+    if code.is_empty() || code.contains(['\n', '\r']) {
+        anyhow::bail!("paste the code from the sign-in page");
+    }
+    let stdin = {
+        let job = inner.signin.job.lock().unwrap();
+        let j = job
+            .as_ref()
+            .filter(|j| j.view.id == id)
+            .ok_or_else(|| anyhow::anyhow!("that sign-in is over; start again"))?;
+        if j.view.state != JobState::Waiting {
+            anyhow::bail!("the sign-in isn't waiting for a code");
+        }
+        j.stdin
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("this sign-in doesn't take a code"))?
+    };
+    {
+        let mut w = stdin.lock().await;
+        let mut line = String::with_capacity(code.len() + 1);
+        line.push_str(code);
+        line.push('\n');
+        w.write_all(line.as_bytes())
+            .await
+            .map_err(|_| anyhow::anyhow!("the sign-in program stopped before the code went in"))?;
+        w.flush().await.ok();
+    }
+    inner
+        .signin
+        .set_job(id, |j| j.view.state = JobState::Checking);
+    // The program either finishes or asks again; give it a moment.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    loop {
+        let v = inner
+            .signin
+            .job()
+            .filter(|v| v.id == id)
+            .ok_or_else(|| anyhow::anyhow!("that sign-in is over"))?;
+        if v.state != JobState::Checking || tokio::time::Instant::now() >= deadline {
+            return Ok(v);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Stop a sign-in.
+pub fn cancel(inner: &Arc<NodeInner>, id: &str) -> anyhow::Result<JobView> {
+    let mut job = inner.signin.job.lock().unwrap();
+    let j = job
+        .as_mut()
+        .filter(|j| j.view.id == id)
+        .ok_or_else(|| anyhow::anyhow!("no such sign-in"))?;
+    if let Some(tx) = j.cancel.take() {
+        let _ = tx.send(());
+    }
+    Ok(j.view.clone())
+}
+
+/// Run the program to its end: find its address, finish on its exit, and
+/// forget the address and stdin the moment it stops.
+async fn drive(
+    inner: Arc<NodeInner>,
+    rt: Arc<dyn Runtime>,
+    id: String,
+    mut child: tokio::process::Child,
+    mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
+) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    if let Some(out) = child.stdout.take() {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(out).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let _ = tx.send(l);
+            }
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(err).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                let _ = tx.send(l);
+            }
+        });
+    }
+    drop(tx);
+    let deadline = tokio::time::sleep(Duration::from_secs(JOB_SECS));
+    tokio::pin!(deadline);
+    let mut last: Option<String> = None;
+    let mut ended: Option<(JobState, Option<String>)> = None;
+    let mut status: Option<std::process::ExitStatus> = None;
+    let mut lines_open = true;
+    while status.is_none() && ended.is_none() {
+        tokio::select! {
+            l = rx.recv(), if lines_open => match l {
+                Some(l) => {
+                    let have = inner.signin.job().is_some_and(|v| v.address.is_some());
+                    match rt.address_in(&l).filter(|_| !have) {
+                        Some(a) => inner.signin.set_job(&id, |j| {
+                            j.view.address = Some(a);
+                            j.view.state = JobState::Waiting;
+                        }),
+                        None => {
+                            if let Some(t) = speakable(&l) {
+                                last = Some(t);
+                            }
+                        }
+                    }
+                }
+                None => lines_open = false,
+            },
+            s = child.wait() => status = s.ok(),
+            _ = &mut cancel_rx => {
+                let _ = child.kill().await;
+                ended = Some((JobState::Cancelled, None));
+            }
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                ended = Some((JobState::Failed, Some(format!(
+                    "No code came in {} minutes; the sign-in stopped.", JOB_SECS / 60
+                ))));
+            }
+        }
+    }
+    // The address and the program's input are gone from here on.
+    inner.signin.set_job(&id, |j| {
+        j.view.address = None;
+        j.stdin = None;
+        j.cancel = None;
+    });
+    let (state, error) = match (ended, status) {
+        (Some(e), _) => e,
+        (None, Some(s)) if s.success() => {
+            let list = refresh(&inner).await;
+            let h = rt.harness().as_str();
+            if list.iter().any(|st| st.harness == h && st.signed_in) {
+                // A sign-in from the console always continues the paused
+                // agents, even when the status read the same before.
+                resume_paused(&inner, h);
+                (JobState::Done, None)
+            } else {
+                (
+                    JobState::Failed,
+                    Some("The program finished, but the node still isn't signed in.".to_owned()),
+                )
+            }
+        }
+        (None, s) => (
+            JobState::Failed,
+            Some(match last {
+                Some(t) => format!("The sign-in didn't finish: {t}"),
+                None => format!(
+                    "The sign-in program stopped{}.",
+                    s.and_then(|s| s.code())
+                        .map(|c| format!(" (exit {c})"))
+                        .unwrap_or_default()
+                ),
+            }),
+        ),
+    };
+    let by = inner.signin.job().map(|v| v.by).unwrap_or_default();
+    inner.signin.set_job(&id, |j| {
+        j.view.state = state;
+        j.view.error = error;
+    });
+    let _ = inner.store.record_event(
+        "node",
+        "sign_in_ended",
+        serde_json::json!({ "harness": rt.harness().as_str(), "by": by, "state": state }),
+    );
+    tracing::info!(harness = %rt.harness().as_str(), ?state, "sign-in ended");
+}
+
+/// A line of the program's output that is safe to show as an error: no
+/// address, no long token (a code the program echoed, a state value).
+fn speakable(line: &str) -> Option<String> {
+    let t = strip_ansi(line);
+    let t = t
+        .trim()
+        .trim_start_matches("Paste code here if prompted >")
+        .trim();
+    if t.is_empty() || t.len() > 200 || t.contains("://") {
+        return None;
+    }
+    let long_token = t
+        .split(|c: char| c.is_whitespace())
+        .any(|w| w.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 20);
+    (!long_token).then(|| t.to_owned())
+}
+
+/// This node's sign-ins and the sign-in running here, for the console.
+pub fn status_json(inner: &NodeInner) -> serde_json::Value {
+    serde_json::json!({
+        "node": inner.node_name(),
+        "signin": inner.signin.mine(),
+        "runtimes": runtimes(inner).iter().map(|r| r.harness().as_str()).collect::<Vec<_>>(),
+        // Without the address: anyone who may watch this node may read
+        // this, and only the console that started the sign-in gets it.
+        "job": inner.signin.job().map(|mut j| {
+            j.address = None;
+            j
+        }),
+    })
+}
+
+/// Check now, then every [`CHECK_SECS`].
+pub fn spawn_loop(inner: Arc<NodeInner>) {
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        loop {
+            refresh(&inner).await;
+            tokio::time::sleep(Duration::from_secs(CHECK_SECS)).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_claude_status() {
+        let c = Claude {
+            program: "claude".into(),
+        };
+        let r = c
+            .parse_status(r#"{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2027-01-05T12:31:41.147Z","subscriptionType":"max","email":"x"}"#)
+            .unwrap();
+        assert!(r.signed_in);
+        assert_eq!(r.method.as_deref(), Some("claude.ai"));
+        assert_eq!(r.plan.as_deref(), Some("max"));
+        assert_eq!(r.ends_at.map(|t| t as i64), Some(1_799_152_301));
+        let out = c
+            .parse_status(r#"{"loggedIn":false,"authMethod":"none","loginExpiresAt":null}"#)
+            .unwrap();
+        assert!(!out.signed_in);
+        assert_eq!(out.method, None);
+        assert_eq!(out.ends_at, None);
+        assert!(c.parse_status("not json").is_none());
+    }
+
+    #[test]
+    fn finds_the_address() {
+        let c = Claude {
+            program: "claude".into(),
+        };
+        assert_eq!(
+            c.address_in("\u{1b}[1mhttps://claude.ai/oauth/authorize?x=1\u{1b}[0m "),
+            Some("https://claude.ai/oauth/authorize?x=1".to_owned())
+        );
+        assert_eq!(c.address_in("If the browser didn't open, visit:"), None);
+    }
+
+    #[test]
+    fn errors_never_carry_codes_or_addresses() {
+        assert_eq!(
+            speakable("Paste code here if prompted > OAuth error: invalid code"),
+            Some("OAuth error: invalid code".to_owned())
+        );
+        assert_eq!(speakable("visit https://claude.ai/x"), None);
+        assert_eq!(
+            speakable("bad code abcdefghijklmnopqrstuvwxyz0123#state"),
+            None
+        );
+    }
+}

@@ -662,6 +662,8 @@ async fn cli_main() -> Result<()> {
             // The machine's CPU, load and memory, for the Mesh page's
             // Machines view; the roster sends the newest (hoststats.rs).
             aspen_node::hoststats::spawn_sampler(node.inner.clone());
+            // Model sign-ins, checked on a timer (PROPOSALS-2026-12-I §I2).
+            aspen_node::signin::spawn_loop(node.inner.clone());
             // Adoption: notice forks/resumes of our agents' sessions made
             // outside Aspen (docs/SERVICING.md-adjacent; see adoption.rs).
             aspen_node::adoption::spawn_scanner(node.inner.clone(), 15);

@@ -4,6 +4,10 @@
 
 import { useState } from "react";
 import { api, type Harness, type UsageLimitState } from "./api";
+import { SignInDialog } from "./signIn";
+
+/** The pause a failed sign-in sets (PROPOSALS-2026-12-I §I2). */
+export const SIGN_IN = "sign_in";
 
 /** What the operator sends to continue now; the node sends the same at
  *  the reset. */
@@ -12,6 +16,7 @@ export const CONTINUE_TEXT = "Your usage limit has reset. Continue where you lef
 /** "Claude's 5-hour limit". */
 export function limitName(l: UsageLimitState, harness?: Harness | string | null): string {
   const who = harness === "codex" ? "Codex" : harness === "agy" ? "agy" : "Claude";
+  if (l.limit === SIGN_IN) return `${who}'s sign-in`;
   const what =
     l.limit === "five_hour"
       ? "5-hour limit"
@@ -37,6 +42,13 @@ export function resetClock(at: number): string {
 /** A chip for lists: "paused until 4:00 PM". */
 export function PausedChip({ limit, harness }: { limit?: UsageLimitState | null; harness?: Harness | string | null }) {
   if (!limit) return null;
+  if (limit.limit === SIGN_IN) {
+    return (
+      <span className="chip paused-chip" title={`${limitName(limit, harness)} ended; it continues after you sign in`}>
+        paused · sign in
+      </span>
+    );
+  }
   const until = limit.resets_at ? ` until ${resetClock(limit.resets_at)}` : "";
   return (
     <span className="chip paused-chip" title={`${limitName(limit, harness)} stopped it${limit.continue_at_reset ? "; it continues at the reset" : ""}`}>
@@ -47,6 +59,44 @@ export function PausedChip({ limit, harness }: { limit?: UsageLimitState | null;
 
 /** The status line's paused reading and its two actions. */
 export function LimitLine({
+  name,
+  limit,
+  harness,
+  node,
+  onContinueNow,
+}: {
+  name: string;
+  limit: UsageLimitState;
+  harness?: Harness | string | null;
+  /** The agent's node, for a sign-in pause; unset for this node. */
+  node?: string | null;
+  onContinueNow: () => void;
+}) {
+  if (limit.limit === SIGN_IN) return <SignInLine limit={limit} harness={harness} node={node} />;
+  return <UsageLine name={name} limit={limit} harness={harness} onContinueNow={onContinueNow} />;
+}
+
+/** Paused by a sign-in that ended: sign in from here. */
+function SignInLine({ limit, harness, node }: { limit: UsageLimitState; harness?: Harness | string | null; node?: string | null }) {
+  const [open, setOpen] = useState(false);
+  const h = harness ?? "claude";
+  return (
+    <span className="limit-line">
+      <span className="limit-paused">paused</span>
+      <span className="dim"> · {limitName(limit, harness)} ended</span>
+      <button
+        className="btn ghost sm limit-btn on"
+        onClick={() => setOpen(true)}
+        title={limit.continue_at_reset ? "Sign in on its node; then the agent continues where it left off" : "Sign in on its node"}
+      >
+        sign in
+      </button>
+      {open && <SignInDialog node={node ?? ""} self={!node} harness={h} onClose={() => setOpen(false)} />}
+    </span>
+  );
+}
+
+function UsageLine({
   name,
   limit,
   harness,

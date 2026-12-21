@@ -1,10 +1,13 @@
 // Mesh → Machines: what the machine under each node is doing (CPU, load,
 // memory, the busiest programs), from the samples every node sends its
 // peers with its roster (hoststats.rs). For "why is that node slow?"
-// without going to it.
+// without going to it. Each node's model sign-ins sit under its name
+// (signIn.tsx; PROPOSALS-2026-12-I §I2).
 
 import { api, type HostDisk, type HostSample, type MeshHostNode } from "../api";
-import { Fragment } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { SignInDialog, SignInRows, signInLevel } from "../signIn";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
 import { fmtBytes } from "./sessionExtras";
@@ -67,7 +70,7 @@ function Trend({ samples }: { samples: HostSample[] }) {
   );
 }
 
-function Machine({ n, every }: { n: MeshHostNode; every: number }) {
+function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSignIn: (harness: string) => void }) {
   const last = n.samples[n.samples.length - 1];
   const disks = last?.disks ?? [];
   const low = disks.filter((d) => diskLevel(d) === "busy");
@@ -86,10 +89,16 @@ function Machine({ n, every }: { n: MeshHostNode; every: number }) {
       {last && <span className="mono-meta" title="when this reading was taken">{stale ? `last reading ${relTime(last.at)} ago` : `${relTime(last.at)} ago`}</span>}
     </div>
   );
+  const signin = n.signin?.length ? (
+    <div className="mach-signin">
+      <SignInRows node={n.node} self={n.self} list={n.signin} onSignIn={onSignIn} />
+    </div>
+  ) : null;
   if (!last) {
     return (
       <section className="mach mach-none">
         {name}
+        {signin}
         <p className="mach-note">
           {older(n.version)
             ? `This node runs v${n.version}. Nodes send machine stats from v0.63.0; to see this one, update it.`
@@ -106,6 +115,7 @@ function Machine({ n, every }: { n: MeshHostNode; every: number }) {
   return (
     <section className={`mach mach-${lv}${stale ? " mach-stale" : ""}`}>
       {name}
+      {signin}
       <div className="mach-body">
         <div className="mach-cpu-now" title={`CPU across ${last.cores} cores`}>
           <span className="mach-big">{Math.round(last.cpu)}%</span>
@@ -181,6 +191,19 @@ function Machine({ n, every }: { n: MeshHostNode; every: number }) {
 export default function MeshMachines() {
   const poll = usePoll(api.meshHosts, 10000);
   const data = poll.data;
+  const [params, setParams] = useSearchParams();
+  const [dialog, setDialog] = useState<{ node: string; self: boolean; harness: string } | null>(null);
+  // A notice's link (`?signin=<node>`) opens the sign-in for that node.
+  const asked = params.get("signin");
+  useEffect(() => {
+    const n = asked ? data?.nodes.find((x) => x.node === asked) : undefined;
+    if (!n) return;
+    const st = n.signin?.find((s) => signInLevel(s) !== "ok") ?? n.signin?.[0];
+    setDialog({ node: n.node, self: n.self, harness: st?.harness ?? "claude" });
+    const next = new URLSearchParams(params);
+    next.delete("signin");
+    setParams(next, { replace: true });
+  }, [asked, data, params, setParams]);
   if (!data) {
     return <div className="stage-body mach-wrap">{poll.error ? <div className="error-inline">machines: {String(poll.error)}</div> : <div className="mono-meta">reading the machines…</div>}</div>;
   }
@@ -192,9 +215,10 @@ export default function MeshMachines() {
       </p>
       <div className="mach-grid">
         {nodes.map((n) => (
-          <Machine key={n.node} n={n} every={data.every_secs} />
+          <Machine key={n.node} n={n} every={data.every_secs} onSignIn={(harness) => setDialog({ node: n.node, self: n.self, harness })} />
         ))}
       </div>
+      {dialog && <SignInDialog node={dialog.node} self={dialog.self} harness={dialog.harness} onClose={() => { setDialog(null); void poll.refresh(); }} />}
     </div>
   );
 }

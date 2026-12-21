@@ -1009,3 +1009,19 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .watch-line.compact .watch-glance { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40ch; }
 .watch-err { font-size: 12px; color: var(--sig-gate); }
 .col-end.col-watch { color: var(--sig-normal); }
+
+/* Model sign-in (signIn.tsx; PROPOSALS-2026-12-I §I2). */
+.signin-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.signin-row .spacer { flex: 1; }
+.signin-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sig-idle); flex: none; }
+.signin-out .signin-dot { background: var(--sig-error); }
+.signin-ending .signin-dot { background: var(--sig-notice); }
+.signin-out .mono-meta { color: var(--sig-error); }
+.signin-ending .mono-meta { color: var(--sig-notice); }
+.signin-dialog { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 16px; max-width: 520px; }
+.signin-dialog p { margin: 0; }
+.signin-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.signin-code { display: flex; gap: 8px; margin-top: 6px; }
+.signin-code input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.signin-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.signin-running { display: flex; align-items: center; gap: 8px; }

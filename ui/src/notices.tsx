@@ -23,6 +23,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "activity_settled", label: "background done", hint: "a background task, subagent or workflow finished" },
   { kind: "exited", label: "exits", hint: "an agent stopped or crashed" },
   { kind: "usage_limit", label: "usage limits", hint: "a usage limit stopped agents until it resets" },
+  { kind: "sign_in", label: "sign-in", hint: "a node's model sign-in ended or ends soon" },
   { kind: "watch", label: "watchdog", hint: "an agent has been quiet, a tool has run long, the runtime keeps retrying, or an agent exited mid-turn" },
   { kind: "project_quiet", label: "project went quiet", hint: "the last busy agent on a project stopped working" },
   { kind: "inbox", label: "operator mail", hint: "an agent wrote to @operator on the bus" },
@@ -40,7 +41,7 @@ const CURSORS_KEY = "aspen.notices.cursors";
 const DEFAULT_PREFS: Prefs = {
   browser: false,
   toasts: true,
-  kinds: { question: true, permission: true, turn_ended: true, activity_settled: true, exited: true, inbox: true, usage_limit: true, watch: true, project_quiet: true },
+  kinds: { question: true, permission: true, turn_ended: true, activity_settled: true, exited: true, inbox: true, usage_limit: true, sign_in: true, watch: true, project_quiet: true },
   mutedNodes: {},
 };
 
@@ -217,6 +218,8 @@ function kindGlyph(kind: string): string {
       return "×";
     case "usage_limit":
       return "⏸";
+    case "sign_in":
+      return "⚿";
     case "watch":
       return "◔";
     case "project_quiet":
@@ -462,7 +465,7 @@ function consoleName(): string {
 }
 
 const PUSH_KINDS_KEY = "aspen.push.kinds";
-const PUSH_DEFAULT = ["question", "permission", "usage_limit", "watch", "project_quiet"];
+const PUSH_DEFAULT = ["question", "permission", "usage_limit", "sign_in", "watch", "project_quiet"];
 function loadPushKinds(): string[] {
   try {
     const raw = localStorage.getItem(scoped(PUSH_KINDS_KEY));

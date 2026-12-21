@@ -244,6 +244,38 @@ on Mesh → Machines: CPU now and its trend, memory, swap, load, the busiest
 programs, and uptime. A peer on an older version sends no readings and
 says so; a peer with no link keeps its last reading, dimmed.
 
+## 8c. Model sign-in (Proposal 2026-12-I §I2)
+
+A provider sign-in lasts a few weeks. When it ends on a node you aren't sitting at, every agent
+there fails. Each node now checks its sign-in and lets you renew it from the console.
+
+- **Status.** Every 30 minutes, and after a turn fails on the sign-in, each node runs
+  `claude auth status --json`. The roster carries the result (`signin`: harness, `signed_in`,
+  method, plan, `ends_at`). Mesh → **Machines** shows a line per runtime under each node's name.
+  An installed runtime that can't be read reports nothing.
+- **Notices.** Three days before a sign-in ends, and when a node isn't signed in, the node raises a
+  `sign_in` notice. **Needs you** on the Now page shows a **sign in** card while either holds.
+- **Remote sign-in.** To renew a node's sign-in, select **sign in** on its line. The node runs
+  `claude auth login` with its pipes held (on Unix with `BROWSER=true`, so no browser opens on
+  that machine). It sends back the address the program prints. You sign in on the provider's page
+  and paste the code into the console, and the node writes it to the program. Only the console
+  that started the sign-in gets the address. The node keeps the address and its handle on the
+  program only while the program runs, never stores the code, and logs neither. One sign-in runs
+  per node at a time. Without a code, it stops after 15 minutes.
+- **The credential.** Aspen never reads, copies, or moves the credential file. The provider's
+  program writes it where it always does.
+- **Pause.** A turn that ends on Claude's `authentication_failed` pauses the agent with the
+  usage-limit pause (`limit: "sign_in"`). Its queue is held, it reads as paused everywhere, and
+  its status line offers **sign in**. When the node is signed in again, whether from the console
+  or at a terminal, every sign-in pause ends. Agents that were mid-work are told to continue.
+- **Trust.** `signin_start`, `signin_code`, and `signin_cancel` are Trust ops from a peer (a
+  stronger grant than answering a permission prompt). They are recorded on the fleet trail
+  (`remote_control`), and the node records `sign_in_started` and `sign_in_ended`. All sign-in ops
+  belong to the node's primary mesh.
+- **Other runtimes.** `signin.rs` puts the status check, the sign-in exchange, and the pause behind
+  one `Runtime` interface. Codex (device sign-in, no code typed back) needs only another
+  implementation.
+
 ## 9. Version skew and compatibility
 
 During a rollout the mesh runs mixed versions for hours; that is normal

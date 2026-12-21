@@ -799,6 +799,35 @@ export interface MeshHostNode {
   link_up: boolean | null;
   version: string | null;
   samples: HostSample[];
+  /** Model sign-ins on the node; missing from a peer before v0.68. */
+  signin?: SignInStatus[];
+}
+/** One runtime's sign-in on one node (PROPOSALS-2026-12-I §I2). */
+export interface SignInStatus {
+  harness: string;
+  signed_in: boolean;
+  method?: string | null;
+  plan?: string | null;
+  /** Epoch seconds; null when the runtime doesn't say. */
+  ends_at?: number | null;
+  checked_at: number;
+}
+/** A sign-in running on a node. `address` is there only while it waits. */
+export interface SignInJob {
+  id: string;
+  harness: string;
+  state: "starting" | "waiting" | "checking" | "done" | "failed" | "cancelled";
+  address: string | null;
+  takes_code: boolean;
+  error: string | null;
+  started_at: number;
+  by: string;
+}
+export interface SignInNode {
+  node: string;
+  signin: SignInStatus[];
+  runtimes: string[];
+  job: SignInJob | null;
 }
 export interface MeshHosts {
   node: string;
@@ -1743,6 +1772,8 @@ export interface Needs {
   inbox: (BusMessage & { node: string | null })[];
   adoptions?: Adoption[];
   memory?: MemoryConflict[];
+  /** Sign-ins that ended or end soon, on any node. */
+  signin?: (SignInStatus & { node: string; self: boolean })[];
   /** Which nodes answered, and how long ago (PROPOSALS-2026-11-D §D-2). */
   nodes?: MeshAnswer[];
 }
@@ -2463,6 +2494,14 @@ export const api = {
   /** Each node's machine: CPU, load, memory and busiest programs, the
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
+  /** Model sign-in on a node (PROPOSALS-2026-12-I §I2). */
+  signin: (node?: string) => request<SignInNode>(`/api/signin${node ? `?node=${enc(node)}` : ""}`),
+  signinCheck: (node?: string) => post<SignInNode>("/api/signin/check", { node }),
+  signinStart: (node: string | undefined, harness: string) =>
+    post<{ job: SignInJob }>("/api/signin/start", { node, harness }),
+  signinCode: (node: string | undefined, id: string, code: string) =>
+    post<{ job: SignInJob }>("/api/signin/code", { node, id, code }),
+  signinCancel: (node: string | undefined, id: string) => post<{ job: SignInJob }>("/api/signin/cancel", { node, id }),
   history: (from: number, to: number, agent?: string) =>
     request<History>(
       `/api/history?from=${from}&to=${to}${agent ? `&agent=${enc(agent)}` : ""}`,

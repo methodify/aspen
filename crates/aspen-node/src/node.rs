@@ -282,6 +282,8 @@ pub struct NodeInner {
     pub servicing: crate::servicing::Servicing,
     /// This machine's and peers' CPU, load and memory (hoststats.rs).
     pub host: crate::hoststats::HostStats,
+    /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
+    pub signin: crate::signin::SignInBook,
     /// What the replication target has acknowledged (replicate.rs).
     pub replication: Mutex<crate::replicate::SourceState>,
     /// Dispatch an HTTP request into this node's own router — the `http`
@@ -1765,6 +1767,7 @@ impl Node {
             tls: crate::tls::TlsState::default(),
             console_tokens: Mutex::new(HashMap::new()),
             host: Default::default(),
+            signin: Default::default(),
             servicing: crate::servicing::Servicing::new(
                 crate::federation::VERSION
                     .get()
@@ -5159,6 +5162,7 @@ async fn pump(
             } => {
                 crate::limits::on_event(&inner, &sess, limit, *blocked, *resets_at);
             }
+            SessionEvent::SignInFailed => crate::signin::on_failed(&inner, &sess),
             SessionEvent::AssistantMessage { raw, .. } => {
                 // A real reply (not the CLI's synthetic notice) ends a pause.
                 let model = raw.pointer("/message/model").and_then(|m| m.as_str());

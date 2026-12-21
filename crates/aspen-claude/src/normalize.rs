@@ -151,6 +151,11 @@ fn normalize_assistant(frame: Value) -> Vec<SessionEvent> {
             None => {}
         }
     }
+    // A turn the sign-in stopped ends on a synthetic message the same way
+    // ("Invalid API key · Please run /login"; PROPOSALS-2026-12-I §I2).
+    if frame.get("error").and_then(|e| e.as_str()) == Some("authentication_failed") {
+        out.push(SessionEvent::SignInFailed);
+    }
     out.push(SessionEvent::AssistantMessage {
         message_id,
         raw: frame,
@@ -287,6 +292,10 @@ mod subagent_tests {
             normalize(ok).as_slice(),
             [SessionEvent::UsageLimit { blocked: false, .. }]
         ));
+        let signed_out = serde_json::json!({"type":"assistant","error":"authentication_failed","message":{"model":"<synthetic>","content":[{"type":"text","text":"Invalid API key · Please run /login"}]}});
+        assert!(normalize(signed_out)
+            .iter()
+            .any(|e| matches!(e, SessionEvent::SignInFailed)));
         let stopped = serde_json::json!({"type":"assistant","error":"rate_limit","message":{"model":"<synthetic>","content":[]},"api_error_params":{"rate_limit_info":{"status":"rejected","rateLimitType":"seven_day","resetsAt":5}}});
         let ev = normalize(stopped);
         assert!(

@@ -186,6 +186,7 @@ pub fn op_capability(op: &str) -> Capability {
         | "node_update_status"
         | "node_autostart"
         | "node_logs"
+        | "signin_status"
         | "adoptions"
         | "usage"
         | "fleet_activities"
@@ -218,7 +219,13 @@ pub fn op_capability(op: &str) -> Capability {
         | "transfer_install"
         | "project_link_add"
         | "worktree_add"
-        | "worktree_remove" => Capability::Trust,
+        | "worktree_remove"
+        // Signing a node in changes which account its agents use: at
+        // least as guarded as a permission prompt, and on the fleet trail
+        // (PROPOSALS-2026-12-I §I2).
+        | "signin_start"
+        | "signin_code"
+        | "signin_cancel" => Capability::Trust,
         _ => Capability::Control,
     }
 }
@@ -1200,6 +1207,8 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "kept": inner.mesh().map(|m| m.leaving_kept.lock().unwrap().clone()).unwrap_or_default(),
         // The machine under this node, its newest reading (hoststats.rs).
         "host": inner.host.latest(&inner.node_name()),
+        // Model sign-ins on this node (signin.rs; PROPOSALS-2026-12-I §I2).
+        "signin": inner.signin.mine(),
         "servicing": inner.servicing.roster_json(mode),
         "has_root": has_root,
         "advertised": advertised(inner),
@@ -1738,6 +1747,11 @@ async fn link_loop(
                 }) {
                     inner.host.record(peer, h);
                 }
+                if let Some(list) = payload.get("signin").and_then(|v| {
+                    serde_json::from_value::<Vec<crate::signin::SignInStatus>>(v.clone()).ok()
+                }) {
+                    inner.signin.record(peer, list);
+                }
                 {
                     let v = payload
                         .get("version")
@@ -2168,6 +2182,11 @@ fn exposure_precheck(
                 | "adoption"
                 | "adoptions"
                 | "node_logs"
+                | "signin_status"
+                | "signin_check"
+                | "signin_start"
+                | "signin_code"
+                | "signin_cancel"
         )
     {
         return Err(anyhow!(
@@ -3394,6 +3413,35 @@ async fn serve_api_req(
             )
         }
         "node_update_status" => Ok(crate::servicing::status_json(inner)),
+        "signin_status" => Ok(crate::signin::status_json(inner)),
+        "signin_check" => {
+            crate::signin::refresh(inner).await;
+            Ok(crate::signin::status_json(inner))
+        }
+        "signin_start" => {
+            let harness = body
+                .get("harness")
+                .and_then(|h| h.as_str())
+                .unwrap_or("claude");
+            let by = body
+                .get("by")
+                .and_then(|b| b.as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| peer.to_owned());
+            Ok(json!({ "job": crate::signin::start(inner, harness, &by).await? }))
+        }
+        "signin_code" => {
+            let id = body.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+            let code = body
+                .get("code")
+                .and_then(|c| c.as_str())
+                .unwrap_or_default();
+            Ok(json!({ "job": crate::signin::submit_code(inner, id, code).await? }))
+        }
+        "signin_cancel" => {
+            let id = body.get("id").and_then(|i| i.as_str()).unwrap_or_default();
+            Ok(json!({ "job": crate::signin::cancel(inner, id)? }))
+        }
         "node_autostart" => Ok(crate::servicing::autostart_json(inner)),
         "node_autostart_set" => {
             let enabled = body
