@@ -140,6 +140,11 @@ pub async fn serve(
         .route("/agents/{name}/usage", get(get_agent_usage))
         .route("/agents/{name}/subagent/{id}", get(get_subagent))
         .route("/agents/{name}/move", post(post_move))
+        // Another repo on the agent's node (PROPOSALS-2026-12-I §I4).
+        .route(
+            "/agents/{name}/move-repo",
+            get(get_move_repo).post(post_move_repo),
+        )
         .route("/plugins", get(get_plugins))
         .route("/plugins/sync", post(post_plugins_sync))
         .route(
@@ -4428,6 +4433,93 @@ struct MoveBody {
 /// Move or copy a session to another node (PROPOSALS §5). The target
 /// node does the work (it pulls the bundle from the agent's home); this
 /// handler routes the request there.
+#[derive(Deserialize)]
+struct MoveRepoQuery {
+    repo: String,
+    #[serde(rename = "as")]
+    as_name: Option<String>,
+}
+
+/// What moving an agent to another repo on its node would do.
+async fn get_move_repo(
+    State(s): S,
+    AgentName(name): AgentName,
+    Query(q): Query<MoveRepoQuery>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(
+            &s,
+            &node,
+            "move_repo_plan",
+            &bare,
+            json!({ "repo": q.repo, "as": q.as_name }),
+        )
+        .await;
+    }
+    match aspen_node::repomove::plan(
+        &s.node.inner,
+        &name,
+        std::path::Path::new(&q.repo),
+        q.as_name.as_deref(),
+    ) {
+        Ok(p) => Json(json!({ "plan": p })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct MoveRepoBody {
+    repo: String,
+    name: Option<String>,
+    #[serde(default = "yes")]
+    memory: bool,
+}
+
+/// Move an agent to another repo on its node, history kept as it was.
+async fn post_move_repo(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(b): Json<MoveRepoBody>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        let Some(mesh) = s.node.inner.mesh() else {
+            return err(StatusCode::NOT_FOUND, "this node is not in a mesh").into_response();
+        };
+        return match mesh
+            .api_call(
+                &node,
+                "move_repo",
+                &bare,
+                json!({ "repo": b.repo, "as": b.name, "memory": b.memory }),
+                std::time::Duration::from_secs(300),
+            )
+            .await
+        {
+            Ok(mut v) => {
+                if let Some(n) = v.get("name").and_then(|n| n.as_str()).map(str::to_owned) {
+                    v["name"] = json!(format!("{n}@{node}"));
+                }
+                Json(v).into_response()
+            }
+            Err(e) => {
+                err(StatusCode::BAD_GATEWAY, format!("via node '{node}': {e}")).into_response()
+            }
+        };
+    }
+    match aspen_node::repomove::run(
+        &s.node,
+        &name,
+        std::path::Path::new(&b.repo),
+        b.memory,
+        b.name.as_deref(),
+    )
+    .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
 async fn post_move(
     State(s): S,
     AgentName(name): AgentName,

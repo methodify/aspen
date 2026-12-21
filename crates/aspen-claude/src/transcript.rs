@@ -435,6 +435,9 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
         let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let timestamp = str_field(&v, "timestamp");
         let uuid = str_field(&v, "uuid");
+        // The folder the line was written in. After a repo move (I4) old
+        // lines keep the old folder, so relative paths in them resolve there.
+        let cwd = str_field(&v, "cwd");
         match ty {
             "user" => {
                 if !is_real_user_line_in(&v, sidechain_file) {
@@ -448,7 +451,7 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                 items.push(json!({
                     "role": "user", "bus": is_bus, "text": text,
                     "images": images,
-                    "uuid": uuid, "timestamp": timestamp,
+                    "uuid": uuid, "timestamp": timestamp, "cwd": cwd,
                 }));
                 last_assistant_id = None;
             }
@@ -525,7 +528,7 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                 items.push(json!({
                     "role": "assistant", "text": text.unwrap_or_default(),
                     "tools": tools, "uuid": uuid, "timestamp": timestamp,
-                    "usage": usage, "model": model,
+                    "usage": usage, "model": model, "cwd": cwd,
                 }));
             }
             _ => {}

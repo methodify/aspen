@@ -1,3 +1,4 @@
+import { MoveRepoDialog } from "../moveRepo";
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { HomeBanner, useHomeless } from "../homeBanner";
 import { agentPath, ProjectCrumb, useAgentBase, useProjectId, viewPath } from "../agentRoutes";
@@ -92,7 +93,7 @@ import { clearSessionCommands, setSessionCommands, type SessionCommand } from ".
 import { useHotkeys } from "./../hotkeys";
 import { useLiveGate } from "./../trust";
 import { ToolBody, resultHint } from "./../toolViews";
-import { codePathTarget, linkifyPaths, viewHref } from "./../pathLinks";
+import { codePathTarget, linkifyPaths, resolveIn, viewHref } from "./../pathLinks";
 import { parseRef, refToFile, type AspenFileRef } from "../fileActions";
 import "./view.css";
 import {
@@ -236,24 +237,32 @@ function MdLink({ href, children }: { href?: string; children?: React.ReactNode 
   );
 }
 
+/** `dir` is `root` or a folder under it. */
+function within(dir: string, root: string): boolean {
+  const n = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const d = n(dir);
+  const r = n(root);
+  return d === r || d.startsWith(`${r}/`);
+}
+
 /** Inline code that names a file (`docs/report.md`) links to the viewer,
  *  like a path in prose; block code and other spans render as code. */
-function pathCode(agent?: string) {
+function pathCode(agent?: string, base?: string | null) {
   return function PathCode({ className, children }: { className?: string; children?: React.ReactNode }) {
     const text = typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : null;
     const target = agent && !className && text && !text.includes("\n") ? codePathTarget(text) : null;
     if (!target || !agent) return <code className={className}>{children}</code>;
     return (
-      <Link to={viewHref(agent, target)} className="path-link" title="open in the viewer">
+      <Link to={viewHref(agent, resolveIn(target, base))} className="path-link" title="open in the viewer">
         <code>{children}</code>
       </Link>
     );
   };
 }
 
-const Md = memo(function Md({ text, agent }: { text: string; agent?: string }) {
-  const src = agent ? linkifyPaths(text, agent) : text;
-  const code = useMemo(() => pathCode(agent), [agent]);
+const Md = memo(function Md({ text, agent, base }: { text: string; agent?: string; base?: string | null }) {
+  const src = agent ? linkifyPaths(text, agent, base) : text;
+  const code = useMemo(() => pathCode(agent, base), [agent, base]);
   return (
     <div className="md">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MdLink, code }}>
@@ -328,7 +337,9 @@ function LastReply({ at }: { at: number | null }) {
   );
 }
 
-const AssistantBubble = memo(function AssistantBubble({ item, source, agent }: { item: AssistantBubbleItem; source?: boolean; agent?: string }) {
+const AssistantBubble = memo(function AssistantBubble({ item, source, agent, repo }: { item: AssistantBubbleItem; source?: boolean; agent?: string; repo?: string | null }) {
+  // Written in another folder (before a repo move): relative paths resolve there.
+  const base = item.cwd && repo && !within(item.cwd, repo) ? item.cwd : null;
   return (
     <div className="bubble bubble-assistant" data-uuid={item.uuid ?? undefined} title={item.at ? fmtMessageStamp(item.at) : undefined}>
       <MsgTime at={item.at} />
@@ -342,7 +353,7 @@ const AssistantBubble = memo(function AssistantBubble({ item, source, agent }: {
         source ? (
           <pre className="src-body">{item.text}</pre>
         ) : (
-          <Md text={item.text} agent={agent} />
+          <Md text={item.text} agent={agent} base={base} />
         )
       ) : (
         item.open && <span className="dim">…</span>
@@ -1666,6 +1677,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   // Move / copy to another node (PROPOSALS §5).
   const [moveOpen, setMoveOpen] = useState(false);
+  const [moveRepoOpen, setMoveRepoOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<"move" | "copy">("move");
   const [moveTo, setMoveTo] = useState("");
   const [moveRepo, setMoveRepo] = useState("");
@@ -2975,7 +2987,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     const source = renderMode === "source";
     switch (item.kind) {
       case "assistant":
-        return <AssistantBubble key={item.id} item={item} source={source} agent={name} />;
+        return <AssistantBubble key={item.id} item={item} source={source} agent={name} repo={agent?.repo ?? null} />;
       case "user":
         return <UserBubble key={item.id} item={item} />;
       case "notice":
@@ -3594,6 +3606,9 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           {!agent?.moved_to && (
             <MenuRow label="move or copy to another node…" hint="move this agent to another node, where it continues with its context, or copy it there as a fork" onClick={() => { closeMenu(); setMoveOpen(true); setMoveErr(null); void loadNodes(); }} />
           )}
+          {!agent?.moved_to && agent && (
+            <MenuRow label="move to another repo…" hint="continue in another repo on the same node, with its history; paths from before the move stay as they were" onClick={() => { closeMenu(); setMoveRepoOpen(true); }} />
+          )}
           {!agent?.moved_to && name.split("@").length >= 3 && (
             <MenuRow label="bring here" hint="move this agent to this console's node, into the matching repo here" onClick={() => { closeMenu(); setMoveMode("move"); setMoveErr(null); setMoveOpen(true); void loadNodes(true); }} />
           )}
@@ -3601,6 +3616,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         </MenuGroup>
         <div className="menu-foot mono-meta">every row here is also in the palette (⌘K / ctrl+K)</div>
       </SessionMenu>
+        {moveRepoOpen && agent && <MoveRepoDialog agent={agent} onClose={() => setMoveRepoOpen(false)} />}
         {moveOpen &&
           createPortal(
             <div className="trust-backdrop" onClick={() => !moveBusy && setMoveOpen(false)} role="presentation">

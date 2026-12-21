@@ -1143,6 +1143,8 @@ export interface HistoryItem {
   timestamp?: string;
   /** assistant items: the model that produced the message. */
   model?: string | null;
+  /** The folder the line was written in (Claude transcripts). */
+  cwd?: string | null;
   /** user items from the node's input record: "mid-turn" (consumed by the
    *  harness without a transcript line) or "queued" (still held). */
   via?: string | null;
@@ -2516,6 +2518,13 @@ export const api = {
   /** Each node's machine: CPU, load, memory and busiest programs, the
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
+  /** Move an agent to another repo on its node (PROPOSALS-2026-12-I §I4). */
+  moveRepoPlan: (name: string, q: URLSearchParams) =>
+    request<{ plan: { from: string; to: string; old_repo: string; new_repo: string; harness: string; memory_files: number; dirty: number; live: boolean; warnings: string[]; blockers: string[] } }>(
+      `/api/agents/${enc(name)}/move-repo?${q.toString()}`,
+    ),
+  moveRepo: (name: string, b: { repo: string; name?: string; memory: boolean }) =>
+    post<{ name: string; revived: boolean; revive_note: string | null; warnings: string[] }>(`/api/agents/${enc(name)}/move-repo`, b),
   /** Model sign-in on a node (PROPOSALS-2026-12-I §I2). */
   signin: (node?: string) => request<SignInNode>(`/api/signin${node ? `?node=${enc(node)}` : ""}`),
   signinCheck: (node?: string) => post<SignInNode>("/api/signin/check", { node }),

@@ -1025,3 +1025,9 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .signin-code input { flex: 1; min-width: 0; font-family: var(--font-mono); }
 .signin-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .signin-running { display: flex; align-items: center; gap: 8px; }
+
+/* Move to another repo (moveRepo.tsx; PROPOSALS-2026-12-I §I4). */
+.move-repo { min-width: min(560px, 80vw); padding: 4px 16px 16px; }
+.move-repo-memory { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.move-repo-plan { display: flex; flex-direction: column; gap: 4px; }
+.move-repo-plan .warn-text { color: var(--sig-notice); }

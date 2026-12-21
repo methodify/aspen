@@ -462,9 +462,18 @@ fn transcripts(inner: &Arc<NodeInner>) -> Vec<Transcript> {
     for r in inner.store.repos().unwrap_or_default() {
         for si in crate::node::enumerate_all(inner, &r.path) {
             let st = inner.store_for(si.harness);
+            // A repo move leaves a copy in each repo under one id: the
+            // row in this repo first.
+            let has = |a: &&crate::store::AgentRow| {
+                a.session_id.as_deref() == Some(si.session_id.as_str())
+            };
             let row = agents
                 .iter()
-                .find(|a| a.session_id.as_deref() == Some(si.session_id.as_str()));
+                .filter(has)
+                .find(|a| {
+                    crate::node::normalize_repo(&a.repo) == crate::node::normalize_repo(&r.path)
+                })
+                .or_else(|| agents.iter().find(has));
             out.push(Transcript {
                 path: st.main_path(&r.path, &si.session_id),
                 harness: si.harness,

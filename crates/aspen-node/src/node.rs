@@ -1904,7 +1904,13 @@ impl Node {
                 .agents()
                 .unwrap_or_default()
                 .iter()
-                .find(|a| a.name != name && !a.fork_pending && a.session_id.as_deref() == Some(sid))
+                // A tombstone (moved to another repo or node) holds none.
+                .find(|a| {
+                    a.name != name
+                        && !a.fork_pending
+                        && a.moved_to.is_none()
+                        && a.session_id.as_deref() == Some(sid)
+                })
             {
                 return Err(anyhow!(
                     "that is @{}'s current transcript — open it, or branch it",
@@ -3350,7 +3356,7 @@ impl Node {
     /// The runtime's own view of a session: handshake (commands, models,
     /// output style, account) plus the `system/init` inventory (tools,
     /// skills, MCP servers, plugins as loaded). Never parsed from disk.
-    fn agent_row(&self, name: &str) -> Result<crate::store::AgentRow> {
+    pub(crate) fn agent_row(&self, name: &str) -> Result<crate::store::AgentRow> {
         self.inner
             .store
             .agents()?

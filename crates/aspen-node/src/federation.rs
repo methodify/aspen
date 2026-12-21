@@ -225,7 +225,9 @@ pub fn op_capability(op: &str) -> Capability {
         // (PROPOSALS-2026-12-I §I2).
         | "signin_start"
         | "signin_code"
-        | "signin_cancel" => Capability::Trust,
+        | "signin_cancel"
+        // Runs an agent in another folder (PROPOSALS-2026-12-I §I4).
+        | "move_repo" => Capability::Trust,
         _ => Capability::Control,
     }
 }
@@ -2206,6 +2208,8 @@ fn exposure_precheck(
             | "node_repo_forget"
             | "worktree_add"
             | "worktree_remove"
+            | "move_repo"
+            | "move_repo_plan"
     ) {
         if let Some(r) = body
             .get("repo")
@@ -3414,6 +3418,33 @@ async fn serve_api_req(
         }
         "node_update_status" => Ok(crate::servicing::status_json(inner)),
         "signin_status" => Ok(crate::signin::status_json(inner)),
+        "move_repo_plan" => {
+            let repo = body
+                .get("repo")
+                .and_then(|r| r.as_str())
+                .unwrap_or_default();
+            let p = crate::repomove::plan(
+                inner,
+                agent,
+                std::path::Path::new(repo),
+                body.get("as").and_then(|a| a.as_str()),
+            )?;
+            Ok(json!({ "plan": p }))
+        }
+        "move_repo" => {
+            let repo = body
+                .get("repo")
+                .and_then(|r| r.as_str())
+                .unwrap_or_default();
+            crate::repomove::run(
+                &node,
+                agent,
+                std::path::Path::new(repo),
+                body.get("memory").and_then(|m| m.as_bool()).unwrap_or(true),
+                body.get("as").and_then(|a| a.as_str()),
+            )
+            .await
+        }
         "signin_check" => {
             crate::signin::refresh(inner).await;
             Ok(crate::signin::status_json(inner))

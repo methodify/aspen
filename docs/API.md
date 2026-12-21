@@ -253,6 +253,14 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   target's report `{name, node, repo, session_id, mode, files, bytes, memory_conflicts, notes,
   residue, revived, revive_note, rehomed, harness_version}`. Errors: 400 (same node), 502 with the
   target's message (a failed preflight leaves the source running; a failure after export restarts it).
+- `GET /api/agents/{name}/move-repo?repo=<path>&as=<name>` — the plan for a move to another repo on
+  the agent's node (MIGRATION.md §4c): `{from, to, old_repo, new_repo, harness, memory_files, dirty,
+  live, warnings, blockers}`. Nothing changes.
+- `POST /api/agents/{name}/move-repo` body `{repo, name?, memory?}` (`memory` defaults to `true`) —
+  do the move. Response `{name, from, node, repo, old_repo, session_id, files, memory,
+  memory_kept_beside, warnings, revived, revive_note}`. Errors: 409 with the blockers or the failure; on a failure after the
+  stop, the old agent starts again in place. Remote agents are proxied to their node; the move is a
+  Trust op from a peer.
 - `POST /api/agents/{name}/export` body `{out, tiers?}` — write a `.aspen-session` tar on this node
   (the agent's home). Response `{out, files, bytes, session_id}`.
 - `POST /api/sessions/import` body `{file, repo?, name?, apply_patch?}` — install a bundle file here;

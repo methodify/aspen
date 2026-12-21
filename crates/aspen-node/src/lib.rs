@@ -38,6 +38,7 @@ pub mod queue;
 pub mod release;
 pub mod replicate;
 pub mod repobundle;
+pub mod repomove;
 pub mod search;
 pub mod servicing;
 pub mod settings;

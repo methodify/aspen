@@ -24,7 +24,7 @@ const REL_RE =
  * Rewrite path tokens outside code spans/fences into markdown links.
  * Trailing punctuation is left outside the link.
  */
-export function linkifyPaths(text: string, agent: string): string {
+export function linkifyPaths(text: string, agent: string, base?: string | null): string {
   if (!text) return text;
   // Split on fenced blocks; only transform the prose parts.
   const parts = text.split(/(```[\s\S]*?```)/g);
@@ -43,13 +43,21 @@ export function linkifyPaths(text: string, agent: string): string {
           });
           out = out.replace(REL_RE, (_m, lead: string, p: string) => {
             // Don't double-link something PATH_RE already wrapped.
-            return `${lead}[${p}](${viewHref(agent, p)})`;
+            return `${lead}[${p}](${viewHref(agent, resolveIn(p, base))})`;
           });
           return out;
         })
         .join("");
     })
     .join("");
+}
+
+/** `p` under `base` when `p` is relative and a base is given: a message
+ *  written before a repo move names files in the old repo (I4). */
+export function resolveIn(p: string, base?: string | null): string {
+  if (!base || /^(?:~\/|\/|[A-Za-z]:[\\/])/.test(p)) return p;
+  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
+  return `${base.replace(/[\\/]+$/, "")}${sep}${p.replace(/^\.\//, "")}`;
 }
 
 /** The path an inline code span names, when the whole span is one: an

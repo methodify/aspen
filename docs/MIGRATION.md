@@ -135,6 +135,47 @@ machine in front of you is one click and one confirm. A node's *evacuate*
 every session of a repo at once, with the working tree, memory and names,
 as one file that imports as a new repo or on top of one.
 
+## 4c. Move to another repo on the same node (I4)
+
+To move an agent to a different repo on its own node, run
+`aspen move @agent --repo <path>` with no `--to`, use
+`POST /api/agents/{name}/move-repo`, or choose **move to another repo…**
+in the session menu. The dialog shows a plan first (`GET …/move-repo?repo=`):
+the new address, memory files, uncommitted changes, and anything that
+blocks the move.
+
+Unlike a move between nodes, nothing in the transcript is rewritten. The
+old repo's paths in earlier messages stay correct because the old repo
+stays readable:
+
+1. The agent stops.
+2. Claude: the transcript and its session folder are copied unchanged to
+   the new repo's project folder. Claude resumes from them; old lines keep
+   the old `cwd` and new lines get the new one. Codex resumes by thread
+   id in the new folder, so nothing is copied. Other runtimes are refused
+   until tested.
+3. Memory carries over by default (`--no-memory` or the dialog's checkbox
+   starts clean). A memory file that already exists in the new repo and
+   differs is kept, and the incoming copy is written beside it as
+   `<name>.from-<old handle>.<ext>`.
+4. The agent is registered under the new repo's handle with its title and
+   bookmarks, and with `--add-dir <old repo>`. The old repo becomes a
+   served folder for the agent, so the console still opens its files.
+5. The old row becomes a tombstone with the pointer, and undelivered
+   messages are re-addressed, as for a move between nodes.
+6. A line goes into the transcript, and the agent reads it at its next
+   turn: it moved, its working folder changed, earlier paths are in the
+   old repo, and uncommitted changes stayed there.
+7. A live agent starts again. If any step fails, the old agent starts
+   again in place.
+
+The agent keeps its project. In the console, a relative path in a message
+written before the move links into the old repo, because each history
+item carries the folder it was written in (`cwd`).
+
+A move to a different repo on another node still goes through
+`--to <node> --repo <path>` (§4), which rewrites paths in the bundle.
+
 ## 5. What was verified (rig, 2026-09-06)
 
 - Move over the mesh, j2 → j1, into a **different repo path**: 4 files,

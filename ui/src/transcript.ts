@@ -76,6 +76,9 @@ export interface AssistantBubbleItem {
   /** When it was written (epoch ms): the transcript's timestamp, or when
    *  this console saw it begin. */
   at?: number | null;
+  /** The folder the message was written in, from the transcript. After a
+   *  repo move it is the old repo, and relative paths resolve there. */
+  cwd?: string | null;
 }
 
 export interface UserBubbleItem {
@@ -330,6 +333,7 @@ export function seedFromHistory(history: HistoryItem[]): TranscriptState {
           uuid: typeof h.uuid === "string" ? h.uuid : null,
           model: typeof h.model === "string" ? h.model : null,
           at: atOf(h.timestamp),
+          cwd: typeof h.cwd === "string" ? h.cwd : null,
         });
       }
       for (const t of h.tools ?? []) {

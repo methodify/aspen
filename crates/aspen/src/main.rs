@@ -198,11 +198,16 @@ enum Command {
     Move {
         /// Agent name (`main@repo`, or `main@repo@node` for a remote one)
         agent: String,
-        /// Target node name
+        /// Target node name. Leave it out, with --repo, to move the agent to
+        /// another repo on its own node, history kept as it was.
         #[arg(long)]
-        to: String,
+        to: Option<String>,
         #[arg(long)]
         copy: bool,
+        /// For a repo move (no --to): start the agent in the other repo
+        /// without its memory (it's carried by default)
+        #[arg(long)]
+        no_memory: bool,
         /// Repo path on the target (default: the counterpart by git origin, else basename)
         #[arg(long)]
         repo: Option<String>,
@@ -993,7 +998,24 @@ async fn cli_main() -> Result<()> {
             repo,
             r#as,
             with_changes,
+            no_memory,
         } => {
+            let Some(to) = to else {
+                let Some(repo) = repo else {
+                    anyhow::bail!("give --to <node>, or --repo <path> to move the agent to another repo on its node");
+                };
+                if copy || with_changes {
+                    anyhow::bail!("--copy and --with-changes go with --to; a repo move leaves changes where they are");
+                }
+                let v = local_api_post(
+                    &cli.data_dir,
+                    &format!("/api/agents/{}/move-repo", urlencoding::encode(&agent)),
+                    serde_json::json!({ "repo": repo, "name": r#as, "memory": !no_memory }),
+                    600,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            };
             let v = local_api_post(
                 &cli.data_dir,
                 &format!("/api/agents/{}/move", urlencoding::encode(&agent)),

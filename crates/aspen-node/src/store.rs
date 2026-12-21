@@ -1255,6 +1255,14 @@ impl BusStore {
         Self::rewrite_agent_key(&conn, old, into, self_node, t)
     }
 
+    /// Remove an agent row outright (a move that failed after registering
+    /// its new address).
+    pub fn delete_agent_row(&self, name: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM agents WHERE name=?1", params![name])?;
+        Ok(())
+    }
+
     /// The name keeps nothing: its next start is a fresh session.
     pub fn clear_agent_session(&self, name: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
