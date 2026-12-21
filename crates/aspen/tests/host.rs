@@ -42,9 +42,69 @@ fn registry(dir: &Path) -> host::Registry {
     serde_json::from_slice(&std::fs::read(dir.join("hosts").join("t.json")).unwrap()).unwrap()
 }
 
+/// Stops the host a test started, and its runtime, when the test ends,
+/// passed or failed. A host outlives whoever started it by design, so
+/// without this each run of these tests left one running (w-1a73).
+/// Declare it after the temp dir, so it reads the host's file first.
+struct StopHost(PathBuf);
+
+impl Drop for StopHost {
+    fn drop(&mut self) {
+        let Ok(bytes) = std::fs::read(self.0.join("hosts").join("t.json")) else {
+            return; // the host went and took its file
+        };
+        let Ok(reg) = serde_json::from_slice::<host::Registry>(&bytes) else {
+            return;
+        };
+        if reg.exited.is_some() {
+            return; // the host wrote down the exit and went; its pids are stale
+        }
+        // The runtime first: the host would only restart nothing, but an
+        // orphaned runtime would stay.
+        for pid in [reg.child_pid, Some(reg.host_pid)].into_iter().flatten() {
+            if host::alive(pid) {
+                stop(pid);
+            }
+        }
+        for _ in 0..40 {
+            if !host::alive(reg.host_pid) && !reg.child_pid.is_some_and(host::alive) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Stop one process this test started, by its id.
+fn stop(pid: u32) {
+    #[cfg(unix)]
+    // SAFETY: a plain signal to one process id.
+    unsafe {
+        libc::kill(pid as i32, libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        let _ = aspen_core::process::quiet_command("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output();
+    }
+}
+
+/// Wait until no process has this id, up to `ms`.
+async fn gone(pid: u32, ms: u64) -> bool {
+    for _ in 0..ms / 50 {
+        if !host::alive(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    !host::alive(pid)
+}
+
 #[tokio::test]
 async fn an_agent_outlives_its_node_and_comes_back_whole() {
     let t = tempfile::tempdir().unwrap();
+    let _stop = StopHost(t.path().to_path_buf());
     let s = spec(t.path());
     let mut c = host::launch(&exe(), &s).await.expect("host starts");
     send(&c, json!({ "say": "hi" })).await;
@@ -96,6 +156,7 @@ async fn an_agent_outlives_its_node_and_comes_back_whole() {
 #[tokio::test]
 async fn an_exit_while_no_node_is_connected_is_written_down() {
     let t = tempfile::tempdir().unwrap();
+    let _stop = StopHost(t.path().to_path_buf());
     let s = spec(t.path());
     let c = host::launch(&exe(), &s).await.expect("host starts");
     send(&c, json!({ "exit": 5, "ms": 500 })).await;
@@ -111,9 +172,17 @@ async fn an_exit_while_no_node_is_connected_is_written_down() {
 #[tokio::test]
 async fn a_wrong_secret_gets_nothing() {
     let t = tempfile::tempdir().unwrap();
+    let _stop = StopHost(t.path().to_path_buf());
     let c = host::launch(&exe(), &spec(t.path())).await.unwrap();
     let mut reg = registry(t.path());
+    let (host_pid, runtime_pid) = (reg.host_pid, reg.child_pid);
     reg.secret = "nope".into();
     assert!(host::connect(reg, None).await.is_err());
+    // Stop it and wait: returning at once ended the test before the
+    // request was sent, and the host and its runtime stayed (w-1a73).
     c.control.kill();
+    assert!(gone(host_pid, 10_000).await, "the host stops when asked to");
+    if let Some(pid) = runtime_pid {
+        assert!(gone(pid, 2_000).await, "its runtime stops with it");
+    }
 }
