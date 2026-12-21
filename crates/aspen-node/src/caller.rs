@@ -4,10 +4,10 @@
 //! request; code below reads it with [`current`] and records it with
 //! [`by`].
 //!
-//! Until certificates name people (Part 2 T4), a person is "the owner of
-//! this node's machines": `owner` for this node's owner, `owner@<node>`
-//! for another mesh's node. Their name comes from `aspen config
-//! owner-name`, else git's `user.name`, else the login name.
+//! A person is `owner` for the mesh's owner. Anyone else is the person a
+//! version 2 certificate names (Part 2 T4), by id, or `owner@<node>` for a
+//! version 1 node of another mesh. The owner's name comes from `aspen
+//! config owner-name`, else git's `user.name`, else the login name.
 
 use std::sync::Mutex;
 
@@ -31,6 +31,11 @@ pub struct Caller {
     pub node: String,
     /// The person's name, for display.
     pub name: String,
+    /// The person the link's version 2 certificate names, when it isn't
+    /// the owner.
+    pub person: Option<aspen_wire::identity::Person>,
+    /// The serial of that certificate.
+    pub serial: Option<String>,
 }
 
 /// Who made a change, as recorded on it (§5.2): the person, the console,
@@ -53,15 +58,18 @@ pub struct By {
 impl Caller {
     pub fn by(&self) -> By {
         By {
-            person: if self.owner {
-                "owner".into()
-            } else {
-                format!("owner@{}", self.node)
+            person: match (&self.person, self.owner) {
+                (_, true) => "owner".into(),
+                (Some(p), false) => p.id.clone(),
+                (None, false) => format!("owner@{}", self.node),
             },
-            name: self.name.clone(),
+            name: match (&self.person, self.owner) {
+                (Some(p), false) => p.name.clone(),
+                _ => self.name.clone(),
+            },
             console: self.console.clone(),
             node: self.node.clone(),
-            serial: None,
+            serial: self.serial.clone(),
         }
     }
 }
@@ -89,6 +97,8 @@ pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
             format!("the owner of {node}")
         },
         node,
+        person: None,
+        serial: None,
     }
     .by()
 }
@@ -100,6 +110,36 @@ pub fn local(inner: &NodeInner) -> Caller {
         owner: true,
         node: inner.node_name(),
         name: owner_name(inner),
+        person: None,
+        serial: None,
+    }
+}
+
+/// The caller for a request over a link from `peer`: a console (then the
+/// request is served on this node) or a peer node. Who it is comes from
+/// the link's certificate (§5.2 table).
+pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
+    let mesh = inner.mesh();
+    let owner = mesh.as_ref().map(|m| m.same_owner(peer)).unwrap_or(true);
+    let person = mesh.as_ref().and_then(|m| m.person_of(peer));
+    let serial = mesh.as_ref().and_then(|m| m.serial_of(peer));
+    Caller {
+        console: console.then(|| peer.to_owned()),
+        owner,
+        node: if console {
+            inner.node_name()
+        } else {
+            peer.to_owned()
+        },
+        name: if owner {
+            owner_name(inner)
+        } else if let Some(p) = &person {
+            p.name.clone()
+        } else {
+            format!("the owner of {peer}")
+        },
+        person,
+        serial,
     }
 }
 
@@ -206,11 +246,34 @@ mod tests {
             owner: false,
             node: "mac".into(),
             name: "Ana".into(),
+            person: None,
+            serial: None,
         };
         let seen = scope(c, async { current() }).await;
         let seen = seen.unwrap();
         assert_eq!(seen.console.as_deref(), Some("console-x"));
         assert_eq!(seen.by().person, "owner@mac");
         assert!(may_forward().is_ok());
+    }
+
+    #[test]
+    fn a_named_person_is_recorded_by_id_with_the_serial() {
+        let c = Caller {
+            console: Some("console-ana".into()),
+            owner: false,
+            node: "mac".into(),
+            name: "x".into(),
+            person: Some(aspen_wire::identity::Person {
+                id: "p-ana".into(),
+                name: "Ana Ruiz".into(),
+            }),
+            serial: Some("s1".into()),
+        };
+        let b = c.by();
+        assert_eq!((b.person.as_str(), b.name.as_str()), ("p-ana", "Ana Ruiz"));
+        assert_eq!(b.serial.as_deref(), Some("s1"));
+        // The owner stays `owner`, whatever the certificate's id.
+        let o = Caller { owner: true, ..c };
+        assert_eq!(o.by().person, "owner");
     }
 }

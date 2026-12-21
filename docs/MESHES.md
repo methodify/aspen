@@ -133,6 +133,76 @@ These writes record it:
   board, a change to `edited_by` alone isn't a change.
 - Update and evacuate requests and their cancels: the event's `caller`.
 
+Each record also carries the `serial` of the certificate the request
+came over, when that certificate is version 2.
+
+### People and certificates (Part 2 T4)
+
+**Certificate version 2.** A version 2 certificate keeps the version 1
+fields and signature, so a node without Part 2 still accepts it, and adds
+a root-signed body: `{v, org, kind, name, keys, person, owner, not_before,
+not_after, serial, issuer}`. The body is the exact signed bytes, with
+`aspen-cert-v2\0` in front. `kind` (`node` or `console`) replaces the
+`console-` name prefix as how a node knows a console. `person` names who
+the certificate belongs to, and `owner` names the mesh's owner, so a node
+learns who the owner is from certificates alone.
+
+**Lifetimes.** A console certificate lasts 14 days and a node certificate
+30 days. When half its lifetime is gone, a node renews:
+
+- It asks the root node over its link (op `cert_renew`), or renews
+  locally when it holds the root key.
+- A node or console whose certificate has expired asks in its hello
+  instead (`renew` in the hello). The receiving node answers with
+  `{t: "renewed", cert}` or `{t: "renew_refused", reason}`, then closes the
+  link, and the requester links again with the new certificate.
+- A console asks in every hello while it holds version 1 or once its
+  certificate is half gone. When the certificate still stands and the
+  renewal fails, the link comes up as usual.
+
+A renewal request proves possession with the subject's own key and names
+its record (mesh, name, keys), never its current certificate, so an
+expired certificate renews like a valid one. The root refuses anything
+revoked. Its register is `people.json` and `certs.json` beside the root
+key.
+
+**Revocation notices.** A root-signed `{mesh, serial, revoked, min_cert,
+issued_at}`. `revoked` lists certificate serials and key fingerprints (the
+full SHA-256 of the signing key, which covers version 1 too). Every roster
+carries the newest notice, the highest serial wins, and each node keeps it
+in `mesh.json`. On a new notice a node checks every live link at once.
+A sweep every 15 seconds checks every link against the certificate it was
+admitted with, so a revoked or expired peer is dropped well within 60
+seconds. A hello with a revoked certificate is refused, and a revoked
+certificate is never recorded. A console's direct-call token stops working
+with its certificate.
+
+**The directory.** A root-signed `{mesh, serial, people: [{id, name,
+handle, owner}]}`, carried and kept like the notice. It's a convenience
+for showing names (**Mesh → People**); no check reads it.
+
+**Commands** (where the root key lives):
+
+| Command | What it does |
+|---|---|
+| `aspen mesh upgrade` | Makes you the owner, gives this node version 2, registers every peer on file, sets the policy to `roles`, and publishes the directory and a notice. The other nodes and consoles renew to version 2 on their own. |
+| `aspen mesh upgrade --require-v2` | Sets `min_cert: 2`, so version 1 certificates are refused everywhere. Refused while a registered subject still holds only version 1. |
+| `aspen people add "Ana Ruiz"` | Adds a person, addressed as `@person:ana`. Refused while any node of the mesh hasn't sent a roster that says it runs Part 2. |
+| `aspen people list` and `aspen people remove ana` | Lists people; removing one revokes every certificate they hold. The owner can't be removed. |
+| `aspen mesh certify <blob> --person ana` | Certifies a console for Ana. A node can belong only to the owner for now. `--kind` overrides the kind the name suggests. |
+| `aspen consoles` and `aspen consoles remove <name>` | Lists every console with its person, certificate, and last connection; removing one revokes it. |
+
+`aspen mesh peers-remove` keeps its meaning: stop dialing that peer here.
+Its certificate still stands, so to stop trusting it everywhere, use
+`consoles remove` or `people remove`.
+
+The policy `roles` behaves as `full` until role lists exist (Part 2 T5).
+Only the root node's policy is set by the upgrade.
+
+For a rig test of renewal and expiry, `ASPEN_CERT_LIFETIME_SECS` (60 or
+more) on the root node shortens the lifetime of the certificates it
+issues. It is never set in normal use.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

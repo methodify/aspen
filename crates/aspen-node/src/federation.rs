@@ -71,6 +71,16 @@ pub struct RemoteAgent {
 
 pub struct MeshState {
     pub identity: NodeIdentity,
+    /// This node's certificate in the primary mesh: `identity.cert` until
+    /// a renewal replaces it (PROPOSALS-2026-12-I Part 2 §5.4).
+    pub cert: std::sync::RwLock<Option<NodeCert>>,
+    /// Peers whose certificate stopped standing (revoked or expired)
+    /// while linked, with why: their links close at the next check.
+    pub untrusted: Mutex<HashMap<String, String>>,
+    /// node → the certificate its live link was admitted with (or a newer
+    /// one its roster carried): what the trust sweep checks, even for a
+    /// console, which is never on disk.
+    pub link_certs: Mutex<HashMap<String, NodeCert>>,
     /// Interior-mutable so `aspen mesh peers-add` / `relay` take effect in
     /// the running daemon without a restart (see Node::reload_mesh).
     pub config: std::sync::RwLock<MeshConfig>,
@@ -206,7 +216,8 @@ pub fn op_capability(op: &str) -> Capability {
         | "queue_list"
         | "changes"
         | "changes_diff"
-        | "http" => Capability::Observe,
+        | "http"
+        | "cert_renew" => Capability::Observe,
         "spawn" | "template_spawn" => Capability::Spawn,
         "adoption"
         | "node_repo_skip"
@@ -304,6 +315,9 @@ pub struct PeerHealth {
     pub last_outcome: Option<Value>,
     /// The peer holds the mesh's root key (certify happens there).
     pub has_root: Option<bool>,
+    /// The peer knows version 2 certificates (Part 2), from its roster:
+    /// `aspen people add` waits until every node does.
+    pub certs_v2: Option<bool>,
     /// Where the peer says it can be reached (from its roster).
     pub advertised: Option<Advertised>,
 }
@@ -509,6 +523,9 @@ impl MeshState {
 impl MeshState {
     pub fn new(identity: NodeIdentity, config: MeshConfig) -> Self {
         Self {
+            cert: std::sync::RwLock::new(identity.cert.clone()),
+            untrusted: Mutex::new(HashMap::new()),
+            link_certs: Mutex::new(HashMap::new()),
             identity,
             config: std::sync::RwLock::new(config),
             extra: std::sync::RwLock::new(Vec::new()),
@@ -651,13 +668,63 @@ impl MeshState {
     /// the owner's machines and any other mesh is someone else's.
     pub fn same_owner(&self, peer: &str) -> bool {
         let primary = self.mesh_name();
+        // A version 2 certificate names its person and the mesh's owner,
+        // both signed by the root (Part 2 §5.4). A version 1 certificate
+        // is the owner's when it is from the primary mesh.
+        if let Some(b) = self.peer_cert(peer).and_then(|c| c.body()) {
+            return b.org == primary
+                && b.owner.is_some()
+                && b.person.as_ref().map(|p| &p.id) == b.owner.as_ref();
+        }
         self.mesh_of_peer(peer).unwrap_or_else(|| primary.clone()) == primary
+    }
+
+    /// The person a peer's certificate names (version 2 only).
+    pub fn person_of(&self, peer: &str) -> Option<aspen_wire::identity::Person> {
+        self.peer_cert(peer)
+            .and_then(|c| c.body())
+            .and_then(|b| b.person)
+    }
+
+    /// The serial of a peer's certificate (version 2 only).
+    pub fn serial_of(&self, peer: &str) -> Option<String> {
+        self.peer_cert(peer)
+            .and_then(|c| c.body())
+            .map(|b| b.serial)
+    }
+
+    /// Whether a peer is a console: its certificate's kind, which replaces
+    /// the `console-` name prefix (§5.4); a version 1 certificate still
+    /// goes by the name.
+    pub fn is_console(&self, peer: &str) -> bool {
+        match self.peer_cert(peer) {
+            Some(c) => c.kind() == "console",
+            None => peer.starts_with("console-"),
+        }
+    }
+
+    /// This node's own certificate in the primary mesh.
+    pub fn my_cert(&self) -> Option<NodeCert> {
+        self.cert.read().unwrap().clone()
+    }
+
+    /// Whether a certificate may link here now, by its mesh's rules.
+    pub fn admits(&self, cert: &NodeCert) -> Result<()> {
+        let cfg = self
+            .configs()
+            .into_iter()
+            .find(|c| c.mesh == cert.mesh)
+            .ok_or_else(|| anyhow!("not a member of mesh {}", cert.mesh))?;
+        cfg.admits(cert)
     }
 
     pub fn allows(&self, peer: &str, cap: Capability) -> bool {
         let mesh = self.mesh_of_peer(peer).unwrap_or_else(|| self.mesh_name());
         match self.policy_of(&mesh).as_str() {
-            "full" => true,
+            // `roles` checks each project's role list (Part 2 T5); until
+            // then it is `full`, which is right while one person owns the
+            // mesh.
+            "full" | "roles" => true,
             _ => matches!(cap, Capability::Observe),
         }
     }
@@ -759,7 +826,7 @@ impl MeshState {
         out
     }
 
-    fn peer_cert(&self, node: &str) -> Option<NodeCert> {
+    pub fn peer_cert(&self, node: &str) -> Option<NodeCert> {
         // Across every mesh (MESHES.md): names are unique across them.
         self.peers()
             .into_iter()
@@ -1306,7 +1373,229 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "harness_defaults_digest": if for_primary { Some(inner.store.harness_defaults_digest()) } else { None },
         "memory": if for_primary { crate::memory::roster_digests(inner) } else { None },
         "meshes": inner.mesh().map(|m| m.mesh_names()),
+        // Part 2 (§5.1, §5.4): this node knows version 2 certificates; the
+        // newest revocation notice and directory, so they spread to every
+        // member; and its own certificate, so peers take a renewal at once.
+        "certs_v2": true,
+        "revocations": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().revocations.clone()) } else { None },
+        "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
+        "cert": if for_primary { inner.mesh().and_then(|m| m.my_cert()) } else { None },
     })
+}
+
+/// Take what a roster carries for Part 2: a newer revocation notice or
+/// directory (verified against the root; the highest serial wins), and the
+/// peer's own certificate when it renewed. A new notice is checked against
+/// every live link at once and passed on in this node's next roster.
+fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Value) {
+    let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
+    let mut changed = false;
+    let mut notice = false;
+    for (key, is_notice) in [("revocations", true), ("directory", false)] {
+        let Some(s) = payload
+            .get(key)
+            .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
+        else {
+            continue;
+        };
+        let took = {
+            let mut cfg = mesh.config.write().unwrap();
+            if is_notice {
+                cfg.take_notice(&s)
+            } else {
+                cfg.take_directory(&s)
+            }
+        };
+        match took {
+            Ok(true) => {
+                changed = true;
+                notice |= is_notice;
+                tracing::info!(peer, kind = key, "took a newer one from a roster");
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(peer, kind = key, error = %e, "ignoring one that doesn't verify")
+            }
+        }
+    }
+    if changed {
+        if let Some(f) = &files {
+            if let Ok(Some(mut disk)) = f.load_mesh() {
+                let (r, d) = {
+                    let cfg = mesh.config.read().unwrap();
+                    (cfg.revocations.clone(), cfg.directory.clone())
+                };
+                disk.revocations = r;
+                disk.directory = d;
+                if let Err(e) = f.save_mesh(&disk) {
+                    tracing::warn!(error = %e, "could not keep the notice and directory");
+                }
+            }
+        }
+        if notice {
+            trust_sweep(inner);
+        }
+        broadcast_roster(inner);
+    }
+    // The peer's own certificate, newer than the one on file.
+    if let Some(cert) = payload
+        .get("cert")
+        .and_then(|v| serde_json::from_value::<NodeCert>(v.clone()).ok())
+    {
+        let cur = mesh.peer_cert(peer);
+        let newer = cert.node == peer
+            && cur
+                .as_ref()
+                .is_some_and(|c| c.ed_public == cert.ed_public && c.x_public == cert.x_public)
+            && cur.as_ref().map(|c| (&c.root_sig, &c.v2)) != Some((&cert.root_sig, &cert.v2))
+            && mesh.admits(&cert).is_ok();
+        if newer {
+            {
+                let mut cfg = mesh.config.write().unwrap();
+                if let Some(p) = cfg.peers.iter_mut().find(|p| p.cert.node == peer) {
+                    p.cert = cert.clone();
+                }
+            }
+            if cert.kind() != "console" {
+                if let Some(f) = &files {
+                    let _ = f.add_peer(cert.clone(), None);
+                }
+            }
+            mesh.link_certs
+                .lock()
+                .unwrap()
+                .insert(peer.to_owned(), cert);
+            mesh.untrusted.lock().unwrap().remove(peer);
+        }
+    }
+}
+
+/// Serve a renewal (Part 2 §5.4): here when this node holds the root key,
+/// else passed on to the root node over its link.
+pub async fn serve_renew(
+    inner: &Arc<NodeInner>,
+    req: &aspen_wire::identity::RenewRequest,
+) -> Result<NodeCert> {
+    let files = inner
+        .data_dir
+        .as_deref()
+        .map(crate::mesh::MeshFiles::new)
+        .ok_or_else(|| anyhow!("no data folder"))?;
+    if files.load_root()?.is_some() {
+        return crate::people::renew(&files, req);
+    }
+    let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+    let root =
+        root_node(&mesh).ok_or_else(|| anyhow!("no link to the node that holds the root key"))?;
+    let v = mesh
+        .api_call(
+            &root,
+            "cert_renew",
+            "",
+            json!(req),
+            std::time::Duration::from_secs(20),
+        )
+        .await?;
+    Ok(serde_json::from_value(v)?)
+}
+
+/// The linked peer whose roster says it holds the root key.
+fn root_node(mesh: &MeshState) -> Option<String> {
+    let linked = mesh.up_peers();
+    let h = mesh.health.lock().unwrap();
+    linked
+        .into_iter()
+        .find(|p| h.get(p).and_then(|x| x.has_root) == Some(true))
+}
+
+/// Install a renewed certificate for this node: identity.json, then the
+/// live state. The roster carries it to the peers.
+pub fn install_own_cert(inner: &Arc<NodeInner>, mesh: &MeshState, cert: NodeCert) -> Result<()> {
+    let primary = mesh.mesh_name();
+    if cert.mesh != primary {
+        bail!(
+            "a certificate for mesh {}, and this node's primary is {primary}",
+            cert.mesh
+        );
+    }
+    mesh.admits(&cert)?;
+    let dir = inner
+        .data_dir
+        .as_deref()
+        .ok_or_else(|| anyhow!("no data folder"))?;
+    let files = crate::mesh::MeshFiles::new(dir);
+    let mut id = files
+        .load_identity()?
+        .ok_or_else(|| anyhow!("no identity on disk"))?;
+    id.install_cert(cert.clone())?;
+    files.save_identity(&id)?;
+    let until = cert.body().map(|b| b.not_after).unwrap_or(0);
+    *mesh.cert.write().unwrap() = Some(cert);
+    tracing::info!(until, "installed a renewed certificate");
+    let _ = inner.store.record_event(
+        crate::servicing::NODE_AGENT,
+        "cert_renewed",
+        json!({ "until": until }),
+    );
+    Ok(())
+}
+
+/// Check every live link against the certificate on file (Part 2 §5.4):
+/// a peer that is revoked, expired, or of a version the mesh no longer
+/// accepts loses its link within one link tick (5 s).
+pub fn trust_sweep(inner: &Arc<NodeInner>) {
+    let Some(mesh) = inner.mesh() else { return };
+    for peer in mesh.up_peers() {
+        let held = mesh.link_certs.lock().unwrap().get(&peer).cloned();
+        let Some(cert) = held.or_else(|| mesh.peer_cert(&peer)) else {
+            continue;
+        };
+        if let Err(e) = mesh.admits(&cert) {
+            let why = format!("{e:#}");
+            let new = mesh
+                .untrusted
+                .lock()
+                .unwrap()
+                .insert(peer.clone(), why.clone())
+                .is_none();
+            if new {
+                tracing::warn!(peer = %peer, reason = %why, "certificate no longer stands; dropping the link");
+                mesh.note(&peer, |h| {
+                    h.last_error = Some(why.clone());
+                    h.last_error_at = Some(crate::store::now_epoch());
+                });
+                let _ = inner.store.record_event(
+                    crate::servicing::NODE_AGENT,
+                    "link_untrusted",
+                    json!({ "peer": peer, "reason": why }),
+                );
+            }
+        }
+    }
+}
+
+/// Renew this node's certificate when it is due (half its lifetime
+/// gone), or when it is version 1 and the mesh has been upgraded (a
+/// directory exists). Here if this node holds the root, else over the
+/// link to the root node. An expired certificate renews in the hello.
+pub async fn renew_if_due(inner: &Arc<NodeInner>) -> Result<bool> {
+    let Some(mesh) = inner.mesh() else {
+        return Ok(false);
+    };
+    let Some(cert) = mesh.my_cert() else {
+        return Ok(false);
+    };
+    let upgraded = mesh.config.read().unwrap().directory.is_some();
+    let due = cert.due(crate::mesh::now_secs()) || (cert.version() == 1 && upgraded);
+    if !due {
+        return Ok(false);
+    }
+    let v1 = (cert.version() == 1).then(|| cert.clone());
+    let req = mesh.identity.renew_request(&cert.mesh, v1)?;
+    let new = serve_renew(inner, &req).await?;
+    install_own_cert(inner, &mesh, new)?;
+    broadcast_roster(inner);
+    Ok(true)
 }
 
 /// Push the current roster to every connected peer (spawns/exits/timer).
@@ -1355,6 +1644,12 @@ struct Hello {
     /// `hello` is the primary. The receiver picks one for a mesh it shares.
     #[serde(default)]
     certs: Vec<NodeCert>,
+    /// A renewal request (Part 2 §5.4), sent when the sender's certificate
+    /// has expired so it can't link. The receiver answers with one frame,
+    /// `{t: "renewed", cert}` or `{t: "renew_refused", reason}`, and
+    /// closes; the sender installs the certificate and links again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    renew: Option<aspen_wire::identity::RenewRequest>,
 }
 fn proto_one() -> u32 {
     1
@@ -1387,16 +1682,26 @@ pub async fn run_link(
         n.to_vec()
     };
     let my_cert = mesh
-        .identity
-        .cert
-        .clone()
+        .my_cert()
         .ok_or_else(|| anyhow!("node identity has no certificate"))?;
+    // An expired certificate can't link, so it asks for a new one in the
+    // hello instead.
+    let expired = my_cert
+        .body()
+        .is_some_and(|b| crate::mesh::now_secs() > b.not_after);
+    let renew = if expired {
+        Some(mesh.identity.renew_request(&my_cert.mesh, None)?)
+    } else {
+        None
+    };
+    let asked = renew.is_some();
     out_tx
         .send(serde_json::to_string(&Hello {
             hello: my_cert,
             nonce: my_nonce.clone(),
             proto: PROTOCOL,
             certs: mesh.identity.certs.clone(),
+            renew,
         })?)
         .map_err(|_| anyhow!("link closed before hello"))?;
 
@@ -1408,6 +1713,64 @@ pub async fn run_link(
         .map_err(|_| anyhow!("handshake timed out waiting for the peer's hello"))?
         .ok_or_else(|| anyhow!("link closed before peer hello"))?;
     let peer_hello: Hello = serde_json::from_str(&first)?;
+    // A renewal asked in the hello. A new certificate is sent back and the
+    // link closes, so the peer links again with it. When the renewal
+    // fails, a peer whose certificate still stands links as usual, and
+    // one whose certificate doesn't is told why. A console asks while it
+    // holds a version 1 certificate, which renews only on an upgraded mesh.
+    if let Some(req) = &peer_hello.renew {
+        let who = req.name.clone();
+        let stands = peer_hello.hello.node == who && mesh.admits(&peer_hello.hello).is_ok();
+        let upgraded = mesh.config.read().unwrap().directory.is_some();
+        if !stands || upgraded {
+            match serve_renew(&inner, req).await {
+                Ok(cert) => {
+                    tracing::info!(peer = %who, "renewed a certificate asked in a hello");
+                    let _ = out_tx.send(json!({ "t": "renewed", "cert": cert }).to_string());
+                    // Let the frame go out before the link closes.
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    bail!("renewed the certificate of '{who}'; it links again");
+                }
+                Err(e) if !stands => {
+                    tracing::warn!(peer = %who, error = %e, "refused a renewal asked in a hello");
+                    let _ = out_tx.send(
+                        json!({ "t": "renew_refused", "reason": format!("{e:#}") }).to_string(),
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    bail!("refused a renewal from '{who}': {e:#}");
+                }
+                Err(e) => {
+                    tracing::info!(peer = %who, error = %e, "renewal not served; linking with the current certificate")
+                }
+            }
+        }
+    }
+    // We asked for one: the next frame is the answer. A peer without Part
+    // 2 ignores the request and goes on with the handshake.
+    let mut held: Option<String> = None;
+    if asked {
+        let next = tokio::time::timeout(HANDSHAKE_TIMEOUT, in_rx.recv())
+            .await
+            .map_err(|_| anyhow!("handshake timed out waiting for a renewal"))?
+            .ok_or_else(|| anyhow!("link closed before the renewal answer"))?;
+        let v: Value = serde_json::from_str(&next).unwrap_or(Value::Null);
+        match v.get("t").and_then(|t| t.as_str()) {
+            Some("renewed") => {
+                let cert: NodeCert = serde_json::from_value(v["cert"].clone())?;
+                install_own_cert(&inner, &mesh, cert)?;
+                bail!("certificate renewed; linking again");
+            }
+            Some("renew_refused") => {
+                let why = v["reason"].as_str().unwrap_or("no reason given").to_owned();
+                mesh.note(&peer_hello.hello.node, |h| {
+                    h.last_error = Some(format!("renewal refused: {why}"));
+                    h.last_error_at = Some(crate::store::now_epoch());
+                });
+                bail!("renewal refused: {why}");
+            }
+            _ => held = Some(next),
+        }
+    }
     // Pick the peer's cert for a mesh we share (MESHES.md): the primary
     // `hello` first, then any extra; each verified against THAT mesh's
     // root. No shared mesh = no link.
@@ -1416,10 +1779,11 @@ pub async fn run_link(
     let mut chosen: Option<(NodeCert, String)> = None;
     let mut last_err: Option<anyhow::Error> = None;
     for c in &offered {
-        let Some(root) = mesh.root_for(&c.mesh) else {
+        if mesh.root_for(&c.mesh).is_none() {
             continue;
-        };
-        match c.verify_against(&root) {
+        }
+        // Signed by that mesh's root, still valid, not revoked (§5.4).
+        match mesh.admits(c) {
             Ok(()) => {
                 chosen = Some((c.clone(), c.mesh.clone()));
                 break;
@@ -1468,7 +1832,19 @@ pub async fn run_link(
     if peer_cert.node == mesh.identity.node {
         bail!("peer presented this node's own name");
     }
-    if mesh.peer_cert(&peer_cert.node).map(|c| c.ed_public) != Some(peer_cert.ed_public.clone()) {
+    // A link that comes up admitted is trusted again (a renewed cert).
+    mesh.untrusted.lock().unwrap().remove(&peer_cert.node);
+    // Record a cert not on file, or a newer one (a renewal) for the same
+    // keys. A revoked cert never gets here: `admits` refused it.
+    if mesh
+        .peer_cert(&peer_cert.node)
+        .map(|c| (c.ed_public, c.root_sig, c.v2))
+        != Some((
+            peer_cert.ed_public.clone(),
+            peer_cert.root_sig.clone(),
+            peer_cert.v2.clone(),
+        ))
+    {
         // A valid root-signed cert we don't have on file yet — typical for a
         // peer met through the relay (the join bundle only carried the
         // certifier's). Certs are public facts: record it, in memory for
@@ -1498,7 +1874,7 @@ pub async fn run_link(
         }
         // A console peer (RELAY.md §11) lives only for its link: it is
         // never a configured peer on disk.
-        if !peer_cert.node.starts_with("console-") {
+        if peer_cert.kind() != "console" {
             if let Some(dir) = inner.data_dir.as_deref() {
                 if let Err(e) = crate::mesh::MeshFiles::new(dir).add_peer(peer_cert.clone(), None) {
                     tracing::warn!(peer = %peer_cert.node, error = %e, "could not persist peer cert");
@@ -1519,10 +1895,13 @@ pub async fn run_link(
         .send(serde_json::to_string(&auth_out)?)
         .map_err(|_| anyhow!("link closed during auth"))?;
 
-    let auth_frame = tokio::time::timeout(HANDSHAKE_TIMEOUT, in_rx.recv())
-        .await
-        .map_err(|_| anyhow!("handshake timed out waiting for the peer's auth"))?
-        .ok_or_else(|| anyhow!("link closed before peer auth"))?;
+    let auth_frame = match held {
+        Some(f) => f,
+        None => tokio::time::timeout(HANDSHAKE_TIMEOUT, in_rx.recv())
+            .await
+            .map_err(|_| anyhow!("handshake timed out waiting for the peer's auth"))?
+            .ok_or_else(|| anyhow!("link closed before peer auth"))?,
+    };
     let env: SealedEnvelope = serde_json::from_str(&auth_frame)?;
     let payload: Value = serde_json::from_slice(&env.open(&mesh.identity, &peer_cert)?)?;
     if payload.get("t").and_then(|t| t.as_str()) != Some("auth")
@@ -1531,6 +1910,11 @@ pub async fn run_link(
     {
         bail!("peer failed nonce proof");
     }
+
+    mesh.link_certs
+        .lock()
+        .unwrap()
+        .insert(peer_cert.node.clone(), peer_cert.clone());
 
     // 4. Link up. Kind: a relay link announced itself as pending; anything
     // else is direct (dialed or inbound). A direct link supersedes a relay
@@ -1608,6 +1992,9 @@ pub async fn run_link(
         ours
     };
     if ours {
+        mesh.link_certs.lock().unwrap().remove(&peer);
+    }
+    if ours {
         mesh.link_kind.lock().unwrap().remove(&peer);
     }
     if !ours {
@@ -1617,7 +2004,8 @@ pub async fn run_link(
     }
     // A direct link that dropped: fall back to any relay where the peer is
     // present (lower name starts it; the peer's side does the same).
-    if kind == "direct" && mesh.identity.node.as_str() < peer.as_str() {
+    // A console always dials us (RELAY.md §11), so no fallback to one.
+    if kind == "direct" && mesh.identity.node.as_str() < peer.as_str() && !mesh.is_console(&peer) {
         // Decide before taking the sessions lock: `relay_link_allowed`
         // reads presence under that same lock (v0.43.0 held it here and
         // deadlocked every node whose direct link to a peer dropped).
@@ -1681,16 +2069,26 @@ async fn link_loop(
         // roster every 10s, so silence past LINK_SILENCE_SECS means the
         // peer is gone (laptop sleep, a relay that replaced the socket)
         // and the link must come down so the dialer tries again.
-        let frame = match tokio::time::timeout(
-            std::time::Duration::from_secs(LINK_SILENCE_SECS),
-            in_rx.recv(),
-        )
-        .await
-        {
-            Ok(Some(f)) => f,
-            Ok(None) => break,
-            Err(_) => bail!("link silent for {LINK_SILENCE_SECS}s; closing so it is redialed"),
+        // A peer whose certificate stopped standing (revoked, expired)
+        // loses its link within one tick (Part 2 §5.4: within 60 s).
+        let since = std::time::Instant::now();
+        let frame = loop {
+            if let Some(why) = mesh.untrusted.lock().unwrap().get(peer).cloned() {
+                bail!("{why}; closing the link");
+            }
+            // Taken off the map (`peers remove`, leaving the mesh): stop.
+            if !mesh.link_up(peer) {
+                bail!("link removed here; closing it");
+            }
+            match tokio::time::timeout(std::time::Duration::from_secs(5), in_rx.recv()).await {
+                Ok(f) => break f,
+                Err(_) if since.elapsed().as_secs() >= LINK_SILENCE_SECS => {
+                    bail!("link silent for {LINK_SILENCE_SECS}s; closing so it is redialed")
+                }
+                Err(_) => {}
+            }
         };
+        let Some(frame) = frame else { break };
         // A piece of a bigger frame (RELAY.md §12): wait for the rest.
         let Some(frame) = reasm.feed(frame) else {
             continue;
@@ -1723,7 +2121,7 @@ async fn link_loop(
             // every device subscribed HERE that asked for its kind — the
             // operator subscribes on the one node they talk to, and the
             // mesh brings the rest of the fleet's notices to it.
-            "notice" if !peer.starts_with("console-") => {
+            "notice" if !mesh.is_console(peer) => {
                 if let Some(n) = payload.get("notice") {
                     // The link was written on the raising node with the
                     // local name; from here that agent is `name@node`.
@@ -1841,6 +2239,8 @@ async fn link_loop(
                         .map(str::to_owned);
                     let svc = payload.get("servicing").cloned();
                     let has_root = payload.get("has_root").and_then(|b| b.as_bool());
+                    take_trust(inner, mesh, peer, &payload);
+                    let certs_v2 = payload.get("certs_v2").and_then(|b| b.as_bool()) == Some(true);
                     if let Some(ca) = payload.get("tls_ca").and_then(|c| {
                         serde_json::from_value::<aspen_wire::identity::TlsCa>(c.clone()).ok()
                     }) {
@@ -1971,6 +2371,7 @@ async fn link_loop(
                         if has_root.is_some() {
                             h.has_root = has_root;
                         }
+                        h.certs_v2 = Some(certs_v2);
                         if adv.is_some() {
                             h.advertised = adv;
                         }
@@ -2058,17 +2459,8 @@ async fn link_loop(
                     let peer_mesh = mesh.mesh_of_peer(&peer).unwrap_or_else(|| mesh.mesh_name());
                     // The caller is the peer node, speaking for its owner
                     // (PROPOSALS-2026-12-I Part 2 §5.2).
-                    let owner = mesh.same_owner(&peer);
-                    let caller = crate::caller::Caller {
-                        console: None,
-                        owner,
-                        node: peer.clone(),
-                        name: if owner {
-                            crate::caller::owner_name(&inner)
-                        } else {
-                            format!("the owner of {peer}")
-                        },
-                    };
+                    // A console's op is served here, for the console's person.
+                    let caller = crate::caller::for_peer(&inner, &peer, mesh.is_console(&peer));
                     let res = match exposure_precheck(&inner, &peer_mesh, &op, &agent, &body) {
                         Err(e) => Err(e),
                         Ok(()) => crate::caller::scope(
@@ -2591,7 +2983,8 @@ async fn serve_api_req(
             // route (the 2026-10 quality pass).
             let primary = node.inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
             let peer_mesh = node.inner.mesh().and_then(|m| m.mesh_of_peer(peer));
-            if !peer.starts_with("console-") || peer_mesh.as_deref() != Some(primary.as_str()) {
+            let console = node.inner.mesh().is_some_and(|m| m.is_console(peer));
+            if !console || peer_mesh.as_deref() != Some(primary.as_str()) {
                 return Err(anyhow!(
                     "forbidden: the http op serves consoles of this node's primary mesh only"
                 ));
@@ -3087,7 +3480,7 @@ async fn serve_api_req(
             let console = body
                 .get("console")
                 .and_then(|c| c.as_str())
-                .filter(|c| c.starts_with("console-"))
+                .filter(|c| inner.mesh().is_some_and(|m| m.is_console(c)))
                 .ok_or_else(|| anyhow!("console_token needs a console name"))?;
             let (token, expires) = node.inner.mint_console_token(console);
             let _ = node.inner.store.record_event(
@@ -3121,7 +3514,7 @@ async fn serve_api_req(
             // Nodes of this mesh ask for their leaf; a console never does
             // (the primary-mesh rule is in exposure_precheck; the 2026-10
             // quality pass).
-            if peer.starts_with("console-") {
+            if inner.mesh().is_some_and(|m| m.is_console(peer)) {
                 return Err(anyhow!("tls_csr is for member nodes"));
             }
             // A member asks the root holder for a leaf (docs/TLS.md §3): the
@@ -3510,6 +3903,17 @@ async fn serve_api_req(
         }
         "node_update_status" => Ok(crate::servicing::status_json(inner)),
         "signin_status" => Ok(crate::signin::status_json(inner)),
+        // A renewal passed on by a peer (Part 2 §5.4). The request proves
+        // itself with the subject's key; only the root node serves it.
+        "cert_renew" => {
+            let req: aspen_wire::identity::RenewRequest = serde_json::from_value(body)?;
+            let files = inner
+                .data_dir
+                .as_deref()
+                .map(crate::mesh::MeshFiles::new)
+                .ok_or_else(|| anyhow!("no data folder"))?;
+            Ok(json!(crate::people::renew(&files, &req)?))
+        }
         "move_repo_plan" => {
             let repo = body
                 .get("repo")
@@ -3778,6 +4182,31 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(10)).await;
                 broadcast_roster(&inner2);
+            }
+        });
+        // Certificates (Part 2 §5.4): live links checked every 15 s, so a
+        // revoked or expired peer is dropped well within 60 s; this node's
+        // own certificate renewed once it is due (checked on the same tick,
+        // which costs nothing until then).
+        let inner3 = inner.clone();
+        tokio::spawn(async move {
+            // After a failed renewal, wait 10 minutes before the next try.
+            let mut wait: u32 = 0;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                trust_sweep(&inner3);
+                if wait > 0 {
+                    wait -= 1;
+                    continue;
+                }
+                match renew_if_due(&inner3).await {
+                    Ok(true) => tracing::info!("certificate renewed"),
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %e, "certificate renewal failed; trying again in 10 minutes");
+                        wait = 40;
+                    }
+                }
             }
         });
     }
@@ -4728,6 +5157,8 @@ mod capability_tests {
             relays: vec![],
             policy: policy.map(str::to_owned),
             tls_ca: None,
+            revocations: None,
+            directory: None,
         };
         let st = MeshState::new(me, cfg("home", None));
         st.extra.write().unwrap().push(cfg("work", None));
@@ -4763,6 +5194,8 @@ mod capability_tests {
                 relays: vec![],
                 policy: None,
                 tls_ca: None,
+                revocations: None,
+                directory: None,
             },
         );
         let relay = "wss://r/relay";
@@ -4823,6 +5256,8 @@ mod capability_tests {
             relays: vec![],
             policy: None,
             tls_ca: None,
+            revocations: None,
+            directory: None,
         };
         let st = MeshState::new(me, cfg);
         st.extra.write().unwrap().push(MeshConfig {
@@ -4836,6 +5271,8 @@ mod capability_tests {
             relays: vec![],
             policy: None,
             tls_ca: None,
+            revocations: None,
+            directory: None,
         });
         assert_eq!(st.mesh_of_peer("w1").as_deref(), Some("work"));
         assert_eq!(st.policy_of("work"), "observe");

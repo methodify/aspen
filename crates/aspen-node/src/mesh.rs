@@ -46,9 +46,65 @@ pub struct MeshConfig {
     /// against `root_public` before it is kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_ca: Option<aspen_wire::identity::TlsCa>,
+    /// The newest root-signed revocation notice (PROPOSALS-2026-12-I Part 2
+    /// §5.4), learned from rosters and verified before it is kept. The
+    /// highest serial wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocations: Option<aspen_wire::identity::Signed>,
+    /// The newest root-signed directory of people (§5.1): a convenience
+    /// for showing names. No check reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<aspen_wire::identity::Signed>,
 }
 
 impl MeshConfig {
+    /// The revocation notice in force, if any (verified when it was kept).
+    pub fn notice(&self) -> Option<aspen_wire::identity::Notice> {
+        self.revocations.as_ref().and_then(|s| s.peek())
+    }
+
+    /// The directory, if any (verified when it was kept).
+    pub fn directory(&self) -> Option<aspen_wire::identity::Directory> {
+        self.directory.as_ref().and_then(|s| s.peek())
+    }
+
+    /// Whether `cert` may link here now: signed by this mesh's root (both
+    /// versions), within its validity, not revoked, and of a version the
+    /// mesh still accepts.
+    pub fn admits(&self, cert: &NodeCert) -> Result<()> {
+        cert.verify_against(&self.root_public)?;
+        cert.standing(now_secs(), self.notice().as_ref())
+    }
+
+    /// Keep a newer revocation notice: verified, for this mesh, with a
+    /// higher serial than the one held. Returns whether it was kept.
+    pub fn take_notice(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
+        let n: aspen_wire::identity::Notice =
+            s.open(aspen_wire::identity::NOTICE_CTX, &self.root_public)?;
+        if n.mesh != self.mesh {
+            bail!("a notice for mesh {}, not {}", n.mesh, self.mesh);
+        }
+        if self.notice().is_some_and(|cur| cur.serial >= n.serial) {
+            return Ok(false);
+        }
+        self.revocations = Some(s.clone());
+        Ok(true)
+    }
+
+    /// Keep a newer directory, the same way.
+    pub fn take_directory(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
+        let d: aspen_wire::identity::Directory =
+            s.open(aspen_wire::identity::DIRECTORY_CTX, &self.root_public)?;
+        if d.mesh != self.mesh {
+            bail!("a directory for mesh {}, not {}", d.mesh, self.mesh);
+        }
+        if self.directory().is_some_and(|cur| cur.serial >= d.serial) {
+            return Ok(false);
+        }
+        self.directory = Some(s.clone());
+        Ok(true)
+    }
+
     pub fn policy_or(&self, default: &str) -> String {
         self.policy.clone().unwrap_or_else(|| default.to_owned())
     }
@@ -321,8 +377,8 @@ impl MeshFiles {
 
     /// Set what peers of a mesh may do here.
     pub fn set_policy(&self, mesh: &str, policy: &str) -> Result<()> {
-        if !matches!(policy, "full" | "observe") {
-            bail!("policy must be full|observe, not {policy:?}");
+        if !matches!(policy, "full" | "observe" | "roles") {
+            bail!("policy must be full|observe|roles, not {policy:?}");
         }
         if let Some(mut m) = self.load_mesh()? {
             if m.mesh == mesh {
@@ -384,6 +440,13 @@ fn verified(m: &MeshConfig) -> Vec<PeerConfig> {
         }
     }
     out
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {

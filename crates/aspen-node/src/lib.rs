@@ -27,6 +27,7 @@ pub mod migrate;
 pub mod node;
 pub mod notify;
 pub mod pending;
+pub mod people;
 pub mod permit;
 pub mod pins;
 pub mod plugins;

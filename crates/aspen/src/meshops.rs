@@ -62,6 +62,8 @@ pub fn init(files: &MeshFiles, mesh: &str, node_name: &str) -> Result<Done> {
         relays: vec![],
         policy: None,
         tls_ca: None,
+        revocations: None,
+        directory: None,
     })?;
     let blob = identity::to_blob("cert", id.cert.as_ref().unwrap())?;
     Ok(done(
@@ -138,6 +140,20 @@ pub fn enroll(files: &MeshFiles, node_name: &str) -> Result<Done> {
 
 /// Turn an enroll blob into a join bundle (needs the root key here).
 pub fn certify(files: &MeshFiles, blob: &str, url: Option<&str>) -> Result<Done> {
+    certify_as(files, blob, url, None, None)
+}
+
+/// `certify` with a kind and a person (PROPOSALS-2026-12-I Part 2 §5.1).
+/// On an upgraded mesh the certificate is version 2: `kind` defaults to
+/// `console` for a `console-` name, else `node`, and `person` (a handle)
+/// to the owner. Before the upgrade both must be left out.
+pub fn certify_as(
+    files: &MeshFiles,
+    blob: &str,
+    url: Option<&str>,
+    kind: Option<&str>,
+    person: Option<&str>,
+) -> Result<Done> {
     let root = files
         .load_root()?
         .ok_or_else(|| anyhow!("no root key here — run this on the mesh's root node"))?;
@@ -160,8 +176,27 @@ pub fn certify(files: &MeshFiles, blob: &str, url: Option<&str>) -> Result<Done>
             req.node
         );
     }
-    let cert = root.certify(&req)?;
-    files.add_peer(cert.clone(), None).ok(); // register them here too (inbound-only)
+    let upgraded = aspen_node::people::upgraded(&files.data_dir);
+    let cert = if upgraded {
+        let kind = kind.map(str::to_owned).unwrap_or_else(|| {
+            if req.node.starts_with("console-") {
+                "console".into()
+            } else {
+                "node".into()
+            }
+        });
+        aspen_node::people::issue(files, &req, &kind, person)?
+    } else {
+        if kind.is_some() || person.is_some() {
+            bail!("--kind and --person need an upgraded mesh: run `aspen mesh upgrade` first");
+        }
+        root.certify(&req)?
+    };
+    // Register them here too (inbound-only). A console lives only for its
+    // link, so it isn't kept as a peer.
+    if cert.kind() != "console" {
+        files.add_peer(cert.clone(), None).ok();
+    }
     let me = files
         .load_identity()?
         .and_then(|id| id.cert)
@@ -228,6 +263,8 @@ pub fn join_with_policy(files: &MeshFiles, blob: &str, policy: Option<&str>) -> 
             relays: vec![],
             policy: None,
             tls_ca: None,
+            revocations: None,
+            directory: None,
         })?;
     }
     let mut summary = format!("joined mesh '{}' as node '{}'", cert.mesh, cert.node);
@@ -280,8 +317,8 @@ fn join_extra(
         }
     }
     let policy = match policy {
-        Some(p) if matches!(p, "full" | "observe") => Some(p.to_owned()),
-        Some(p) => bail!("policy must be full|observe, not {p:?}"),
+        Some(p) if matches!(p, "full" | "observe" | "roles") => Some(p.to_owned()),
+        Some(p) => bail!("policy must be full|observe|roles, not {p:?}"),
         None => Some("observe".to_owned()),
     };
     id.install_extra_cert(cert.clone())?;
@@ -294,6 +331,8 @@ fn join_extra(
         relays: vec![],
         policy: policy.clone(),
         tls_ca: None,
+        revocations: None,
+        directory: None,
     };
     let mut summary = format!(
         "joined a SECOND mesh '{}' as '{}' (policy {}); existing repos stay in '{}', new ones are exposed to no mesh until you say",

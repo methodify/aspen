@@ -2,6 +2,27 @@
 // relative, so the same bundle works via the vite dev proxy and when served
 // by the node itself.
 
+/** GET /api/mesh/people (PROPOSALS-2026-12-I Part 2 §5.1). */
+export interface MeshPeople {
+  upgraded: boolean;
+  root_here?: boolean;
+  people: { id: string; name: string; handle: string; owner: boolean }[];
+  consoles: {
+    name: string;
+    person: string;
+    person_name: string | null;
+    serial: string;
+    not_after: number;
+    revoked: boolean;
+    linked: boolean;
+    last_up: number | null;
+  }[];
+  notice_serial?: number | null;
+  min_cert?: number;
+  my_cert_version?: number | null;
+  without_part2: string[];
+}
+
 export interface NodeInfo {
   node: string;
   version: string;
@@ -2520,6 +2541,7 @@ export const api = {
   /** Each node's machine: CPU, load, memory and busiest programs, the
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
+  meshPeople: () => request<MeshPeople>("/api/mesh/people"),
   /** Move an agent to another repo on its node (PROPOSALS-2026-12-I §I4). */
   moveRepoPlan: (name: string, q: URLSearchParams) =>
     request<{ plan: { from: string; to: string; old_repo: string; new_repo: string; harness: string; memory_files: number; dirty: number; live: boolean; warnings: string[]; blockers: string[] } }>(

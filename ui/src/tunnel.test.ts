@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fragmentFrame, Tunnel } from "./tunnel";
+import { certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -57,5 +57,24 @@ describe("waiting for the link", () => {
     await check;
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+});
+
+describe("certificate renewal (Part 2 §5.4)", () => {
+  const body = (nb: number, na: number) => ({
+    v2: { payload: btoa(JSON.stringify({ kind: "console", not_before: nb, not_after: na, serial: "s1" })), issuer: "root:x", sig: "" },
+  });
+  const base = { mesh: "m", node: "console-a", ed_public: "", x_public: "", root_public: "", root_sig: "" };
+  it("reads a version 2 body and leaves version 1 alone", () => {
+    expect(certBody({ ...base, ...body(100, 200) })?.serial).toBe("s1");
+    expect(certBody(base)).toBeNull();
+  });
+  it("asks at half life, and always for version 1", () => {
+    const c = { ...base, ...body(1000, 2000) };
+    expect(wantsRenewal(c, 1400)).toBe(false);
+    expect(wantsRenewal(c, 1500)).toBe(true);
+    expect(wantsRenewal(c, 5000)).toBe(true);
+    expect(wantsRenewal(base, 0)).toBe(true);
+    expect(wantsRenewal(null)).toBe(false);
   });
 });

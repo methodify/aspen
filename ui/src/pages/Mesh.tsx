@@ -10,10 +10,11 @@ import { usePoll } from "../hooks";
 import { PageHeader, Tabs } from "../pageHead";
 import MeshMap from "./MeshMap";
 import MeshMachines from "./MeshMachines";
+import MeshPeople from "./MeshPeople";
 import MeshList, { MeshSetup, type MeshDialog } from "./Library";
 import "./mesh.css";
 
-type View = "list" | "map" | "machines" | "setup";
+type View = "list" | "map" | "machines" | "people" | "setup";
 
 export default function Mesh() {
   const [params, setParams] = useSearchParams();
@@ -21,7 +22,7 @@ export default function Mesh() {
   // The list is where the work happens; the map is the picture. List first.
   // The nodes moved to Setup, so an old `?view=list#nodes` link lands there.
   const raw = params.get("view");
-  const view: View = raw === "map" ? "map" : raw === "machines" ? "machines" : raw === "setup" || location.hash === "#nodes" ? "setup" : "list";
+  const view: View = raw === "map" ? "map" : raw === "machines" ? "machines" : raw === "people" ? "people" : raw === "setup" || location.hash === "#nodes" ? "setup" : "list";
   const setView = (v: View) => setParams(v === "list" ? {} : { view: v });
   const [dialog, setDialog] = useState<MeshDialog>(null);
 
@@ -77,6 +78,7 @@ export default function Mesh() {
               { id: "list", label: "List", title: "Repositories by node" },
               { id: "map", label: "Map", title: "Nodes, repositories, agents, and the links between them, drawn" },
               { id: "machines", label: "Machines", title: "What the machine under each node is doing: CPU, load, memory, and the busiest programs" },
+              { id: "people", label: "People", title: "Who is on this mesh, and the consoles certified for them" },
               { id: "setup", label: "Setup", title: "Membership, nodes and updates, runtime defaults, and links" },
             ]}
           />
@@ -102,6 +104,8 @@ export default function Mesh() {
         <MeshMap />
       ) : view === "machines" ? (
         <MeshMachines />
+      ) : view === "people" ? (
+        <MeshPeople />
       ) : view === "setup" ? (
         <MeshSetup />
       ) : (

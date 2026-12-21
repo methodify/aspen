@@ -305,7 +305,12 @@ pub struct NodeInner {
     /// Console tokens (TLS.md §8): token → (console name, expires at
     /// epoch). Minted only for a console that proved itself over a sealed
     /// link; lets that console call this node directly over https.
-    pub console_tokens: Mutex<HashMap<String, (String, f64)>>,
+    /// Direct-call tokens: token → (console, expires, the console's
+    /// certificate when the token was minted, checked on every use so a
+    /// revoked console's token stops working at once).
+    #[allow(clippy::type_complexity)]
+    pub console_tokens:
+        Mutex<HashMap<String, (String, f64, Option<aspen_wire::identity::NodeCert>)>>,
 }
 
 /// (method, path, body, headers) → `{status, content_type, body|body_b64}`.
@@ -508,19 +513,35 @@ impl NodeInner {
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut bytes);
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let expires = crate::store::now_epoch() + CONSOLE_TOKEN_SECS;
+        let cert = self.mesh().and_then(|m| m.peer_cert(console));
         let mut m = self.console_tokens.lock().unwrap();
         let now = crate::store::now_epoch();
-        m.retain(|_, (_, exp)| *exp > now);
-        m.insert(token.clone(), (console.to_owned(), expires));
+        m.retain(|_, (_, exp, _)| *exp > now);
+        m.insert(token.clone(), (console.to_owned(), expires, cert));
         (token, expires)
     }
 
-    /// The console a live token belongs to, if any.
+    /// The console a live token belongs to, if any. A console whose
+    /// certificate no longer stands (revoked, expired) has none.
     pub fn console_for_token(&self, token: &str) -> Option<String> {
-        let m = self.console_tokens.lock().unwrap();
-        m.get(token)
-            .filter(|(_, exp)| *exp > crate::store::now_epoch())
-            .map(|(c, _)| c.clone())
+        let (console, cert) = {
+            let m = self.console_tokens.lock().unwrap();
+            m.get(token)
+                .filter(|(_, exp, _)| *exp > crate::store::now_epoch())
+                .map(|(c, _, cert)| (c.clone(), cert.clone()))?
+        };
+        if let Some(mesh) = self.mesh() {
+            if mesh.untrusted.lock().unwrap().contains_key(&console) {
+                return None;
+            }
+            if let Some(c) = cert.or_else(|| mesh.peer_cert(&console)) {
+                if mesh.admits(&c).is_err() {
+                    self.console_tokens.lock().unwrap().remove(token);
+                    return None;
+                }
+            }
+        }
+        Some(console)
     }
 
     /// The adapter for a harness (claude always; codex when built in).
@@ -1683,6 +1704,18 @@ impl Node {
         let summary;
         if let Some(mesh) = self.inner.mesh() {
             let mut cur = mesh.config.write().unwrap();
+            // A console lives only for its link and is never on disk: a
+            // linked one stays a peer across the reload.
+            let up = mesh.up_peers();
+            for p in cur
+                .peers
+                .iter()
+                .filter(|p| p.cert.kind() == "console" && up.contains(&p.cert.node))
+            {
+                if !config.peers.iter().any(|q| q.cert.node == p.cert.node) {
+                    config.peers.push(p.clone());
+                }
+            }
             let before = cur.peers.len();
             let gone: Vec<String> = cur
                 .peers
@@ -1723,6 +1756,16 @@ impl Node {
             *self.inner.mesh.write().unwrap() = Some(Arc::new(state));
             summary = format!("joined mesh '{name}' live: {peers} peer(s)");
         }
+        // A renewed or upgraded certificate on disk (`aspen mesh upgrade`)
+        // replaces the live one, and a new revocation notice is checked
+        // against every link at once and sent on (Part 2 §5.4).
+        if let Some(mesh) = self.inner.mesh() {
+            if let Some(c) = files.load_identity()?.and_then(|i| i.cert) {
+                *mesh.cert.write().unwrap() = Some(c);
+            }
+        }
+        crate::federation::trust_sweep(&self.inner);
+        crate::federation::broadcast_roster(&self.inner);
         pin_exposure_on_first_extra(&self.inner);
         crate::federation::ensure_dialers(self.inner.clone());
         Ok(summary)

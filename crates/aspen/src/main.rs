@@ -186,6 +186,17 @@ enum Command {
         #[command(subcommand)]
         command: MeshCommand,
     },
+    /// People on this mesh (run where the root key lives).
+    People {
+        #[command(subcommand)]
+        command: PeopleCommand,
+    },
+    /// Every console certified on this mesh, its person, and when it last
+    /// connected; `remove <name>` revokes one (run where the root key lives).
+    Consoles {
+        #[command(subcommand)]
+        command: Option<ConsolesCommand>,
+    },
     /// TLS: the mesh certificate authority, this node's certificate, and
     /// trusting the mesh CA on this computer (docs/TLS.md).
     Tls {
@@ -407,6 +418,23 @@ enum TlsCommand {
 }
 
 #[derive(Subcommand)]
+enum PeopleCommand {
+    /// Add a person: prints their id and handle. Refused while any node
+    /// runs a version without Part 2.
+    Add { name: String },
+    /// List the people.
+    List,
+    /// Remove a person and revoke every certificate they hold.
+    Remove { handle: String },
+}
+
+#[derive(Subcommand)]
+enum ConsolesCommand {
+    /// Revoke a console: every node drops it within 60 seconds.
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
 enum MeshCommand {
     /// Create a new mesh here: root key + this node's certified identity.
     Init {
@@ -427,6 +455,14 @@ enum MeshCommand {
     /// (the cert plus this node's cert/URL/relay so `join` wires the link).
     Certify {
         blob: String,
+        /// On an upgraded mesh: whose it is, by handle (`ana`). Default:
+        /// you, the owner. Another person can have consoles, not nodes.
+        #[arg(long)]
+        person: Option<String>,
+        /// On an upgraded mesh: node | console. Default: console for a
+        /// `console-` name, else node.
+        #[arg(long)]
+        kind: Option<String>,
         /// How the joining node reaches THIS node, e.g.
         /// ws://host:7420/api/federation/ws. Omit if this node will dial
         /// the joiner instead (then add it with `peers-add --url` here).
@@ -460,9 +496,24 @@ enum MeshCommand {
         #[arg(long)]
         url: Option<String>,
     },
-    /// Forget a peer (stop dialing/accepting it here). Its cert is not
-    /// revoked — remove it on every node that lists it.
+    /// Forget a peer here: stop dialing it. Its certificate still stands,
+    /// so it can link again. To stop trusting it on every node, use
+    /// `aspen consoles remove` for a console or `aspen people remove` for
+    /// a person.
     PeersRemove { node: String },
+    /// Once, where the root key lives: make you the owner, re-issue this
+    /// node's certificate as version 2 (the others renew to it), and set
+    /// the policy to roles (PROPOSALS-2026-12-I Part 2).
+    Upgrade {
+        /// Your name as people see it. Default: `aspen config owner-name`,
+        /// else git's user.name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Later, once every node and console holds version 2: refuse
+        /// version 1 certificates everywhere.
+        #[arg(long)]
+        require_v2: bool,
+    },
     /// Leave the mesh: drop membership and this node's cert; keep the
     /// keypair for a future enroll.
     Leave {
@@ -990,6 +1041,8 @@ async fn cli_main() -> Result<()> {
             BusCommand::Log { lines } => bus_log(&cli.data_dir, lines),
         },
         Command::Mesh { command } => mesh_command(&cli.data_dir, command),
+        Command::People { command } => people_command(&cli.data_dir, command),
+        Command::Consoles { command } => consoles_command(&cli.data_dir, command),
         Command::Tls { command } => tls_command(&cli.data_dir, command),
         Command::Move {
             agent,
@@ -2645,6 +2698,157 @@ fn tls_command(data_dir: &std::path::Path, cmd: TlsCommand) -> Result<()> {
     }
 }
 
+fn git_user_name() -> Option<String> {
+    let out = aspen_node::gitstate::quiet_command("git")
+        .args(["config", "--global", "user.name"])
+        .output()
+        .ok()?;
+    let n = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (out.status.success() && !n.is_empty()).then_some(n)
+}
+
+fn local_api_get(data_dir: &std::path::Path, path: &str) -> Result<serde_json::Value> {
+    let state = read_daemon_state(data_dir)
+        .ok_or_else(|| anyhow::anyhow!("no running daemon (start it with `aspen up -d`)"))?;
+    let listen = state["listen"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("daemon state has no listen address"))?;
+    let req = crate::status::with_token(
+        ureq::get(&format!("http://{}{}", dial_addr(listen), path))
+            .timeout(std::time::Duration::from_secs(10)),
+        data_dir,
+    );
+    Ok(req.call()?.into_json::<serde_json::Value>()?)
+}
+
+/// `aspen people …` (PROPOSALS-2026-12-I Part 2 §5.1).
+fn people_command(data_dir: &std::path::Path, cmd: PeopleCommand) -> Result<()> {
+    let files = aspen_node::mesh::MeshFiles::new(data_dir);
+    match cmd {
+        PeopleCommand::Add { name } => {
+            // The daemon adds them: it knows which nodes run Part 2.
+            let v = local_api_post(
+                data_dir,
+                "/api/mesh/people",
+                serde_json::json!({ "name": name }),
+                30,
+            )?;
+            println!(
+                "added {} — id {}, handle {} (address: @person:{})",
+                v["name"].as_str().unwrap_or(""),
+                v["id"].as_str().unwrap_or(""),
+                v["handle"].as_str().unwrap_or(""),
+                v["handle"].as_str().unwrap_or("")
+            );
+            println!(
+                "To give them a console: aspen mesh certify <their enroll blob> --person {}",
+                v["handle"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        PeopleCommand::List => {
+            let reg = aspen_node::people::load(data_dir);
+            if reg.owner.is_none() {
+                anyhow::bail!("this mesh hasn't been upgraded here (run `aspen mesh upgrade` where the root key lives)");
+            }
+            let certs = aspen_node::people::load_certs(data_dir);
+            for p in reg.people.iter().filter(|p| p.removed_at.is_none()) {
+                let held: Vec<String> = certs
+                    .iter()
+                    .filter(|c| c.person == p.id && c.revoked_at.is_none())
+                    .map(|c| format!("{} ({})", c.name, c.kind))
+                    .collect();
+                println!(
+                    "{:<12} {:<24} {}{}",
+                    p.handle,
+                    p.name,
+                    if reg.owner.as_deref() == Some(p.id.as_str()) {
+                        "owner · "
+                    } else {
+                        ""
+                    },
+                    if held.is_empty() {
+                        "no certificates".to_string()
+                    } else {
+                        held.join(", ")
+                    }
+                );
+            }
+            Ok(())
+        }
+        PeopleCommand::Remove { handle } => {
+            let (p, names) = aspen_node::people::remove(&files, &handle)?;
+            println!(
+                "removed {} (@person:{}); revoked {}",
+                p.name,
+                p.handle,
+                if names.is_empty() {
+                    "nothing (they held no certificates)".to_string()
+                } else {
+                    names.join(", ")
+                }
+            );
+            notify_daemon_reload(data_dir);
+            Ok(())
+        }
+    }
+}
+
+/// `aspen consoles [remove <name>]` (§5.1; closes D-5 as far as Part 2
+/// needs, and D-8: a console certified for an observer).
+fn consoles_command(data_dir: &std::path::Path, cmd: Option<ConsolesCommand>) -> Result<()> {
+    let files = aspen_node::mesh::MeshFiles::new(data_dir);
+    match cmd {
+        Some(ConsolesCommand::Remove { name }) => {
+            let names = aspen_node::people::remove_console(&files, &name)?;
+            println!("revoked {names}; every online node drops it within 60 seconds");
+            notify_daemon_reload(data_dir);
+            Ok(())
+        }
+        None => {
+            if files.load_root()?.is_none() {
+                anyhow::bail!("no root key here — run this where the mesh's root key lives");
+            }
+            let reg = aspen_node::people::load(data_dir);
+            let live = local_api_get(data_dir, "/api/mesh/people").ok();
+            let consoles = aspen_node::people::consoles(data_dir);
+            if consoles.is_empty() {
+                println!("no consoles with a version 2 certificate yet");
+            }
+            for c in consoles {
+                let who = reg
+                    .person(&c.person)
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "?".into());
+                let seen = live
+                    .as_ref()
+                    .and_then(|v| v["consoles"].as_array().cloned())
+                    .and_then(|a| a.into_iter().find(|x| x["name"] == c.name.as_str()))
+                    .map(|x| {
+                        if x["linked"].as_bool() == Some(true) {
+                            "connected now".to_string()
+                        } else {
+                            x["last_up"]
+                                .as_f64()
+                                .map(|t| format!("last connected {}", relative(t)))
+                                .unwrap_or_else(|| "not seen by this node".into())
+                        }
+                    })
+                    .unwrap_or_else(|| "daemon not running".into());
+                let state = if c.revoked_at.is_some() {
+                    "revoked".to_string()
+                } else if c.serial.is_empty() {
+                    "version 1 until it connects".to_string()
+                } else {
+                    format!("valid until {}", fmt_day(Some(c.not_after as i64)))
+                };
+                println!("{:<28} {:<20} {:<26} {}", c.name, who, state, seen);
+            }
+            Ok(())
+        }
+    }
+}
+
 fn mesh_command(data_dir: &std::path::Path, cmd: MeshCommand) -> Result<()> {
     use aspen_node::mesh::MeshFiles;
     use aspen_wire::identity;
@@ -2715,8 +2919,39 @@ fn mesh_command(data_dir: &std::path::Path, cmd: MeshCommand) -> Result<()> {
             println!("{}:\n{}", d.summary, d.artifact.unwrap_or_default());
             Ok(())
         }
-        MeshCommand::Certify { blob, url } => {
-            let d = meshops::certify(&files, &blob, url.as_deref())?;
+        MeshCommand::Upgrade {
+            require_v2: true, ..
+        } => {
+            println!("{}", aspen_node::people::require_v2(&files)?);
+            notify_daemon_reload(data_dir);
+            Ok(())
+        }
+        MeshCommand::Upgrade { name, .. } => {
+            let name = name
+                .or_else(|| aspen_node::settings::load(data_dir).owner_name)
+                .filter(|n| !n.trim().is_empty())
+                .or_else(git_user_name)
+                .ok_or_else(|| {
+                    anyhow::anyhow!("give your name: aspen mesh upgrade --name \"Your Name\"")
+                })?;
+            let summary = aspen_node::people::upgrade(&files, &name)?;
+            println!("{summary}");
+            notify_daemon_reload(data_dir);
+            Ok(())
+        }
+        MeshCommand::Certify {
+            blob,
+            url,
+            person,
+            kind,
+        } => {
+            let d = meshops::certify_as(
+                &files,
+                &blob,
+                url.as_deref(),
+                kind.as_deref(),
+                person.as_deref(),
+            )?;
             println!("{}\n\n{}", d.summary, d.artifact.unwrap_or_default());
             notify_daemon_reload(data_dir);
             Ok(())

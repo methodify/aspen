@@ -848,6 +848,8 @@ mod tests {
                 relays: vec![],
                 policy: None,
                 tls_ca: None,
+                revocations: None,
+                directory: None,
             })
             .unwrap();
         let ca = ca_ensure(&files, &[]).unwrap();

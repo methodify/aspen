@@ -26,6 +26,17 @@ export interface NodeCert {
   x_public: string;
   root_public: string;
   root_sig: string;
+  /** Version 2 (PROPOSALS-2026-12-I Part 2 §5.4): the root-signed body. */
+  v2?: { payload: string; issuer: string; sig: string } | null;
+}
+
+/** The parts of a version 2 body the console reads. */
+export interface CertBody {
+  kind: string;
+  not_before: number;
+  not_after: number;
+  serial: string;
+  person?: { id: string; name: string } | null;
 }
 
 export interface ConsoleIdentity {
@@ -170,6 +181,47 @@ export function verifyCert(c: NodeCert, rootPublic: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The version 2 body of a certificate, unverified (the node verifies
+ *  every certificate it is shown); null for version 1. */
+export function certBody(c: NodeCert | null | undefined): CertBody | null {
+  if (!c?.v2) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(b64d(c.v2.payload))) as CertBody;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether to ask for a new certificate in the next hello: a version 1
+ *  certificate (it renews to version 2 once the mesh is upgraded; until
+ *  then the node links as usual), or a version 2 one with half its
+ *  lifetime or less left. */
+export function wantsRenewal(c: NodeCert | null | undefined, nowSecs = Date.now() / 1000): boolean {
+  if (!c) return false;
+  const b = certBody(c);
+  if (!b) return true;
+  return nowSecs >= b.not_before + (b.not_after - b.not_before) / 2;
+}
+
+/** A renewal request: proves possession with the console's own key and
+ *  names its record (mesh, name, keys), so an expired certificate renews
+ *  too. A version 1 certificate rides along for the root's first record. */
+export function renewRequest(id: ConsoleIdentity, nowSecs = Math.floor(Date.now() / 1000)) {
+  const mesh = id.cert!.mesh;
+  const at = new Uint8Array(8);
+  new DataView(at.buffer).setBigUint64(0, BigInt(nowSecs));
+  const bytes = cat(te.encode("aspen-renew-v1\0"), te.encode(mesh), Z, te.encode(id.node), Z, b64d(id.ed_public), b64d(id.x_public), at);
+  return {
+    mesh,
+    name: id.node,
+    ed_public: id.ed_public,
+    x_public: id.x_public,
+    at: nowSecs,
+    ...(id.cert && !id.cert.v2 ? { v1: id.cert } : {}),
+    sig: b64e(ed25519.sign(bytes, b64d(id.ed_secret))),
+  };
 }
 
 /** Install `aspen:bundle:…` (preferred: carries the certifier's cert and
@@ -853,6 +905,31 @@ export class Tunnel {
             this.set("linking");
             return;
           }
+          // A renewal answer (Part 2 §5.4), in the clear: the node closes
+          // the link after it, and the console links again.
+          if (phase === "auth" && data.startsWith('{"t":"renew')) {
+            const m = JSON.parse(data) as { t: string; cert?: NodeCert; reason?: string };
+            if (m.t === "renewed" && m.cert) {
+              const c = m.cert;
+              if (c.node === id.node && c.ed_public === id.ed_public && c.x_public === id.x_public && verifyCert(c, cert.root_public)) {
+                id.cert = c;
+                this.id = id;
+                saveIdentity(id);
+                this.set("linking", "certificate renewed; connecting again");
+                // The node closes its side; say hello again with the new one.
+                phase = "hello";
+                this.target = null;
+                window.setTimeout(() => {
+                  if (this.ws === ws && phase === "hello" && !this.target) this.sendHello();
+                }, 1500);
+              } else {
+                this.set("down", "the node sent a certificate for someone else; not installed");
+              }
+            } else {
+              this.set("down", `the node refused to renew this console's certificate: ${m.reason ?? "no reason given"}`);
+            }
+            return;
+          }
           if (!this.target) return;
           let payload: Record<string, unknown>;
           try {
@@ -925,7 +1002,13 @@ export class Tunnel {
     if (!this.ws || !this.id?.cert) return;
     const nonce = crypto.getRandomValues(new Uint8Array(32));
     this.myNonce = b64e(nonce);
-    const hello = { hello: this.id.cert, nonce: this.myNonce, proto: 1, certs: [] };
+    const hello = {
+      hello: this.id.cert,
+      nonce: this.myNonce,
+      proto: 1,
+      certs: [],
+      ...(wantsRenewal(this.id.cert) ? { renew: renewRequest(this.id) } : {}),
+    };
     this.ws.send(JSON.stringify({ t: "route", to: this.config.node, data: JSON.stringify(hello) }));
     this.set("linking");
   }

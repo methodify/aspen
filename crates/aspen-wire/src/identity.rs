@@ -27,6 +27,240 @@ fn cert_signing_bytes(mesh: &str, node: &str, ed_pub: &[u8], x_pub: &[u8]) -> Ve
     v
 }
 
+// ------------------------------------------------- certificate version 2
+//
+// PROPOSALS-2026-12-I Part 2 §5.4 and 2026-12-I-formats-certificates-and-
+// role-lists.md. A version 2 certificate is the version 1 fields plus a
+// signed document: the exact bytes, the issuer, and the signature, with a
+// context string in front of the bytes so one kind of document can never
+// be taken for another. Parse only after verifying. The root still signs
+// the version 1 bytes too, so a node without Part 2 keeps accepting it.
+
+/// Context strings for the documents the root signs.
+pub const CERT_V2_CTX: &[u8] = b"aspen-cert-v2\0";
+pub const NOTICE_CTX: &[u8] = b"aspen-revoke-v1\0";
+pub const DIRECTORY_CTX: &[u8] = b"aspen-directory-v1\0";
+pub const RENEW_CTX: &[u8] = b"aspen-renew-v1\0";
+
+/// How far `not_before` is set back, for clocks that differ.
+pub const CLOCK_SLACK: u64 = 300;
+
+/// Lifetimes on a personal mesh (§5.4), in seconds.
+pub const CONSOLE_LIFETIME: u64 = 14 * 86400;
+pub const NODE_LIFETIME: u64 = 30 * 86400;
+
+/// The full SHA-256 of a public key, hex: what a revocation notice names.
+pub fn key_fingerprint(key: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(key)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The id of a signing key, as a document's `issuer` names it.
+pub fn issuer_id(public: &[u8]) -> String {
+    format!("root:{}", &key_fingerprint(public)[..16])
+}
+
+/// A random id: certificate serials, person ids.
+pub fn random_id() -> String {
+    use rand_core::RngCore;
+    let mut b = [0u8; 16];
+    rand_core::OsRng.fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Signed bytes: `{payload, issuer, sig}`. The signature covers the
+/// context string followed by the payload.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Signed {
+    #[serde(with = "b64")]
+    pub payload: Vec<u8>,
+    pub issuer: String,
+    #[serde(with = "b64")]
+    pub sig: Vec<u8>,
+}
+
+impl Signed {
+    fn make<T: Serialize>(key: &SigningKey, ctx: &[u8], doc: &T) -> Result<Self> {
+        let payload = serde_json::to_vec(doc)?;
+        let mut msg = ctx.to_vec();
+        msg.extend_from_slice(&payload);
+        Ok(Self {
+            issuer: issuer_id(&key.verifying_key().to_bytes()),
+            sig: key.sign(&msg).to_bytes().to_vec(),
+            payload,
+        })
+    }
+
+    /// Verify against the trusted root and parse. On a personal mesh the
+    /// root signs directly, so the issuer must be the root itself.
+    pub fn open<T: for<'de> Deserialize<'de>>(&self, ctx: &[u8], root_public: &[u8]) -> Result<T> {
+        if self.issuer != issuer_id(root_public) {
+            bail!("signed by {}, not this mesh's root", self.issuer);
+        }
+        let root_bytes: [u8; 32] = root_public
+            .try_into()
+            .map_err(|_| anyhow!("malformed root public key"))?;
+        let root = VerifyingKey::from_bytes(&root_bytes).context("root public key")?;
+        let sig: [u8; 64] = self
+            .sig
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("malformed signature"))?;
+        let mut msg = ctx.to_vec();
+        msg.extend_from_slice(&self.payload);
+        root.verify(&msg, &Signature::from_bytes(&sig))
+            .map_err(|_| anyhow!("signature invalid for this mesh root"))?;
+        Ok(serde_json::from_slice(&self.payload)?)
+    }
+
+    /// Parse without verifying: only for a document already verified
+    /// when it was taken in.
+    pub fn peek<T: for<'de> Deserialize<'de>>(&self) -> Option<T> {
+        serde_json::from_slice(&self.payload).ok()
+    }
+}
+
+/// Who a certificate belongs to. `id` is stable and opaque; `name` is for
+/// display only, and nothing is decided by it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+}
+
+/// The signed body of a version 2 certificate.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CertBody {
+    pub v: u32,
+    /// The trust domain: the mesh name on a personal mesh.
+    pub org: String,
+    /// `node` or `console` (`workspace` and `service` are an organization's).
+    pub kind: String,
+    pub name: String,
+    #[serde(with = "b64")]
+    pub ed_public: Vec<u8>,
+    #[serde(with = "b64")]
+    pub x_public: Vec<u8>,
+    pub person: Option<Person>,
+    /// The person who owns the trust domain, so every node knows who "the
+    /// owner" is from its own certificate (a version 1 certificate is
+    /// treated as theirs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub not_before: u64,
+    pub not_after: u64,
+    pub serial: String,
+    pub issuer: String,
+}
+
+/// A root-signed revocation notice (§5.4). The highest serial wins.
+/// `revoked` holds certificate serials and key fingerprints; a fingerprint
+/// revokes a key whatever certificates it holds, version 1 included.
+/// `min_cert: 2` stops version 1 certificates being accepted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Notice {
+    pub mesh: String,
+    pub serial: u64,
+    #[serde(default)]
+    pub revoked: Vec<String>,
+    #[serde(default = "one")]
+    pub min_cert: u32,
+    pub issued_at: u64,
+}
+fn one() -> u32 {
+    1
+}
+
+/// One person in the directory.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DirectoryEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub handle: String,
+    #[serde(default)]
+    pub owner: bool,
+}
+
+/// The personal mesh's directory: a convenience for showing names. No
+/// check reads it (§5.1).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Directory {
+    pub mesh: String,
+    pub serial: u64,
+    pub people: Vec<DirectoryEntry>,
+}
+
+/// A renewal request: proves possession with the subject's own key and
+/// names its registered record (mesh, name, keys), never the current
+/// certificate, so an expired certificate renews like a valid one. A
+/// version 1 certificate rides along the first time, so the root can
+/// register a subject it has no record of.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenewRequest {
+    pub mesh: String,
+    pub name: String,
+    #[serde(with = "b64")]
+    pub ed_public: Vec<u8>,
+    #[serde(with = "b64")]
+    pub x_public: Vec<u8>,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v1: Option<NodeCert>,
+    #[serde(with = "b64")]
+    pub sig: Vec<u8>,
+}
+
+fn renew_bytes(mesh: &str, name: &str, ed: &[u8], x: &[u8], at: u64) -> Vec<u8> {
+    let mut v = RENEW_CTX.to_vec();
+    v.extend_from_slice(mesh.as_bytes());
+    v.push(0);
+    v.extend_from_slice(name.as_bytes());
+    v.push(0);
+    v.extend_from_slice(ed);
+    v.extend_from_slice(x);
+    v.extend_from_slice(&at.to_be_bytes());
+    v
+}
+
+impl RenewRequest {
+    /// Check the subject's signature. Freshness is the server's call.
+    pub fn verify(&self) -> Result<()> {
+        let b: [u8; 32] = self
+            .ed_public
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("malformed public key"))?;
+        let key = VerifyingKey::from_bytes(&b)?;
+        let sig: [u8; 64] = self
+            .sig
+            .as_slice()
+            .try_into()
+            .map_err(|_| anyhow!("malformed signature"))?;
+        key.verify(
+            &renew_bytes(
+                &self.mesh,
+                &self.name,
+                &self.ed_public,
+                &self.x_public,
+                self.at,
+            ),
+            &Signature::from_bytes(&sig),
+        )
+        .map_err(|_| anyhow!("renewal request signature invalid"))
+    }
+}
+
 /// The mesh root: the user-held keypair. Lives only where the user puts it;
 /// peers never need it — only its public half rides in certs and configs.
 #[derive(Serialize, Deserialize)]
@@ -57,6 +291,66 @@ impl MeshRoot {
         Ok(SigningKey::from_bytes(&bytes))
     }
 
+    /// Mint a version 2 certificate (§5.4): the version 1 signature, so a
+    /// node without Part 2 still accepts it, plus the signed body.
+    pub fn certify_v2(
+        &self,
+        req: &JoinRequest,
+        kind: &str,
+        person: Person,
+        owner: &str,
+    ) -> Result<NodeCert> {
+        self.certify_v2_for(req, kind, person, owner, None)
+    }
+
+    /// `certify_v2` with a lifetime other than the kind's (tests).
+    pub fn certify_v2_for(
+        &self,
+        req: &JoinRequest,
+        kind: &str,
+        person: Person,
+        owner: &str,
+        lifetime: Option<u64>,
+    ) -> Result<NodeCert> {
+        if !matches!(kind, "node" | "console") {
+            bail!("kind must be node or console, not {kind:?}");
+        }
+        let mut cert = self.certify(req)?;
+        let now = now_secs();
+        let life = lifetime.unwrap_or(if kind == "console" {
+            CONSOLE_LIFETIME
+        } else {
+            NODE_LIFETIME
+        });
+        let body = CertBody {
+            v: 2,
+            org: self.mesh.clone(),
+            kind: kind.to_owned(),
+            name: req.node.clone(),
+            ed_public: req.ed_public.clone(),
+            x_public: req.x_public.clone(),
+            person: Some(person),
+            owner: Some(owner.to_owned()),
+            // A little slack for clocks that differ.
+            not_before: now.saturating_sub(CLOCK_SLACK),
+            not_after: now + life,
+            serial: random_id(),
+            issuer: issuer_id(&self.root_public),
+        };
+        cert.v2 = Some(Signed::make(&self.signing_key()?, CERT_V2_CTX, &body)?);
+        Ok(cert)
+    }
+
+    /// Sign a revocation notice.
+    pub fn sign_notice(&self, n: &Notice) -> Result<Signed> {
+        Signed::make(&self.signing_key()?, NOTICE_CTX, n)
+    }
+
+    /// Sign a directory.
+    pub fn sign_directory(&self, d: &Directory) -> Result<Signed> {
+        Signed::make(&self.signing_key()?, DIRECTORY_CTX, d)
+    }
+
     /// Verify an enroll request and mint the node's certificate.
     pub fn certify(&self, req: &JoinRequest) -> Result<NodeCert> {
         if req.node.is_empty()
@@ -77,6 +371,7 @@ impl MeshRoot {
             x_public: req.x_public.clone(),
             root_public: self.root_public.clone(),
             root_sig: sig.to_bytes().to_vec(),
+            v2: None,
         })
     }
 }
@@ -236,6 +531,27 @@ impl NodeIdentity {
         Ok(SigningKey::from_bytes(&bytes))
     }
 
+    /// A renewal request for this identity's certificate in `mesh`.
+    pub fn renew_request(&self, mesh: &str, v1: Option<NodeCert>) -> Result<RenewRequest> {
+        let at = now_secs();
+        let sig = self.signing_key()?.sign(&renew_bytes(
+            mesh,
+            &self.node,
+            &self.ed_public,
+            &self.x_public,
+            at,
+        ));
+        Ok(RenewRequest {
+            mesh: mesh.to_owned(),
+            name: self.node.clone(),
+            ed_public: self.ed_public.clone(),
+            x_public: self.x_public.clone(),
+            at,
+            v1,
+            sig: sig.to_bytes().to_vec(),
+        })
+    }
+
     /// Sign a relay's challenge nonce, proving key possession at register.
     pub fn sign_relay_challenge(&self, mesh: &str, nonce: &[u8]) -> Result<Vec<u8>> {
         let ctx = crate::relay::challenge_context(mesh, &self.node, nonce);
@@ -293,9 +609,73 @@ pub struct NodeCert {
     pub root_public: Vec<u8>,
     #[serde(with = "b64")]
     pub root_sig: Vec<u8>,
+    /// Version 2 (§5.4): the signed body. Absent on a version 1 certificate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub v2: Option<Signed>,
 }
 
 impl NodeCert {
+    /// The version 2 body, if any. Parsed without checking the signature:
+    /// call only on a certificate `verify_against` has passed.
+    pub fn body(&self) -> Option<CertBody> {
+        self.v2.as_ref().and_then(|s| s.peek())
+    }
+
+    /// `node` or `console`: from the body, else (version 1) from the name.
+    pub fn kind(&self) -> String {
+        match self.body() {
+            Some(b) => b.kind,
+            None if self.node.starts_with("console-") => "console".into(),
+            None => "node".into(),
+        }
+    }
+
+    pub fn version(&self) -> u32 {
+        if self.v2.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// Whether this certificate stands at `now`: within its validity (a
+    /// version 1 certificate has none), and not named by `notice`.
+    pub fn standing(&self, now: u64, notice: Option<&Notice>) -> Result<()> {
+        if let Some(n) = notice {
+            if self.v2.is_none() && n.min_cert >= 2 {
+                bail!(
+                    "version 1 certificates are no longer accepted in mesh {}",
+                    self.mesh
+                );
+            }
+            let fp = key_fingerprint(&self.ed_public);
+            if n.revoked.contains(&fp) {
+                bail!("the key of '{}' has been revoked", self.node);
+            }
+        }
+        if let Some(b) = self.body() {
+            if notice.is_some_and(|n| n.revoked.contains(&b.serial)) {
+                bail!("the certificate of '{}' has been revoked", self.node);
+            }
+            if now + 300 < b.not_before {
+                bail!("the certificate of '{}' isn't valid yet", self.node);
+            }
+            if now > b.not_after {
+                bail!("the certificate of '{}' has expired", self.node);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this certificate should be renewed at `now`: a version 2
+    /// certificate with half its lifetime or less left.
+    pub fn due(&self, now: u64) -> bool {
+        // The lifetime leaves out the slack `not_before` is set back by.
+        self.body().is_some_and(|b| {
+            let life = (b.not_after - b.not_before).saturating_sub(CLOCK_SLACK);
+            now + life / 2 >= b.not_after
+        })
+    }
     /// Verify against a trusted root public key — the one from local mesh
     /// config, NEVER the cert's own embedded copy (that one is only a
     /// convenience for the joining node's first install).
@@ -311,7 +691,23 @@ impl NodeCert {
             .map_err(|_| anyhow!("malformed cert signature"))?;
         let msg = cert_signing_bytes(&self.mesh, &self.node, &self.ed_public, &self.x_public);
         root.verify(&msg, &Signature::from_bytes(&sig_bytes))
-            .map_err(|_| anyhow!("certificate signature invalid for this mesh root"))
+            .map_err(|_| anyhow!("certificate signature invalid for this mesh root"))?;
+        // The version 2 body must be the root's and say the same thing.
+        if let Some(s) = &self.v2 {
+            let b: CertBody = s.open(CERT_V2_CTX, trusted_root_public)?;
+            if b.v != 2
+                || b.org != self.mesh
+                || b.name != self.node
+                || b.ed_public != self.ed_public
+                || b.x_public != self.x_public
+            {
+                bail!(
+                    "the version 2 body of '{}' doesn't match its certificate",
+                    self.node
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn ed_key(&self) -> Result<VerifyingKey> {
@@ -373,6 +769,120 @@ mod tests {
         let mut cert = root.certify(&node.join_request()).unwrap();
         cert.node = "impostor".into();
         assert!(cert.verify_against(&root.root_public).is_err());
+    }
+
+    fn me() -> Person {
+        Person {
+            id: "p1".into(),
+            name: "Owner".into(),
+        }
+    }
+
+    #[test]
+    fn v2_certify_verify_and_standing() {
+        let root = MeshRoot::create("home");
+        let node = NodeIdentity::create("console-phone");
+        let cert = root
+            .certify_v2(&node.join_request(), "console", me(), "p1")
+            .unwrap();
+        cert.verify_against(&root.root_public).unwrap();
+        assert_eq!(cert.kind(), "console");
+        let b = cert.body().unwrap();
+        assert_eq!(b.not_after - b.not_before, CONSOLE_LIFETIME + 300);
+        let now = b.not_before + 300;
+        cert.standing(now, None).unwrap();
+        assert!(!cert.due(now));
+        assert!(!cert.due(now + CONSOLE_LIFETIME / 2 - 60));
+        assert!(cert.due(now + CONSOLE_LIFETIME / 2));
+        assert!(cert.standing(b.not_after + 1, None).is_err());
+        // Revoked by serial, and by key.
+        let mut n = Notice {
+            mesh: "home".into(),
+            serial: 1,
+            revoked: vec![b.serial.clone()],
+            min_cert: 1,
+            issued_at: now,
+        };
+        assert!(cert.standing(now, Some(&n)).is_err());
+        n.revoked = vec![key_fingerprint(&node.ed_public)];
+        assert!(cert.standing(now, Some(&n)).is_err());
+        // A node without Part 2 still accepts it: the version 1 signature
+        // stands on its own.
+        let mut old = cert.clone();
+        old.v2 = None;
+        old.verify_against(&root.root_public).unwrap();
+    }
+
+    #[test]
+    fn v2_body_must_match_and_be_the_roots() {
+        let root = MeshRoot::create("home");
+        let a = NodeIdentity::create("a");
+        let b = NodeIdentity::create("b");
+        let ca = root
+            .certify_v2(&a.join_request(), "node", me(), "p1")
+            .unwrap();
+        let cb = root
+            .certify_v2(&b.join_request(), "node", me(), "p1")
+            .unwrap();
+        // b's body on a's certificate.
+        let mut mixed = ca.clone();
+        mixed.v2 = cb.v2.clone();
+        assert!(mixed.verify_against(&root.root_public).is_err());
+        // Another root's body.
+        let other = MeshRoot::create("home");
+        let co = other
+            .certify_v2(&a.join_request(), "node", me(), "p1")
+            .unwrap();
+        let mut forged = ca.clone();
+        forged.v2 = co.v2;
+        assert!(forged.verify_against(&root.root_public).is_err());
+        // A version 1 certificate under min_cert 2.
+        let v1 = root.certify(&a.join_request()).unwrap();
+        let n = Notice {
+            mesh: "home".into(),
+            serial: 2,
+            revoked: vec![],
+            min_cert: 2,
+            issued_at: 0,
+        };
+        assert!(v1.standing(0, Some(&n)).is_err());
+        assert!(v1.standing(0, None).is_ok());
+    }
+
+    #[test]
+    fn renew_request_and_signed_documents() {
+        let root = MeshRoot::create("home");
+        let node = NodeIdentity::create("laptop");
+        let req = node.renew_request("home", None).unwrap();
+        req.verify().unwrap();
+        let mut bad = req.clone();
+        bad.name = "other".into();
+        assert!(bad.verify().is_err());
+        let n = Notice {
+            mesh: "home".into(),
+            serial: 3,
+            revoked: vec!["x".into()],
+            min_cert: 1,
+            issued_at: 1,
+        };
+        let s = root.sign_notice(&n).unwrap();
+        assert_eq!(s.open::<Notice>(NOTICE_CTX, &root.root_public).unwrap(), n);
+        // Not a directory, and not another root's.
+        assert!(s.open::<Notice>(DIRECTORY_CTX, &root.root_public).is_err());
+        assert!(s
+            .open::<Notice>(NOTICE_CTX, &MeshRoot::create("home").root_public)
+            .is_err());
+    }
+
+    /// A request made by the console's tunnel.ts (`renewRequest`), so the
+    /// two sides sign and check the same bytes.
+    #[test]
+    fn renew_request_from_the_console_verifies() {
+        let r: RenewRequest = serde_json::from_str(r#"{"mesh":"home","name":"console-fx","ed_public":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=","x_public":"V9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE=","at":1797000000,"sig":"HNQ+eGxf1YjNQU7BBaoglx2VfSQMuLrvmwaTfvq5/md7aE+DFlhi/up1C+Zre4WZaqzOHFiD35RBRMH/8eIXAg=="}"#).unwrap();
+        r.verify().unwrap();
+        let mut bad = r.clone();
+        bad.at += 1;
+        assert!(bad.verify().is_err());
     }
 
     #[test]

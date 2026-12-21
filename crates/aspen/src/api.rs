@@ -262,6 +262,7 @@ pub async fn serve(
         .route("/signin/cancel", post(post_signin_cancel))
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
+        .route("/mesh/people", get(get_mesh_people).post(post_mesh_people))
         .route("/mesh/inspect", post(post_mesh_inspect))
         .route(
             "/mesh/pending",
@@ -1149,7 +1150,7 @@ async fn post_console_token(
         .headers()
         .get("x-aspen-peer")
         .and_then(|v| v.to_str().ok())
-        .filter(|c| c.starts_with("console-"))
+        .filter(|c| s.node.inner.mesh().is_some_and(|m| m.is_console(c)))
         .map(str::to_owned)
         .ok_or_else(|| {
             (
@@ -1182,7 +1183,7 @@ async fn post_peer_console_token(
         .headers()
         .get("x-aspen-peer")
         .and_then(|v| v.to_str().ok())
-        .filter(|c| c.starts_with("console-"))
+        .filter(|c| s.node.inner.mesh().is_some_and(|m| m.is_console(c)))
         .map(str::to_owned)
         .ok_or_else(|| {
             (
@@ -1817,20 +1818,14 @@ async fn as_caller(
         .headers()
         .get("x-aspen-peer")
         .and_then(|v| v.to_str().ok())
-        .filter(|c| c.starts_with("console-"))
+        .filter(|c| s.node.inner.mesh().is_some_and(|m| m.is_console(c)))
         .map(str::to_owned);
-    // Until certificates name people (Part 2 T4), a console this node
-    // serves is its owner's: the http op admits only consoles of the
-    // primary mesh, and tokens are minted only to those.
-    let owner = match (&console, s.node.inner.mesh()) {
-        (Some(c), Some(m)) => m.same_owner(c),
-        _ => true,
-    };
-    let caller = aspen_node::caller::Caller {
-        console,
-        owner,
-        node: s.node.inner.node_name(),
-        name: aspen_node::caller::owner_name(&s.node.inner),
+    // A console's person comes from its certificate (Part 2 §5.2): the
+    // owner's console is the owner; anyone else's names its person. No
+    // console: the node token, which is the owner's.
+    let caller = match &console {
+        Some(c) => aspen_node::caller::for_peer(&s.node.inner, c, true),
+        None => aspen_node::caller::local(&s.node.inner),
     };
     aspen_node::caller::scope(caller, next.run(req)).await
 }
@@ -8378,6 +8373,122 @@ async fn delete_link(State(s): S, Path(id): Path<i64>) -> impl IntoResponse {
 
 /// Apply mesh files to the running daemon (join live, pick up peers/relay).
 /// The mesh CLI calls this after every mutation so no restart is needed.
+/// The nodes of the primary mesh that don't run Part 2, with why: their
+/// last roster lacked `certs_v2`, or none came since this node started.
+fn nodes_without_part2(s: &AppState) -> Vec<String> {
+    let Some(mesh) = s.node.inner.mesh() else {
+        return Vec::new();
+    };
+    let primary = mesh.mesh_name();
+    let peers: Vec<String> = mesh
+        .config
+        .read()
+        .unwrap()
+        .peers
+        .iter()
+        .filter(|p| p.cert.mesh == primary && p.cert.kind() == "node")
+        .map(|p| p.cert.node.clone())
+        .collect();
+    let h = mesh.health.lock().unwrap();
+    peers
+        .into_iter()
+        .filter_map(|n| match h.get(&n) {
+            Some(x) if x.certs_v2 == Some(true) => None,
+            Some(x) if x.last_roster.is_some() => Some(format!(
+                "{n} (runs {})",
+                x.version.as_deref().unwrap_or("an older version")
+            )),
+            _ => Some(format!("{n} (not seen since this node started)")),
+        })
+        .collect()
+}
+
+/// GET /api/mesh/people — the directory (PROPOSALS-2026-12-I Part 2 §5.1),
+/// and on the root node the consoles it has certified, each with whether
+/// it is linked and when it last was.
+async fn get_mesh_people(State(s): S) -> impl IntoResponse {
+    let inner = &s.node.inner;
+    let Some(mesh) = inner.mesh() else {
+        return Json(json!({ "upgraded": false, "people": [], "consoles": [] })).into_response();
+    };
+    let dir = mesh.config.read().unwrap().directory();
+    let root_here = inner
+        .data_dir
+        .as_deref()
+        .map(aspen_node::mesh::MeshFiles::new)
+        .and_then(|f| f.load_root().ok().flatten())
+        .is_some();
+    let consoles: Vec<Value> = if root_here {
+        let dd = inner.data_dir.as_deref().unwrap();
+        let reg = aspen_node::people::load(dd);
+        let up = mesh.up_peers();
+        let h = mesh.health.lock().unwrap();
+        aspen_node::people::consoles(dd)
+            .into_iter()
+            .map(|c| {
+                json!({
+                    "name": c.name,
+                    "person": c.person,
+                    "person_name": reg.person(&c.person).map(|p| p.name.clone()),
+                    "serial": c.serial,
+                    "not_after": c.not_after,
+                    "revoked": c.revoked_at.is_some(),
+                    "linked": up.contains(&c.name),
+                    "last_up": h.get(&c.name).and_then(|x| x.last_up),
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let notice = mesh.config.read().unwrap().notice();
+    Json(json!({
+        "upgraded": dir.is_some(),
+        "root_here": root_here,
+        "people": dir.map(|d| d.people).unwrap_or_default(),
+        "consoles": consoles,
+        "notice_serial": notice.as_ref().map(|n| n.serial),
+        "min_cert": notice.map(|n| n.min_cert).unwrap_or(1),
+        "my_cert_version": mesh.my_cert().map(|c| c.version()),
+        "without_part2": nodes_without_part2(&s),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct PeopleAddBody {
+    name: String,
+}
+
+/// POST /api/mesh/people `{name}` — add a person on the root node. Refused
+/// while any node of the mesh runs a version without Part 2: such a node
+/// would take the person's console for the owner's (§5.4, Mixed versions).
+async fn post_mesh_people(State(s): S, Json(b): Json<PeopleAddBody>) -> impl IntoResponse {
+    let behind = nodes_without_part2(&s);
+    if !behind.is_empty() {
+        return err(
+            StatusCode::CONFLICT,
+            format!(
+                "every node must run Part 2 before people are added; update these first: {}",
+                behind.join(", ")
+            ),
+        )
+        .into_response();
+    }
+    let Some(dd) = s.node.inner.data_dir.clone() else {
+        return err(StatusCode::BAD_REQUEST, "no data folder").into_response();
+    };
+    let files = aspen_node::mesh::MeshFiles::new(&dd);
+    match aspen_node::people::add(&files, &b.name) {
+        Ok(p) => {
+            let _ = s.node.reload_mesh();
+            Json(json!({ "ok": true, "id": p.id, "name": p.name, "handle": p.handle }))
+                .into_response()
+        }
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
 async fn post_mesh_reload(State(s): S) -> impl IntoResponse {
     // A certificate installed by hand (`aspen tls install`) rides the same
     // reload; the loop also re-checks on its next tick.
