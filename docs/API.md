@@ -274,6 +274,11 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
 ## Boards (v0.12) — BOARDS.md
 
 - `GET /api/boards` — this node's boards (tombstones excluded), newest first.
+- A board is served with the caller's own desk (Proposal 2026-12-J §4.4, BOARDS.md §16): `layout`,
+  `tab_order`, `rail`, `pairs`, and a derived `bench` are that person's; `agents` says who is on the
+  project. A `PUT` writes desk fields to the caller's desk, which needs only `project.read`; each shared
+  field needs its own capability (`403` without it), and a pane or bench change that adds or removes an
+  agent needs `agent.run.write` for your own and `project.admin` for anyone else's.
 - `PUT /api/boards/{id}` body: a **patch**, the fields the operator changed (`name`, `layout`, `query`,
   `pairs`, `bench`, `tab_order`, `status`, `charter`, `notes`, `rail`); a field absent is kept, `null`
   clears it (an older console sends the whole board, which works the same). Each field sent is

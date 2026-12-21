@@ -61,6 +61,12 @@ pub struct By {
 }
 
 impl Caller {
+    /// The peer that asked: the console for a console's op (whose `node`
+    /// is this node), else the node.
+    pub fn peer_name(&self) -> String {
+        self.console.clone().unwrap_or_else(|| self.node.clone())
+    }
+
     pub fn by(&self) -> By {
         By {
             person: match (&self.person, self.mesh_owner) {

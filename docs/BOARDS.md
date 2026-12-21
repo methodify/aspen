@@ -389,3 +389,49 @@ with both on, and one from before starts with both off.
   `retrying ×4`) on its card, row and status line, with **stuck or thinking?** beside it, and you
   get a notice. When the last running member stops, you get one notice for the project. The
   project ⋯ menu sets when a member counts as quiet and when a tool call counts as long.
+
+## 16. The team's project and each person's desk (Proposal 2026-12-J §4.4, J4)
+
+A project splits in two:
+
+| Part | Fields | Syncs to |
+|---|---|---|
+| The project, shared | `name`, `status`, `charter`, `notes`, `settings`, `decisions`, `memory`, `pins`, `roots`, `links`, `mesh`, `creator`, and `agents` | the project's holders |
+| A desk, one per project and person | `layout`, `tab_order`, `rail`, `pairs`, and where each benched pane sat | that person's nodes and consoles, and the project's `service` holders |
+
+- **Who is on a project** is its `agents` list: `{id, agent, node, person,
+  added_by, at, edited, removed?}`, merged as a set by `id` (the agent's
+  address). A desk's layout no longer decides it. Adding or removing your
+  own person's agent needs `agent.run.write` on the project; anyone else's
+  needs `project.admin`. A peer's entry must be true to its sender:
+  `person` is the sending node's person and `node` one of that person's
+  nodes, both read from certificates, or the entry is refused (`authz.rs`
+  `agent_entry_allowed`).
+- **The bench is derived:** the project's agents that aren't on your desk's
+  layout. Another member's new agent appears on your bench.
+- **A dynamic board** (`query`) is a desk with no project: only its
+  creator's nodes hold it.
+- **Desks** live in the `desks` table, keyed by project and person (`owner`
+  for the mesh's owner, and for everyone before people). A roster carries
+  `desks: {"<project> <person>": digest}`, cut to that person's nodes and
+  the project's `service` holders; `desk_pull {project, person}` fetches
+  one. A node takes a desk from a node of its person, the project's
+  `service` holder, or the mesh owner's node (which serves any member's
+  console).
+- **The console doesn't change.** `GET /api/boards` serves each project
+  with the caller's desk and derived bench. `PUT /api/boards/{id}` splits a
+  patch: desk fields go to the caller's desk, and a change to its panes or
+  bench becomes `agents` entries. A patch that sends `bench` says who is on
+  the project; one that sends only `layout` can add members, never remove
+  them.
+- **The migration** runs once at node start: each board's desk fields
+  become the owner's desk, and its panes and bench its `agents`. With one
+  person the console reads what it read before. A node before J4 gets each
+  board with the owner's desk (mesh op `boards`), and its whole-table
+  boards are taken as the owner's desk.
+
+**Verified (rig, 2026-12-21).** j2 (the owner's), j8 (Ana's node), and j7c
+(Ana's console node). After the migration, all six of j2's projects read
+the same to the owner as before. Ana's layout and tabs saved on j7c reached
+j8 in under a second and back; j2 kept no desk of Ana's; and the owner's
+desk on j2 stayed as it was, and its tab order didn't reach Ana's desk.

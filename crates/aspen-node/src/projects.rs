@@ -83,7 +83,10 @@ pub fn role_line(charter: &str) -> String {
 
 /// The team: `{agent, role, node, state, benched}` per member.
 pub fn team(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
-    let benched = crate::topology::bench_agents(b);
+    // Benched on the desk of whoever asks (Proposal J §4.4).
+    let key = crate::boards::desk_key(inner, crate::caller::current().as_ref());
+    let seen = crate::boards::served(inner, b.clone(), &key);
+    let benched = crate::topology::bench_agents(&seen);
     let local = inner.store.agents().unwrap_or_default();
     let me_node = inner
         .mesh()
@@ -284,9 +287,7 @@ pub fn post(
 /// first empty pane, else a new pane to the right. Returns whether the
 /// project changed (false: already on it).
 pub fn place_member(inner: &Arc<NodeInner>, board_id: &str, key: &str) -> anyhow::Result<bool> {
-    let b = inner
-        .store
-        .boards(false)?
+    let b = crate::boards::served_boards(inner, false)?
         .into_iter()
         .find(|b| b.id == board_id)
         .ok_or_else(|| anyhow::anyhow!("no project {board_id:?}"))?;
@@ -387,7 +388,7 @@ pub fn leave_others(inner: &Arc<NodeInner>, keep: &str, key: &str) -> anyhow::Re
     };
     let is_it = |a: &str| a == key || a == addr;
     let mut left = Vec::new();
-    for b in inner.store.boards(false)? {
+    for b in crate::boards::served_boards(inner, false)? {
         if b.id == keep || b.query.is_some() {
             continue;
         }
@@ -476,7 +477,7 @@ pub fn readdress(inner: &Arc<NodeInner>, key: &str, new_full: &str) -> anyhow::R
         false
     }
     let mut changed = Vec::new();
-    for b in inner.store.boards(false)? {
+    for b in crate::boards::served_boards(inner, false)? {
         if b.query.is_some() {
             continue;
         }

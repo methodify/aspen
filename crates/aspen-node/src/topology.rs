@@ -277,15 +277,12 @@ pub fn board_panes(inner: &Arc<NodeInner>, b: &crate::store::Board) -> Vec<Strin
             addr.to_owned()
         }
     };
-    let mut panes = Vec::new();
-    layout_agents(&b.layout, &mut panes);
-    // The bench is the team too (PROPOSALS-2026-10-T §3.1): benching a
-    // member changes no one's board-mates and sends no notice.
-    for a in bench_agents(b) {
-        if !panes.contains(&a) {
-            panes.push(a);
-        }
-    }
+    // The project's `agents` (Proposal J §4.4); a board from before then
+    // has its panes and bench (the bench is the team too).
+    let panes = match &b.agents {
+        Some(a) => crate::store::live_agents(Some(a)),
+        None => crate::store::panes_and_bench(&b.layout, b.bench.as_ref()),
+    };
     panes.iter().map(|p| bus_form(p)).collect()
 }
 

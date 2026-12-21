@@ -67,6 +67,9 @@ pub enum Cap {
     DeskRead,
     /// Steer, stop, or answer prompts for another person's agent.
     DeskControl,
+    /// Run your own agents on the project: add them to it or take them
+    /// off (Proposal J §4.4).
+    AgentRun,
 }
 
 impl Cap {
@@ -83,6 +86,7 @@ impl Cap {
             Cap::AgentMessage => "agent.message",
             Cap::DeskRead => "desk.read",
             Cap::DeskControl => "desk.control",
+            Cap::AgentRun => "agent.run.write",
         }
     }
 }
@@ -122,6 +126,11 @@ const fn obs(rule: Rule) -> Need {
         class: Capability::Observe,
     }
 }
+/// The need to change something on a project with capability `cap`.
+pub const fn ctl_need(cap: Cap) -> Need {
+    ctl(Project(cap))
+}
+
 const fn ctl(rule: Rule) -> Need {
     Need {
         rule,
@@ -146,6 +155,9 @@ const AM: Need = ctl(OwnAgentOr(AgentMessage));
 const AW: Need = ctl(OwnAgentOr(DeskControl));
 const AX: Need = ctl(OwnAgentOr(DeskControl));
 const PA: Need = ctl(Project(ProjectAdmin));
+/// A write to a project that its fields decide: a desk is any member's
+/// own; each shared field is checked by `boards::patch_and_notify`.
+const PD: Need = ctl(Project(ProjectRead));
 const FW: Need = ctl(Project(FilesWrite));
 const MW: Need = ctl(Project(MemoryWrite));
 const WW: Need = ctl(Project(WorkWrite));
@@ -215,7 +227,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     // Projects this node was removed from (Proposal J §4.5): its owner's.
     ("GET", "/projects/removed", NR),
     ("DELETE", "/projects/removed/{id}", NW),
-    ("PUT", "/boards/{id}", PA),
+    ("PUT", "/boards/{id}", PD),
     ("DELETE", "/boards/{id}", PA),
     ("POST", "/agents/{name}/export", AX),
     ("POST", "/sessions/import", NW),
@@ -436,7 +448,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
-        "project_links" | "project_blob" | "project_activity" | "project_pull" => PR,
+        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" => PR,
         "fleet_activities" | "search" => NR,
         "project_link_remove" => PA,
         // The console's own request into this node's router, where the
@@ -894,8 +906,31 @@ pub fn board_field_cap(field: &str) -> Option<Cap> {
         "memory" => Some(MemoryWrite),
         "decisions" => Some(ProposalApprove),
         "pins" => Some(FilesWrite),
+        // Checked entry by entry: see [`agent_entry_allowed`].
+        "agents" => None,
         _ => Some(ProjectAdmin),
     }
+}
+
+/// Whether a peer may make this `agents` entry (Proposal J §4.4): its own
+/// person's agent, on one of that person's nodes, with `agent.run.write`
+/// on the project; anyone's with `project.admin`. `sender` is the
+/// sender's desk key (`owner` for the mesh's owner), and
+/// `node_is_senders` whether the entry's node is a node of that person,
+/// both from certificates. So a builder can't list an agent as someone
+/// else's.
+pub fn agent_entry_allowed(
+    entry: &serde_json::Value,
+    sender: &str,
+    node_is_senders: bool,
+    may_run: bool,
+    may_admin: bool,
+) -> bool {
+    if may_admin {
+        return true;
+    }
+    let person = entry.get("person").and_then(|p| p.as_str()).unwrap_or("");
+    may_run && person == sender && node_is_senders
 }
 
 /// A trust-class op went through: tell every console of the owner and put
@@ -1334,6 +1369,20 @@ mod tests {
         for f in crate::store::BOARD_FIELDS {
             let _ = board_field_cap(f);
         }
+    }
+
+    #[test]
+    fn a_builder_cant_list_an_agent_as_someone_elses() {
+        let e = |person: &str| serde_json::json!({ "id": "x@r@n9", "agent": "x@r@n9", "node": "n9", "person": person });
+        // Ana, a builder, lists her own agent on her own node.
+        assert!(agent_entry_allowed(&e("ana"), "ana", true, true, false));
+        // Not as Bo's, nor as the owner's, nor on a node that isn't hers.
+        assert!(!agent_entry_allowed(&e("bo"), "ana", true, true, false));
+        assert!(!agent_entry_allowed(&e("owner"), "ana", true, true, false));
+        assert!(!agent_entry_allowed(&e("ana"), "ana", false, true, false));
+        // An observer can't add even her own; project.admin can add anyone's.
+        assert!(!agent_entry_allowed(&e("ana"), "ana", true, false, false));
+        assert!(agent_entry_allowed(&e("bo"), "ana", false, false, true));
     }
 
     #[test]

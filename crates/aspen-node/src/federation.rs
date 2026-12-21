@@ -1349,6 +1349,68 @@ fn relay_url_joinable(u: &str) -> bool {
 
 type ProjectMap = serde_json::Map<String, Value>;
 
+/// Pull the desks a peer's roster lists that differ from ours (Proposal J
+/// §4.4). This node keeps its own person's desks, and every desk of a
+/// project it's a `service` holder of; it takes a desk only from a node
+/// of that desk's person, such a holder, or the mesh owner's node.
+async fn sync_desks_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String, String)>) {
+    let Some(mesh) = inner.mesh() else {
+        return;
+    };
+    let inner2 = inner.clone();
+    let peer2 = peer.to_owned();
+    let want: Vec<(String, String)> = match tokio::task::spawn_blocking(move || {
+        let t = crate::holders::Projects::load(&inner2);
+        let mine = crate::boards::desk_key(&inner2, None);
+        let me = inner2.node_name();
+        let sender = crate::holders::peer(&inner2, &peer2);
+        let sender_key = crate::boards::holder_key(&sender);
+        let ours = inner2.store.desk_digests();
+        theirs
+            .into_iter()
+            .filter_map(|(k, d)| {
+                let (p, q) = k.split_once(' ')?;
+                let keep = (q == mine && t.i_hold(&inner2, p)) || t.serves(&inner2, p, &me);
+                // From a node of the desk's person, the project's home, or
+                // the mesh owner's node (which serves any member's console).
+                let from = q == sender_key || t.serves(&inner2, p, &peer2) || sender.mesh_owner;
+                let differs = ours.get(&(p.to_owned(), q.to_owned())) != Some(&d);
+                (keep && from && differs).then(|| (p.to_owned(), q.to_owned()))
+            })
+            .collect()
+    })
+    .await
+    {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+    let mut changed = false;
+    for (p, q) in want {
+        let v = match mesh
+            .api_call(
+                peer,
+                "desk_pull",
+                "",
+                json!({ "project": p, "person": q }),
+                std::time::Duration::from_secs(20),
+            )
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::info!(peer, project = %p, error = %e, "desk pull failed; the next roster pulls again");
+                continue;
+            }
+        };
+        if let Some(d) = v.get("desk").filter(|d| d.is_object()) {
+            changed |= inner.store.merge_desk(&p, &q, d, false).unwrap_or(false);
+        }
+    }
+    if changed {
+        broadcast_roster(inner);
+    }
+}
+
 /// Whether project `id` belongs to `mesh`: its recorded mesh, else (a
 /// project from before J2, or one this node holds only work or files of)
 /// the primary.
@@ -1415,6 +1477,15 @@ fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
             };
             crate::holders::holds(Some(&l), None, &who)
                 || crate::holders::peer_had(peer, &l.project)
+        });
+    }
+    // Desks: the peer's own person's, or every desk of a project whose
+    // list names the peer in `service` (a project home keeps desks).
+    let peer_key = crate::boards::holder_key(&who);
+    if let Some(m) = payload.get_mut("desks").and_then(|m| m.as_object_mut()) {
+        m.retain(|k, _| {
+            let (p, q) = k.split_once(' ').unwrap_or((k.as_str(), ""));
+            (q == peer_key && t.holds(inner, p, &who)) || t.serves(inner, p, &who.node)
         });
     }
     // The agent list: agents of projects the peer holds, and every agent
@@ -1514,8 +1585,17 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         .filter(|(id, _)| meshes.get(id).map_or(for_primary, |m| *m == target))
         .map(|(id, d)| (id, Value::String(d.combined())))
         .collect();
+    // Each desk this node holds (Proposal J §4.4), as `<project> <person>`:
+    // cut per peer to its own person's desks.
+    let desks: ProjectMap = inner
+        .store
+        .desk_digests()
+        .into_iter()
+        .filter(|((p, _), _)| meshes.get(p).is_some_and(|m| *m == target))
+        .map(|((p, q), d)| (format!("{p} {q}"), Value::String(d)))
+        .collect();
     json!({
-        "t": "roster", "agents": list, "version": version, "sha": sha,
+        "t": "roster", "agents": list, "desks": desks, "version": version, "sha": sha,
         "kept": inner.mesh().map(|m| m.leaving_kept.lock().unwrap().clone()).unwrap_or_default(),
         // The machine under this node, its newest reading (hoststats.rs).
         "host": inner.host.latest(&inner.node_name()),
@@ -2571,6 +2651,19 @@ async fn link_loop(
                             peer,
                             theirs.iter().map(|(id, _)| id.clone()),
                         );
+                        if let Some(d) = payload.get("desks").and_then(|m| m.as_object()) {
+                            let desks: Vec<(String, String)> = d
+                                .iter()
+                                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+                                .collect();
+                            if !desks.is_empty() {
+                                let inner2 = inner.clone();
+                                let peer2 = peer.to_owned();
+                                tokio::spawn(async move {
+                                    sync_desks_from(&inner2, &peer2, desks).await;
+                                });
+                            }
+                        }
                         if !theirs.is_empty() {
                             let inner2 = inner.clone();
                             let peer2 = peer.to_owned();
@@ -2963,6 +3056,7 @@ fn exposure_precheck(
     let project_op = matches!(
         op,
         "project_pull"
+            | "desk_pull"
             | "project_blob"
             | "project_activity"
             | "project_links"
@@ -3472,7 +3566,13 @@ async fn serve_api_req(
                 primary_project(&node.inner, &b.id)
                     && crate::authz::may_read_project(&node.inner, &b.id)
             });
-            Ok(json!(b))
+            // An older node knows no desks: each board carries the owner's
+            // (Proposal J §4.4), the only node that pulls whole tables.
+            Ok(Value::Array(
+                b.into_iter()
+                    .map(|b| crate::boards::legacy_row(&node.inner, b))
+                    .collect(),
+            ))
         }
         "project_files" => {
             let mut f = node.inner.store.file_entries(None)?;
@@ -3537,7 +3637,7 @@ async fn serve_api_req(
                 .to_owned();
             // Only to a node that holds the project, from one that does
             // (Proposal J §4.3).
-            let asker = crate::caller::current().map(|c| c.node);
+            let asker = crate::caller::current().map(|c| c.peer_name());
             let t = crate::holders::Projects::load(&node.inner);
             if !crate::authz::may_read_project(&node.inner, &id)
                 || !t.i_hold(&node.inner, &id)
@@ -3573,6 +3673,32 @@ async fn serve_api_req(
             })
             .await?
         }
+        // One desk (Proposal J §4.4): to a node of its person, or to the
+        // project's `service` holder.
+        "desk_pull" => {
+            let project = body
+                .get("project")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let person = body
+                .get("person")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let Some(asker) = crate::caller::current().map(|c| c.peer_name()) else {
+                return Ok(json!({}));
+            };
+            let t = crate::holders::Projects::load(&node.inner);
+            let who = crate::holders::peer(&node.inner, &asker);
+            let ok = (crate::boards::holder_key(&who) == person
+                && t.holds(&node.inner, &project, &who))
+                || t.serves(&node.inner, &project, &asker);
+            if !ok {
+                return Ok(json!({}));
+            }
+            Ok(json!({ "desk": node.inner.store.desk(&project, &person) }))
+        }
         // A blob is served for a project: a file of that project has it,
         // and the asker may read the project (the op's need, checked on
         // `project`). Before Proposal J the request named no project, so
@@ -3591,8 +3717,9 @@ async fn serve_api_req(
                 sha,
                 |p| {
                     crate::authz::may_read_project(&node.inner, p)
-                        && crate::caller::current()
-                            .is_none_or(|c| crate::holders::peer_holds(&node.inner, &c.node, p))
+                        && crate::caller::current().is_none_or(|c| {
+                            crate::holders::peer_holds(&node.inner, &c.peer_name(), p)
+                        })
                 },
                 |p| crate::projfiles::project_has_blob(&node.inner, p, sha),
             )?;
@@ -4856,6 +4983,37 @@ fn gate_board(
     let cur = serde_json::to_value(crate::boards::find(inner, id)?).ok()?;
     let mut v = inc.clone();
     let o = v.as_object_mut()?;
+    // Each `agents` entry the peer changed must be true to it (Proposal J
+    // §4.4); one that isn't is put back to ours.
+    if let Some(Value::Array(theirs)) = o.get("agents").cloned() {
+        let ours: Vec<Value> = cur
+            .get("agents")
+            .and_then(|a| a.as_array().cloned())
+            .unwrap_or_default();
+        let sender = crate::holders::peer(inner, &gate.peer);
+        let sender_key = crate::boards::holder_key(&sender);
+        let may_run = gate.may(id, crate::authz::Cap::AgentRun);
+        let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
+        let kept: Vec<Value> = theirs
+            .into_iter()
+            .filter_map(|e| {
+                let held = ours.iter().find(|x| x.get("id") == e.get("id"));
+                if held == Some(&e) {
+                    return Some(e);
+                }
+                let node = e.get("node").and_then(|n| n.as_str()).unwrap_or("");
+                let node_is_senders = node == gate.peer
+                    || crate::boards::node_key(inner, node) == sender_key;
+                if crate::authz::agent_entry_allowed(&e, &sender_key, node_is_senders, may_run, may_admin) {
+                    Some(e)
+                } else {
+                    tracing::warn!(peer = %gate.peer, project = id, agent = ?e.get("agent"), "refused an agents entry that isn't the sender's to make");
+                    held.cloned()
+                }
+            })
+            .collect();
+        o.insert("agents".into(), Value::Array(kept));
+    }
     for &f in crate::store::BOARD_FIELDS {
         let Some(cap) = crate::authz::board_field_cap(f) else {
             continue;

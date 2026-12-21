@@ -120,13 +120,290 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
             serde_json::json!(crate::caller::by(inner)),
         );
     }
-    let changed = inner.store.upsert_board_from_console(&patch)?;
+    // The desk's fields are the caller's own desk (Proposal J §4.4); a
+    // change to its panes or bench may add or remove members, which goes
+    // to the project's `agents`, each checked.
+    let key = desk_key(inner, crate::caller::current().as_ref());
+    let mut desk = serde_json::Map::new();
+    if let Some(o) = patch.as_object_mut() {
+        o.remove("agents");
+        for f in crate::store::DESK_FIELDS {
+            if let Some(v) = o.remove(*f) {
+                desk.insert((*f).to_owned(), v);
+            }
+        }
+    }
+    if !desk.is_empty() {
+        let seen = before
+            .clone()
+            .map(|b| served(inner, b, &key))
+            .unwrap_or_else(|| Board {
+                layout: json!({ "kind": "empty", "id": "e1" }),
+                ..empty_board(&id)
+            });
+        let entries = membership_change(inner, &seen, &desk, &key)?;
+        if !entries.is_empty() {
+            if let Some(o) = patch.as_object_mut() {
+                o.insert("agents".into(), Value::Array(entries));
+            }
+        }
+    }
+    // A desk is its person's own; each shared field needs its capability
+    // (the route needs only `project.read`), and a new project
+    // `project.admin` as before.
+    if let Some(c) = crate::caller::current().filter(|c| !c.local) {
+        let about = crate::authz::About::project(&id);
+        let check = |cap: crate::authz::Cap| {
+            crate::authz::allowed_about(inner, crate::authz::ctl_need(cap), &c, &about)
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        };
+        if !held {
+            check(crate::authz::Cap::ProjectAdmin)?;
+        }
+        for f in patch
+            .as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
+        {
+            if matches!(
+                f.as_str(),
+                "id" | "edited_by" | "mesh" | "creator" | "agents"
+            ) {
+                continue;
+            }
+            if let Some(cap) = crate::authz::board_field_cap(&f) {
+                check(cap)?;
+            }
+        }
+    }
+    let mut changed = inner.store.upsert_board_from_console(&patch)?;
+    if !desk.is_empty() {
+        changed |= inner
+            .store
+            .merge_desk(&id, &key, &Value::Object(desk), true)?;
+    }
     if changed {
         if let Some(after) = find(inner, &id) {
             notify(inner, before.as_ref(), &after);
         }
     }
     Ok(changed)
+}
+
+fn empty_board(id: &str) -> Board {
+    serde_json::from_value(json!({ "id": id, "name": "", "updated_at": 0.0 }))
+        .expect("an empty board")
+}
+
+/// Whose desk a request reads and writes (Proposal J §4.4): the mesh's
+/// owner's desk is `owner` (and so is everyone's before people); another
+/// person's is their id. A request from this node itself (its CLI, an
+/// agent's tool, a timer) is this node's person's.
+pub fn desk_key(inner: &NodeInner, caller: Option<&crate::caller::Caller>) -> String {
+    match caller {
+        Some(c) if !c.local => {
+            if c.mesh_owner {
+                crate::store::OWNER_DESK.to_owned()
+            } else {
+                c.person
+                    .as_ref()
+                    .map(|p| p.id.clone())
+                    .unwrap_or_else(|| crate::store::OWNER_DESK.to_owned())
+            }
+        }
+        _ => {
+            let primary = inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
+            holder_key(&crate::holders::me(inner, &primary))
+        }
+    }
+}
+
+/// A holder's desk key (see [`desk_key`]).
+pub fn holder_key(h: &crate::holders::Holder) -> String {
+    match &h.person {
+        Some(p) if !h.mesh_owner => p.clone(),
+        _ => crate::store::OWNER_DESK.to_owned(),
+    }
+}
+
+/// The desk key of the person whose node `node` is.
+pub fn node_key(inner: &NodeInner, node: &str) -> String {
+    if node.is_empty() || node == inner.node_name() {
+        desk_key(inner, None)
+    } else {
+        holder_key(&crate::holders::peer(inner, node))
+    }
+}
+
+/// A project as `key`'s console sees it (Proposal J §4.4): the shared
+/// record with that person's desk (layout, tabs, rail, and pairs), and the
+/// bench derived: the project's agents not placed on the desk, where a
+/// benched pane sat kept from the desk.
+pub fn served(inner: &NodeInner, mut b: Board, key: &str) -> Board {
+    let _ = inner;
+    let desk = inner.store.desk(&b.id, key);
+    let get = |f: &str| {
+        desk.as_ref()
+            .and_then(|d| d.get(f))
+            .filter(|v| !v.is_null())
+            .cloned()
+    };
+    b.layout = get("layout").unwrap_or_else(|| json!({ "kind": "empty", "id": "e1" }));
+    b.tab_order = get("tab_order");
+    b.rail = get("rail");
+    b.pairs = get("pairs");
+    let bench = derive_bench(&b.layout, get("bench").as_ref(), b.agents.as_ref());
+    b.bench = if bench.is_empty() && get("bench").is_none() {
+        None
+    } else {
+        Some(Value::Array(bench))
+    };
+    b
+}
+
+/// A board as a node before Proposal J §4.4 knows it: the record with
+/// the owner's desk, its fields stamped as the desk's.
+pub fn legacy_row(inner: &NodeInner, b: Board) -> Value {
+    let stamps = inner
+        .store
+        .desk(&b.id, crate::store::OWNER_DESK)
+        .and_then(|d| d.get("stamps").cloned());
+    let mut v =
+        serde_json::to_value(served(inner, b, crate::store::OWNER_DESK)).unwrap_or(Value::Null);
+    if let (Some(Value::Object(ds)), Some(o)) = (stamps, v.as_object_mut()) {
+        let st = o.entry("stamps").or_insert_with(|| json!({}));
+        if let Some(st) = st.as_object_mut() {
+            for (k, t) in ds {
+                st.insert(k, t);
+            }
+        }
+    }
+    v
+}
+
+/// The bench a desk shows (Proposal J §4.4): the project's agents not
+/// placed on its layout. The desk's own bench order first, with where each
+/// pane sat; then members it hasn't seen, oldest first.
+pub fn derive_bench(
+    layout: &Value,
+    desk_bench: Option<&Value>,
+    agents: Option<&Value>,
+) -> Vec<Value> {
+    let mut placed = Vec::new();
+    crate::topology::layout_agents(layout, &mut placed);
+    let members = crate::store::live_agents(agents);
+    let mut bench: Vec<Value> = Vec::new();
+    for s in desk_bench.and_then(|v| v.as_array()).into_iter().flatten() {
+        if let Some(a) = s.get("agent").and_then(|a| a.as_str()) {
+            if members.iter().any(|m| m == a) && !placed.iter().any(|p| p == a) {
+                bench.push(s.clone());
+            }
+        }
+    }
+    for m in &members {
+        if placed.iter().any(|p| p == m) || bench.iter().any(|e| e["agent"] == m.as_str()) {
+            continue;
+        }
+        let at = agents
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .find(|e| e["agent"] == m.as_str())
+            .and_then(|e| e.get("at"))
+            .cloned()
+            .unwrap_or(json!(0.0));
+        bench.push(json!({ "agent": m, "at": at }));
+    }
+    bench
+}
+
+/// Every project as the current request's person sees it.
+pub fn served_boards(inner: &NodeInner, with_deleted: bool) -> Result<Vec<Board>> {
+    let key = desk_key(inner, crate::caller::current().as_ref());
+    Ok(inner
+        .store
+        .boards(with_deleted)?
+        .into_iter()
+        .map(|b| served(inner, b, &key))
+        .collect())
+}
+
+/// The `agents` entries a desk edit makes (Proposal J §4.4). A desk that
+/// sends its bench says who is on the project: its panes and bench. One
+/// that sends only its layout can add members (a pane placed), never
+/// remove them. Adding or removing your own person's agent needs
+/// `agent.run.write` on the project; anyone else's, `project.admin`.
+fn membership_change(
+    inner: &Arc<NodeInner>,
+    seen: &Board,
+    desk: &serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<Vec<Value>> {
+    let before = crate::store::live_agents(seen.agents.as_ref());
+    let layout = desk.get("layout").unwrap_or(&seen.layout);
+    let mut now_on = Vec::new();
+    crate::topology::layout_agents(layout, &mut now_on);
+    let (added, removed): (Vec<String>, Vec<String>) = match desk.get("bench") {
+        Some(bench) => {
+            let after = crate::store::panes_and_bench(layout, Some(bench));
+            (
+                after
+                    .iter()
+                    .filter(|a| !before.contains(a))
+                    .cloned()
+                    .collect(),
+                before
+                    .iter()
+                    .filter(|a| !after.contains(a))
+                    .cloned()
+                    .collect(),
+            )
+        }
+        None => (
+            now_on
+                .iter()
+                .filter(|a| !before.contains(a))
+                .cloned()
+                .collect(),
+            vec![],
+        ),
+    };
+    if added.is_empty() && removed.is_empty() {
+        return Ok(vec![]);
+    }
+    let now = crate::store::now_epoch();
+    let by = crate::caller::by(inner).person;
+    let caller = crate::caller::current();
+    let mut out = Vec::new();
+    for (a, gone) in added
+        .iter()
+        .map(|a| (a, false))
+        .chain(removed.iter().map(|a| (a, true)))
+    {
+        let node = a.rsplit_once('@').map(|(_, n)| n).unwrap_or("");
+        let person = node_key(inner, node);
+        if let Some(c) = caller.as_ref() {
+            let need = if person == key {
+                crate::authz::Cap::AgentRun
+            } else {
+                crate::authz::Cap::ProjectAdmin
+            };
+            if let Err(e) = crate::authz::allowed_about(
+                inner,
+                crate::authz::ctl_need(need),
+                c,
+                &crate::authz::About::project(&seen.id),
+            ) {
+                anyhow::bail!("{e}");
+            }
+        }
+        let mut e = crate::store::agent_entry(a, &person, &by, now);
+        if gone {
+            e["removed"] = json!(true);
+        }
+        out.push(e);
+    }
+    Ok(out)
 }
 
 /// Tombstone the project and tell its members it is gone.
@@ -490,16 +767,16 @@ pub fn qualify_local_members(inner: &Arc<NodeInner>) -> usize {
         changed
     }
     let mut changed = 0;
-    for b in inner.store.boards(false).unwrap_or_default() {
-        if b.query.is_some() {
-            continue;
-        }
-        let mut layout = b.layout.clone();
+    // Each desk held here (Proposal J §4.4).
+    let mut touched: BTreeSet<String> = BTreeSet::new();
+    for (project, person, d) in inner.store.desks() {
         let mut patch = serde_json::Map::new();
-        if walk(&mut layout, &qualify) {
-            patch.insert("layout".into(), layout);
+        if let Some(mut layout) = d.get("layout").cloned() {
+            if walk(&mut layout, &qualify) {
+                patch.insert("layout".into(), layout);
+            }
         }
-        if let Some(mut bench) = b.bench.clone() {
+        if let Some(mut bench) = d.get("bench").cloned() {
             let mut any = false;
             for e in bench.as_array_mut().into_iter().flatten() {
                 if let Some(full) = e.get("agent").and_then(|a| a.as_str()).and_then(qualify) {
@@ -511,7 +788,7 @@ pub fn qualify_local_members(inner: &Arc<NodeInner>) -> usize {
                 patch.insert("bench".into(), bench);
             }
         }
-        if let Some(order) = b.tab_order.clone() {
+        if let Some(order) = d.get("tab_order").cloned() {
             let mut any = false;
             let order: Vec<Value> = order
                 .as_array()
@@ -529,16 +806,145 @@ pub fn qualify_local_members(inner: &Arc<NodeInner>) -> usize {
                 patch.insert("tab_order".into(), Value::Array(order));
             }
         }
-        if !patch.is_empty() {
-            patch.insert("id".into(), Value::String(b.id.clone()));
-            if inner
+        if !patch.is_empty()
+            && inner
                 .store
-                .upsert_board_from_console(&Value::Object(patch))
+                .merge_desk(&project, &person, &Value::Object(patch), true)
                 .unwrap_or(false)
-            {
-                changed += 1;
-            }
+        {
+            touched.insert(project);
         }
     }
+    // And each project's `agents`: the short entry goes, the full one comes.
+    let now = crate::store::now_epoch();
+    for b in inner.store.boards(false).unwrap_or_default() {
+        let mut entries = Vec::new();
+        for e in b
+            .agents
+            .as_ref()
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+        {
+            if e.get("removed").and_then(|r| r.as_bool()) == Some(true) {
+                continue;
+            }
+            let Some(full) = e.get("agent").and_then(|a| a.as_str()).and_then(qualify) else {
+                continue;
+            };
+            let mut gone = e.clone();
+            gone["removed"] = json!(true);
+            gone["edited"] = json!(now);
+            let mut new = e.clone();
+            new["id"] = json!(full);
+            new["agent"] = json!(full);
+            new["node"] = json!(me);
+            new["edited"] = json!(now);
+            entries.push(gone);
+            entries.push(new);
+        }
+        if !entries.is_empty()
+            && inner
+                .store
+                .upsert_board_from_console(&json!({ "id": b.id, "agents": entries }))
+                .unwrap_or(false)
+        {
+            touched.insert(b.id.clone());
+        }
+    }
+    changed += touched.len();
     changed
+}
+
+#[cfg(test)]
+mod desk_tests {
+    use super::*;
+    use crate::store::{agent_entry, live_agents, panes_and_bench, BusStore, OWNER_DESK};
+
+    #[test]
+    fn a_one_person_board_reads_the_same_after_the_split() {
+        let s = BusStore::open_in_memory().unwrap();
+        let layout = json!({ "kind": "split", "id": "s1", "dir": "row", "sizes": [50, 50], "children": [
+            { "kind": "session", "id": "p1", "agent": "a@r@n1" },
+            { "kind": "session", "id": "p2", "agent": "b@r@n1" } ] });
+        let bench = json!([{ "agent": "c@r@n1", "at": 5.0, "slot": { "parent": "s1", "index": 1, "size": 50 } }]);
+        let tabs = json!(["b@r@n1", "a@r@n1"]);
+        // A board as a node before J4 wrote it.
+        s.upsert_board(
+            &serde_json::from_value(json!({
+                "id": "p", "name": "P", "layout": layout, "bench": bench, "tab_order": tabs,
+                "rail": { "shown": true, "order": 2 }, "updated_at": 3.0,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let b = s.boards(false).unwrap().remove(0);
+        assert!(b.layout.is_null() && b.bench.is_none() && b.tab_order.is_none());
+        assert_eq!(
+            live_agents(b.agents.as_ref()),
+            ["a@r@n1", "b@r@n1", "c@r@n1"]
+        );
+        // The owner's desk serves what the board held.
+        let d = s.desk("p", OWNER_DESK).unwrap();
+        assert_eq!(
+            (d["layout"].clone(), d["tab_order"].clone()),
+            (layout.clone(), tabs)
+        );
+        assert_eq!(d["rail"]["order"], 2);
+        assert_eq!(
+            derive_bench(&d["layout"], d.get("bench"), b.agents.as_ref()),
+            bench.as_array().unwrap().clone()
+        );
+    }
+
+    #[test]
+    fn two_peoples_desks_on_one_project_stay_apart() {
+        let s = BusStore::open_in_memory().unwrap();
+        let agents = json!([
+            agent_entry("a@r@n1", OWNER_DESK, "owner", 1.0),
+            agent_entry("x@r@n2", "ana", "ana", 2.0)
+        ]);
+        s.upsert_board_from_console(&json!({ "id": "p", "name": "P", "agents": agents }))
+            .unwrap();
+        let mine = json!({ "kind": "session", "id": "p1", "agent": "a@r@n1" });
+        let hers = json!({ "kind": "session", "id": "q1", "agent": "x@r@n2" });
+        s.merge_desk("p", OWNER_DESK, &json!({ "layout": mine }), true)
+            .unwrap();
+        s.merge_desk(
+            "p",
+            "ana",
+            &json!({ "layout": hers, "tab_order": ["x@r@n2"] }),
+            true,
+        )
+        .unwrap();
+        let (d1, d2) = (
+            s.desk("p", OWNER_DESK).unwrap(),
+            s.desk("p", "ana").unwrap(),
+        );
+        assert_eq!(
+            (d1["layout"].clone(), d2["layout"].clone()),
+            (mine.clone(), hers.clone())
+        );
+        assert!(d1.get("tab_order").is_none());
+        // Each sees the other's agent on their bench.
+        let a = s.boards(false).unwrap().remove(0).agents;
+        assert_eq!(
+            derive_bench(&d1["layout"], None, a.as_ref())[0]["agent"],
+            "x@r@n2"
+        );
+        assert_eq!(
+            derive_bench(&d2["layout"], None, a.as_ref())[0]["agent"],
+            "a@r@n1"
+        );
+        // A peer's older copy of Ana's desk doesn't win; a newer one does.
+        let old = json!({ "layout": mine, "stamps": { "layout": 1.0 } });
+        assert!(!s.merge_desk("p", "ana", &old, false).unwrap());
+        let newer = json!({ "layout": mine, "stamps": { "layout": f64::MAX } });
+        assert!(s.merge_desk("p", "ana", &newer, false).unwrap());
+        assert_eq!(s.desk("p", OWNER_DESK).unwrap()["layout"], mine);
+        assert_eq!(
+            panes_and_bench(&s.desk("p", "ana").unwrap()["layout"], None),
+            ["a@r@n1"]
+        );
+    }
 }

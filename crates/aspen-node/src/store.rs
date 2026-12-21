@@ -327,6 +327,9 @@ pub struct RepoRow {
 pub struct Board {
     pub id: String,
     pub name: String,
+    /// A desk's layout (Proposal J §4.4): null in the project record, set
+    /// only in a board served to a console with its person's desk.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub layout: serde_json::Value,
     /// A dynamic board's fleet query (panes are computed by the console).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +411,10 @@ pub struct Board {
     /// (Proposal J §4.2). None on a project from before J3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creator: Option<String>,
+    /// Which agents are on the project (Proposal J §4.4): entries from
+    /// [`agent_entry`], merged as a set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<serde_json::Value>,
 }
 
 /// A project this node was removed from (Proposal J §4.5).
@@ -424,15 +431,11 @@ pub struct RemovedProject {
 /// The fields a board merges one by one (PROPOSALS-2026-11-A §A-9).
 pub const BOARD_FIELDS: &[&str] = &[
     "name",
-    "layout",
     "query",
-    "pairs",
-    "bench",
-    "tab_order",
     "status",
     "charter",
     "notes",
-    "rail",
+    "agents",
     "decisions",
     "roots",
     "links",
@@ -442,6 +445,109 @@ pub const BOARD_FIELDS: &[&str] = &[
     "edited_by",
     "deleted",
 ];
+
+/// A desk's fields (Proposal J §4.4): one person's arrangement of one
+/// project, kept in `desks`, not in the project record. `bench` keeps
+/// only where a benched pane sat; who is on the bench is derived.
+pub const DESK_FIELDS: &[&str] = &["layout", "tab_order", "rail", "pairs", "bench"];
+
+/// The desk key of the mesh's owner (and of everyone before people).
+pub const OWNER_DESK: &str = "owner";
+
+/// Merge a desk over the held one, field by field: from the console an
+/// edit is stamped `now`; from a peer the later stamp wins (a tie to the
+/// larger value).
+pub fn merge_desk_json(
+    cur: Option<&serde_json::Value>,
+    inc: &serde_json::Value,
+    console: bool,
+    now: f64,
+) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+    let null = Value::Null;
+    let st = |b: Option<&Value>, f: &str| -> Option<f64> {
+        b.and_then(|b| b.get("stamps"))
+            .and_then(|s| s.get(f))
+            .and_then(|t| t.as_f64())
+    };
+    let mut out = Map::new();
+    let mut stamps = Map::new();
+    for &f in DESK_FIELDS {
+        let cv = cur.and_then(|c| c.get(f)).unwrap_or(&null);
+        let cs = st(cur, f).unwrap_or(0.0);
+        let present = inc.get(f).is_some();
+        let iv = inc.get(f).unwrap_or(&null);
+        let (v, t) = if console {
+            if present && (iv != cv || cur.is_none()) {
+                (iv.clone(), now)
+            } else {
+                (cv.clone(), cs)
+            }
+        } else {
+            match st(Some(inc), f) {
+                Some(t)
+                    if t > cs
+                        || (t == cs
+                            && !iv.is_null()
+                            && (cv.is_null()
+                                || serde_json::to_string(iv).unwrap_or_default()
+                                    > serde_json::to_string(cv).unwrap_or_default())) =>
+                {
+                    (iv.clone(), t)
+                }
+                _ => (cv.clone(), cs),
+            }
+        };
+        if !v.is_null() {
+            out.insert(f.to_owned(), v);
+        }
+        if t > 0.0 {
+            stamps.insert(f.to_owned(), json!(t));
+        }
+    }
+    out.insert("stamps".into(), Value::Object(stamps));
+    Value::Object(out)
+}
+
+/// The agents named in a layout and a bench: the membership a board had
+/// before Proposal J §4.4.
+pub fn panes_and_bench(
+    layout: &serde_json::Value,
+    bench: Option<&serde_json::Value>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    crate::topology::layout_agents(layout, &mut out);
+    for e in bench.and_then(|b| b.as_array()).into_iter().flatten() {
+        if let Some(a) = e.get("agent").and_then(|a| a.as_str()) {
+            if !out.iter().any(|x| x == a) {
+                out.push(a.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// An `agents` entry (Proposal J §4.4): `{id, agent, node, person,
+/// added_by, at}`, merged as a set by `id` (the agent's address); a
+/// removal is the entry with `removed: true` and a later `edited`.
+pub fn agent_entry(agent: &str, person: &str, added_by: &str, at: f64) -> serde_json::Value {
+    let node = agent.rsplit_once('@').map(|(_, n)| n).unwrap_or("");
+    serde_json::json!({
+        "id": agent, "agent": agent, "node": node, "person": person,
+        "added_by": added_by, "at": at, "edited": at,
+    })
+}
+
+/// The agents on a project now: its `agents` entries not removed.
+pub fn live_agents(agents: Option<&serde_json::Value>) -> Vec<String> {
+    agents
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|e| e.get("removed").and_then(|r| r.as_bool()) != Some(true))
+        .filter_map(|e| e.get("agent").and_then(|a| a.as_str()).map(str::to_owned))
+        .collect()
+}
 
 /// Merge two decision lists (PROPOSALS-2026-11-A §5): the union by id;
 /// for one id the later edit (`edited`, else `at`), a tie to the larger
@@ -532,7 +638,7 @@ pub fn merge_board_json(
         let cs = cur.and_then(|c| stamp_of(c, f)).unwrap_or(cur_t);
         let present = inc.get(f).is_some();
         let iv = inc.get(f).unwrap_or(&null);
-        let (v, t) = if matches!(f, "decisions" | "pins" | "memory") && cur.is_some() {
+        let (v, t) = if matches!(f, "decisions" | "pins" | "memory" | "agents") && cur.is_some() {
             // A set: whoever sends it adds to it.
             let v = merge_decisions(cv, iv);
             let t = if v == *cv {
@@ -591,9 +697,6 @@ pub fn merge_board_json(
     out.insert("id".into(), inc.get("id").cloned().unwrap_or(null));
     if !out.contains_key("name") {
         out.insert("name".into(), json!(""));
-    }
-    if !out.contains_key("layout") {
-        out.insert("layout".into(), json!({ "kind": "empty", "id": "x" }));
     }
     if !out.contains_key("deleted") {
         out.insert("deleted".into(), json!(false));
@@ -852,6 +955,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN mesh TEXT",
         // The person who made it: its holder until it has a role list (§4.2).
         "ALTER TABLE boards ADD COLUMN creator TEXT",
+        // Which agents are on the project (§4.4).
+        "ALTER TABLE boards ADD COLUMN agents TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -881,6 +986,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);
+         CREATE TABLE IF NOT EXISTS desks(
+           project TEXT NOT NULL, person TEXT NOT NULL, desk TEXT NOT NULL,
+           updated_at REAL NOT NULL, PRIMARY KEY(project, person));
          CREATE TABLE IF NOT EXISTS removed_projects(
            id TEXT PRIMARY KEY, name TEXT NOT NULL, mesh TEXT NOT NULL,
            at REAL NOT NULL, mode TEXT NOT NULL);
@@ -2445,7 +2553,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -2506,6 +2614,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     mesh: r.get::<_, Option<String>>(21)?,
                     creator: r.get::<_, Option<String>>(22)?,
+                    agents: r
+                        .get::<_, Option<String>>(23)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -2585,6 +2696,7 @@ impl BusStore {
             conn.execute("DELETE FROM project_work WHERE project = ?1", params![id])?;
             conn.execute("DELETE FROM project_files WHERE project = ?1", params![id])?;
             conn.execute("DELETE FROM project_disk WHERE project = ?1", params![id])?;
+            conn.execute("DELETE FROM desks WHERE project = ?1", params![id])?;
         }
         Ok(shas)
     }
@@ -2616,6 +2728,66 @@ impl BusStore {
             .and_then(|i| i.as_str())
             .ok_or_else(|| anyhow::anyhow!("a board needs an id"))?
             .to_owned();
+        // A desk's fields aren't the project's (Proposal J §4.4). A board
+        // with them is from a node before J4, always the mesh owner's
+        // (only they pull whole tables), or from code that hasn't split
+        // them: they go to the owner's desk.
+        let mut desk_changed = false;
+        let has_desk = DESK_FIELDS.iter().any(|f| inc.get(*f).is_some());
+        let stripped;
+        let inc = if has_desk {
+            let mut d = serde_json::Map::new();
+            let mut v = inc.clone();
+            let o = v.as_object_mut().expect("a board is an object");
+            let mut dst = serde_json::Map::new();
+            let t = inc
+                .get("updated_at")
+                .and_then(|t| t.as_f64())
+                .unwrap_or(0.0);
+            for f in DESK_FIELDS {
+                if let Some(x) = o.remove(*f) {
+                    d.insert((*f).to_owned(), x);
+                    let st = inc
+                        .get("stamps")
+                        .and_then(|s| s.get(*f))
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(t);
+                    dst.insert((*f).to_owned(), serde_json::json!(st));
+                }
+                if let Some(st) = o.get_mut("stamps").and_then(|s| s.as_object_mut()) {
+                    st.remove(*f);
+                }
+            }
+            // Who is on it, for a board that has no `agents` yet.
+            let held_agents = self
+                .boards(true)?
+                .into_iter()
+                .find(|x| x.id == id)
+                .and_then(|b| b.agents);
+            let names = panes_and_bench(
+                d.get("layout").unwrap_or(&serde_json::Value::Null),
+                d.get("bench"),
+            );
+            if held_agents.is_none() && o.get("agents").is_none() && !names.is_empty() {
+                let at = if t > 0.0 { t } else { now_epoch() };
+                o.insert(
+                    "agents".into(),
+                    serde_json::Value::Array(
+                        names
+                            .iter()
+                            .map(|a| agent_entry(a, OWNER_DESK, "migration", at))
+                            .collect(),
+                    ),
+                );
+            }
+            d.insert("stamps".into(), serde_json::Value::Object(dst));
+            desk_changed =
+                self.merge_desk(&id, OWNER_DESK, &serde_json::Value::Object(d), console)?;
+            stripped = v;
+            &stripped
+        } else {
+            inc
+        };
         let now = self.hlc_now();
         let cur = self
             .boards(true)?
@@ -2662,11 +2834,154 @@ impl BusStore {
                 && without(c.get("stamps")) == without(merged.get("stamps"))
         });
         if unchanged {
-            return Ok(false);
+            return Ok(desk_changed);
         }
         let b: Board = serde_json::from_value(merged)?;
         self.write_board(&b)?;
         Ok(true)
+    }
+
+    /// One desk (Proposal J §4.4), with its `stamps`.
+    pub fn desk(&self, project: &str, person: &str) -> Option<serde_json::Value> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT desk FROM desks WHERE project = ?1 AND person = ?2",
+            params![project, person],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+    }
+
+    /// Every desk held here: (project, person, desk).
+    pub fn desks(&self) -> Vec<(String, String, serde_json::Value)> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) =
+            conn.prepare("SELECT project, person, desk FROM desks ORDER BY project, person")
+        else {
+            return vec![];
+        };
+        stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map(|it| {
+            it.filter_map(|r| r.ok())
+                .filter_map(|(p, q, d)| serde_json::from_str(&d).ok().map(|d| (p, q, d)))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Merge a desk (see [`merge_desk_json`]); returns whether it changed.
+    pub fn merge_desk(
+        &self,
+        project: &str,
+        person: &str,
+        inc: &serde_json::Value,
+        console: bool,
+    ) -> Result<bool> {
+        let now = self.hlc_now();
+        let cur = self.desk(project, person);
+        let merged = merge_desk_json(cur.as_ref(), inc, console, now);
+        if cur.as_ref() == Some(&merged) {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO desks(project, person, desk, updated_at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(project, person) DO UPDATE SET desk = excluded.desk, updated_at = excluded.updated_at",
+            params![project, person, merged.to_string(), now],
+        )?;
+        Ok(true)
+    }
+
+    /// A digest of one desk, for the roster's desk map.
+    pub fn desk_digests(&self) -> std::collections::BTreeMap<(String, String), String> {
+        self.desks()
+            .into_iter()
+            .map(|(p, q, d)| {
+                let text = d.to_string();
+                ((p, q), fnv_hex(&[text.as_bytes()]))
+            })
+            .collect()
+    }
+
+    /// Move every board's desk fields to the owner's desk and fill its
+    /// `agents` from its panes and bench, once (Proposal J §4.4). With
+    /// one person the console reads the same desk it wrote. Returns how
+    /// many boards moved.
+    pub fn split_desks(&self) -> Result<usize> {
+        let rows: Vec<(String, String)> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT id, json_object('id', id, 'layout', json(layout), 'tab_order', json(tab_order), 'rail', json(rail), 'pairs', json(pairs), 'bench', json(bench), 'stamps', json(stamps), 'updated_at', updated_at, 'agents', json(agents))
+                 FROM boards WHERE layout IS NOT NULL AND layout != 'null'",
+            )?;
+            let it =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            it.filter_map(|r| r.ok()).collect()
+        };
+        let mut n = 0;
+        for (id, text) in rows {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            let t = v.get("updated_at").and_then(|t| t.as_f64()).unwrap_or(0.0);
+            let mut d = serde_json::Map::new();
+            let mut st = serde_json::Map::new();
+            for f in DESK_FIELDS {
+                if let Some(x) = v.get(*f).filter(|x| !x.is_null()) {
+                    d.insert((*f).to_owned(), x.clone());
+                    st.insert(
+                        (*f).to_owned(),
+                        serde_json::json!(v
+                            .get("stamps")
+                            .and_then(|s| s.get(*f))
+                            .and_then(|x| x.as_f64())
+                            .unwrap_or(t)),
+                    );
+                }
+            }
+            d.insert("stamps".into(), serde_json::Value::Object(st));
+            if self.desk(&id, OWNER_DESK).is_none() {
+                self.merge_desk(&id, OWNER_DESK, &serde_json::Value::Object(d), false)?;
+            }
+            let names = panes_and_bench(
+                v.get("layout").unwrap_or(&serde_json::Value::Null),
+                v.get("bench"),
+            );
+            let agents = if v.get("agents").is_some_and(|a| !a.is_null()) || names.is_empty() {
+                None
+            } else {
+                Some(serde_json::Value::Array(
+                    names
+                        .iter()
+                        .map(|a| agent_entry(a, OWNER_DESK, "migration", t))
+                        .collect(),
+                ))
+            };
+            let conn = self.conn.lock().unwrap();
+            // The desk's stamps leave the record, so every node's record
+            // digest agrees after it splits.
+            let stamps = v.get("stamps").and_then(|s| s.as_object()).map(|o| {
+                let mut o = o.clone();
+                for f in DESK_FIELDS {
+                    o.remove(*f);
+                }
+                serde_json::Value::Object(o).to_string()
+            });
+            conn.execute(
+                "UPDATE boards SET layout = 'null', tab_order = NULL, rail = NULL, pairs = NULL, bench = NULL,
+                   stamps = COALESCE(?2, stamps), agents = COALESCE(?3, agents) WHERE id = ?1",
+                params![id, stamps, agents.map(|a| a.to_string())],
+            )?;
+            n += 1;
+        }
+        Ok(n)
     }
 
     /// Give every project from before J2 the primary mesh, once at start
@@ -2684,10 +2999,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24",
             params![
                 b.id,
                 b.name,
@@ -2711,7 +3026,8 @@ impl BusStore {
                 j(&b.memory),
                 j(&b.edited_by),
                 b.mesh,
-                b.creator
+                b.creator,
+                j(&b.agents)
             ],
         )?;
         Ok(())
@@ -3603,125 +3919,165 @@ impl BusStore {
                 )?;
             }
         }
-        // Board panes: `key@node` (and the bare key on a node with no mesh).
-        // The bench (`[{agent, …}]`) is walked as a split's children.
-        type Row = (
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        );
-        let mut boards: Vec<Row> = Vec::new();
-        {
-            let mut stmt = conn.prepare(
-                "SELECT id, layout, bench, tab_order, stamps FROM boards WHERE deleted=0",
-            )?;
-            for r in stmt.query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                ))
-            })? {
-                boards.push(r?);
+        // Desks (Proposal J §4.4): panes `key@node` (and the bare key on a
+        // node with no mesh); the bench (`[{agent, …}]`) is walked as a
+        // split's children; the tab order is a list of addresses.
+        fn renamed(a: &str, old: &str, new: &str, node: Option<&str>) -> Option<String> {
+            if a == old {
+                Some(new.to_owned())
+            } else if let Some(nd) = node {
+                (a == format!("{old}@{nd}")).then(|| format!("{new}@{nd}"))
+            } else if a.matches('@').count() == 2
+                && a.strip_suffix(&a[a.rfind('@').unwrap_or(a.len())..]) == Some(old)
+            {
+                // no mesh: whatever node suffix the console used
+                Some(format!("{new}{}", &a[a.rfind('@').unwrap()..]))
+            } else {
+                None
             }
         }
-        for (id, layout, bench, tab_order, stamps) in boards {
-            let mut v: serde_json::Value = match serde_json::from_str(&layout) {
-                Ok(v) => v,
-                Err(_) => continue,
+        fn walk(
+            n: &mut serde_json::Value,
+            old: &str,
+            new: &str,
+            node: Option<&str>,
+            hit: &mut bool,
+        ) {
+            if let Some(arr) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
+                for c in arr {
+                    walk(c, old, new, node, hit);
+                }
+            }
+            if let Some(r) = n
+                .get("agent")
+                .and_then(|a| a.as_str())
+                .and_then(|a| renamed(a, old, new, node))
+            {
+                n["agent"] = serde_json::Value::String(r);
+                *hit = true;
+            }
+        }
+        let desks: Vec<(String, String, String)> = {
+            let mut stmt = conn.prepare("SELECT project, person, desk FROM desks")?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        for (project, person, text) in desks {
+            let Ok(mut d) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
             };
-            let mut hit = false;
-            fn walk(
-                n: &mut serde_json::Value,
-                old: &str,
-                new: &str,
-                node: Option<&str>,
-                hit: &mut bool,
-            ) {
-                if let Some(arr) = n.get_mut("children").and_then(|c| c.as_array_mut()) {
-                    for c in arr {
-                        walk(c, old, new, node, hit);
-                    }
+            let mut touched: Vec<&str> = Vec::new();
+            if let Some(l) = d.get_mut("layout") {
+                let mut hit = false;
+                walk(l, old, new, self_node, &mut hit);
+                if hit {
+                    touched.push("layout");
                 }
-                if let Some(a) = n.get("agent").and_then(|a| a.as_str()).map(str::to_owned) {
-                    let renamed = if a == old {
-                        Some(new.to_owned())
-                    } else if let Some(nd) = node {
-                        if a == format!("{old}@{nd}") {
-                            Some(format!("{new}@{nd}"))
-                        } else {
-                            None
+            }
+            if let Some(b) = d.get("bench").cloned() {
+                let mut hit = false;
+                let mut w = serde_json::json!({ "children": b });
+                walk(&mut w, old, new, self_node, &mut hit);
+                if hit {
+                    d["bench"] = w["children"].take();
+                    touched.push("bench");
+                }
+            }
+            // After a merge a name the list already holds stays once.
+            if let Some(list) = d
+                .get("tab_order")
+                .and_then(|t| serde_json::from_value::<Vec<String>>(t.clone()).ok())
+            {
+                let mut hit = false;
+                let mut out: Vec<String> = Vec::new();
+                for a in list {
+                    let r = match renamed(&a, old, new, self_node) {
+                        Some(r) => {
+                            hit = true;
+                            r
                         }
-                    } else if a.strip_suffix(&a[a.rfind('@').unwrap_or(a.len())..]) == Some(old)
-                        && a.matches('@').count() == 2
-                    {
-                        // no mesh: whatever node suffix the console used
-                        Some(format!("{new}{}", &a[a.rfind('@').unwrap()..]))
-                    } else {
-                        None
+                        None => a,
                     };
-                    if let Some(r) = renamed {
-                        n["agent"] = serde_json::Value::String(r);
-                        *hit = true;
+                    if !out.contains(&r) {
+                        out.push(r);
                     }
                 }
+                if hit {
+                    d["tab_order"] = serde_json::json!(out);
+                    touched.push("tab_order");
+                }
             }
-            walk(&mut v, old, new, self_node, &mut hit);
-            let mut bench: Option<serde_json::Value> = bench
-                .and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok())
-                .map(|b| serde_json::json!({ "children": b }));
-            if let Some(b) = bench.as_mut() {
-                walk(b, old, new, self_node, &mut hit);
+            if touched.is_empty() {
+                continue;
             }
-            // The tab order is a list of addresses: renamed in place, and
-            // after a merge a name the list already holds stays once.
-            let tab_order: Option<Vec<String>> = tab_order
-                .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
-                .map(|list| {
-                    let mut out: Vec<String> = Vec::new();
-                    for a in list {
-                        let r = if a == old {
-                            hit = true;
-                            new.to_owned()
-                        } else if let Some(nd) = self_node.filter(|nd| a == format!("{old}@{nd}")) {
-                            hit = true;
-                            format!("{new}@{nd}")
-                        } else {
-                            a
-                        };
-                        if !out.contains(&r) {
-                            out.push(r);
+            // The fields it rewrote get a fresh stamp, or a node merging
+            // field by field would keep its old names.
+            if !d.get("stamps").is_some_and(|s| s.is_object()) {
+                d["stamps"] = serde_json::json!({});
+            }
+            for f in touched {
+                d["stamps"][f] = serde_json::json!(t);
+            }
+            conn.execute(
+                "UPDATE desks SET desk = ?3, updated_at = ?4 WHERE project = ?1 AND person = ?2",
+                params![project, person, d.to_string(), t],
+            )?;
+        }
+        // Each project's `agents`: the old entry goes, the new one comes
+        // (after a merge, the one already there stays).
+        let rows: Vec<(String, String, Option<String>)> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, agents, stamps FROM boards WHERE deleted = 0 AND agents IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.filter_map(|r| r.ok()).collect()
+        };
+        for (id, agents, stamps) in rows {
+            let Ok(mut list) = serde_json::from_str::<Vec<serde_json::Value>>(&agents) else {
+                continue;
+            };
+            let mut adds: Vec<serde_json::Value> = Vec::new();
+            for e in list.iter_mut() {
+                if e.get("removed").and_then(|r| r.as_bool()) == Some(true) {
+                    continue;
+                }
+                let Some(r) = e
+                    .get("agent")
+                    .and_then(|a| a.as_str())
+                    .and_then(|a| renamed(a, old, new, self_node))
+                else {
+                    continue;
+                };
+                let mut n = e.clone();
+                n["id"] = serde_json::json!(r);
+                n["agent"] = serde_json::json!(r);
+                n["edited"] = serde_json::json!(t);
+                e["removed"] = serde_json::json!(true);
+                e["edited"] = serde_json::json!(t);
+                adds.push(n);
+            }
+            if adds.is_empty() {
+                continue;
+            }
+            for n in adds {
+                match list.iter_mut().find(|x| x.get("id") == n.get("id")) {
+                    Some(x) => {
+                        if let Some(o) = x.as_object_mut() {
+                            o.remove("removed");
                         }
+                        x["edited"] = serde_json::json!(t);
                     }
-                    out
-                });
-            if hit {
-                // The fields it rewrote get a fresh stamp (A-9), or a peer
-                // merging field by field would keep its old names.
-                let mut st: serde_json::Value = stamps
-                    .and_then(|x| serde_json::from_str(&x).ok())
-                    .unwrap_or_else(|| serde_json::json!({}));
-                if let Some(o) = st.as_object_mut() {
-                    for f in ["layout", "bench", "tab_order"] {
-                        o.insert(f.to_owned(), serde_json::json!(t));
-                    }
+                    None => list.push(n),
                 }
-                conn.execute(
-                    "UPDATE boards SET layout=?2, bench=COALESCE(?4, bench), tab_order=COALESCE(?5, tab_order), stamps=?6, updated_at=?3 WHERE id=?1",
-                    params![
-                        id,
-                        v.to_string(),
-                        t,
-                        bench.map(|b| b["children"].to_string()),
-                        tab_order.map(|o| serde_json::json!(o).to_string()),
-                        st.to_string()
-                    ],
-                )?;
             }
+            let mut st: serde_json::Value = stamps
+                .and_then(|x| serde_json::from_str(&x).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            st["agents"] = serde_json::json!(t);
+            conn.execute(
+                "UPDATE boards SET agents = ?2, stamps = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, serde_json::json!(list).to_string(), st.to_string(), t],
+            )?;
         }
         Ok(())
     }
@@ -4622,27 +4978,26 @@ mod plugin_library_tests {
             deleted: false,
             mesh: None,
             creator: None,
+            agents: None,
         })
         .unwrap();
-        let bench = |s: &BusStore| s.boards(false).unwrap()[0].bench.clone().unwrap();
-        // A writer that knows nothing of the bench keeps it; `[]` clears it.
-        let mut old = s.boards(false).unwrap()[0].clone();
-        old.bench = None;
-        old.updated_at = 2.0;
-        s.upsert_board(&old).unwrap();
-        assert_eq!(bench(&s)[0]["agent"], "a@pw");
+        // The board's desk fields went to the owner's desk (Proposal J
+        // §4.4), and its panes and bench to its `agents`.
+        let desk = |s: &BusStore| s.desk("b1", OWNER_DESK).unwrap();
+        let on = |s: &BusStore| live_agents(s.boards(false).unwrap()[0].agents.as_ref());
+        assert_eq!(desk(&s)["bench"][0]["agent"], "a@pw");
+        assert_eq!(on(&s), ["keep@pw", "a@pw"]);
         s.rename_agent("a@pw", "b", None).unwrap();
-        assert_eq!(bench(&s)[0]["agent"], "b@pw");
+        assert_eq!(desk(&s)["bench"][0]["agent"], "b@pw");
         assert_eq!(
-            s.boards(false).unwrap()[0].tab_order.clone().unwrap(),
+            desk(&s)["tab_order"],
             serde_json::json!(["keep@pw", "b@pw"])
         );
+        assert_eq!(on(&s), ["keep@pw", "b@pw"]);
         s.merge_agent("b@pw", "keep@pw", None).unwrap();
-        assert_eq!(bench(&s)[0]["agent"], "keep@pw");
-        assert_eq!(
-            s.boards(false).unwrap()[0].tab_order.clone().unwrap(),
-            serde_json::json!(["keep@pw"])
-        );
+        assert_eq!(desk(&s)["bench"][0]["agent"], "keep@pw");
+        assert_eq!(desk(&s)["tab_order"], serde_json::json!(["keep@pw"]));
+        assert_eq!(on(&s), ["keep@pw"]);
     }
 
     #[test]
@@ -4888,6 +5243,9 @@ mod plugin_library_tests {
         // The same write again changes nothing.
         let held = serde_json::to_value(&s.boards(false).unwrap()[0]).unwrap();
         assert!(!s.upsert_board_from_console(&held).unwrap());
+        // The layout went to the owner's desk (Proposal J §4.4).
+        assert_eq!(s.desk("p", OWNER_DESK).unwrap()["layout"]["id"], "e");
+        assert!(held.get("layout").is_none());
         s.delete_board("p").unwrap();
         let all = s.boards(true).unwrap();
         assert!(all[0].deleted);

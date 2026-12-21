@@ -48,6 +48,16 @@ pub fn holds(list: Option<&RoleList>, creator: Option<&str>, who: &Holder) -> bo
     }
 }
 
+/// Whether `who` holds a dynamic board made by `creator`: only its
+/// creator's nodes (one from before J3, the mesh owner's).
+pub fn holds_view(creator: Option<&str>, who: &Holder) -> bool {
+    match (who.person.as_deref(), creator) {
+        (None, _) => !who.service,
+        (Some(p), Some(c)) => p == c,
+        (Some(_), None) => who.mesh_owner,
+    }
+}
+
 /// A peer, by its certificate.
 pub fn peer(inner: &NodeInner, peer: &str) -> Holder {
     let Some(mesh) = inner.mesh() else {
@@ -89,6 +99,9 @@ pub fn me(inner: &NodeInner, mesh_name: &str) -> Holder {
 /// What a holder test needs about one project.
 #[derive(Debug, Clone)]
 pub struct Facts {
+    /// A dynamic board (a fleet query): a desk with no project, its
+    /// creator's only (Proposal J §4.4).
+    pub query: bool,
     pub mesh: String,
     pub name: String,
     pub creator: Option<String>,
@@ -118,6 +131,7 @@ impl Projects {
             by_id.insert(
                 b.id.clone(),
                 Facts {
+                    query: b.query.is_some(),
                     mesh: m,
                     name: b.name.clone(),
                     creator: b.creator.clone(),
@@ -143,6 +157,7 @@ impl Projects {
     /// list held for it.
     fn facts(&self, inner: &NodeInner, id: &str) -> Facts {
         self.by_id.get(id).cloned().unwrap_or_else(|| Facts {
+            query: false,
             mesh: self.primary.clone(),
             name: String::new(),
             creator: None,
@@ -156,7 +171,17 @@ impl Projects {
     /// Whether `who` holds project `id`.
     pub fn holds(&self, inner: &NodeInner, id: &str, who: &Holder) -> bool {
         let f = self.facts(inner, id);
+        if f.query {
+            return holds_view(f.creator.as_deref(), who);
+        }
         holds(f.list.as_ref(), f.creator.as_deref(), who)
+    }
+
+    /// Whether project `id`'s list names node `node` in `service`.
+    pub fn serves(&self, inner: &NodeInner, id: &str, node: &str) -> bool {
+        self.facts(inner, id)
+            .list
+            .is_some_and(|l| l.names_service(node))
     }
 
     /// Whether this node holds project `id`. With no record here and no
@@ -170,6 +195,9 @@ impl Projects {
         };
         if f.list.is_none() && !self.by_id.contains_key(id) {
             return true;
+        }
+        if f.query {
+            return holds_view(f.creator.as_deref(), me);
         }
         holds(f.list.as_ref(), f.creator.as_deref(), me)
     }

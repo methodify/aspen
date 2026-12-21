@@ -3516,7 +3516,8 @@ async fn get_plugins_effective(
 // roster digest; the console reads and writes the local node only.
 
 async fn get_boards(State(s): S) -> impl IntoResponse {
-    match s.node.inner.store.boards(false) {
+    // Each with the caller's own desk (Proposal J §4.4).
+    match aspen_node::boards::served_boards(&s.node.inner, false) {
         Ok(mut b) => {
             // Only the projects the caller may read (T5).
             b.retain(|b| aspen_node::authz::may_read_project(&s.node.inner, &b.id));
@@ -4544,7 +4545,16 @@ async fn put_board(
     // their node (`/links`, PROPOSALS-2026-12-C §C-4), pins through `/pins`
     // (PROPOSALS-2026-12-E), which checks the path, and memory through
     // `/memory` (PROPOSALS-2026-12-G §G2).
-    for k in ["updated_at", "stamps", "deleted", "links", "pins", "memory"] {
+    for k in [
+        "updated_at",
+        "stamps",
+        "deleted",
+        "links",
+        "pins",
+        "memory",
+        "agents",
+        "creator",
+    ] {
         o.remove(k);
     }
     match aspen_node::boards::patch_and_notify(&s.node.inner, &b) {
@@ -4563,6 +4573,9 @@ async fn put_board(
                 .map(|x| x.updated_at);
             Json(json!({ "ok": true, "changed": changed, "updated_at": updated_at }))
                 .into_response()
+        }
+        Err(e) if e.to_string().starts_with("forbidden") => {
+            err(StatusCode::FORBIDDEN, e).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }

@@ -1716,6 +1716,16 @@ impl Node {
                 Err(e) => tracing::warn!(error = %e, "couldn't record projects' mesh"),
             }
         }
+        // Each board's desk fields become the owner's desk, and its panes
+        // and bench its `agents` (Proposal J §4.4), once.
+        match node.inner.store.split_desks() {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(
+                n,
+                "projects split into a shared record and the owner's desk"
+            ),
+            Err(e) => tracing::warn!(error = %e, "couldn't split projects' desks"),
+        }
         // Removals from lists that arrived while the node was down
         // (Proposal J §4.5).
         crate::holders::apply_removals(&node.inner);
