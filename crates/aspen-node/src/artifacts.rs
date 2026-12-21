@@ -248,7 +248,35 @@ pub fn attachments_dir(data_dir: &Path, session_id: &str) -> PathBuf {
     data_dir.join("attachments").join(session_id)
 }
 
+/// A Windows drive path (`C:\a\b` or `C:/a/b`) as WSL mounts it:
+/// `/mnt/c/a/b`. An agent on a WSL node often names files that way, since
+/// the files it made for you open in Windows.
+fn wsl_drive_path(p: &str) -> Option<String> {
+    let b = p.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || !matches!(b[2], b'\\' | b'/') {
+        return None;
+    }
+    let rest = p[3..].replace('\\', "/");
+    let drive = (b[0] as char).to_ascii_lowercase();
+    Some(if rest.is_empty() {
+        format!("/mnt/{drive}")
+    } else {
+        format!("/mnt/{drive}/{rest}")
+    })
+}
+
+/// Whether this node runs under WSL (checked once).
+fn on_wsl() -> bool {
+    static WSL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WSL.get_or_init(|| cfg!(target_os = "linux") && crate::federation::is_wsl())
+}
+
 fn expand_home(p: &str) -> PathBuf {
+    if on_wsl() {
+        if let Some(m) = wsl_drive_path(p) {
+            return PathBuf::from(m);
+        }
+    }
     if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
         if let Some(home) = home_dir() {
             return home.join(rest);
@@ -1150,6 +1178,22 @@ pub fn compose_with_attachments(
 
 #[cfg(test)]
 mod list_tests {
+
+    #[test]
+    fn a_windows_drive_path_maps_to_its_wsl_mount() {
+        assert_eq!(
+            super::wsl_drive_path(r"C:\localdata\tmp\statue\a.png").as_deref(),
+            Some("/mnt/c/localdata/tmp/statue/a.png")
+        );
+        assert_eq!(
+            super::wsl_drive_path("D:/x/y").as_deref(),
+            Some("/mnt/d/x/y")
+        );
+        assert_eq!(super::wsl_drive_path(r"C:\").as_deref(), Some("/mnt/c"));
+        assert_eq!(super::wsl_drive_path("/mnt/c/x"), None);
+        assert_eq!(super::wsl_drive_path("C:relative"), None);
+        assert_eq!(super::wsl_drive_path("src/a.rs"), None);
+    }
 
     #[test]
     fn shell_commands_name_the_folders_they_run_in() {
