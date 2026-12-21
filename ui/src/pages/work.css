@@ -47,3 +47,15 @@
   .work-meta { margin-left: auto; flex-wrap: wrap; }
   .work-detail { padding-left: 16px; }
 }
+/* Requests between projects (PROPOSALS-2026-12-I §I3). */
+.work-requests, .work-sent { background: var(--bg-panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); overflow: hidden; }
+.work-requests { border-left: 3px solid var(--sig-notice); }
+.work-requests-head { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px 6px; }
+.work-request + .work-request, .work-sent-row + .work-sent-row { border-top: 1px solid var(--line); }
+.work-request { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 10px; }
+.work-request.focus { background: var(--surface-hover, rgba(127, 127, 127, 0.08)); }
+.work-request .work-line .spacer, .work-sent-row .spacer { flex: 1; }
+.work-request-body { padding: 0 16px; font-size: 14px; }
+.work-request .work-actions { padding: 0 16px; }
+.work-sent-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; }
+.work-kind.request, .work-from { color: var(--sig-notice); }

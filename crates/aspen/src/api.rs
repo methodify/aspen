@@ -326,6 +326,11 @@ pub async fn serve(
         )
         .route("/boards/{id}/work/export", get(get_project_work_export))
         .route("/boards/{id}/work/{wid}", post(patch_project_work))
+        // Requests between projects (PROPOSALS-2026-12-I §I3).
+        .route("/boards/{id}/work/request", post(post_work_request))
+        .route("/boards/{id}/work/sent", get(get_work_sent))
+        .route("/boards/{id}/work/{wid}/accept", post(post_work_accept))
+        .route("/boards/{id}/work/{wid}/decline", post(post_work_decline))
         .route(
             "/boards/{id}/files",
             get(get_project_files)
@@ -3563,6 +3568,121 @@ async fn patch_project_work(
         return err(StatusCode::NOT_FOUND, "no such project").into_response();
     };
     match aspen_node::work::update(&s.node.inner, &board, "operator", &wid, b) {
+        Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkRequestBody {
+    /// The project asked (id).
+    to: String,
+    title: String,
+    #[serde(default)]
+    body: String,
+}
+
+/// POST /api/boards/{id}/work/request `{to, title, body}` — the operator
+/// asks project `to` for work on behalf of project `id`.
+async fn post_work_request(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<WorkRequestBody>,
+) -> impl IntoResponse {
+    let from = project_board(&s, &id);
+    let Some(to) = project_board(&s, &b.to) else {
+        return err(StatusCode::NOT_FOUND, "no such project to ask").into_response();
+    };
+    match aspen_node::work::request(
+        &s.node.inner,
+        &to,
+        "operator",
+        from.as_ref(),
+        &b.title,
+        &b.body,
+    ) {
+        Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/boards/{id}/work/sent — requests project `id` sent to other
+/// projects, newest first, each with the project it went to.
+async fn get_work_sent(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let mut items: Vec<Value> = s
+        .node
+        .inner
+        .store
+        .work_items(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| !w.deleted)
+        .filter(|w| {
+            w.request()
+                .is_some_and(|r| r.from_project.as_deref() == Some(id.as_str()))
+        })
+        .map(|w| {
+            let to = aspen_node::boards::find(&s.node.inner, &w.project).map(|b| b.name);
+            let state = aspen_node::work::request_state(&w);
+            let mut v = serde_json::to_value(&w).unwrap_or_default();
+            v["to_name"] = json!(to);
+            v["state_text"] = json!(state);
+            v
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        b["at"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&a["at"].as_f64().unwrap_or(0.0))
+    });
+    Json(json!({ "items": items })).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct WorkAcceptBody {
+    kind: Option<String>,
+    priority: Option<u8>,
+    assignee: Option<String>,
+}
+
+async fn post_work_accept(
+    State(s): S,
+    Path((id, wid)): Path<(String, String)>,
+    body: Option<Json<WorkAcceptBody>>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let b = body.map(|b| b.0).unwrap_or_default();
+    match aspen_node::work::accept(
+        &s.node.inner,
+        &board,
+        "operator",
+        &wid,
+        b.kind,
+        b.priority,
+        b.assignee,
+    ) {
+        Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkDeclineBody {
+    reason: String,
+}
+
+async fn post_work_decline(
+    State(s): S,
+    Path((id, wid)): Path<(String, String)>,
+    Json(b): Json<WorkDeclineBody>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    match aspen_node::work::decline(&s.node.inner, &board, "operator", &wid, &b.reason) {
         Ok(w) => Json(json!({ "ok": true, "item": w })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }

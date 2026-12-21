@@ -364,6 +364,15 @@ with both on, and one from before starts with both off.
   update and close items with the `work_*` tools; you do it in the tab. Items sync to every node.
   To bring in a Beads project, use **import from Beads…** with its `issues.jsonl`; **export**
   downloads the items in the same format.
+- **Requests from other projects.** An agent asks a project it isn't on for work with
+  `work_request` (the project, a title, and a body). To do the same from the console, use **ask
+  another project…** in the Work tab. The request lands in that project's ledger as kind
+  `request`, with who sent it and from which project. It is never ready, so nobody takes it. A
+  member accepts it (`work_accept`) or declines it with a reason (`work_decline`), or you do it in
+  the **Requests** section at the top of the Work tab. Accepted, it becomes an ordinary item. The
+  sender is told when it is accepted or declined, and again when an accepted request is closed. An
+  agent sees where its requests stand with `work_list` (`which: "sent"`); the sending project's
+  Work tab lists them under **Sent**.
 - **Taking work.** To have members start on the next item themselves, turn on **members take
   ready work when idle** in the Work tab or the project ⋯ menu, and choose what they take:
   assigned, then ready, or assigned only. An agent's ⋯ menu can set it on or off for that agent.

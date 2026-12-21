@@ -25,6 +25,41 @@ use crate::store::Board;
 pub const STATUSES: &[&str] = &["open", "in_progress", "blocked", "deferred", "done"];
 pub const KINDS: &[&str] = &["task", "bug", "question"];
 
+/// The kind a request from another project carries until a member accepts
+/// it (PROPOSALS-2026-12-I §I3). Never ready; nobody takes it.
+pub const REQUEST: &str = "request";
+
+/// Who asked, from where, and what became of it: `metadata.request` on a
+/// request and on the item it became.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct RequestInfo {
+    /// The sender: an agent's key on `node`, or `operator`.
+    pub from: String,
+    /// The node it was sent from; that node tells the sender.
+    pub node: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_project_name: Option<String>,
+    /// `open`, `accepted` or `declined`.
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl RequestInfo {
+    /// The sender as people read it: `@ana@web@node-b` or `the operator`.
+    pub fn sender(&self) -> String {
+        if self.from == "operator" {
+            "the operator".into()
+        } else {
+            format!("@{}@{}", self.from, self.node)
+        }
+    }
+}
+
 /// The fields an item merges one by one. The claim (`assignee`,
 /// `claimed_on`, `claimed_at`) moves as one group under `assignee`.
 const FIELDS: &[&str] = &[
@@ -105,9 +140,21 @@ pub struct WorkItem {
 }
 
 impl WorkItem {
+    /// The request it is or came from, if any.
+    pub fn request(&self) -> Option<RequestInfo> {
+        serde_json::from_value(self.metadata.get("request")?.clone()).ok()
+    }
+
+    fn set_request(&mut self, r: &RequestInfo) {
+        if !self.metadata.is_object() {
+            self.metadata = json!({});
+        }
+        self.metadata["request"] = serde_json::to_value(r).unwrap_or_default();
+    }
+
     /// Whether it can be worked on now, by `who` (None: by anyone).
     pub fn ready(&self, all: &[WorkItem], now: f64, who: Option<&str>) -> bool {
-        if self.deleted || self.status != "open" {
+        if self.deleted || self.status != "open" || self.kind == REQUEST {
             return false;
         }
         if self.defer_until.is_some_and(|t| t > now) {
@@ -394,6 +441,16 @@ fn check_status(s: &str) -> Result<()> {
 }
 
 pub fn add(inner: &Arc<NodeInner>, b: &Board, by: &str, n: NewItem) -> Result<WorkItem> {
+    add_with(inner, b, by, n, |_| {})
+}
+
+fn add_with(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    by: &str,
+    n: NewItem,
+    shape: impl FnOnce(&mut WorkItem),
+) -> Result<WorkItem> {
     let title = n.title.trim();
     if title.is_empty() {
         bail!("an item needs a title");
@@ -431,8 +488,10 @@ pub fn add(inner: &Arc<NodeInner>, b: &Board, by: &str, n: NewItem) -> Result<Wo
         stamps: BTreeMap::new(),
         deleted: false,
     };
+    shape(&mut item);
     stamp_all(&mut item, at);
     save(inner, &item)?;
+    news(inner, None, &item);
     if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
         tell(
             inner,
@@ -472,6 +531,12 @@ pub struct Patch {
 
 pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -> Result<WorkItem> {
     let mut item = find(inner, &b.id, id)?;
+    if item.kind == REQUEST && (p.kind.is_some() || p.status.is_some() || p.assignee.is_some()) {
+        bail!(
+            "{} is a request from another project: accept it (work_accept) or decline it (work_decline) first",
+            item.id
+        );
+    }
     let before = item.clone();
     let t = inner.store.hlc_now();
     let mut changed: Vec<&str> = Vec::new();
@@ -563,6 +628,7 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
     }
     touch(&mut item, &changed, t);
     save(inner, &item)?;
+    news(inner, Some(&before), &item);
     if item.assignee != before.assignee {
         if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
             tell(
@@ -590,6 +656,12 @@ pub fn claim(inner: &Arc<NodeInner>, b: &Board, who: &str, id: &str) -> Result<W
     };
     if item.status == "done" {
         bail!("{} is done", item.id);
+    }
+    if item.kind == REQUEST {
+        bail!(
+            "{} is a request from another project; a member accepts it (work_accept) before anyone takes it",
+            item.id
+        );
     }
     if item.status == "in_progress" {
         if let Some(a) = item.assignee.as_deref().filter(|a| *a != who) {
@@ -624,6 +696,264 @@ pub fn close(
             ..Default::default()
         },
     )
+}
+
+// --------------------------------------------------------------- requests
+
+/// Ask another project for work (PROPOSALS-2026-12-I §I3). It lands in
+/// `to`'s ledger as a request: never ready until a member of `to`, or the
+/// operator, accepts it.
+pub fn request(
+    inner: &Arc<NodeInner>,
+    to: &Board,
+    from: &str,
+    from_project: Option<&Board>,
+    title: &str,
+    body: &str,
+) -> Result<WorkItem> {
+    if !crate::projects::work_on(to) {
+        bail!(
+            "\u{201c}{}\u{201d} doesn't use work items, so it takes no requests",
+            to.name
+        );
+    }
+    if crate::projects::status(to) == "archived" {
+        bail!("\u{201c}{}\u{201d} is archived", to.name);
+    }
+    if from_project.is_some_and(|f| f.id == to.id) {
+        bail!("that is your own project: add the item with work_add");
+    }
+    let info = RequestInfo {
+        from: from.to_owned(),
+        node: inner.node_name(),
+        from_project: from_project.map(|b| b.id.clone()),
+        from_project_name: from_project.map(|b| b.name.clone()),
+        state: "open".into(),
+        decided_by: None,
+        reason: None,
+    };
+    add_with(
+        inner,
+        to,
+        from,
+        NewItem {
+            title: title.to_owned(),
+            body: Some(body.to_owned()),
+            ..Default::default()
+        },
+        |w| {
+            w.kind = REQUEST.into();
+            w.set_request(&info);
+        },
+    )
+}
+
+/// Accept a request: it becomes an ordinary task (or `kind`), ready for
+/// the team.
+pub fn accept(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    by: &str,
+    id: &str,
+    kind: Option<String>,
+    priority: Option<u8>,
+    assignee: Option<String>,
+) -> Result<WorkItem> {
+    let mut item = find(inner, &b.id, id)?;
+    let mut r = item
+        .request()
+        .filter(|_| item.kind == REQUEST)
+        .ok_or_else(|| anyhow!("{} isn't an open request", item.id))?;
+    let kind = kind.unwrap_or_else(default_kind);
+    check_kind(&kind)?;
+    let before = item.clone();
+    let t = inner.store.hlc_now();
+    r.state = "accepted".into();
+    r.decided_by = Some(by.to_owned());
+    item.kind = kind;
+    item.set_request(&r);
+    let mut changed = vec!["kind", "metadata"];
+    if let Some(p) = priority {
+        item.priority = p.min(3);
+        changed.push("priority");
+    }
+    if let Some(a) = assignee
+        .map(|a| a.trim().trim_start_matches('@').to_owned())
+        .filter(|a| !a.is_empty())
+    {
+        item.assignee = Some(a);
+        changed.push("assignee");
+    }
+    touch(&mut item, &changed, t);
+    save(inner, &item)?;
+    news(inner, Some(&before), &item);
+    Ok(item)
+}
+
+/// Decline a request, with a reason the sender reads.
+pub fn decline(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    by: &str,
+    id: &str,
+    reason: &str,
+) -> Result<WorkItem> {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        bail!("say why, so the sender knows");
+    }
+    let mut item = find(inner, &b.id, id)?;
+    let mut r = item
+        .request()
+        .filter(|_| item.kind == REQUEST)
+        .ok_or_else(|| anyhow!("{} isn't an open request", item.id))?;
+    let before = item.clone();
+    let t = inner.store.hlc_now();
+    r.state = "declined".into();
+    r.decided_by = Some(by.to_owned());
+    r.reason = Some(reason.to_owned());
+    item.set_request(&r);
+    item.status = "done".into();
+    item.reason = Some(format!("declined: {reason}"));
+    touch(&mut item, &["metadata", "status", "reason"], t);
+    save(inner, &item)?;
+    news(inner, Some(&before), &item);
+    Ok(item)
+}
+
+/// Requests `from` sent (from this node), newest first, any project.
+pub fn sent_by(inner: &Arc<NodeInner>, from: &str) -> Vec<WorkItem> {
+    let me = inner.node_name();
+    let mut v: Vec<WorkItem> = inner
+        .store
+        .work_items(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| !w.deleted)
+        .filter(|w| w.request().is_some_and(|r| r.from == from && r.node == me))
+        .collect();
+    v.sort_by(|a, b| b.at.total_cmp(&a.at));
+    v
+}
+
+/// Where a request stands, in words: "waiting", "accepted, in progress
+/// with @x", "declined: …", "done: …".
+pub fn request_state(w: &WorkItem) -> String {
+    let Some(r) = w.request() else {
+        return w.status.clone();
+    };
+    match r.state.as_str() {
+        "declined" => format!("declined: {}", r.reason.unwrap_or_default()),
+        "accepted" if w.status == "done" => {
+            format!("done: {}", w.reason.clone().unwrap_or_default())
+        }
+        "accepted" => match (&w.status[..], &w.assignee) {
+            ("in_progress", Some(a)) => format!("accepted, in progress with @{a}"),
+            (s, _) => format!("accepted, {}", s.replace('_', " ")),
+        },
+        _ => "waiting for the project to answer".into(),
+    }
+}
+
+/// Tell the people a request concerns what happened to it: a new request
+/// reaches the target's members on this node (and the operator, from the
+/// node it was sent on); the sender hears, from its own node, when it is
+/// accepted or declined and when an accepted one is closed. Every node
+/// runs this on every change; each says only its own part, so nobody is
+/// told twice.
+fn news(inner: &Arc<NodeInner>, before: Option<&WorkItem>, after: &WorkItem) {
+    let Some(r) = after.request() else {
+        return;
+    };
+    let was = before.and_then(|b| b.request());
+    let me = inner.node_name();
+    let Some(b) = crate::boards::find(inner, &after.project) else {
+        return;
+    };
+    let from_where = r
+        .from_project_name
+        .as_deref()
+        .map(|n| format!(" on \u{201c}{n}\u{201d}"))
+        .unwrap_or_default();
+    // New to this node. A node syncing the ledger for the first time
+    // doesn't announce old requests.
+    let fresh = crate::store::now_epoch() - after.at < 86_400.0;
+    if before.is_none() && r.state == "open" && !after.deleted && fresh {
+        let text = format!(
+            "[work] {}{from_where} asks \u{201c}{}\u{201d}: {}. It isn't ready until a member accepts it (work_accept) or declines it with a reason (work_decline).",
+            r.sender(),
+            b.name,
+            after.line()
+        );
+        for m in crate::topology::board_panes(inner, &b) {
+            if m != r.from {
+                tell(inner, &m, text.clone(), &b.id);
+            }
+        }
+        if r.node == me {
+            crate::notify::raise(
+                inner,
+                "work",
+                "work_request",
+                &format!("Request to \u{201c}{}\u{201d}: {}", b.name, after.title),
+                Some(&format!(
+                    "From {}{from_where}. A member, or you, accepts or declines it.",
+                    r.sender()
+                )),
+                Some(&format!("/project/{}?view=work&item={}", b.id, after.id)),
+            );
+        }
+        return;
+    }
+    // The sender's part, said by the node it sent from.
+    if r.node != me {
+        return;
+    }
+    let decided = was.as_ref().is_some_and(|w| w.state == "open") && r.state != "open";
+    let closed = r.state == "accepted"
+        && after.status == "done"
+        && before.is_some_and(|b| b.status != "done");
+    let what = if decided && r.state == "accepted" {
+        format!(
+            "{} accepted your request {} in \u{201c}{}\u{201d}. You'll hear again when it's closed.",
+            match r.decided_by.as_deref() {
+                Some("operator") => "The operator".to_owned(),
+                Some(d) => format!("@{}", crate::addr::bare(d)),
+                None => "A member".into(),
+            },
+            after.line(),
+            b.name
+        )
+    } else if decided && r.state == "declined" {
+        format!(
+            "\u{201c}{}\u{201d} declined your request {}: {}",
+            b.name,
+            after.id,
+            r.reason.as_deref().unwrap_or("no reason given")
+        )
+    } else if closed {
+        format!(
+            "Your request {} in \u{201c}{}\u{201d} is done: {}",
+            after.line(),
+            b.name,
+            after.reason.as_deref().unwrap_or("closed")
+        )
+    } else {
+        return;
+    };
+    if r.from == "operator" {
+        crate::notify::raise(
+            inner,
+            "work",
+            "work_request",
+            &what,
+            None,
+            Some(&format!("/project/{}?view=work&item={}", b.id, after.id)),
+        );
+    } else {
+        let home = r.from_project.clone().unwrap_or_else(|| b.id.clone());
+        tell(inner, &r.from, format!("[work] {what}"), &home);
+    }
 }
 
 fn stamp_text(t: f64) -> String {
@@ -668,6 +998,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, inc: &WorkItem) -> bool {
     if inner.store.put_work(&merged).is_err() {
         return false;
     }
+    news(inner, cur.as_ref(), &merged);
     if let Some(c) = &cur {
         if c.claimed_at.is_some() && c.assignee != merged.assignee {
             if let Some(lost) = c.assignee.as_deref() {
@@ -955,6 +1286,34 @@ mod tests {
         };
         stamp_all(&mut w, t);
         w
+    }
+
+    #[test]
+    fn a_request_is_never_ready_until_accepted() {
+        let mut w = item("w-1", 1.0);
+        w.kind = REQUEST.into();
+        w.set_request(&RequestInfo {
+            from: "ana@web".into(),
+            node: "n1".into(),
+            from_project: Some("a".into()),
+            from_project_name: Some("Site".into()),
+            state: "open".into(),
+            decided_by: None,
+            reason: None,
+        });
+        assert!(!w.ready(&[w.clone()], 10.0, None));
+        assert_eq!(w.request().unwrap().sender(), "@ana@web@n1");
+        assert_eq!(request_state(&w), "waiting for the project to answer");
+        // Accepted, it is an ordinary task and ready.
+        let mut r = w.request().unwrap();
+        r.state = "accepted".into();
+        w.set_request(&r);
+        w.kind = "task".into();
+        assert!(w.ready(&[w.clone()], 10.0, None));
+        assert_eq!(request_state(&w), "accepted, open");
+        w.status = "done".into();
+        w.reason = Some("shipped".into());
+        assert_eq!(request_state(&w), "done: shipped");
     }
 
     #[test]

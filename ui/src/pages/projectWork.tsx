@@ -1,10 +1,11 @@
 // A project's Work view (PROPOSALS-2026-12-G §G1): the work ledger the
 // team works from. Items sync to every node; agents use the work_* tools,
-// and you use this view.
+// and you use this view. Requests from other projects sit apart until a
+// member or you accepts or declines them (PROPOSALS-2026-12-I §I3).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
-import { api, type Board, type WorkItem, type WorkKind, type WorkStatus } from "../api";
+import { api, type Board, type WorkItem, type WorkKind, type WorkRequestInfo, type WorkStatus } from "../api";
 import { Modal } from "../channels";
 import { MarkdownBody } from "../fileBody";
 import { Segmented } from "../pageHead";
@@ -56,6 +57,8 @@ export function WorkView({
   const [params] = useSearchParams();
   const itemParam = params.get("item");
   const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [sent, setSent] = useState<Awaited<ReturnType<typeof api.workSent>>["items"]>([]);
   const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const off = !board.settings?.work;
@@ -68,6 +71,10 @@ export function WorkView({
         setErr(null);
       })
       .catch((e) => setErr(errText(e)));
+    api
+      .workSent(board.id)
+      .then((r) => setSent(r.items))
+      .catch(() => {});
   }, [board.id]);
   useEffect(() => {
     load();
@@ -75,7 +82,10 @@ export function WorkView({
     return () => window.clearInterval(t);
   }, [load]);
 
-  const all = items ?? [];
+  const everything = items ?? [];
+  // Open requests from other projects aren't the team's work yet.
+  const requests = everything.filter((w) => w.kind === "request" && w.status !== "done");
+  const all = everything.filter((w) => !(w.kind === "request" && w.status !== "done"));
   useEffect(() => {
     if (!itemParam) return;
     const w = all.find((x) => x.id === itemParam);
@@ -221,6 +231,11 @@ export function WorkView({
           export
         </button>
         {!readOnly && (
+          <button type="button" className="btn ghost sm" onClick={() => setAsking(true)} title="Ask another project for work, without joining it">
+            ask another project…
+          </button>
+        )}
+        {!readOnly && (
           <button type="button" className="btn primary sm" onClick={() => setAdding(true)}>
             add item
           </button>
@@ -246,6 +261,7 @@ export function WorkView({
       )}
       {err && <div className="error-bar">{err}</div>}
       {note && <div className="work-note mono-meta">{note}</div>}
+      {requests.length > 0 && <Requests board={board} requests={requests} readOnly={readOnly} focus={itemParam} onDone={load} />}
       {items === null ? (
         <div className="work-empty">Loading…</div>
       ) : all.length === 0 ? (
@@ -274,6 +290,18 @@ export function WorkView({
             />
           ))}
         </div>
+      )}
+      <Sent items={sent} />
+      {asking && (
+        <AskProject
+          board={board}
+          onClose={() => setAsking(false)}
+          onSent={(w, to) => {
+            setAsking(false);
+            setNote(`Sent ${w.id} to \u201c${to}\u201d. Nobody there takes it until a member accepts it.`);
+            load();
+          }}
+        />
       )}
       {adding && (
         <AddItem
@@ -323,6 +351,11 @@ function WorkRow({
           <span className={`work-pri p${w.priority} mono`} title="priority: 0 is most urgent">p{w.priority}</span>
           <span className="work-id mono">{w.id}</span>
           {w.kind !== "task" && <span className={`chip work-kind ${w.kind}`}>{w.kind}</span>}
+          {w.metadata?.request && (
+            <span className="chip work-from" title={`requested by ${senderText(w.metadata.request)}`}>
+              from {w.metadata.request.from_project_name ? `\u201c${w.metadata.request.from_project_name}\u201d` : senderText(w.metadata.request)}
+            </span>
+          )}
           <span className="work-title">{w.title}</span>
         </button>
         <span className="work-meta">
@@ -403,6 +436,7 @@ function WorkRow({
             {w.parent ? ` · part of ${w.parent}` : ""}
             {w.found_from ? ` · found from ${w.found_from}` : ""}
             {w.labels && w.labels.length > 0 ? ` · ${w.labels.join(", ")}` : ""}
+            {w.metadata?.request ? ` · requested by ${senderText(w.metadata.request)}${w.metadata.request.decided_by ? `, ${w.metadata.request.state} by ${bare(w.metadata.request.decided_by)}` : ""}` : ""}
           </div>
           {done && w.reason && <div className="work-reason">Closed: {w.reason}</div>}
           {edit ? (
@@ -489,6 +523,183 @@ function WorkRow({
         </div>
       )}
     </div>
+  );
+}
+
+/** "@ana@web@node-b on “Site”" or "you". */
+function senderText(r: WorkRequestInfo): string {
+  const who = r.from === "operator" ? "you" : `@${r.from.split("@")[0]}`;
+  return r.from_project_name ? `${who} on \u201c${r.from_project_name}\u201d` : who;
+}
+
+/** Requests other projects sent this one, waiting for an answer. */
+function Requests({ board, requests, readOnly, focus, onDone }: { board: Board; requests: WorkItem[]; readOnly: boolean; focus: string | null; onDone: () => void }) {
+  return (
+    <section className="work-requests" aria-label="requests from other projects">
+      <div className="work-requests-head">
+        <span className="label">Requests</span>
+        <span className="mono-meta">
+          {requests.length} from other projects. Nobody takes one until a member or you accepts it.
+        </span>
+      </div>
+      {requests.map((w) => (
+        <RequestRow key={w.id} board={board} w={w} readOnly={readOnly} focus={focus === w.id} onDone={onDone} />
+      ))}
+    </section>
+  );
+}
+
+function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: WorkItem; readOnly: boolean; focus: boolean; onDone: () => void }) {
+  const [declining, setDeclining] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focus) ref.current?.scrollIntoView({ block: "center" });
+  }, [focus]);
+  const r = w.metadata?.request;
+  async function act(f: () => Promise<unknown>) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await f();
+      onDone();
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div ref={ref} className={`work-request${focus ? " focus" : ""}`}>
+      <div className="work-line">
+        <span className="work-id mono">{w.id}</span>
+        <span className="work-title">{w.title}</span>
+        <span className="spacer" />
+        <span className="mono-meta">
+          {r ? senderText(r) : bare(w.by)} · {relTime(w.at)} ago
+        </span>
+      </div>
+      {w.body.trim() && (
+        <div className="work-request-body">
+          <MarkdownBody text={w.body} img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>} link={(href, children) => <a href={href} target="_blank" rel="noreferrer">{children}</a>} />
+        </div>
+      )}
+      {!readOnly &&
+        (declining === null ? (
+          <div className="work-actions">
+            <span className="spacer" />
+            <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setDeclining("")}>decline…</button>
+            <button type="button" className="btn primary sm" disabled={busy} onClick={() => void act(() => api.workAccept(board.id, w.id))} title="It becomes an ordinary task, ready for the team; the sender is told">
+              accept
+            </button>
+          </div>
+        ) : (
+          <div className="work-close">
+            <input
+              autoFocus
+              value={declining}
+              placeholder="Why not (the sender reads this)"
+              onChange={(e) => setDeclining(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && declining.trim()) void act(() => api.workDecline(board.id, w.id, declining.trim()));
+                if (e.key === "Escape") setDeclining(null);
+              }}
+            />
+            <button type="button" className="btn sm" disabled={busy || !declining.trim()} onClick={() => void act(() => api.workDecline(board.id, w.id, declining.trim()))}>
+              decline
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setDeclining(null)}>cancel</button>
+          </div>
+        ))}
+      {err && <div className="error-text mono-meta">{err}</div>}
+    </div>
+  );
+}
+
+/** Requests this project sent, still open or answered in the last week. */
+function Sent({ items }: { items: (WorkItem & { to_name?: string | null; state_text: string })[] }) {
+  const weekAgo = Date.now() / 1000 - 7 * 86400;
+  const shown = items.filter((w) => w.status !== "done" || w.edited > weekAgo);
+  if (shown.length === 0) return null;
+  return (
+    <section className="work-sent" aria-label="requests this project sent">
+      <div className="work-requests-head">
+        <span className="label">Sent</span>
+        <span className="mono-meta">requests this project sent to others</span>
+      </div>
+      {shown.map((w) => (
+        <div key={w.id} className="work-sent-row">
+          <Link className="mono" to={`/project/${encodeURIComponent(w.project)}?view=work&item=${encodeURIComponent(w.id)}`}>
+            {w.id}
+          </Link>
+          <span className="work-title">{w.title}</span>
+          <span className="spacer" />
+          <span className="mono-meta">
+            to {w.to_name ? `\u201c${w.to_name}\u201d` : w.project} · {w.state_text}
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Ask another project for work, on behalf of this one. */
+function AskProject({ board, onClose, onSent }: { board: Board; onClose: () => void; onSent: (w: WorkItem, to: string) => void }) {
+  const [boards, setBoards] = useState<Board[]>([]);
+  const [to, setTo] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    void api
+      .boards()
+      .then((bs) => setBoards(bs.filter((b) => b.id !== board.id && !!b.settings?.work && b.status !== "archived")))
+      .catch((e) => setErr(errText(e)));
+  }, [board.id]);
+  const target = boards.find((b) => b.id === to);
+  async function send() {
+    if (!target || !title.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api.workRequest(board.id, target.id, title.trim(), body);
+      onSent(r.item, target.name);
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={`Ask another project, for \u201c${board.name}\u201d`} onClose={onClose} guard={!!(title || body)}>
+      <div className="work-form">
+        <p className="mono-meta">
+          The request lands in that project's work as a request. Nobody there takes it until a member or you accepts it, and this project's Work view shows where it stands.
+        </p>
+        <label className="work-field">
+          <span className="label">Project</span>
+          <select value={to} onChange={(e) => setTo(e.target.value)} autoFocus>
+            <option value="">choose a project…</option>
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>{b.name}</option>
+            ))}
+          </select>
+        </label>
+        {boards.length === 0 && <div className="mono-meta">No other project takes requests: a project takes them when its work items are on.</div>}
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="What you need" aria-label="title" />
+        <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Why, and what done looks like (markdown)" aria-label="body" />
+        {err && <div className="error-text">{err}</div>}
+        <div className="work-actions">
+          <span className="spacer" />
+          <button type="button" className="btn ghost sm" onClick={onClose}>cancel</button>
+          <button type="button" className="btn primary sm" disabled={busy || !target || !title.trim()} onClick={() => void send()}>
+            send request
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

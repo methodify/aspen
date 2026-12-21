@@ -856,7 +856,19 @@ export type ProjectActivityItem =
 /** A decision the team pinned (PROPOSALS-2026-11-A §5). */
 /** One item of a project's work ledger (PROPOSALS-2026-12-G §G1). */
 export type WorkStatus = "open" | "in_progress" | "blocked" | "deferred" | "done";
-export type WorkKind = "task" | "bug" | "question";
+export type WorkKind = "task" | "bug" | "question" | "request";
+/** Who asked another project for an item, and what became of it
+ *  (PROPOSALS-2026-12-I §I3). */
+export interface WorkRequestInfo {
+  /** An agent's key on `node`, or `operator`. */
+  from: string;
+  node: string;
+  from_project?: string | null;
+  from_project_name?: string | null;
+  state: "open" | "accepted" | "declined";
+  decided_by?: string | null;
+  reason?: string | null;
+}
 export interface WorkItem {
   id: string;
   project: string;
@@ -882,6 +894,7 @@ export interface WorkItem {
   ready?: boolean;
   /** In progress, and its assignee is stopped (from the list call). */
   nobody_on_it?: boolean;
+  metadata?: { request?: WorkRequestInfo } & Record<string, unknown>;
 }
 export type MemoryType = "project" | "feedback" | "reference";
 export interface MemoryNote {
@@ -2356,6 +2369,15 @@ export const api = {
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work`, item),
   projectWorkUpdate: (id: string, wid: string, patch: WorkPatch) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`, patch),
+  /** Ask project `to` for work, for project `id` (PROPOSALS-2026-12-I §I3). */
+  workRequest: (id: string, to: string, title: string, body: string) =>
+    post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/request`, { to, title, body }),
+  workSent: (id: string) =>
+    request<{ items: (WorkItem & { to_name?: string | null; state_text: string })[] }>(`/api/boards/${enc(id)}/work/sent`),
+  workAccept: (id: string, wid: string, opts: { kind?: WorkKind; priority?: number; assignee?: string } = {}) =>
+    post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/accept`, opts),
+  workDecline: (id: string, wid: string, reason: string) =>
+    post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/decline`, { reason }),
   projectWorkImport: (id: string, jsonl: string) =>
     post<{ ok: boolean; added: number; updated: number }>(`/api/boards/${enc(id)}/work/import`, { jsonl }),
   projectMemory: (id: string) =>

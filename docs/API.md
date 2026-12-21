@@ -327,6 +327,15 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     `defer_until`, `deleted`). `POST …/work/import {jsonl}` brings in Beads items
     (`{added, updated}`); `GET …/work/export` returns Beads JSONL. Mesh: roster `work_digest`, op
     `project_work`.
+  - Requests (PROPOSALS-2026-12-I §I3): `POST /api/boards/{id}/work/request {to, title, body?}`
+    asks project `to` for work on behalf of project `id`; the item lands in `to` with kind
+    `request` and `metadata.request = {from, node, from_project, from_project_name, state,
+    decided_by?, reason?}` (`state`: `open`, `accepted`, `declined`). A request is never `ready`,
+    can't be claimed, and refuses `kind`, `status` and `assignee` patches.
+    `POST …/work/{wid}/accept {kind?, priority?, assignee?}` makes it an ordinary item;
+    `POST …/work/{wid}/decline {reason}` closes it. `GET /api/boards/{id}/work/sent` — requests
+    project `id` sent, newest first, each with `to_name` and `state_text`. The sender's node tells
+    the sender (an ambient message, or a `work_request` notice for the operator).
   - Memory (§G2): `GET /api/boards/{id}/memory` — `{notes: [{key, text, type, by, at, edited,
     carried}], bytes, budget, left_out}`; `POST …/memory {key, text, type?}` remembers (the same
     key replaces); `POST …/memory/forget {key}`. Boards carry `memory`, a set merged by id; a

@@ -64,7 +64,8 @@ operator to restore).";
 const WORK_LIST_DESC: &str = "The project's work ledger: the items the team works from, shared \
 on every node. `which` is 'ready' (open, nothing blocking, not deferred, unassigned or yours; \
 the default), 'mine' (assigned to you, any status but done), or 'all' (everything not done; add \
-status 'done' for finished ones). Each line is `id [status priority kind] title (@assignee)`; \
+status 'done' for finished ones), 'requests' (requests other projects sent yours, waiting for an \
+answer), or 'sent' (requests you sent to other projects, and where each stands). Each line is `id [status priority kind] title (@assignee)`; \
 priority 0 is most urgent.";
 const WORK_GET_DESC: &str = "One work item in full: its body and notes, status, assignee, what \
 it waits on (blocks), its parent, and labels.";
@@ -81,6 +82,16 @@ priority). Two members who claim one item at once on different nodes: the earlie
 it, and the other is told.";
 const WORK_CLOSE_DESC: &str = "Finish a work item, with a short reason (what was done, or why \
 it won't be). Items it blocked become ready.";
+const WORK_REQUEST_DESC: &str = "Ask another project for work, without joining it. `project` is \
+the project you ask (its name or id); the request lands in its ledger as kind 'request', and \
+nobody there takes it until a member accepts it. You are told when it's accepted or declined, \
+and again when an accepted request is closed. To see where your requests stand, use work_list \
+with which 'sent'. For work in your own project, use work_add.";
+const WORK_ACCEPT_DESC: &str = "Accept a request another project sent yours: it becomes an \
+ordinary item (kind task unless you say otherwise), ready for the team, and the sender is told. \
+work_list with which 'requests' lists the open ones.";
+const WORK_DECLINE_DESC: &str = "Decline a request another project sent yours, with a reason \
+the sender reads. The request is closed.";
 
 const REMEMBER_DESC: &str = "Add a note to the project's memory, which every member carries in \
 its start instructions: a lesson the team should keep (\"the staging deploy needs --no-cache\"), not \
@@ -227,7 +238,7 @@ impl aspen_core::ToolProvider for BusTools {
                     "type": "object",
                     "properties": {
                         "project": project_arg(),
-                        "which": { "type": "string", "enum": ["ready", "mine", "all"], "default": "ready" },
+                        "which": { "type": "string", "enum": ["ready", "mine", "all", "requests", "sent"], "default": "ready" },
                         "status": { "type": "string", "enum": ["open", "in_progress", "blocked", "deferred", "done"], "description": "Only items with this status (with 'all')." },
                         "label": { "type": "string", "description": "Only items with this label." }
                     }
@@ -294,6 +305,43 @@ impl aspen_core::ToolProvider for BusTools {
             aspen_core::ToolDef {
                 name: "work_close",
                 description: WORK_CLOSE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg(), "id": { "type": "string" }, "reason": { "type": "string" } },
+                    "required": ["id", "reason"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_request",
+                description: WORK_REQUEST_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": { "type": "string", "description": "The project you ask: its name or id." },
+                        "title": { "type": "string" },
+                        "body": { "type": "string", "description": "What you need and why, and what done looks like (markdown)." }
+                    },
+                    "required": ["project", "title"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_accept",
+                description: WORK_ACCEPT_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "id": { "type": "string" },
+                        "kind": { "type": "string", "enum": ["task", "bug", "question"], "default": "task" },
+                        "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
+                        "assignee": { "type": "string", "description": "An agent's address, or 'operator'. Leave it out for anyone." }
+                    },
+                    "required": ["id"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "work_decline",
+                description: WORK_DECLINE_DESC.into(),
                 input_schema: json!({
                     "type": "object",
                     "properties": { "project": project_arg(), "id": { "type": "string" }, "reason": { "type": "string" } },
@@ -455,10 +503,12 @@ impl aspen_core::ToolProvider for BusTools {
                 let b = pick(&self.inner, &self.me, &args)?;
                 memory_tool(&self.inner, &self.me, &b, name, &args)
             }
-            "work_list" | "work_get" | "work_add" | "work_update" | "work_claim" | "work_close" => {
+            "work_list" | "work_get" | "work_add" | "work_update" | "work_claim" | "work_close"
+            | "work_accept" | "work_decline" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 work_tool(&self.inner, &self.me, &b, name, &args)
             }
+            "work_request" => work_request_tool(&self.inner, &self.me, &args),
             other => Err(format!("unknown tool {other:?}")),
         }
     }
@@ -650,7 +700,34 @@ fn work_tool(
                         None => w.status != "done",
                     })
                     .collect(),
-                other => return Err(format!("which must be ready, mine or all, not {other:?}")),
+                "requests" => work::items(inner, &b.id)
+                    .into_iter()
+                    .filter(|w| w.kind == work::REQUEST && w.status != "done")
+                    .collect(),
+                "sent" => {
+                    let sent = work::sent_by(inner, me);
+                    if sent.is_empty() {
+                        return Ok("You have sent no requests.".into());
+                    }
+                    let mut out = format!("{} request(s) you sent, newest first:\n", sent.len());
+                    for w in &sent {
+                        let to = crate::boards::find(inner, &w.project)
+                            .map(|b| b.name)
+                            .unwrap_or_else(|| w.project.clone());
+                        out.push_str(&format!(
+                            "{} to \u{201c}{to}\u{201d}: {} — {}\n",
+                            w.id,
+                            w.title,
+                            work::request_state(w)
+                        ));
+                    }
+                    return Ok(out);
+                }
+                other => {
+                    return Err(format!(
+                        "which must be ready, mine, all, requests or sent, not {other:?}"
+                    ))
+                }
             };
             if let Some(l) = &label {
                 list.retain(|w| w.labels.iter().any(|x| x == l));
@@ -771,8 +848,78 @@ fn work_tool(
             };
             Ok(format!("Closed {}.{tail}", w.line()))
         }
+        "work_accept" => {
+            let w = work::accept(
+                inner,
+                b,
+                me,
+                &s("id").unwrap_or_default(),
+                s("kind"),
+                pri,
+                s("assignee"),
+            )
+            .map_err(e)?;
+            let who = w.request().map(|r| r.sender()).unwrap_or_default();
+            Ok(format!("Accepted {}; {who} is told.", w.line()))
+        }
+        "work_decline" => {
+            let w = work::decline(
+                inner,
+                b,
+                me,
+                &s("id").unwrap_or_default(),
+                &s("reason").unwrap_or_default(),
+            )
+            .map_err(e)?;
+            let who = w.request().map(|r| r.sender()).unwrap_or_default();
+            Ok(format!("Declined {}; {who} is told why.", w.id))
+        }
         _ => Err(format!("unknown tool {name:?}")),
     }
+}
+
+/// `work_request`: the target is any project this node knows, not only
+/// the sender's.
+fn work_request_tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
+    let want = str_arg(args, "project")?.trim();
+    let title = str_arg(args, "title")?;
+    let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let all: Vec<crate::store::Board> = inner
+        .store
+        .boards(true)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|b| crate::projects::status(b) != "archived")
+        .collect();
+    let wl = want.to_lowercase();
+    let to = all
+        .iter()
+        .find(|b| b.id == want)
+        .or_else(|| all.iter().find(|b| b.name.to_lowercase() == wl))
+        .cloned()
+        .ok_or_else(|| {
+            let names: Vec<String> = all
+                .iter()
+                .filter(|b| crate::projects::work_on(b))
+                .map(|b| format!("\u{201c}{}\u{201d}", b.name))
+                .collect();
+            format!(
+                "no project called {want:?}. Projects that take requests: {}",
+                if names.is_empty() {
+                    "none".into()
+                } else {
+                    names.join(", ")
+                }
+            )
+        })?;
+    let mine = crate::projects::of_agent(inner, me);
+    let from = mine.first();
+    let w =
+        crate::work::request(inner, &to, me, from, title, body).map_err(|e| format!("{e:#}"))?;
+    Ok(format!(
+        "Sent {} to \u{201c}{}\u{201d}. Nobody there takes it until a member accepts it; you'll be told when they answer.",
+        w.id, to.name
+    ))
 }
 
 fn str_arg<'a>(args: &'a Value, k: &str) -> Result<&'a str, String> {
@@ -1511,6 +1658,13 @@ fn work_list_head(
     proj: &str,
 ) -> String {
     let labeled = label.map(|l| format!(" labeled {l:?}")).unwrap_or_default();
+    if which == "requests" {
+        return match n {
+            0 => format!("No requests{labeled} from other projects wait in {proj}."),
+            1 => format!("1 request{labeled} from another project waits in {proj}; accept it with work_accept or decline it with work_decline:"),
+            n => format!("{n} requests{labeled} from other projects wait in {proj}; accept each with work_accept or decline it with work_decline:"),
+        };
+    }
     let kind = match (which, status) {
         ("all", Some(st)) => format!("{st} "),
         ("all", None) => "open ".into(),
