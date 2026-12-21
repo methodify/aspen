@@ -59,3 +59,27 @@
 .work-request .work-actions { padding: 0 16px; }
 .work-sent-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; }
 .work-kind.request, .work-from { color: var(--sig-notice); }
+/* The Work view's timeline (workTimeline.tsx). */
+.work-tl { display: flex; background: var(--bg-panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); overflow-x: auto; padding: 6px 0; }
+.work-tl svg { display: block; flex: none; font: 11px var(--font-mono); }
+.work-tl-lanes { position: sticky; left: 0; z-index: 1; background: var(--bg-panel); border-right: 1px solid var(--line); }
+.work-tl-band { fill: var(--surface-hover, rgba(127, 127, 127, 0.05)); }
+.work-tl-lane { fill: var(--text-hi); font: 12px var(--font-body); }
+.work-tl-tick { fill: var(--text-dim); }
+.work-tl-tick.now { fill: var(--sig-notice); }
+.work-tl-grid { stroke: var(--line); stroke-width: 1; }
+.work-tl-grid.day { stroke: var(--line-strong); }
+.work-tl-break line { stroke: var(--line-strong); stroke-dasharray: 2 3; }
+.work-tl-now { stroke: var(--sig-notice); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.work-tl-link { fill: none; stroke: var(--text-dim); stroke-width: 1.2; opacity: 0.8; }
+.work-tl-arrowhead { fill: var(--text-dim); }
+.work-tl-bar { cursor: pointer; outline: none; }
+.work-tl-bar rect, .work-tl-bar path { fill: var(--accent-fill, var(--accent)); stroke: var(--accent); stroke-width: 1; }
+.work-tl-bar text.in { fill: var(--text-hi); }
+.work-tl-bar text.out { fill: var(--text-mid); }
+.work-tl-bar.span rect, .work-tl-bar.point path { fill: var(--surface-2); stroke: var(--line-strong); }
+.work-tl-bar.running rect { fill: var(--sig-notice-dim); stroke: var(--sig-notice); }
+.work-tl-bar.next rect { fill: none; stroke: var(--line-strong); stroke-dasharray: 4 3; }
+.work-tl-bar.blocked rect, .work-tl-bar.blocked path { stroke: var(--sig-normal); stroke-width: 1.5; }
+.work-tl-bar.blocked text { fill: var(--sig-normal); }
+.work-tl-bar:hover rect, .work-tl-bar:hover path, .work-tl-bar:focus-visible rect, .work-tl-bar:focus-visible path { stroke: var(--focus, var(--accent)); stroke-width: 2; }

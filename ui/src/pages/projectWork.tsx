@@ -12,8 +12,11 @@ import { MarkdownBody } from "../fileBody";
 import { Segmented } from "../pageHead";
 import { relTime } from "../components";
 import { MentionField } from "../mentions";
+import { NOBODY, WorkTimeline } from "./workTimeline";
 
-type Filter = "ready" | "progress" | "blocked" | "open" | "done";
+type Filter = "ready" | "progress" | "blocked" | "open" | "done" | "all";
+type View = "list" | "timeline";
+const VIEW_KEY = "aspen.work.view";
 
 const STATUS_LABEL: Record<WorkStatus, string> = {
   open: "open",
@@ -52,8 +55,16 @@ export function WorkView({
 }) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("open");
+  const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "list"));
+  const [filter, setFilter] = useState<Filter>(() => (view === "timeline" ? "all" : "open"));
   const [who, setWho] = useState("");
+  const setView = (v: View) => {
+    setViewState(v);
+    localStorage.setItem(VIEW_KEY, v);
+    // A chain is mostly done items, so the timeline opens on everything.
+    if (v === "timeline" && filter === "open") setFilter("all");
+    if (v === "list" && filter === "all") setFilter("open");
+  };
   const people = usePeople();
   const [open, setOpen] = useState<string | null>(null);
   // `?item=` (a search result) opens that item, in the list that holds it.
@@ -98,7 +109,7 @@ export function WorkView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemParam, all.length]);
   const counts = useMemo(() => {
-    const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0 };
+    const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0, all: all.length };
     for (const w of all) {
       if (w.status === "done") c.done++;
       else c.open++;
@@ -122,6 +133,8 @@ export function WorkView({
           return w.status !== "done";
         case "done":
           return w.status === "done";
+        case "all":
+          return true;
       }
     });
     if (who) l = l.filter((w) => (who === "-" ? !w.assignee : (w.assignee ? agentKey(w.assignee) : "") === who));
@@ -202,6 +215,7 @@ export function WorkView({
             { id: "progress", label: `In progress ${counts.progress}` },
             { id: "blocked", label: `Blocked ${counts.blocked}`, title: "marked blocked, or waiting on an open item" },
             { id: "done", label: `Done ${counts.done}` },
+            { id: "all", label: `All ${counts.all}` },
           ]}
         />
         <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="assignee">
@@ -211,6 +225,15 @@ export function WorkView({
             <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
           ))}
         </select>
+        <Segmented<View>
+          label="how to show the items"
+          value={view}
+          onChange={setView}
+          items={[
+            { id: "list", label: "List" },
+            { id: "timeline", label: "Timeline", title: "Bars show real time, claimed to closed. Arrows show what an item waits on." },
+          ]}
+        />
         <span className="spacer" />
         {!readOnly && (
           <>
@@ -273,6 +296,18 @@ export function WorkView({
         </div>
       ) : shown.length === 0 ? (
         <div className="work-empty">No items here.</div>
+      ) : view === "timeline" ? (
+        <WorkTimeline
+          items={shown}
+          all={all}
+          laneLabel={(k) => (k === NOBODY ? "nobody yet" : whoLabel(bare(k), people))}
+          onOpen={(id) => {
+            setView("list");
+            setFilter(all.find((x) => x.id === id)?.status === "done" ? "done" : "open");
+            setWho("");
+            setOpen(id);
+          }}
+        />
       ) : (
         <div className="work-list" role="list">
           {shown.map((w) => (
