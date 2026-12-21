@@ -211,7 +211,7 @@ async fn handle(relay: Relay, mut socket: WebSocket) {
 }
 
 fn verify_register(relay: &Relay, reg: &Register, nonce: &[u8]) -> Result<(), String> {
-    aspen_wire::relay::verify_register(&relay.mesh, &relay.root_pubkey, reg, nonce)
+    aspen_wire::relay::verify_register(&relay.mesh, &relay.root_pubkey, &[], reg, nonce)
 }
 
 async fn route(relay: &Relay, from: &str, text: &str) {

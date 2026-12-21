@@ -112,11 +112,13 @@ pub const MAILBOX_TTL_SECS: u64 = 7 * 24 * 3600;
 
 /// The relay-side registration check, shared by every relay host (the
 /// standalone `aspen-relay` and the one embedded in each node): the node
-/// claims this mesh, its cert is signed by the mesh root, and the challenge
-/// signature is by the cert's key.
+/// claims this mesh, its cert is signed by the mesh root (or by an issuer
+/// key the root vouches for: one of `issuers`, or the statement the cert
+/// carries), and the challenge signature is by the cert's key.
 pub fn verify_register(
     mesh: &str,
     root_pubkey: &[u8],
+    issuers: &[crate::identity::Signed],
     reg: &Register,
     nonce: &[u8],
 ) -> std::result::Result<(), String> {
@@ -130,7 +132,7 @@ pub fn verify_register(
         return Err("cert node name does not match register".into());
     }
     reg.cert
-        .verify_against(root_pubkey)
+        .verify_with(root_pubkey, issuers)
         .map_err(|e| format!("cert not valid for this mesh: {e}"))?;
     let ed = reg
         .cert

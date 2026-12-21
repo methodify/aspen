@@ -6156,10 +6156,10 @@ async fn ws_relay(State(s): S, ws: WebSocketUpgrade) -> impl IntoResponse {
         .into_response();
     };
     let host = s.relay.clone();
-    let meshes: Vec<(String, Vec<u8>)> = mesh
+    let meshes: Vec<_> = mesh
         .configs()
         .into_iter()
-        .map(|c| (c.mesh, c.root_public))
+        .map(|c| (c.mesh, c.root_public, c.issuers))
         .collect();
     let me = mesh.identity.node.clone();
     ws.on_upgrade(move |socket| crate::relayhost::serve(host, meshes, me, socket))

@@ -253,6 +253,71 @@ For a rig test of renewal and expiry, `ASPEN_CERT_LIFETIME_SECS` (60 or
 more) on the root node shortens the lifetime of the certificates it
 issues. It is never set in normal use.
 
+### Issuer keys (2026-12-I, the chain)
+
+On a personal mesh the root signs every certificate, role list, and notice
+itself. An organization keeps its root key offline and signs with issuer
+keys instead. The root vouches for each issuer key with a statement:
+
+```text
+{id, public, alg, uses, not_before, not_after}
+```
+
+The statement is signed by the root with `aspen-issuer-v1\0` in front.
+
+- `id` is `iss:` and the first 16 hex characters of the key's SHA-256.
+- `alg` is `ed25519`. The field is there so `p256` can be added later.
+- `uses` lists what the key may sign, from `cert`, `roles`, and `notice`.
+  A key that may sign certificates can't sign a role list, and the
+  reverse.
+
+**Opening a document.** A node accepts a certificate, a role list, or a
+notice when the root signed it, or when its issuer has a statement that:
+
+- verifies against the root public key the node holds;
+- is within its validity, with the usual clock slack;
+- lists the use that matches the document.
+
+Every other document (the directory and renewals) still needs the root.
+
+**Carrying statements.** A certificate signed by an issuer key carries its
+statement (`issuer_statement`), so a node holding only the root public key
+can check it. Each node also keeps the statements it has learned in
+`mesh.json` (`issuers`), and every roster for the primary mesh carries
+them. A node keeps the statement with the later `not_after` for each id
+and drops a statement at its `not_after`. The relay host checks a
+registering node the same way.
+
+**Kinds.** A certificate from an issuer key may also have the kind
+`workspace` or `service`. A `service` certificate names no person; every
+other kind names one. The root itself issues only `node` and `console`.
+Issuer certificates are version 2 only, with an empty version 1 signature,
+because an organization's mesh never accepts version 1.
+
+**Signing outside Aspen.** The private controller signs with the public
+functions in `aspen_wire::identity`: `MeshRoot::vouch` for a statement,
+then `Issuer::new(secret, id, org, root_public)` with
+`Issuer::with_statement`, and `certify_v2`, `sign_roles`, or
+`sign_notice`. For a rig, `cargo run -p aspen-wire --example issuer_rig`
+makes an issuer key from a root key and certifies an enroll blob with it.
+
+**Verified (rig, 2026-12-21).** Two nodes on a new mesh: `i1` holds the
+root key, and `i2`'s certificate was signed by an issuer key.
+
+| Case | Result |
+|---|---|
+| `i1` holds only the root public key; `i2`'s certificate carries the statement | Linked. `i1` recorded `i2` and took the statement from its roster. |
+| `i2`'s certificate carries no statement; `i1` holds it in `mesh.json` | Linked. `i2` registered with the relay. |
+| No statement anywhere | Refused: `i1` dropped every hello, and the relay refused the registration. |
+
+Not built yet:
+
+- Revoking an issuer key. A statement ends at its `not_after`. A notice
+  can't name an issuer key yet.
+- The console checks only version 1 signatures (`verifyCert` in
+  `ui/src/tunnel.ts`), so a console refuses a node certificate signed by
+  an issuer key.
+
 ### Roles (Part 2 T5)
 
 **Role lists.** Each project has at most one root-signed list: `{v, org,

@@ -1347,6 +1347,9 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
         // Every project's role list (§5.3), so each spreads to every member.
         "roles": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().roles.values().cloned().collect::<Vec<_>>()) } else { None },
+        // Issuer statements, so a document signed by an issuer key verifies
+        // on a node that hasn't seen that issuer before.
+        "issuers": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().issuers.clone()).filter(|v| !v.is_empty()) } else { None },
         "cert": if for_primary { inner.mesh().and_then(|m| m.my_cert()) } else { None },
     })
 }
@@ -1359,6 +1362,35 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
     let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
     let mut changed = false;
     let mut notice = false;
+    // Issuer statements first: the notice and role lists may need them.
+    let statements: Vec<aspen_wire::identity::Signed> = payload
+        .get("issuers")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    // A statement stops counting at its `not_after` (open_with checks the
+    // time); drop it from the file then, whether or not this roster had any.
+    if mesh
+        .config
+        .write()
+        .unwrap()
+        .drop_expired_issuers(crate::mesh::now_secs())
+    {
+        changed = true;
+        tracing::info!("dropped an issuer statement past its not_after");
+    }
+    for s in &statements {
+        let took = mesh.config.write().unwrap().take_issuer(s);
+        match took {
+            Ok(true) => {
+                changed = true;
+                tracing::info!(peer, "took an issuer statement from a roster");
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(peer, error = %e, "ignoring an issuer statement that doesn't verify")
+            }
+        }
+    }
     for (key, is_notice) in [("revocations", true), ("directory", false)] {
         let Some(s) = payload
             .get(key)
@@ -1405,17 +1437,19 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
     if changed {
         if let Some(f) = &files {
             if let Ok(Some(mut disk)) = f.load_mesh() {
-                let (r, d, roles) = {
+                let (r, d, roles, issuers) = {
                     let cfg = mesh.config.read().unwrap();
                     (
                         cfg.revocations.clone(),
                         cfg.directory.clone(),
                         cfg.roles.clone(),
+                        cfg.issuers.clone(),
                     )
                 };
                 disk.revocations = r;
                 disk.directory = d;
                 disk.roles = roles;
+                disk.issuers = issuers;
                 if let Err(e) = f.save_mesh(&disk) {
                     tracing::warn!(error = %e, "could not keep the notice and directory");
                 }
@@ -1840,7 +1874,7 @@ pub async fn run_link(
         // send_to (envelopes are sealed to the peer's cert) and on disk so
         // it is a known peer from now on (no dial URL: reached via relay or
         // inbound).
-        tracing::info!(peer = %peer_cert.node, mesh = %link_mesh, "peer cert not on file; recording it (root signature verified)");
+        tracing::info!(peer = %peer_cert.node, mesh = %link_mesh, "peer cert not on file; recording it (signature verified against the root or an issuer it vouches for)");
         {
             let primary = mesh.config.read().unwrap().mesh.clone();
             if link_mesh == primary {
@@ -5431,6 +5465,7 @@ mod capability_tests {
             revocations: None,
             directory: None,
             roles: Default::default(),
+            issuers: Vec::new(),
         };
         let st = MeshState::new(me, cfg("home", None));
         st.extra.write().unwrap().push(cfg("work", None));
@@ -5517,6 +5552,7 @@ mod capability_tests {
                 revocations: None,
                 directory: None,
                 roles: Default::default(),
+                issuers: Vec::new(),
             },
         );
         let relay = "wss://r/relay";
@@ -5580,6 +5616,7 @@ mod capability_tests {
             revocations: None,
             directory: None,
             roles: Default::default(),
+            issuers: Vec::new(),
         };
         let st = MeshState::new(me, cfg);
         st.extra.write().unwrap().push(MeshConfig {
@@ -5596,6 +5633,7 @@ mod capability_tests {
             revocations: None,
             directory: None,
             roles: Default::default(),
+            issuers: Vec::new(),
         });
         assert_eq!(st.mesh_of_peer("w1").as_deref(), Some("work"));
         assert_eq!(st.policy_of("work"), "observe");

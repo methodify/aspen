@@ -126,6 +126,12 @@ Two things the rig showed:
   console is removed, its own **Needs you** can still show peers as
   answered from that cache, although its links are down.
 
+## An organization's mesh
+
+An organization keeps its root key offline and signs certificates, role
+lists, and notices with issuer keys the root vouches for. To learn how
+nodes check them, see [Issuer keys in MESHES.md](MESHES.md#issuer-keys-2026-12-i-the-chain).
+
 ## Not built yet
 
 These come after Part 2 (PROPOSALS-2026-12-I Part 2 §8):

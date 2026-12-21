@@ -767,6 +767,7 @@ mod tests {
                 revocations: None,
                 directory: None,
                 roles: Default::default(),
+                issuers: Vec::new(),
             })
             .unwrap();
         (d, files)

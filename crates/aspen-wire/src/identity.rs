@@ -42,6 +42,23 @@ pub const NOTICE_CTX: &[u8] = b"aspen-revoke-v1\0";
 pub const DIRECTORY_CTX: &[u8] = b"aspen-directory-v1\0";
 pub const RENEW_CTX: &[u8] = b"aspen-renew-v1\0";
 pub const ROLES_CTX: &[u8] = b"aspen-roles-v1\0";
+/// An issuer statement: the root vouching for a key that signs for it.
+pub const ISSUER_CTX: &[u8] = b"aspen-issuer-v1\0";
+
+/// What an issuer key may sign: the `uses` an issuer statement lists, by
+/// the context of the document. `None`: only the root signs that kind
+/// (directories, issuer statements, renewals).
+pub fn use_for(ctx: &[u8]) -> Option<&'static str> {
+    match ctx {
+        CERT_V2_CTX => Some("cert"),
+        ROLES_CTX => Some("roles"),
+        NOTICE_CTX => Some("notice"),
+        _ => None,
+    }
+}
+
+/// The uses an issuer statement may list.
+pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice"];
 
 /// How far `not_before` is set back, for clocks that differ.
 pub const CLOCK_SLACK: u64 = 300;
@@ -92,26 +109,27 @@ pub struct Signed {
 
 impl Signed {
     fn make<T: Serialize>(key: &SigningKey, ctx: &[u8], doc: &T) -> Result<Self> {
+        Self::make_as(key, &issuer_id(&key.verifying_key().to_bytes()), ctx, doc)
+    }
+
+    /// Sign as `issuer`: an issuer key signs under its statement's id.
+    fn make_as<T: Serialize>(key: &SigningKey, issuer: &str, ctx: &[u8], doc: &T) -> Result<Self> {
         let payload = serde_json::to_vec(doc)?;
         let mut msg = ctx.to_vec();
         msg.extend_from_slice(&payload);
         Ok(Self {
-            issuer: issuer_id(&key.verifying_key().to_bytes()),
+            issuer: issuer.to_owned(),
             sig: key.sign(&msg).to_bytes().to_vec(),
             payload,
         })
     }
 
-    /// Verify against the trusted root and parse. On a personal mesh the
-    /// root signs directly, so the issuer must be the root itself.
-    pub fn open<T: for<'de> Deserialize<'de>>(&self, ctx: &[u8], root_public: &[u8]) -> Result<T> {
-        if self.issuer != issuer_id(root_public) {
-            bail!("signed by {}, not this mesh's root", self.issuer);
-        }
-        let root_bytes: [u8; 32] = root_public
+    /// Check the signature over the context and payload with `public`.
+    fn check(&self, ctx: &[u8], public: &[u8], whose: &str) -> Result<()> {
+        let key_bytes: [u8; 32] = public
             .try_into()
-            .map_err(|_| anyhow!("malformed root public key"))?;
-        let root = VerifyingKey::from_bytes(&root_bytes).context("root public key")?;
+            .map_err(|_| anyhow!("malformed public key for {whose}"))?;
+        let key = VerifyingKey::from_bytes(&key_bytes).with_context(|| format!("{whose} key"))?;
         let sig: [u8; 64] = self
             .sig
             .as_slice()
@@ -119,8 +137,63 @@ impl Signed {
             .map_err(|_| anyhow!("malformed signature"))?;
         let mut msg = ctx.to_vec();
         msg.extend_from_slice(&self.payload);
-        root.verify(&msg, &Signature::from_bytes(&sig))
-            .map_err(|_| anyhow!("signature invalid for this mesh root"))?;
+        key.verify(&msg, &Signature::from_bytes(&sig))
+            .map_err(|_| anyhow!("signature invalid for {whose}"))
+    }
+
+    /// Verify against the trusted root and parse. Only the root itself:
+    /// a personal mesh, or a document only the root signs.
+    pub fn open<T: for<'de> Deserialize<'de>>(&self, ctx: &[u8], root_public: &[u8]) -> Result<T> {
+        if self.issuer != issuer_id(root_public) {
+            bail!("signed by {}, not this mesh's root", self.issuer);
+        }
+        self.check(ctx, root_public, "this mesh root")?;
+        Ok(serde_json::from_slice(&self.payload)?)
+    }
+
+    /// Verify and parse a document signed by the root, as [`open`](Self::open),
+    /// or by an issuer key the root vouches for: one of `issuers` (signed
+    /// issuer statements) names the document's issuer, verifies against
+    /// the root, stands at `now`, and lists the use that matches `ctx`. A
+    /// certificate issuer can't sign a role list, and the reverse.
+    pub fn open_with<T: for<'de> Deserialize<'de>>(
+        &self,
+        ctx: &[u8],
+        root_public: &[u8],
+        issuers: &[Signed],
+        now: u64,
+    ) -> Result<T> {
+        if self.issuer == issuer_id(root_public) {
+            return self.open(ctx, root_public);
+        }
+        let Some(want) = use_for(ctx) else {
+            bail!(
+                "signed by {}; only this mesh's root signs this kind of document",
+                self.issuer
+            );
+        };
+        let st = IssuerStatement::find(issuers, &self.issuer, root_public).ok_or_else(|| {
+            anyhow!(
+                "signed by {}, which this mesh's root doesn't vouch for",
+                self.issuer
+            )
+        })?;
+        st.stands(now)?;
+        if !st.uses.iter().any(|u| u == want) {
+            bail!(
+                "issuer {} may sign {}, not a {want}",
+                st.id,
+                st.uses.join(", ")
+            );
+        }
+        if st.alg != "ed25519" {
+            bail!(
+                "issuer {} uses {}, which this node can't verify",
+                st.id,
+                st.alg
+            );
+        }
+        self.check(ctx, &st.public, &format!("issuer {}", st.id))?;
         Ok(serde_json::from_slice(&self.payload)?)
     }
 
@@ -137,6 +210,185 @@ impl Signed {
 pub struct Person {
     pub id: String,
     pub name: String,
+}
+
+// --------------------------------------------------------------- issuers
+//
+// 2026-12-I-formats-certificates-and-role-lists.md, "The chain". An
+// organization keeps its root offline and signs day to day with issuer
+// keys. The root vouches for each in an issuer statement that names what
+// it may sign; nodes pin only the root. On a personal mesh there is no
+// statement: the root signs directly.
+
+/// The root vouching for an issuer key.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssuerStatement {
+    /// What documents signed by the key name as their `issuer`.
+    pub id: String,
+    #[serde(with = "b64")]
+    pub public: Vec<u8>,
+    /// `ed25519`. The field leaves room for `p256` (a key vault may hold
+    /// only NIST-curve keys) without a format change.
+    pub alg: String,
+    /// Any of `cert`, `roles`, and `notice`.
+    pub uses: Vec<String>,
+    pub not_before: u64,
+    pub not_after: u64,
+}
+
+impl IssuerStatement {
+    /// A statement for an ed25519 key: `id` is `iss:` and the start of the
+    /// key's fingerprint.
+    pub fn ed25519(public: &[u8], uses: &[&str], not_before: u64, not_after: u64) -> Result<Self> {
+        for u in uses {
+            if !ISSUER_USES.contains(u) {
+                bail!("an issuer may sign cert, roles, or notice, not {u:?}");
+            }
+        }
+        if uses.is_empty() {
+            bail!("an issuer statement lists at least one use");
+        }
+        Ok(Self {
+            id: format!("iss:{}", &key_fingerprint(public)[..16]),
+            public: public.to_vec(),
+            alg: "ed25519".into(),
+            uses: uses.iter().map(|u| u.to_string()).collect(),
+            not_before,
+            not_after,
+        })
+    }
+
+    /// Whether the statement stands at `now` (with the clock slack).
+    pub fn stands(&self, now: u64) -> Result<()> {
+        if now + CLOCK_SLACK < self.not_before {
+            bail!("issuer {} isn't valid yet", self.id);
+        }
+        if now > self.not_after {
+            bail!("issuer {} expired", self.id);
+        }
+        Ok(())
+    }
+
+    /// The statement in `issuers` for `id` that verifies against the root.
+    pub fn find(issuers: &[Signed], id: &str, root_public: &[u8]) -> Option<Self> {
+        issuers
+            .iter()
+            .filter_map(|s| s.open::<IssuerStatement>(ISSUER_CTX, root_public).ok())
+            .filter(|st| st.id == id)
+            .max_by_key(|st| st.not_after)
+    }
+}
+
+/// An issuer key and the id of its statement: signs certificates, role
+/// lists, and notices for the root, as [`MeshRoot`] does on a personal
+/// mesh. The controller of an organization signs with this.
+pub struct Issuer {
+    key: SigningKey,
+    /// The statement's id, which documents name as their issuer.
+    pub id: String,
+    /// The mesh (organization) it signs for.
+    pub org: String,
+    /// The root's public key, carried in certificates as a convenience.
+    pub root_public: Vec<u8>,
+    /// The statement itself, when known: carried in the certificates it
+    /// signs, so a node or relay that holds only the root can check them.
+    pub statement: Option<Signed>,
+}
+
+impl Issuer {
+    /// An issuer from its 32-byte ed25519 secret and its statement's id.
+    pub fn new(secret: &[u8], id: &str, org: &str, root_public: &[u8]) -> Result<Self> {
+        let bytes: [u8; 32] = secret
+            .try_into()
+            .map_err(|_| anyhow!("malformed issuer secret"))?;
+        Ok(Self {
+            key: SigningKey::from_bytes(&bytes),
+            id: id.to_owned(),
+            org: org.to_owned(),
+            root_public: root_public.to_vec(),
+            statement: None,
+        })
+    }
+
+    /// Carry `statement` in the certificates this issuer signs.
+    pub fn with_statement(mut self, statement: Signed) -> Self {
+        self.statement = Some(statement);
+        self
+    }
+
+    /// Mint a version 2 certificate: `node`, `console`, `workspace`
+    /// (someone's), or `service` (no person). It carries no version 1
+    /// signature, since only the root makes those: an organization never
+    /// issues or accepts version 1.
+    pub fn certify_v2(
+        &self,
+        req: &JoinRequest,
+        kind: &str,
+        person: Option<Person>,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<NodeCert> {
+        check_name(&req.node)?;
+        check_kind(kind, person.is_some())?;
+        let now = now_secs();
+        let body = CertBody {
+            v: 2,
+            org: self.org.clone(),
+            kind: kind.to_owned(),
+            name: req.node.clone(),
+            ed_public: req.ed_public.clone(),
+            x_public: req.x_public.clone(),
+            person,
+            owner: owner.map(str::to_owned),
+            not_before: now.saturating_sub(CLOCK_SLACK),
+            not_after: now + lifetime,
+            serial: random_id(),
+            issuer: self.id.clone(),
+        };
+        Ok(NodeCert {
+            mesh: self.org.clone(),
+            node: req.node.clone(),
+            ed_public: req.ed_public.clone(),
+            x_public: req.x_public.clone(),
+            root_public: self.root_public.clone(),
+            root_sig: Vec::new(),
+            v2: Some(Signed::make_as(&self.key, &self.id, CERT_V2_CTX, &body)?),
+            issuer_statement: self.statement.clone(),
+        })
+    }
+
+    /// Sign a project's role list.
+    pub fn sign_roles(&self, r: &RoleList) -> Result<Signed> {
+        Signed::make_as(&self.key, &self.id, ROLES_CTX, r)
+    }
+
+    /// Sign a revocation notice.
+    pub fn sign_notice(&self, n: &Notice) -> Result<Signed> {
+        Signed::make_as(&self.key, &self.id, NOTICE_CTX, n)
+    }
+}
+
+/// Node names are `[A-Za-z0-9_-]+`.
+fn check_name(node: &str) -> Result<()> {
+    if node.is_empty()
+        || !node
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("node names are [A-Za-z0-9_-]+");
+    }
+    Ok(())
+}
+
+/// The kinds an issuer signs: `service` has no person, every other kind
+/// names one.
+fn check_kind(kind: &str, has_person: bool) -> Result<()> {
+    match (kind, has_person) {
+        ("node" | "console" | "workspace", true) | ("service", false) => Ok(()),
+        ("service", true) => bail!("a service certificate has no person"),
+        ("node" | "console" | "workspace", false) => bail!("a {kind} certificate names its person"),
+        _ => bail!("kind must be node, console, workspace, or service, not {kind:?}"),
+    }
 }
 
 /// The signed body of a version 2 certificate.
@@ -471,16 +723,14 @@ impl MeshRoot {
         Signed::make(&self.signing_key()?, ROLES_CTX, r)
     }
 
+    /// Vouch for an issuer key: sign its statement.
+    pub fn vouch(&self, st: &IssuerStatement) -> Result<Signed> {
+        Signed::make(&self.signing_key()?, ISSUER_CTX, st)
+    }
+
     /// Verify an enroll request and mint the node's certificate.
     pub fn certify(&self, req: &JoinRequest) -> Result<NodeCert> {
-        if req.node.is_empty()
-            || !req
-                .node
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        {
-            bail!("node names are [A-Za-z0-9_-]+");
-        }
+        check_name(&req.node)?;
         let key = self.signing_key()?;
         let msg = cert_signing_bytes(&self.mesh, &req.node, &req.ed_public, &req.x_public);
         let sig = key.sign(&msg);
@@ -492,6 +742,7 @@ impl MeshRoot {
             root_public: self.root_public.clone(),
             root_sig: sig.to_bytes().to_vec(),
             v2: None,
+            issuer_statement: None,
         })
     }
 }
@@ -732,6 +983,10 @@ pub struct NodeCert {
     /// Version 2 (§5.4): the signed body. Absent on a version 1 certificate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub v2: Option<Signed>,
+    /// The statement of the issuer key that signed `v2`, when that isn't
+    /// the root: so whoever checks the certificate needs only the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_statement: Option<Signed>,
 }
 
 impl NodeCert {
@@ -800,6 +1055,30 @@ impl NodeCert {
     /// config, NEVER the cert's own embedded copy (that one is only a
     /// convenience for the joining node's first install).
     pub fn verify_against(&self, trusted_root_public: &[u8]) -> Result<()> {
+        self.verify_with(trusted_root_public, &[])
+    }
+
+    /// [`verify_against`](Self::verify_against), also accepting a version 2
+    /// certificate signed by an issuer key the root vouches for: in
+    /// `issuers` (the statements this node keeps) or carried in the
+    /// certificate. Such a certificate has no version 1 signature, and may
+    /// be of kind `workspace` or `service`.
+    pub fn verify_with(&self, trusted_root_public: &[u8], issuers: &[Signed]) -> Result<()> {
+        if let Some(s) = &self.v2 {
+            if s.issuer != issuer_id(trusted_root_public) {
+                let mut known = issuers.to_vec();
+                known.extend(self.issuer_statement.iter().cloned());
+                let b: CertBody =
+                    s.open_with(CERT_V2_CTX, trusted_root_public, &known, now_secs())?;
+                self.matches(&b)?;
+                if b.issuer != s.issuer {
+                    bail!("the certificate of '{}' names another issuer", self.node);
+                }
+                check_kind(&b.kind, b.person.is_some())
+                    .with_context(|| format!("the certificate of '{}'", self.node))?;
+                return Ok(());
+            }
+        }
         let root_bytes: [u8; 32] = trusted_root_public
             .try_into()
             .map_err(|_| anyhow!("malformed root public key"))?;
@@ -813,19 +1092,33 @@ impl NodeCert {
         root.verify(&msg, &Signature::from_bytes(&sig_bytes))
             .map_err(|_| anyhow!("certificate signature invalid for this mesh root"))?;
         // The version 2 body must be the root's and say the same thing.
+        // The root signs for a personal mesh: nodes and consoles only.
         if let Some(s) = &self.v2 {
             let b: CertBody = s.open(CERT_V2_CTX, trusted_root_public)?;
-            if b.v != 2
-                || b.org != self.mesh
-                || b.name != self.node
-                || b.ed_public != self.ed_public
-                || b.x_public != self.x_public
-            {
+            self.matches(&b)?;
+            if !matches!(b.kind.as_str(), "node" | "console") {
                 bail!(
-                    "the version 2 body of '{}' doesn't match its certificate",
-                    self.node
+                    "the certificate of '{}' is of kind {:?}, which the root doesn't sign",
+                    self.node,
+                    b.kind
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// The version 2 body says what the certificate says.
+    fn matches(&self, b: &CertBody) -> Result<()> {
+        if b.v != 2
+            || b.org != self.mesh
+            || b.name != self.node
+            || b.ed_public != self.ed_public
+            || b.x_public != self.x_public
+        {
+            bail!(
+                "the version 2 body of '{}' doesn't match its certificate",
+                self.node
+            );
         }
         Ok(())
     }
@@ -1040,5 +1333,195 @@ mod tests {
         let back: JoinRequest = from_blob("enroll", &blob).unwrap();
         assert_eq!(back.node, "laptop");
         assert!(from_blob::<JoinRequest>("cert", &blob).is_err());
+    }
+
+    // ------------------------------------------------------------ issuers
+
+    /// A root, an issuer key it vouches for with `uses`, valid from
+    /// `nb` to `na`, and the issuer that signs with it.
+    fn issuer(root: &MeshRoot, uses: &[&str], nb: u64, na: u64) -> (Signed, Issuer) {
+        let key = SigningKey::generate(&mut rand_core::OsRng);
+        let st = IssuerStatement::ed25519(&key.verifying_key().to_bytes(), uses, nb, na).unwrap();
+        let signed = root.vouch(&st).unwrap();
+        let iss = Issuer::new(&key.to_bytes(), &st.id, &root.mesh, &root.root_public)
+            .unwrap()
+            .with_statement(signed.clone());
+        (signed, iss)
+    }
+
+    fn roles_for(org: &str) -> RoleList {
+        RoleList {
+            v: 1,
+            org: org.into(),
+            project: "p1".into(),
+            serial: 1,
+            issued_at: 100,
+            not_after: u64::MAX,
+            roles: starting_roles(),
+            members: vec![],
+        }
+    }
+
+    fn notice_for(mesh: &str) -> Notice {
+        Notice {
+            mesh: mesh.into(),
+            serial: 1,
+            revoked: vec!["x".into()],
+            min_cert: 1,
+            issued_at: 100,
+        }
+    }
+
+    #[test]
+    fn issuer_signed_documents_are_accepted() {
+        let root = MeshRoot::create("acme");
+        let now = now_secs();
+        let (st, iss) = issuer(&root, &["cert", "roles", "notice"], now - 10, now + 3600);
+        let rp = &root.root_public;
+        // A certificate carries its statement: the root alone checks it.
+        let node = NodeIdentity::create("ws-ana");
+        let ana = Person {
+            id: "ana".into(),
+            name: "Ana".into(),
+        };
+        let cert = iss
+            .certify_v2(
+                &node.join_request(),
+                "workspace",
+                Some(ana),
+                Some("own"),
+                3600,
+            )
+            .unwrap();
+        cert.verify_against(rp).unwrap();
+        assert_eq!(cert.kind(), "workspace");
+        assert_eq!(cert.body().unwrap().issuer, iss.id);
+        // Without the carried statement, a node that keeps it accepts it.
+        let mut bare = cert.clone();
+        bare.issuer_statement = None;
+        assert!(bare.verify_against(rp).is_err());
+        bare.verify_with(rp, std::slice::from_ref(&st)).unwrap();
+        // A service certificate has no person.
+        let svc = NodeIdentity::create("ci-runner");
+        let c = iss
+            .certify_v2(&svc.join_request(), "service", None, None, 3600)
+            .unwrap();
+        c.verify_against(rp).unwrap();
+        assert!(iss
+            .certify_v2(&svc.join_request(), "service", Some(me()), None, 3600)
+            .is_err());
+        // A role list and a notice.
+        let r = iss.sign_roles(&roles_for("acme")).unwrap();
+        let back: RoleList = r
+            .open_with(ROLES_CTX, rp, std::slice::from_ref(&st), now)
+            .unwrap();
+        assert_eq!(back.project, "p1");
+        let n = iss.sign_notice(&notice_for("acme")).unwrap();
+        let back: Notice = n
+            .open_with(NOTICE_CTX, rp, std::slice::from_ref(&st), now)
+            .unwrap();
+        assert_eq!(back.serial, 1);
+        // Not without the statement, and never through plain `open`.
+        assert!(r.open_with::<RoleList>(ROLES_CTX, rp, &[], now).is_err());
+        assert!(r.open::<RoleList>(ROLES_CTX, rp).is_err());
+        // A document only the root signs: never from an issuer.
+        let d = Signed::make_as(&iss.key, &iss.id, DIRECTORY_CTX, &roles_for("acme")).unwrap();
+        assert!(d
+            .open_with::<RoleList>(DIRECTORY_CTX, rp, std::slice::from_ref(&st), now)
+            .is_err());
+    }
+
+    #[test]
+    fn root_signed_documents_still_accepted() {
+        let root = MeshRoot::create("home");
+        let now = now_secs();
+        let rp = &root.root_public;
+        let r = root.sign_roles(&roles_for("home")).unwrap();
+        r.open_with::<RoleList>(ROLES_CTX, rp, &[], now).unwrap();
+        let n = root.sign_notice(&notice_for("home")).unwrap();
+        n.open_with::<Notice>(NOTICE_CTX, rp, &[], now).unwrap();
+        let node = NodeIdentity::create("laptop");
+        let c = root
+            .certify_v2(&node.join_request(), "node", me(), "p1")
+            .unwrap();
+        c.verify_with(rp, &[]).unwrap();
+        assert!(c.issuer_statement.is_none());
+    }
+
+    #[test]
+    fn issuer_documents_refused_when_the_statement_is_wrong() {
+        let root = MeshRoot::create("acme");
+        let rp = &root.root_public;
+        let now = now_secs();
+        let node = NodeIdentity::create("ws-ana");
+        let make = |iss: &Issuer| {
+            (
+                iss.certify_v2(&node.join_request(), "node", Some(me()), None, 3600)
+                    .unwrap(),
+                iss.sign_roles(&roles_for("acme")).unwrap(),
+                iss.sign_notice(&notice_for("acme")).unwrap(),
+            )
+        };
+        let refused = |st: &Signed, iss: &Issuer, what: &str| {
+            let (c, r, n) = make(iss);
+            let sts = std::slice::from_ref(st);
+            assert!(c.verify_with(rp, sts).is_err(), "cert accepted: {what}");
+            assert!(
+                r.open_with::<RoleList>(ROLES_CTX, rp, sts, now).is_err(),
+                "roles accepted: {what}"
+            );
+            assert!(
+                n.open_with::<Notice>(NOTICE_CTX, rp, sts, now).is_err(),
+                "notice accepted: {what}"
+            );
+        };
+        // Expired.
+        let (st, iss) = issuer(&root, &["cert", "roles", "notice"], now - 7200, now - 3600);
+        refused(&st, &iss, "expired");
+        // Not yet valid.
+        let (st, iss) = issuer(&root, &["cert", "roles", "notice"], now + 7200, now + 9000);
+        refused(&st, &iss, "not yet valid");
+        // Vouched for by another root.
+        let evil = MeshRoot::create("acme");
+        let (st, iss) = issuer(&evil, &["cert", "roles", "notice"], now - 10, now + 3600);
+        let iss = Issuer {
+            root_public: rp.clone(),
+            ..iss
+        };
+        refused(&st, &iss, "another root");
+        // The wrong use: each kind refused by an issuer for the others.
+        let (st, iss) = issuer(&root, &["cert"], now - 10, now + 3600);
+        let (c, r, n) = make(&iss);
+        let sts = std::slice::from_ref(&st);
+        c.verify_with(rp, sts).unwrap();
+        assert!(r.open_with::<RoleList>(ROLES_CTX, rp, sts, now).is_err());
+        assert!(n.open_with::<Notice>(NOTICE_CTX, rp, sts, now).is_err());
+        let (st, iss) = issuer(&root, &["roles", "notice"], now - 10, now + 3600);
+        let (c, r, n) = make(&iss);
+        let sts = std::slice::from_ref(&st);
+        assert!(c.verify_with(rp, sts).is_err());
+        r.open_with::<RoleList>(ROLES_CTX, rp, sts, now).unwrap();
+        n.open_with::<Notice>(NOTICE_CTX, rp, sts, now).unwrap();
+        // A tampered statement no longer verifies against the root.
+        let (mut st, iss) = issuer(&root, &["roles"], now - 10, now + 3600);
+        let mut body: IssuerStatement = st.peek().unwrap();
+        body.uses.push("cert".into());
+        st.payload = serde_json::to_vec(&body).unwrap();
+        let (c, _, _) = make(&Issuer {
+            statement: Some(st.clone()),
+            ..iss
+        });
+        assert!(c.verify_with(rp, std::slice::from_ref(&st)).is_err());
+    }
+
+    #[test]
+    fn the_root_signs_no_workspace_or_service_certificate() {
+        // A root-signed body of another kind is refused; the root's own
+        // certify_v2 never makes one.
+        let root = MeshRoot::create("home");
+        let node = NodeIdentity::create("svc");
+        assert!(root
+            .certify_v2(&node.join_request(), "service", me(), "p1")
+            .is_err());
     }
 }

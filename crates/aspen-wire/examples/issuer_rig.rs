@@ -1,0 +1,97 @@
+//! Rig helper for issuer keys (2026-12-I formats, "The chain"). An
+//! organization's controller signs with an issuer key; this stands in for
+//! it on a test mesh. Not part of any product surface.
+//!
+//! ```text
+//! issuer_rig vouch <root.key> <issuer.json> [uses] [seconds]
+//!     Make an issuer key, have the root vouch for it (uses default
+//!     cert,roles,notice; lifetime default 86400), and keep both in
+//!     issuer.json. Prints the signed statement as JSON.
+//! issuer_rig certify <issuer.json> <enroll blob> <kind> <person id|-> [bare]
+//!     Certify the enrolling node. Prints an `aspen:cert:` blob that
+//!     `aspen mesh join` takes. `bare` leaves the statement out of the
+//!     certificate, so only a node that keeps the statement accepts it.
+//! ```
+
+use anyhow::{anyhow, bail, Context, Result};
+use aspen_wire::b64;
+use aspen_wire::identity::{
+    from_blob, to_blob, Issuer, IssuerStatement, JoinRequest, MeshRoot, Person, Signed,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+struct IssuerFile {
+    #[serde(with = "b64")]
+    secret: Vec<u8>,
+    id: String,
+    org: String,
+    #[serde(with = "b64")]
+    root_public: Vec<u8>,
+    statement: Signed,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("vouch") => {
+            let root: MeshRoot = serde_json::from_slice(
+                &std::fs::read(args.get(1).ok_or_else(|| anyhow!("root.key path"))?)
+                    .context("reading root.key")?,
+            )?;
+            let out = args.get(2).ok_or_else(|| anyhow!("issuer.json path"))?;
+            let uses: Vec<&str> = args
+                .get(3)
+                .map(|u| u.split(',').collect())
+                .unwrap_or_else(|| vec!["cert", "roles", "notice"]);
+            let life: u64 = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(86400);
+            let key = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
+            let n = now();
+            let st = IssuerStatement::ed25519(&key.verifying_key().to_bytes(), &uses, n - 60, n + life)?;
+            let signed = root.vouch(&st)?;
+            let f = IssuerFile {
+                secret: key.to_bytes().to_vec(),
+                id: st.id.clone(),
+                org: root.mesh.clone(),
+                root_public: root.root_public.clone(),
+                statement: signed.clone(),
+            };
+            std::fs::write(out, serde_json::to_vec_pretty(&f)?)?;
+            println!("{}", serde_json::to_string(&signed)?);
+            eprintln!("issuer {} for mesh {} ({}), until {}", st.id, root.mesh, uses.join(","), st.not_after);
+        }
+        Some("certify") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let req: JoinRequest =
+                from_blob("enroll", args.get(2).ok_or_else(|| anyhow!("enroll blob"))?)?;
+            let kind = args.get(3).ok_or_else(|| anyhow!("kind"))?;
+            let person = match args.get(4).map(String::as_str) {
+                None => bail!("person id, or - for none"),
+                Some("-") => None,
+                Some(id) => Some(Person {
+                    id: id.to_owned(),
+                    name: id.to_owned(),
+                }),
+            };
+            let bare = args.get(5).is_some_and(|a| a == "bare");
+            let mut iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            if !bare {
+                iss = iss.with_statement(f.statement.clone());
+            }
+            let owner = person.as_ref().map(|p| p.id.clone());
+            let cert = iss.certify_v2(&req, kind, person, owner.as_deref(), 86400)?;
+            println!("{}", to_blob("cert", &cert)?);
+        }
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare]"),
+    }
+    Ok(())
+}

@@ -60,6 +60,12 @@ pub struct MeshConfig {
     /// The highest serial wins.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub roles: std::collections::BTreeMap<String, aspen_wire::identity::Signed>,
+    /// Issuer statements: the root vouching for keys that sign
+    /// certificates, role lists, and notices for it (an organization's;
+    /// a personal mesh has none). Learned from rosters, verified before
+    /// they are kept, and dropped at their `not_after`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issuers: Vec<aspen_wire::identity::Signed>,
 }
 
 impl MeshConfig {
@@ -77,15 +83,64 @@ impl MeshConfig {
     /// versions), within its validity, not revoked, and of a version the
     /// mesh still accepts.
     pub fn admits(&self, cert: &NodeCert) -> Result<()> {
-        cert.verify_against(&self.root_public)?;
+        cert.verify_with(&self.root_public, &self.issuers)?;
         cert.standing(now_secs(), self.notice().as_ref())
+    }
+
+    /// Keep an issuer statement: verified against the root, still
+    /// standing, and not one already held (by id, the later `not_after`
+    /// wins). Statements past their `not_after` are dropped. Returns
+    /// whether anything changed.
+    pub fn take_issuer(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
+        use aspen_wire::identity::{IssuerStatement, ISSUER_CTX};
+        let st: IssuerStatement = s.open(ISSUER_CTX, &self.root_public)?;
+        let now = now_secs();
+        let dropped = self.drop_expired_issuers(now);
+        if now > st.not_after {
+            return Ok(dropped);
+        }
+        let held = self
+            .issuers
+            .iter()
+            .position(|h| h.peek::<IssuerStatement>().is_some_and(|h| h.id == st.id));
+        match held {
+            Some(i)
+                if self.issuers[i]
+                    .peek::<IssuerStatement>()
+                    .is_some_and(|h| h.not_after >= st.not_after) =>
+            {
+                Ok(dropped)
+            }
+            Some(i) => {
+                self.issuers[i] = s.clone();
+                Ok(true)
+            }
+            None => {
+                self.issuers.push(s.clone());
+                Ok(true)
+            }
+        }
+    }
+
+    /// Drop issuer statements past their `not_after`; whether any went.
+    pub fn drop_expired_issuers(&mut self, now: u64) -> bool {
+        let before = self.issuers.len();
+        self.issuers.retain(|s| {
+            s.peek::<aspen_wire::identity::IssuerStatement>()
+                .is_some_and(|st| now <= st.not_after)
+        });
+        self.issuers.len() != before
     }
 
     /// Keep a newer revocation notice: verified, for this mesh, with a
     /// higher serial than the one held. Returns whether it was kept.
     pub fn take_notice(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
-        let n: aspen_wire::identity::Notice =
-            s.open(aspen_wire::identity::NOTICE_CTX, &self.root_public)?;
+        let n: aspen_wire::identity::Notice = s.open_with(
+            aspen_wire::identity::NOTICE_CTX,
+            &self.root_public,
+            &self.issuers,
+            now_secs(),
+        )?;
         if n.mesh != self.mesh {
             bail!("a notice for mesh {}, not {}", n.mesh, self.mesh);
         }
@@ -119,8 +174,12 @@ impl MeshConfig {
     /// serial than the one held for its project, so an old list can't be
     /// replayed to bring back a removed member.
     pub fn take_roles(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
-        let r: aspen_wire::identity::RoleList =
-            s.open(aspen_wire::identity::ROLES_CTX, &self.root_public)?;
+        let r: aspen_wire::identity::RoleList = s.open_with(
+            aspen_wire::identity::ROLES_CTX,
+            &self.root_public,
+            &self.issuers,
+            now_secs(),
+        )?;
         if r.org != self.mesh {
             bail!("a role list for mesh {}, not {}", r.org, self.mesh);
         }
@@ -271,7 +330,7 @@ impl MeshFiles {
         };
         let mut out = Vec::new();
         for p in mesh.peers {
-            match p.cert.verify_against(&mesh.root_public) {
+            match p.cert.verify_with(&mesh.root_public, &mesh.issuers) {
                 Ok(()) => out.push(p),
                 Err(e) => tracing::warn!(peer = %p.cert.node, error = %e,
                     "peer cert failed verification; skipping"),
@@ -291,7 +350,7 @@ impl MeshFiles {
         }
         if cert.mesh == primary.mesh {
             let mut mesh = primary;
-            cert.verify_against(&mesh.root_public)
+            cert.verify_with(&mesh.root_public, &mesh.issuers)
                 .context("peer cert does not verify against this mesh's root")?;
             // A re-record without a URL keeps the one on file.
             let url = url.or_else(|| {
@@ -313,7 +372,7 @@ impl MeshFiles {
                 if extras.is_empty() { String::new() } else { format!(" and {}", extras.iter().map(|m| m.mesh.as_str()).collect::<Vec<_>>().join(", ")) }
             );
         };
-        cert.verify_against(&m.root_public)
+        cert.verify_with(&m.root_public, &m.issuers)
             .context("peer cert does not verify against that mesh's root")?;
         let url = url.or_else(|| {
             m.peers
@@ -462,7 +521,7 @@ impl MeshFiles {
 fn verified(m: &MeshConfig) -> Vec<PeerConfig> {
     let mut out = Vec::new();
     for p in &m.peers {
-        match p.cert.verify_against(&m.root_public) {
+        match p.cert.verify_with(&m.root_public, &m.issuers) {
             Ok(()) => out.push(p.clone()),
             Err(e) => tracing::warn!(peer = %p.cert.node, mesh = %m.mesh, error = %e,
                 "peer cert failed verification; skipping"),
@@ -523,4 +582,65 @@ pub struct JoinBundle {
     /// The mesh relay, if the certifier has one configured.
     #[serde(default)]
     pub relay: Option<String>,
+}
+
+#[cfg(test)]
+mod issuer_tests {
+    use super::*;
+    use aspen_wire::identity::{IssuerStatement, MeshRoot};
+
+    fn config(root: &MeshRoot) -> MeshConfig {
+        MeshConfig {
+            mesh: root.mesh.clone(),
+            root_public: root.root_public.clone(),
+            peers: vec![],
+            relay: None,
+            relays: vec![],
+            policy: None,
+            tls_ca: None,
+            revocations: None,
+            directory: None,
+            roles: Default::default(),
+            issuers: Vec::new(),
+        }
+    }
+
+    fn statement(
+        root: &MeshRoot,
+        key: &[u8; 32],
+        nb: u64,
+        na: u64,
+    ) -> aspen_wire::identity::Signed {
+        let st = IssuerStatement::ed25519(key, &["cert"], nb, na).unwrap();
+        root.vouch(&st).unwrap()
+    }
+
+    #[test]
+    fn statements_are_kept_by_id_and_dropped_at_not_after() {
+        let root = MeshRoot::create("org");
+        let mut m = config(&root);
+        let now = now_secs();
+        let key = [7u8; 32];
+        let short = statement(&root, &key, now - 10, now + 100);
+        let long = statement(&root, &key, now - 10, now + 1000);
+        assert!(m.take_issuer(&short).unwrap());
+        // The same key again with a later not_after replaces it; an
+        // earlier one doesn't.
+        assert!(m.take_issuer(&long).unwrap());
+        assert!(!m.take_issuer(&short).unwrap());
+        assert_eq!(m.issuers.len(), 1);
+        // An expired statement isn't kept.
+        let old = statement(&root, &[8u8; 32], now - 100, now - 50);
+        assert!(!m.take_issuer(&old).unwrap());
+        assert_eq!(m.issuers.len(), 1);
+        // Another root's statement is refused.
+        let other = MeshRoot::create("org");
+        assert!(m
+            .take_issuer(&statement(&other, &[9u8; 32], now, now + 100))
+            .is_err());
+        // At its not_after the held one goes.
+        assert!(!m.drop_expired_issuers(now + 1000));
+        assert!(m.drop_expired_issuers(now + 1001));
+        assert!(m.issuers.is_empty());
+    }
 }
