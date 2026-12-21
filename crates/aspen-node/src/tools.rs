@@ -408,7 +408,24 @@ impl aspen_core::ToolProvider for BusTools {
         // Checked as the agent's owner, who is the owner of its node, by
         // the same table as routes and ops (authz.rs; Part 2 §5.3, G9).
         let need = crate::authz::tool_need(name).ok_or_else(|| format!("unknown tool '{name}'"))?;
-        crate::authz::allowed(&self.inner, need, &crate::caller::local(&self.inner))?;
+        let caller = crate::caller::local(&self.inner);
+        // The agent's owner on another person's node has their roles (T5):
+        // the project is the one the tool names, else the agent's own.
+        let about = if caller.mesh_owner {
+            crate::authz::About::default()
+        } else {
+            match pick(&self.inner, &self.me, &args) {
+                Ok(b) => crate::authz::About::project(b.id),
+                Err(_) => crate::authz::About {
+                    projects: crate::projects::of_agent(&self.inner, &self.me)
+                        .into_iter()
+                        .map(|b| b.id)
+                        .collect(),
+                    own_agent: true,
+                },
+            }
+        };
+        crate::authz::allowed_about(&self.inner, need, &caller, &about)?;
         match name {
             "bus_send" => bus_send(&self.inner, &self.me, args),
             "bus_status" => bus_status(&self.inner, &self.me),

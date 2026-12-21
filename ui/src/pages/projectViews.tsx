@@ -908,7 +908,10 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
               {f.conflict && <span className="chip mono" title="Conflict copy: this file and the original were changed at the same time, so this version was saved under a new name. Both versions are kept.">conflict copy</span>}
               {f.here === false && <span className="mono-meta" title={`The file is on ${f.node}. It is copied here when you open it.`}>not here yet</span>}
               <span className="mono-meta">{size(f.size)}</span>
-              <span className="mono-meta">{who(f.by)}</span>
+              <span className="mono-meta" title={f.edited_by ? `by ${f.edited_by.name} on ${f.edited_by.node}` : undefined}>
+                {who(f.by)}
+                {f.via ? `, via ${f.via}` : ""}
+              </span>
               <span className="mono-meta" title={new Date(f.at * 1000).toLocaleString()}>{relTime(f.at)}</span>
               <span style={{ flex: 1 }} />
               <button type="button" className="btn ghost sm" onClick={() => void api.projectFileBlob(board.id, f.path).then((b) => download(b, f.path.split("/").pop() ?? "file")).catch((e) => setErr(String(e)))}>download</button>

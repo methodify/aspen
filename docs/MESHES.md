@@ -74,8 +74,8 @@ route, mesh op, and agent tool maps to what it needs, in
 
 | Rule | Who may |
 |---|---|
-| `Project(cap)` | someone with that capability on the project: `read`, `message`, `write`, or `manage` |
-| `OwnAgentOr(cap)` | the caller's own agent, or that capability on its project |
+| `Project(cap)` | someone whose role on the project grants that capability, such as `project.read`, `work.write`, or `project.admin` |
+| `OwnAgentOr(cap)` | the caller's own agent on this node, or that capability on its project (`desk.read`, `agent.message`, or `desk.control`) |
 | `NodeOwner` | the node's owner only |
 | `MeshMember` | anyone the mesh admits |
 | `Shell` | the node's own token from a shell on the machine: `aspen mesh people` and the other shell-only steps |
@@ -90,15 +90,16 @@ Four places check it:
   peer's or a console's op. An op with no entry is refused, and a test
   fails when an op `serve_api_req` serves lacks one.
 - **Agent tools.** A tool call is checked as the agent's owner, who is the
-  owner of its node.
-- **Merging replicated records.** Comes with role lists (T5).
+  owner of its node, on the project the tool names or the agent's own.
+- **Merging replicated records.** See [Roles](#roles-part-2-t5).
 
-The node's owner, from any of their consoles or nodes, may do everything.
-Anyone else gets what their mesh's **policy** allows:
+The node's owner, from any of their consoles or nodes, passes node-scoped
+entries. The mesh's owner is owner of every project. Anyone else gets what
+their mesh's **policy** allows:
 
 | Policy | Another person or mesh gets |
 |---|---|
-| `roles` (set by `aspen mesh upgrade`) | what their role on the project allows. Role lists come in T5; until then a project with no list allows only the owner, so they get the `MeshMember` entries. Node-scoped writes are never allowed for another person. |
+| `roles` (set by `aspen mesh upgrade`) | what their role on the project allows; a project with no role list allows only the owner. Node-scoped writes are never allowed for another person. |
 | `full` (the primary mesh before it upgrades) | everything but starting agents (`spawn`, `template_spawn`), which only the node's owner may do |
 | `observe` (the default for a mesh joined second) | reads only |
 
@@ -237,19 +238,88 @@ for showing names (**Mesh → People**); no check reads it.
 | `aspen mesh upgrade --require-v2` | Sets `min_cert: 2`, so version 1 certificates are refused everywhere. Refused while a registered subject still holds only version 1. |
 | `aspen people add "Ana Ruiz"` | Adds a person, addressed as `@person:ana`. Refused while any node of the mesh hasn't sent a roster that says it runs Part 2. |
 | `aspen people list` and `aspen people remove ana` | Lists people; removing one revokes every certificate they hold. The owner can't be removed. |
-| `aspen mesh certify <blob> --person ana` | Certifies a console for Ana. A node can belong only to the owner for now. `--kind` overrides the kind the name suggests. |
+| `aspen mesh certify <blob> --person ana` | Certifies a console or a node for Ana. Her node may write only what her roles allow. `--kind` overrides the kind the name suggests. |
 | `aspen consoles` and `aspen consoles remove <name>` | Lists every console with its person, certificate, and last connection; removing one revokes it. |
 
 `aspen mesh peers-remove` keeps its meaning: stop dialing that peer here.
 Its certificate still stands, so to stop trusting it everywhere, use
 `consoles remove` or `people remove`.
 
-The policy `roles` behaves as `full` until role lists exist (Part 2 T5).
-Only the root node's policy is set by the upgrade.
+Only the root node's policy is set by the upgrade. A caller whose
+certificate names a person other than the owner gets the `roles` rules on
+every node, whatever that node's copy of the policy says.
 
 For a rig test of renewal and expiry, `ASPEN_CERT_LIFETIME_SECS` (60 or
 more) on the root node shortens the lifetime of the certificates it
 issues. It is never set in normal use.
+
+### Roles (Part 2 T5)
+
+**Role lists.** Each project has at most one root-signed list: `{v, org,
+project, serial, issued_at, not_after, roles, members: [{person, name,
+role}]}`, with `aspen-roles-v1\0` in front of the signed bytes. Roles are
+data: a role names a set of capabilities from the vocabulary in
+`aspen-wire/src/identity.rs` (`project.read`, `project.admin`,
+`files.write`, `memory.write`, `work.write`, `work.request`,
+`proposal.approve`, `agent.message`, `desk.read`, `desk.control`, and the
+rest). Capabilities are code. The starting roles are:
+
+| Role | Grants |
+|---|---|
+| `owner` | every capability |
+| `builder` | reading, writing files, memory, and work, requests, decisions, messaging agents, and reading other members' agents |
+| `observer` | `project.read` |
+
+Every roster carries the lists, and each node keeps them in `mesh.json`. A
+node takes a list only when its `serial` is higher than the one it holds,
+so an old list can't bring back a removed member.
+
+**Lifetime.** A list lasts 30 days. The root node re-issues any list more
+than a day old at start and every 6 hours, so a list runs out only when the
+root node has been off for weeks. **Mesh → People** and `aspen roles show`
+warn when 7 days are left. A list past its end allows existing members only
+`project.read` until a fresh one arrives.
+
+**Defaults.**
+
+- With one person, the owner is owner of everything, and nothing changes.
+- With more than one person, a project with no list allows only the owner.
+- The mesh's owner is always owner of every project.
+- A person always controls their own agents on their own node.
+
+**Merges.** A version pulled from peer P is accepted when P's owner may
+make that write:
+
+| Record | Needs |
+|---|---|
+| A work item | `work.write` on its project; a new one, `work.write` or `work.request` |
+| A project file | `files.write` |
+| A board's `memory` | `memory.write` |
+| A board's `decisions` | `proposal.approve` |
+| A board's `pins` | `files.write` |
+| Any other board field, or a new board | `project.admin` (a new board, only the mesh's owner) |
+| Skills, templates, harness defaults, and plugins | the mesh's owner; another person's node keeps its own |
+
+A board field the peer's owner may not change keeps this node's value. A
+version stamped more than 5 minutes ahead of this node's clock is refused,
+and accepted on a later pull once the clock catches up. A peer of the
+owner's merges as before, so a builder's edit still travels on through the
+owner's nodes. When a version came through a peer that didn't make it,
+the console shows "by X, via P" on the work item or file (this node keeps
+that note; it isn't replicated).
+
+The lists a person's node is sent (`boards`, `project_work`,
+`project_files`) and the console's `/boards` and `/agents` hold only the
+projects they may read.
+
+**Commands** (where the root key lives):
+
+| Command | What it does |
+|---|---|
+| `aspen roles set <project> ana builder` | Gives Ana a role on the project and signs a new list. `none` removes her. The owner can't be given a role. |
+| `aspen roles show [project]` | Prints each list, its serial, and when it runs out. |
+
+`aspen people remove` also takes the person off every list.
 
 ## 5. Console
 

@@ -839,7 +839,10 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS project_work_by_project ON project_work(project);
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
-           at REAL NOT NULL, ord REAL NOT NULL);",
+           at REAL NOT NULL, ord REAL NOT NULL);
+         CREATE TABLE IF NOT EXISTS merged_via(
+           kind TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL, at REAL NOT NULL,
+           PRIMARY KEY(kind, id));",
     )?;
     // Ambient notices (PROPOSALS-2026-11-A §A-3): the urgency CHECK cannot
     // be altered in place, so a store made before v0.53 rebuilds the
@@ -2715,6 +2718,32 @@ impl BusStore {
             params![w.id, w.project, serde_json::to_string(w)?],
         )?;
         Ok(())
+    }
+
+    /// Note the peer a record's version came through, when that peer
+    /// didn't make it (PROPOSALS-2026-12-I Part 2 §5.3: "by X, via P").
+    /// Kept on this node only. `at` is the version's stamp: a later
+    /// version, from anywhere, hides it.
+    pub fn set_via(&self, kind: &str, id: &str, peer: &str, at: f64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO merged_via(kind, id, peer, at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(kind, id) DO UPDATE SET peer = ?3, at = ?4",
+            params![kind, id, peer, at],
+        );
+    }
+
+    /// The peer a record's version `at` came through, if it was relayed.
+    pub fn via(&self, kind: &str, id: &str, at: f64) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT peer, at FROM merged_via WHERE kind = ?1 AND id = ?2",
+            params![kind, id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)),
+        )
+        .ok()
+        .filter(|(_, t)| (*t - at).abs() < 1e-6)
+        .map(|(p, _)| p)
     }
 
     /// A digest over every work item; rides the roster like boards'.

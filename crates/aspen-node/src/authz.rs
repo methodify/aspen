@@ -10,15 +10,16 @@
 //!    The `http` op and console tokens come through the same middleware.
 //! 2. The op dispatcher, for a peer's or a console's op.
 //! 3. Agent tools, checked as the agent's owner: the owner of its node.
-//! 4. Merging replicated records (T5).
+//! 4. Merging replicated records ([`MergeGate`], T5).
 //!
 //! What a caller may do (§5.3):
 //!
 //! - The node's owner, from any of their consoles or nodes: everything.
+//! - The mesh's owner: every project, on every node (T5).
 //! - Anyone else, on a mesh with policy `roles`: what their role on the
-//!   project allows. Role lists come in T5; until then a project with no
-//!   list allows only the owner, so another person gets [`Rule::MeshMember`]
-//!   entries only. Node-scoped writes are never allowed for another person.
+//!   project allows, by its signed role list ([`check_about`]). A project
+//!   with no list allows only the owner. Node-scoped writes are never
+//!   allowed for another person.
 //! - Anyone else, on a mesh that hasn't upgraded: its policy as before.
 //!   `full` allows everything but starting agents, and `observe` allows
 //!   reads.
@@ -44,17 +45,46 @@ pub enum Capability {
     Trust,
 }
 
-/// What a role on a project allows (T5 gives people roles).
+/// A capability a role on a project grants: the role list's vocabulary
+/// (`aspen_wire::identity::CAPABILITIES`). Roles are data; these are code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cap {
-    /// See the project, its agents, and their work.
-    Read,
-    /// Message its agents and post to the project.
-    Message,
-    /// Change its work, files, and agents' settings.
-    Write,
-    /// Rename, delete, or move agents, and change the project itself.
-    Manage,
+    /// See the project, its work, files, memory, and who is running.
+    ProjectRead,
+    /// Change the project itself: its settings, members, and links.
+    ProjectAdmin,
+    FilesWrite,
+    MemoryWrite,
+    /// Add, change, claim, and close work items.
+    WorkWrite,
+    /// Send a request to the project from outside it.
+    WorkRequest,
+    /// Record and answer decisions.
+    ProposalApprove,
+    /// Message another person's agent on the project.
+    AgentMessage,
+    /// Read another person's agent: its transcript, files, and changes.
+    DeskRead,
+    /// Steer, stop, or answer prompts for another person's agent.
+    DeskControl,
+}
+
+impl Cap {
+    /// The capability's name in a role list.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Cap::ProjectRead => "project.read",
+            Cap::ProjectAdmin => "project.admin",
+            Cap::FilesWrite => "files.write",
+            Cap::MemoryWrite => "memory.write",
+            Cap::WorkWrite => "work.write",
+            Cap::WorkRequest => "work.request",
+            Cap::ProposalApprove => "proposal.approve",
+            Cap::AgentMessage => "agent.message",
+            Cap::DeskRead => "desk.read",
+            Cap::DeskControl => "desk.control",
+        }
+    }
 }
 
 /// Who may.
@@ -110,11 +140,16 @@ const SPAWN: Need = Need {
 use Cap::*;
 use Rule::*;
 
-const PR: Need = obs(Project(Read));
-const AR: Need = obs(OwnAgentOr(Read));
-const AM: Need = ctl(OwnAgentOr(Message));
-const AW: Need = ctl(OwnAgentOr(Write));
-const AX: Need = ctl(OwnAgentOr(Manage));
+const PR: Need = obs(Project(ProjectRead));
+const AR: Need = obs(OwnAgentOr(DeskRead));
+const AM: Need = ctl(OwnAgentOr(AgentMessage));
+const AW: Need = ctl(OwnAgentOr(DeskControl));
+const AX: Need = ctl(OwnAgentOr(DeskControl));
+const PA: Need = ctl(Project(ProjectAdmin));
+const FW: Need = ctl(Project(FilesWrite));
+const MW: Need = ctl(Project(MemoryWrite));
+const WW: Need = ctl(Project(WorkWrite));
+const PM: Need = ctl(Project(AgentMessage));
 const NR: Need = obs(NodeOwner);
 const NW: Need = ctl(NodeOwner);
 const MR: Need = obs(MeshMember);
@@ -123,10 +158,10 @@ const MR: Need = obs(MeshMember);
 pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/node", MR),
     ("GET", "/ping", MR),
-    ("GET", "/agents", PR),
+    ("GET", "/agents", MR),
     ("POST", "/agents", SPAWN),
     ("POST", "/agents/{name}/message", AM),
-    ("POST", "/agents/{name}/interrupt", AM),
+    ("POST", "/agents/{name}/interrupt", AW),
     ("POST", "/agents/{name}/limit/continue", AM),
     ("GET", "/agents/{name}/queue", AR),
     ("POST", "/agents/{name}/queue", AM),
@@ -136,7 +171,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/agents/{name}/artifacts", AR),
     ("GET", "/agents/{name}/activities", AR),
     ("GET", "/agents/{name}/workflows/{run}", AR),
-    ("GET", "/activities", PR),
+    ("GET", "/activities", NR),
     ("GET", "/notices", NR),
     ("GET", "/push/vapid", MR),
     ("GET", "/push/subscriptions", NR),
@@ -176,9 +211,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("PUT", "/plugins/library/{marketplace}/{plugin}", NW),
     ("DELETE", "/plugins/library/{marketplace}/{plugin}", NW),
     ("POST", "/plugins/marketplaces/{name}/library", NW),
-    ("GET", "/boards", PR),
-    ("PUT", "/boards/{id}", ctl(Project(Manage))),
-    ("DELETE", "/boards/{id}", ctl(Project(Manage))),
+    ("GET", "/boards", MR),
+    ("PUT", "/boards/{id}", PA),
+    ("DELETE", "/boards/{id}", PA),
     ("POST", "/agents/{name}/export", AX),
     ("POST", "/sessions/import", NW),
     ("GET", "/agents/{name}/file", AR),
@@ -201,7 +236,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/agents/{name}/transcript", AR),
     ("GET", "/sessions", NR),
     ("GET", "/bus/log", NR),
-    ("POST", "/bus/send", ctl(Project(Message))),
+    ("POST", "/bus/send", PM),
     ("GET", "/operator/inbox", NR),
     ("POST", "/operator/inbox/read", NW),
     ("GET", "/channels", NR),
@@ -210,7 +245,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/channels/{name}/log", NR),
     ("POST", "/channels/{name}/members", NW),
     ("POST", "/channels/{name}/members/remove", NW),
-    ("GET", "/activity", PR),
+    ("GET", "/activity", NR),
     ("GET", "/repos", NR),
     ("POST", "/repos", TRUST),
     ("POST", "/repos/skip", TRUST),
@@ -230,7 +265,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/recap", AM),
     ("POST", "/agents/{name}/glance", AM),
     ("POST", "/agents/{name}/take", AW),
-    ("GET", "/search", PR),
+    ("GET", "/search", NR),
     ("GET", "/agents/{name}/processes", AR),
     ("POST", "/agents/{name}/processes/stop", AW),
     ("POST", "/agents/{name}/mcp/{server}/reconnect", AW),
@@ -264,6 +299,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/mesh/reload", NW),
     ("GET", "/mesh/people", MR),
     ("POST", "/mesh/people", ctl(Shell)),
+    ("GET", "/mesh/roles", MR),
+    ("POST", "/mesh/roles", ctl(Shell)),
     ("POST", "/mesh/inspect", NW),
     ("GET", "/mesh/pending", NR),
     ("POST", "/mesh/pending", NW),
@@ -302,41 +339,45 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/repos/export/preflight", NR),
     ("POST", "/repos/export", NW),
     ("GET", "/boards/{id}/activity", PR),
-    ("POST", "/boards/{id}/post", ctl(Project(Message))),
-    ("POST", "/boards/{id}/decisions", ctl(Project(Write))),
-    ("POST", "/boards/{id}/decisions/{did}", ctl(Project(Write))),
+    ("POST", "/boards/{id}/post", PM),
+    (
+        "POST",
+        "/boards/{id}/decisions",
+        ctl(Project(ProposalApprove)),
+    ),
+    (
+        "POST",
+        "/boards/{id}/decisions/{did}",
+        ctl(Project(ProposalApprove)),
+    ),
     ("GET", "/boards/{id}/pins", PR),
-    ("POST", "/boards/{id}/pins", ctl(Project(Write))),
-    ("DELETE", "/boards/{id}/pins/{pid}", ctl(Project(Write))),
+    ("POST", "/boards/{id}/pins", FW),
+    ("DELETE", "/boards/{id}/pins/{pid}", FW),
     ("GET", "/boards/{id}/work", PR),
-    ("POST", "/boards/{id}/work", ctl(Project(Write))),
-    ("POST", "/boards/{id}/work/import", ctl(Project(Write))),
+    ("POST", "/boards/{id}/work", WW),
+    ("POST", "/boards/{id}/work/import", WW),
     ("GET", "/boards/{id}/memory", PR),
-    ("POST", "/boards/{id}/memory", ctl(Project(Write))),
-    ("POST", "/boards/{id}/memory/forget", ctl(Project(Write))),
+    ("POST", "/boards/{id}/memory", MW),
+    ("POST", "/boards/{id}/memory/forget", MW),
     ("GET", "/boards/{id}/work/export", PR),
-    ("POST", "/boards/{id}/work/{wid}", ctl(Project(Write))),
-    ("POST", "/boards/{id}/work/request", ctl(Project(Write))),
+    ("POST", "/boards/{id}/work/{wid}", WW),
+    (
+        "POST",
+        "/boards/{id}/work/request",
+        ctl(Project(WorkRequest)),
+    ),
     ("GET", "/boards/{id}/work/sent", PR),
-    (
-        "POST",
-        "/boards/{id}/work/{wid}/accept",
-        ctl(Project(Write)),
-    ),
-    (
-        "POST",
-        "/boards/{id}/work/{wid}/decline",
-        ctl(Project(Write)),
-    ),
+    ("POST", "/boards/{id}/work/{wid}/accept", WW),
+    ("POST", "/boards/{id}/work/{wid}/decline", WW),
     ("GET", "/boards/{id}/files", PR),
-    ("PUT", "/boards/{id}/files", ctl(Project(Write))),
-    ("DELETE", "/boards/{id}/files", ctl(Project(Write))),
+    ("PUT", "/boards/{id}/files", FW),
+    ("DELETE", "/boards/{id}/files", FW),
     ("GET", "/boards/{id}/files/raw", PR),
-    ("POST", "/boards/{id}/files/upload", ctl(Project(Write))),
-    ("POST", "/boards/{id}/files/restore", ctl(Project(Write))),
+    ("POST", "/boards/{id}/files/upload", FW),
+    ("POST", "/boards/{id}/files/restore", FW),
     ("GET", "/boards/{id}/links", PR),
     ("POST", "/boards/{id}/links", TRUST),
-    ("DELETE", "/boards/{id}/links/{link}", ctl(Project(Manage))),
+    ("DELETE", "/boards/{id}/links/{link}", PA),
     ("POST", "/boards/{id}/links/{link}/act", NW),
     ("GET", "/boards/{id}/search", PR),
     ("GET", "/fs/list", NW),
@@ -379,7 +420,8 @@ pub fn route_need(method: &str, template: &str) -> Option<Need> {
 /// ops). An op with no entry is refused.
 pub fn op_need(op: &str) -> Option<Need> {
     Some(match op {
-        "message" | "interrupt" | "queue" | "limit_continue" | "recap" | "glance" => AM,
+        "message" | "queue" | "limit_continue" | "recap" | "glance" => AM,
+        "interrupt" => AW,
         "queue_list" | "bookmarks" | "processes" | "mcp_list" | "runtime" | "artifacts"
         | "activities" | "workflow" | "subagent" | "session_spec" | "file_stat" | "file_list"
         | "file_find" | "file_recent" | "file_read" | "changes" | "changes_diff" | "context"
@@ -389,9 +431,11 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "title" | "charter" | "permission" => AW,
         "shutdown" | "revive" | "move_to" | "keep_transcript" | "rename" | "session_export"
         | "set_mode" => AX,
-        "fleet_activities" | "boards" | "project_files" | "project_work" | "project_links"
-        | "project_blob" | "project_activity" | "search" => PR,
-        "project_link_remove" => ctl(Project(Manage)),
+        // Lists: each shows only the projects the caller may read.
+        "boards" | "project_files" | "project_work" => MR,
+        "project_links" | "project_blob" | "project_activity" => PR,
+        "fleet_activities" | "search" => NR,
+        "project_link_remove" => PA,
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,
@@ -458,68 +502,183 @@ pub fn op_need(op: &str) -> Option<Need> {
 pub fn tool_need(tool: &str) -> Option<Need> {
     Some(match tool {
         "bus_status" | "bus_inbox" => MR,
-        "bus_send" | "project_post" | "work_request" => ctl(Project(Message)),
+        "bus_send" | "project_post" => PM,
+        "work_request" => ctl(Project(WorkRequest)),
         "project_list" | "project_get" | "project_files" | "project_read" | "work_list"
         | "work_get" | "project_recall" | "project_search" => PR,
-        "project_write" | "project_pin" | "project_unpin" | "work_add" | "work_update"
-        | "work_claim" | "work_close" | "work_accept" | "work_decline" | "project_remember"
-        | "project_forget" | "project_delete" => ctl(Project(Write)),
+        "project_write" | "project_pin" | "project_unpin" | "project_delete" => FW,
+        "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
+        | "work_decline" => WW,
+        "project_remember" | "project_forget" => MW,
         _ => return None,
     })
 }
 
-/// May `caller` do what `need` asks, under `policy` (the caller's mesh's)?
-/// The error says why not, in words for the person.
+/// What a request is about, for the role check: the projects it touches
+/// (a board's id, or the projects an agent is on) and whether the agent it
+/// acts on lives on this node.
+#[derive(Debug, Clone, Default)]
+pub struct About {
+    pub projects: Vec<String>,
+    pub own_agent: bool,
+}
+
+impl About {
+    pub fn project(id: impl Into<String>) -> About {
+        About {
+            projects: vec![id.into()],
+            own_agent: false,
+        }
+    }
+}
+
+/// The role lists a check reads: the primary mesh's, by project id.
+pub trait Roles {
+    fn list(&self, project: &str) -> Option<aspen_wire::identity::RoleList>;
+    /// Whether `person` holds a role on any project.
+    fn member_anywhere(&self, person: &str) -> bool;
+}
+
+/// No role lists: a mesh that hasn't upgraded, or a test.
+pub struct NoRoles;
+impl Roles for NoRoles {
+    fn list(&self, _: &str) -> Option<aspen_wire::identity::RoleList> {
+        None
+    }
+    fn member_anywhere(&self, _: &str) -> bool {
+        false
+    }
+}
+
+impl Roles for crate::federation::MeshState {
+    fn list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+        self.role_list(project)
+    }
+    fn member_anywhere(&self, person: &str) -> bool {
+        self.role_lists()
+            .iter()
+            .any(|l| l.role_of(person).is_some())
+    }
+}
+
+/// May `caller` do what `need` asks, under `policy` (the caller's mesh's),
+/// with no project in view? See [`check_about`].
 pub fn check(need: Need, caller: &Caller, policy: &str) -> Result<(), String> {
-    if need.rule == Shell {
-        return if caller.owner && caller.console.is_none() && caller.local {
-            Ok(())
-        } else {
-            Err("forbidden: run this from a shell on the node (`aspen` on the machine)".into())
-        };
-    }
-    if caller.owner {
-        return Ok(());
-    }
+    check_about(need, caller, policy, &About::default(), &NoRoles, now())
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// May `caller` do what `need` asks, under `policy` (the caller's mesh's),
+/// on what `about` names, by the role lists in `roles`? The error says why
+/// not, in words for the person.
+///
+/// - The node's owner passes node-scoped entries; anyone else is refused
+///   them, unless their mesh hasn't upgraded and its policy allows it.
+/// - The mesh's owner is owner of every project (§5.3 defaults). With one
+///   person that is everyone this node serves, so nothing changes.
+/// - Your own agent on this node is yours to read and steer.
+/// - Another person on this mesh gets what their role on the project
+///   allows. A project with no role list allows only the owner.
+/// - A caller whose mesh hasn't upgraded keeps its policy: `full` allows
+///   everything but starting agents, `observe` allows reads.
+pub fn check_about(
+    need: Need,
+    caller: &Caller,
+    policy: &str,
+    about: &About,
+    roles: &dyn Roles,
+    now: u64,
+) -> Result<(), String> {
     let who = caller.by().name;
     // `full` means one person. A caller whose certificate names another
     // person is on an upgraded mesh, whatever this node's copy of the
     // policy still says, so their role decides.
-    let policy = if policy == "full" && caller.person.is_some() {
+    let policy = if policy == "full" && caller.person.is_some() && !caller.mesh_owner {
         "roles"
     } else {
         policy
     };
-    match policy {
-        // One person (a mesh that hasn't upgraded): everything, but never
-        // starting agents on another person's node (§9 decision 2).
-        "full" => {
-            if need.class == Capability::Spawn {
-                Err(format!(
-                    "forbidden: only this node's owner starts agents on it, not {who}"
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        "roles" => match need.rule {
-            MeshMember => Ok(()),
-            NodeOwner | Shell => Err(format!(
+    let legacy = || -> Result<(), String> {
+        match policy {
+            // One person (a mesh that hasn't upgraded): everything, but
+            // never starting agents on another person's node (§9 decision 2).
+            "full" if need.class == Capability::Spawn => Err(format!(
+                "forbidden: only this node's owner starts agents on it, not {who}"
+            )),
+            "full" => Ok(()),
+            "roles" => Err(format!(
                 "forbidden: only this node's owner may do that, not {who}"
             )),
-            // Role lists come in T5: until then a project allows only the
-            // owner (§5.3 defaults).
-            Project(_) | OwnAgentOr(_) => Err(format!(
-                "forbidden: {who} has no role on that project; its owner gives roles with `aspen roles set`"
+            _ if need.class == Capability::Observe => Ok(()),
+            _ => Err(format!(
+                "forbidden: {:?} isn't granted to your mesh here (policy {policy})",
+                need.class
             )),
-        },
-        _ => {
-            if need.class == Capability::Observe {
+        }
+    };
+    match need.rule {
+        Shell => {
+            if caller.owner && caller.console.is_none() && caller.local {
+                Ok(())
+            } else {
+                Err("forbidden: run this from a shell on the node (`aspen` on the machine)".into())
+            }
+        }
+        NodeOwner => {
+            if caller.owner {
+                Ok(())
+            } else {
+                legacy()
+            }
+        }
+        MeshMember => {
+            if caller.owner || caller.mesh_owner || policy == "roles" {
+                Ok(())
+            } else {
+                legacy()
+            }
+        }
+        Project(cap) | OwnAgentOr(cap) => {
+            if matches!(need.rule, OwnAgentOr(_)) && about.own_agent && caller.owner {
+                return Ok(());
+            }
+            if caller.mesh_owner {
+                return Ok(());
+            }
+            let Some(person) = caller.person.as_ref().filter(|_| policy == "roles") else {
+                // No person named (a node that hasn't upgraded), or another
+                // mesh's person under that mesh's policy.
+                return if caller.owner { Ok(()) } else { legacy() };
+            };
+            if about.projects.is_empty() {
+                // A list of projects or agents: the handler shows only
+                // what the person's roles let them read.
+                return if cap == ProjectRead && roles.member_anywhere(&person.id) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "forbidden: {who} has no role that allows {} here",
+                        cap.name()
+                    ))
+                };
+            }
+            let ok = about.projects.iter().any(|p| {
+                roles
+                    .list(p)
+                    .is_some_and(|l| l.allows(&person.id, cap.name(), now))
+            });
+            if ok {
                 Ok(())
             } else {
                 Err(format!(
-                    "forbidden: {:?} isn't granted to your mesh here (policy {policy})",
-                    need.class
+                    "forbidden: {who}'s role on that project doesn't allow {}; the mesh's owner gives roles with `aspen roles set`",
+                    cap.name()
                 ))
             }
         }
@@ -537,9 +696,159 @@ pub fn policy_for(inner: &NodeInner, caller: &Caller) -> String {
     mesh.policy_of(&m)
 }
 
-/// [`check`] with the caller's own policy.
+/// [`check`] with the caller's own policy and no project in view.
 pub fn allowed(inner: &NodeInner, need: Need, caller: &Caller) -> Result<(), String> {
-    check(need, caller, &policy_for(inner, caller))
+    allowed_about(inner, need, caller, &About::default())
+}
+
+/// [`check_about`] with the caller's own policy and this mesh's role lists.
+pub fn allowed_about(
+    inner: &NodeInner,
+    need: Need,
+    caller: &Caller,
+    about: &About,
+) -> Result<(), String> {
+    let policy = policy_for(inner, caller);
+    match inner.mesh() {
+        Some(m) => check_about(need, caller, &policy, about, m.as_ref(), now()),
+        None => check_about(need, caller, &policy, about, &NoRoles, now()),
+    }
+}
+
+/// What an agent is about: the projects it is on, and whether it lives
+/// here. `agent` may be qualified with this node.
+pub fn about_agent(inner: &Arc<NodeInner>, agent: &str) -> About {
+    let me = inner.node_name();
+    let key = crate::addr::strip_node(agent, &me);
+    let own_agent = !key.is_empty()
+        && inner
+            .store
+            .agents()
+            .unwrap_or_default()
+            .iter()
+            .any(|a| a.name == key);
+    About {
+        projects: crate::projects::of_agent(inner, key)
+            .into_iter()
+            .map(|b| b.id)
+            .collect(),
+        own_agent,
+    }
+}
+
+/// Whether the caller of the request being served may read project `id`:
+/// lists show a person only the projects their roles let them read. Code
+/// outside a request, and the mesh's owner, see everything.
+pub fn may_read_project(inner: &NodeInner, id: &str) -> bool {
+    match crate::caller::current() {
+        None => true,
+        Some(c) if c.mesh_owner => true,
+        Some(c) => allowed_about(inner, PR, &c, &About::project(id)).is_ok(),
+    }
+}
+
+/// Whether the caller of the request being served may see `agent` in a
+/// list: their own agent here, or one on a project they may read.
+pub fn may_see_agent(inner: &Arc<NodeInner>, agent: &str) -> bool {
+    match crate::caller::current() {
+        None => true,
+        Some(c) if c.mesh_owner => true,
+        Some(c) => {
+            let need = obs(OwnAgentOr(ProjectRead));
+            let about = about_agent(inner, agent);
+            (!about.projects.is_empty() || about.own_agent)
+                && allowed_about(inner, need, &c, &about).is_ok()
+        }
+    }
+}
+
+/// How far ahead of this node's clock a replicated stamp may be: further
+/// ahead is refused, and accepted once the clock catches up (§5.3).
+pub const MAX_AHEAD: f64 = 300.0;
+
+/// The check on records pulled from a peer (§5.3, the fourth place): a
+/// version from peer P is accepted when P's owner may make that write.
+/// The mesh's owner may make every write; a node of a mesh that hasn't
+/// upgraded merges as before.
+pub struct MergeGate {
+    caller: Caller,
+    policy: String,
+    pub peer: String,
+    roles: Vec<aspen_wire::identity::RoleList>,
+    now: u64,
+    now_f: f64,
+}
+
+impl MergeGate {
+    pub fn for_peer(inner: &NodeInner, peer: &str) -> MergeGate {
+        let caller = crate::caller::for_peer(inner, peer, false);
+        let policy = policy_for(inner, &caller);
+        let roles = inner.mesh().map(|m| m.role_lists()).unwrap_or_default();
+        let now_f = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        MergeGate {
+            caller,
+            policy,
+            peer: peer.to_owned(),
+            roles,
+            now: now_f as u64,
+            now_f,
+        }
+    }
+
+    /// The peer speaks for the mesh's owner, or for a mesh that hasn't
+    /// upgraded: its versions merge as before.
+    pub fn trusted(&self) -> bool {
+        self.caller.mesh_owner || self.caller.person.is_none()
+    }
+
+    /// May the peer's owner make a write that needs `cap` on `project`?
+    pub fn may(&self, project: &str, cap: Cap) -> bool {
+        self.trusted()
+            || check_about(
+                ctl(Project(cap)),
+                &self.caller,
+                &self.policy,
+                &About::project(project),
+                self,
+                self.now,
+            )
+            .is_ok()
+    }
+
+    /// Whether a stamp isn't too far ahead of this node's clock.
+    pub fn fresh(&self, stamp: f64) -> bool {
+        stamp <= self.now_f + MAX_AHEAD
+    }
+
+    /// Who the peer's owner is, for a log line.
+    pub fn who(&self) -> String {
+        self.caller.by().name
+    }
+}
+
+impl Roles for MergeGate {
+    fn list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+        self.roles.iter().find(|l| l.project == project).cloned()
+    }
+    fn member_anywhere(&self, person: &str) -> bool {
+        self.roles.iter().any(|l| l.role_of(person).is_some())
+    }
+}
+
+/// What a board field needs on merge: memory, decisions, and pins have
+/// their own capabilities; everything else changes the project itself.
+/// Who wrote it isn't a write.
+pub fn board_field_cap(field: &str) -> Option<Cap> {
+    match field {
+        "edited_by" | "id" => None,
+        "memory" => Some(MemoryWrite),
+        "decisions" => Some(ProposalApprove),
+        "pins" => Some(FilesWrite),
+        _ => Some(ProjectAdmin),
+    }
 }
 
 /// A trust-class op went through: tell every console of the owner and put
@@ -680,6 +989,7 @@ mod tests {
         Caller {
             console: console.map(str::to_owned),
             owner,
+            mesh_owner: owner,
             local,
             node: "n".into(),
             name: "Ana".into(),
@@ -800,13 +1110,16 @@ mod tests {
     }
 
     #[test]
-    fn another_person_gets_mesh_member_entries_until_roles() {
+    fn another_person_without_a_role_gets_mesh_member_entries() {
         let ana = caller(false, Some("console-ana"), false);
         let need = |m, p| route_need(m, p).unwrap();
         assert!(check(need("GET", "/node"), &ana, "roles").is_ok());
         assert!(check(need("GET", "/mesh"), &ana, "roles").is_ok());
         assert!(check(need("POST", "/console/token"), &ana, "roles").is_ok());
-        assert!(check(need("GET", "/boards"), &ana, "roles").is_err());
+        // Lists are mesh-member entries; the handler shows only what the
+        // caller's roles let them read.
+        assert!(check(need("GET", "/boards"), &ana, "roles").is_ok());
+        assert!(check(need("GET", "/boards/{id}/work"), &ana, "roles").is_err());
         assert!(check(need("POST", "/agents"), &ana, "roles").is_err());
         assert!(check(need("PUT", "/settings"), &ana, "roles").is_err());
         assert!(check(need("POST", "/signin/start"), &ana, "roles").is_err());
@@ -829,6 +1142,170 @@ mod tests {
         // Another mesh's people keep that mesh's observe policy.
         assert!(check(op_need("transcript").unwrap(), &ana, "observe").is_ok());
         assert!(check(op_need("message").unwrap(), &ana, "observe").is_err());
+    }
+
+    struct Lists(Vec<aspen_wire::identity::RoleList>);
+    impl Roles for Lists {
+        fn list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+            self.0.iter().find(|l| l.project == project).cloned()
+        }
+        fn member_anywhere(&self, person: &str) -> bool {
+            self.0.iter().any(|l| l.role_of(person).is_some())
+        }
+    }
+
+    fn list(
+        project: &str,
+        members: &[(&str, &str)],
+        not_after: u64,
+    ) -> aspen_wire::identity::RoleList {
+        aspen_wire::identity::RoleList {
+            v: 1,
+            org: "home".into(),
+            project: project.into(),
+            serial: 1,
+            issued_at: 0,
+            not_after,
+            roles: aspen_wire::identity::starting_roles(),
+            members: members
+                .iter()
+                .map(|(p, r)| aspen_wire::identity::RoleMember {
+                    person: (*p).into(),
+                    name: (*p).into(),
+                    role: (*r).into(),
+                    via: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn person(id: &str, owner: bool, mesh_owner: bool) -> Caller {
+        Caller {
+            person: Some(aspen_wire::identity::Person {
+                id: id.into(),
+                name: id.into(),
+            }),
+            owner,
+            mesh_owner,
+            ..caller(false, None, false)
+        }
+    }
+
+    #[test]
+    fn roles_decide_what_another_person_may_do_on_a_project() {
+        let lists = Lists(vec![
+            list("p1", &[("ana", "builder"), ("bo", "observer")], 1000),
+            list("p2", &[("ana", "observer")], 1000),
+        ]);
+        let ana = person("ana", false, false);
+        let bo = person("bo", false, false);
+        let go = |need: Need, c: &Caller, p: &str| {
+            check_about(need, c, "roles", &About::project(p), &lists, 10).is_ok()
+        };
+        // A builder writes work, files, and memory, and messages agents.
+        assert!(go(WW, &ana, "p1"));
+        assert!(go(FW, &ana, "p1"));
+        assert!(go(MW, &ana, "p1"));
+        assert!(go(AM, &ana, "p1"));
+        assert!(go(AR, &ana, "p1"));
+        // But doesn't change the project or steer others' agents.
+        assert!(!go(PA, &ana, "p1"));
+        assert!(!go(AW, &ana, "p1"));
+        // An observer reads.
+        assert!(go(PR, &bo, "p1"));
+        assert!(!go(WW, &bo, "p1"));
+        assert!(!go(AR, &bo, "p1"));
+        // Roles are per project; a project with no list allows only the owner.
+        assert!(!go(WW, &ana, "p2"));
+        assert!(go(PR, &ana, "p2"));
+        assert!(!go(PR, &bo, "p2"));
+        assert!(!go(PR, &ana, "p3"));
+        // Node-scoped entries stay the node's owner's.
+        assert!(!go(NW, &ana, "p1"));
+        assert!(!go(SPAWN, &ana, "p1"));
+        // A list of projects: anyone with a role somewhere may ask.
+        let none = About::default();
+        assert!(check_about(PR, &bo, "roles", &none, &lists, 10).is_ok());
+        assert!(check_about(WW, &ana, "roles", &none, &lists, 10).is_err());
+        assert!(check_about(PR, &person("cy", false, false), "roles", &none, &lists, 10).is_err());
+        // The upgraded rules hold under `full` too, once a person is named.
+        assert!(check_about(WW, &ana, "full", &About::project("p1"), &lists, 10).is_ok());
+        assert!(check_about(WW, &ana, "full", &About::project("p2"), &lists, 10).is_err());
+    }
+
+    #[test]
+    fn an_expired_list_allows_only_reading_to_members() {
+        let lists = Lists(vec![list("p1", &[("ana", "builder")], 1000)]);
+        let ana = person("ana", false, false);
+        let at = |need: Need, now: u64| {
+            check_about(need, &ana, "roles", &About::project("p1"), &lists, now).is_ok()
+        };
+        assert!(at(WW, 999));
+        assert!(!at(WW, 1001));
+        assert!(at(PR, 1001));
+    }
+
+    #[test]
+    fn the_mesh_owner_owns_every_project_and_your_own_agent_is_yours() {
+        let lists = Lists(vec![]);
+        // The mesh's owner on another person's node: every project, but
+        // not that node's own entries.
+        let bryon = person("bryon", false, true);
+        let p = About::project("p9");
+        assert!(check_about(PA, &bryon, "roles", &p, &lists, 10).is_ok());
+        assert!(check_about(AW, &bryon, "roles", &p, &lists, 10).is_ok());
+        assert!(check_about(NW, &bryon, "roles", &p, &lists, 10).is_err());
+        // That node's own person: their own agent, but no project writes
+        // without a role.
+        let ana = person("ana", true, false);
+        let mine = About {
+            projects: vec!["p9".into()],
+            own_agent: true,
+        };
+        assert!(check_about(AW, &ana, "roles", &mine, &lists, 10).is_ok());
+        assert!(check_about(AX, &ana, "roles", &mine, &lists, 10).is_ok());
+        assert!(check_about(WW, &ana, "roles", &mine, &lists, 10).is_err());
+        assert!(check_about(NW, &ana, "roles", &mine, &lists, 10).is_ok());
+        // A one-person mesh: the owner, no lists, everything as before.
+        let me = caller(true, None, true);
+        for (_, _, need) in ROUTES {
+            assert!(check_about(*need, &me, "full", &p, &lists, 10).is_ok());
+        }
+    }
+
+    #[test]
+    fn board_fields_need_their_own_capabilities() {
+        assert_eq!(board_field_cap("memory"), Some(MemoryWrite));
+        assert_eq!(board_field_cap("decisions"), Some(ProposalApprove));
+        assert_eq!(board_field_cap("pins"), Some(FilesWrite));
+        assert_eq!(board_field_cap("name"), Some(ProjectAdmin));
+        assert_eq!(board_field_cap("deleted"), Some(ProjectAdmin));
+        assert_eq!(board_field_cap("edited_by"), None);
+        for f in crate::store::BOARD_FIELDS {
+            let _ = board_field_cap(f);
+        }
+    }
+
+    #[test]
+    fn capability_names_are_the_role_lists() {
+        for c in [
+            ProjectRead,
+            ProjectAdmin,
+            FilesWrite,
+            MemoryWrite,
+            WorkWrite,
+            WorkRequest,
+            ProposalApprove,
+            AgentMessage,
+            DeskRead,
+            DeskControl,
+        ] {
+            assert!(
+                aspen_wire::identity::CAPABILITIES.contains(&c.name()),
+                "{}",
+                c.name()
+            );
+        }
     }
 
     #[test]

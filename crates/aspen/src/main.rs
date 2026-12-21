@@ -191,6 +191,12 @@ enum Command {
         #[command(subcommand)]
         command: PeopleCommand,
     },
+    /// Who may do what on each project (run where the root key lives):
+    /// `set <project> <person> <role>` and `show <project>`.
+    Roles {
+        #[command(subcommand)]
+        command: RolesCommand,
+    },
     /// Every console certified on this mesh, its person, and when it last
     /// connected; `remove <name>` revokes one (run where the root key lives).
     Consoles {
@@ -429,6 +435,22 @@ enum PeopleCommand {
 }
 
 #[derive(Subcommand)]
+enum RolesCommand {
+    /// Give a person a role on a project: owner, builder, or observer;
+    /// `none` takes the role away. Signs the project's new role list.
+    Set {
+        /// The project's name or id.
+        project: String,
+        /// The person's handle, such as `ana`.
+        person: String,
+        role: String,
+    },
+    /// A project's members and roles, from its role list; every project
+    /// with a list when no project is given.
+    Show { project: Option<String> },
+}
+
+#[derive(Subcommand)]
 enum ConsolesCommand {
     /// Revoke a console: every node drops it within 60 seconds.
     Remove { name: String },
@@ -456,7 +478,7 @@ enum MeshCommand {
     Certify {
         blob: String,
         /// On an upgraded mesh: whose it is, by handle (`ana`). Default:
-        /// you, the owner. Another person can have consoles, not nodes.
+        /// you, the owner. Another person's node may write only what their roles allow (`aspen roles set`).
         #[arg(long)]
         person: Option<String>,
         /// On an upgraded mesh: node | console. Default: console for a
@@ -1042,6 +1064,7 @@ async fn cli_main() -> Result<()> {
         },
         Command::Mesh { command } => mesh_command(&cli.data_dir, command),
         Command::People { command } => people_command(&cli.data_dir, command),
+        Command::Roles { command } => roles_command(&cli.data_dir, command),
         Command::Consoles { command } => consoles_command(&cli.data_dir, command),
         Command::Tls { command } => tls_command(&cli.data_dir, command),
         Command::Move {
@@ -2796,6 +2819,74 @@ fn people_command(data_dir: &std::path::Path, cmd: PeopleCommand) -> Result<()> 
 
 /// `aspen consoles [remove <name>]` (§5.1; closes D-5 as far as Part 2
 /// needs, and D-8: a console certified for an observer).
+fn roles_command(data_dir: &std::path::Path, cmd: RolesCommand) -> Result<()> {
+    match cmd {
+        RolesCommand::Set {
+            project,
+            person,
+            role,
+        } => {
+            // The daemon signs it: it knows the projects, and spreads the
+            // new list at once.
+            let v = local_api_post(
+                data_dir,
+                "/api/mesh/roles",
+                serde_json::json!({ "project": project, "person": person, "role": role }),
+                30,
+            )?;
+            println!(
+                "{} — role list {} signed (serial {}, until {})",
+                v["said"].as_str().unwrap_or(""),
+                v["project_name"].as_str().unwrap_or(""),
+                v["serial"],
+                v["until"].as_str().unwrap_or("")
+            );
+            Ok(())
+        }
+        RolesCommand::Show { project } => {
+            let path = match &project {
+                Some(p) => format!("/api/mesh/roles?project={}", urlencode(p)),
+                None => "/api/mesh/roles".to_owned(),
+            };
+            let v = local_api_get(data_dir, &path)?;
+            let lists = v["lists"].as_array().cloned().unwrap_or_default();
+            if lists.is_empty() {
+                println!(
+                    "no role lists{}: only the owner may use a project with none",
+                    project.map(|p| format!(" for {p}")).unwrap_or_default()
+                );
+                return Ok(());
+            }
+            for l in lists {
+                println!(
+                    "{} ({}) · serial {} · until {}{}",
+                    l["project_name"].as_str().unwrap_or(""),
+                    l["project"].as_str().unwrap_or(""),
+                    l["serial"],
+                    l["until"].as_str().unwrap_or(""),
+                    if l["expiring"].as_bool().unwrap_or(false) {
+                        " · runs out soon: start the root node to re-issue it"
+                    } else {
+                        ""
+                    }
+                );
+                println!(
+                    "  {:<24} owner (the mesh's owner)",
+                    v["owner"].as_str().unwrap_or("you")
+                );
+                for m in l["members"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "  {:<24} {}",
+                        m["name"].as_str().unwrap_or(""),
+                        m["role"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 fn consoles_command(data_dir: &std::path::Path, cmd: Option<ConsolesCommand>) -> Result<()> {
     let files = aspen_node::mesh::MeshFiles::new(data_dir);
     match cmd {

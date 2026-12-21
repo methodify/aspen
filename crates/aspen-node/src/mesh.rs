@@ -55,6 +55,11 @@ pub struct MeshConfig {
     /// for showing names. No check reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<aspen_wire::identity::Signed>,
+    /// The newest root-signed role list of each project, by project id
+    /// (Part 2 §5.3), learned from rosters and verified before it is kept.
+    /// The highest serial wins.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub roles: std::collections::BTreeMap<String, aspen_wire::identity::Signed>,
 }
 
 impl MeshConfig {
@@ -102,6 +107,30 @@ impl MeshConfig {
             return Ok(false);
         }
         self.directory = Some(s.clone());
+        Ok(true)
+    }
+
+    /// A project's role list, if any (verified when it was kept).
+    pub fn role_list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+        self.roles.get(project).and_then(|s| s.peek())
+    }
+
+    /// Keep a newer role list: verified, for this mesh, with a higher
+    /// serial than the one held for its project, so an old list can't be
+    /// replayed to bring back a removed member.
+    pub fn take_roles(&mut self, s: &aspen_wire::identity::Signed) -> Result<bool> {
+        let r: aspen_wire::identity::RoleList =
+            s.open(aspen_wire::identity::ROLES_CTX, &self.root_public)?;
+        if r.org != self.mesh {
+            bail!("a role list for mesh {}, not {}", r.org, self.mesh);
+        }
+        if self
+            .role_list(&r.project)
+            .is_some_and(|cur| cur.serial >= r.serial)
+        {
+            return Ok(false);
+        }
+        self.roles.insert(r.project.clone(), s.clone());
         Ok(true)
     }
 

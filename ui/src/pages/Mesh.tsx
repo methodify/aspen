@@ -78,7 +78,7 @@ export default function Mesh() {
               { id: "list", label: "List", title: "Repositories by node" },
               { id: "map", label: "Map", title: "Nodes, repositories, agents, and the links between them, drawn" },
               { id: "machines", label: "Machines", title: "What the machine under each node is doing: CPU, load, memory, and the busiest programs" },
-              { id: "people", label: "People", title: "Who is on this mesh, and the consoles certified for them" },
+              { id: "people", label: "People", title: "Who is on this mesh, their roles on each project, and the consoles certified for them" },
               { id: "setup", label: "Setup", title: "Membership, nodes and updates, runtime defaults, and links" },
             ]}
           />

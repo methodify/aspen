@@ -897,6 +897,26 @@ export interface WorkRequestInfo {
   decided_by?: string | null;
   reason?: string | null;
 }
+export interface EditedBy {
+  person: string;
+  name: string;
+  console?: string;
+  node: string;
+}
+export interface RoleListView {
+  project: string;
+  project_name: string;
+  serial: number;
+  until: string;
+  expired: boolean;
+  expiring: boolean;
+  members: { person: string; name: string; role: string }[];
+}
+export interface MeshRoles {
+  lists: RoleListView[];
+  owner?: string | null;
+  projects?: { id: string; name: string }[];
+}
 export interface WorkItem {
   id: string;
   project: string;
@@ -922,6 +942,10 @@ export interface WorkItem {
   ready?: boolean;
   /** In progress, and its assignee is stopped (from the list call). */
   nobody_on_it?: boolean;
+  /** Who made the last change (person, console, node). */
+  edited_by?: EditedBy | null;
+  /** The peer this version came through, when that peer didn't make it. */
+  via?: string;
   metadata?: { request?: WorkRequestInfo } & Record<string, unknown>;
 }
 export type MemoryType = "project" | "feedback" | "reference";
@@ -974,6 +998,10 @@ export interface ProjectFile {
   conflict?: boolean;
   /** This node holds the content. */
   here?: boolean;
+  /** Who wrote it (person, console, node). */
+  edited_by?: EditedBy | null;
+  /** The peer this version came through, when that peer didn't make it. */
+  via?: string;
 }
 export interface ProjectFiles {
   files: ProjectFile[];
@@ -2549,6 +2577,8 @@ export const api = {
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
   meshPeople: () => request<MeshPeople>("/api/mesh/people"),
+  /** Each project's signed role list (PROPOSALS-2026-12-I Part 2 §5.3). */
+  meshRoles: () => request<MeshRoles>("/api/mesh/roles"),
   /** Move an agent to another repo on its node (PROPOSALS-2026-12-I §I4). */
   moveRepoPlan: (name: string, q: URLSearchParams) =>
     request<{ plan: { from: string; to: string; old_repo: string; new_repo: string; harness: string; memory_files: number; dirty: number; live: boolean; warnings: string[]; blockers: string[] } }>(

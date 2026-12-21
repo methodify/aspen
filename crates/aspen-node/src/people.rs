@@ -10,8 +10,9 @@
 //!   so an expired certificate renews like a valid one.
 //!
 //! What other nodes see is signed by the root and rides the roster: the
-//! revocation notice (checked at every hello and on every live link) and
-//! the directory (a convenience for names; no check reads it).
+//! revocation notice (checked at every hello and on every live link), the
+//! directory (a convenience for names; no check reads it), and each
+//! project's role list (§5.3), which every check on another person reads.
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use aspen_wire::identity::{
     key_fingerprint, Directory, DirectoryEntry, JoinRequest, MeshRoot, NodeCert, Notice, Person,
-    RenewRequest,
+    RenewRequest, RoleList, RoleMember,
 };
 
 use crate::mesh::{now_secs, MeshFiles};
@@ -45,6 +46,27 @@ pub struct Register {
     /// 2 once version 1 certificates are no longer accepted.
     #[serde(default = "one")]
     pub min_cert: u32,
+    /// Each project's members and roles, by project id (§5.3). The owner
+    /// isn't listed: the mesh's owner is owner of every project.
+    #[serde(default)]
+    pub roles: std::collections::BTreeMap<String, ProjectRoles>,
+}
+
+/// One project's members, as the root keeps them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProjectRoles {
+    /// The project's name when the roles were last set, for `roles show`.
+    #[serde(default)]
+    pub name: String,
+    /// The serial of the last list signed.
+    #[serde(default)]
+    pub serial: u64,
+    /// Person id to role.
+    #[serde(default)]
+    pub members: std::collections::BTreeMap<String, String>,
+    /// When the last list was signed.
+    #[serde(default)]
+    pub issued_at: u64,
 }
 fn one() -> u32 {
     1
@@ -362,12 +384,8 @@ pub fn issue(
             }
         }
     };
-    if kind == "node" && person.id != owner.id {
-        // Part 2 decision: no one starts agents on another person's node,
-        // and a node speaks for its owner. Ana's node is certified on her
-        // own mesh until organizations exist.
-        bail!("a node can belong only to the mesh's owner for now; certify a console for {} instead (--kind console)", person.name);
-    }
+    // Another person's node is theirs: it speaks for them, and its agents
+    // are theirs (§5.1). What it may change in a project is their role's.
     if reg.notice_has(&key_fingerprint(&req.ed_public)) {
         bail!("that key has been revoked; enroll again for a new one");
     }
@@ -548,6 +566,15 @@ pub fn remove(files: &MeshFiles, handle: &str) -> Result<(PersonRec, Vec<String>
     }
     save_certs(&dir, &certs)?;
     publish(files, &root, &mut reg)?;
+    // Off every project they were on.
+    let projects: Vec<String> = reg
+        .roles
+        .iter_mut()
+        .filter_map(|(id, r)| r.members.remove(&p.id).map(|_| id.clone()))
+        .collect();
+    for id in projects {
+        sign_roles(files, &root, &mut reg, &id)?;
+    }
     save(&dir, &reg)?;
     Ok((p, names))
 }
@@ -583,6 +610,137 @@ pub fn remove_console(files: &MeshFiles, name: &str) -> Result<String> {
     Ok(names.join(", "))
 }
 
+// -------------------------------------------------------------- role lists
+
+/// A role a person may be given on a project: one of the starting roles.
+pub fn role_names() -> Vec<String> {
+    aspen_wire::identity::starting_roles().into_keys().collect()
+}
+
+/// Sign `project`'s role list again with the next serial, a fresh
+/// lifetime, and the members in the register, and keep it in mesh.json.
+fn sign_roles(
+    files: &MeshFiles,
+    root: &MeshRoot,
+    reg: &mut Register,
+    project: &str,
+) -> Result<RoleList> {
+    let mut mesh = files
+        .load_mesh()?
+        .ok_or_else(|| anyhow!("this node is not in a mesh"))?;
+    let held = mesh.role_list(project).map_or(0, |r| r.serial);
+    let now = now_secs();
+    let rec = reg.roles.entry(project.to_owned()).or_default();
+    rec.serial = rec.serial.max(held) + 1;
+    rec.issued_at = now;
+    let members: Vec<RoleMember> = rec
+        .members
+        .iter()
+        .map(|(id, role)| RoleMember {
+            person: id.clone(),
+            name: String::new(),
+            role: role.clone(),
+            via: None,
+        })
+        .collect();
+    let serial = rec.serial;
+    let names: std::collections::HashMap<String, String> = reg
+        .people
+        .iter()
+        .map(|p| (p.id.clone(), p.name.clone()))
+        .collect();
+    let list = RoleList {
+        v: 1,
+        org: root.mesh.clone(),
+        project: project.to_owned(),
+        serial,
+        issued_at: now,
+        not_after: now + aspen_wire::identity::ROLES_LIFETIME,
+        roles: aspen_wire::identity::starting_roles(),
+        members: members
+            .into_iter()
+            .map(|mut m| {
+                m.name = names.get(&m.person).cloned().unwrap_or_default();
+                m
+            })
+            .collect(),
+    };
+    mesh.take_roles(&root.sign_roles(&list)?)?;
+    files.save_mesh(&mesh)?;
+    Ok(list)
+}
+
+/// `aspen roles set <project> <person> <role>`: give a person a role on a
+/// project, or take it away with `none`. Signs and keeps the project's new
+/// role list.
+pub fn roles_set(
+    files: &MeshFiles,
+    project: &str,
+    project_name: &str,
+    handle: &str,
+    role: &str,
+) -> Result<RoleList> {
+    let root = root(files)?;
+    let dir = files.data_dir.clone();
+    let mut reg = load(&dir);
+    reg.owner_person()?;
+    let p = reg
+        .by_handle(handle)
+        .cloned()
+        .ok_or_else(|| anyhow!("no person {handle:?} — see `aspen people list`"))?;
+    if reg.owner.as_deref() == Some(p.id.as_str()) {
+        bail!(
+            "{} is the mesh's owner, who is owner of every project",
+            p.name
+        );
+    }
+    let rec = reg.roles.entry(project.to_owned()).or_default();
+    if !project_name.is_empty() {
+        rec.name = project_name.to_owned();
+    }
+    if role == "none" {
+        rec.members.remove(&p.id);
+    } else if role_names().iter().any(|r| r == role) {
+        rec.members.insert(p.id.clone(), role.to_owned());
+    } else {
+        bail!(
+            "no role {role:?}; the roles are {} (or none to take the role away)",
+            role_names().join(", ")
+        );
+    }
+    let list = sign_roles(files, &root, &mut reg, project)?;
+    save(&dir, &reg)?;
+    Ok(list)
+}
+
+/// Re-issue every project's role list that is more than a day old, so a
+/// list never runs out while the root node runs (§5.3). Returns how many
+/// were signed. Nothing to do off the root or before the upgrade.
+pub fn reissue_roles(files: &MeshFiles) -> Result<usize> {
+    let Ok(root) = root(files) else {
+        return Ok(0);
+    };
+    let dir = files.data_dir.clone();
+    let mut reg = load(&dir);
+    if reg.owner.is_none() {
+        return Ok(0);
+    }
+    let now = now_secs();
+    let due: Vec<String> = reg
+        .roles
+        .iter()
+        .filter(|(_, r)| now.saturating_sub(r.issued_at) >= 86400)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &due {
+        sign_roles(files, &root, &mut reg, id)?;
+    }
+    if !due.is_empty() {
+        save(&dir, &reg)?;
+    }
+    Ok(due.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +766,7 @@ mod tests {
                 tls_ca: None,
                 revocations: None,
                 directory: None,
+                roles: Default::default(),
             })
             .unwrap();
         (d, files)
@@ -667,6 +826,38 @@ mod tests {
     }
 
     #[test]
+    fn role_lists_are_signed_with_rising_serials() {
+        let (_d, files) = rig();
+        upgrade(&files, "Owner Person").unwrap();
+        let ana = add(&files, "Ana Ruiz").unwrap();
+        let l = roles_set(&files, "p1", "Hub", "ana", "builder").unwrap();
+        assert_eq!(l.serial, 1);
+        assert_eq!(l.role_of(&ana.id), Some("builder"));
+        assert!(l.not_after - l.issued_at == aspen_wire::identity::ROLES_LIFETIME);
+        let l = roles_set(&files, "p1", "Hub", "@person:ana", "observer").unwrap();
+        assert_eq!(l.serial, 2);
+        let mesh = files.load_mesh().unwrap().unwrap();
+        assert_eq!(
+            mesh.role_list("p1").unwrap().role_of(&ana.id),
+            Some("observer")
+        );
+        // The owner owns every project; a role that doesn't exist is refused.
+        assert!(roles_set(&files, "p1", "Hub", "owner", "builder").is_err());
+        assert!(roles_set(&files, "p1", "Hub", "ana", "wizard").is_err());
+        // An older list can't come back.
+        let old = mesh.roles.get("p1").unwrap().clone();
+        roles_set(&files, "p1", "Hub", "ana", "none").unwrap();
+        let mut mesh = files.load_mesh().unwrap().unwrap();
+        assert!(mesh.role_list("p1").unwrap().role_of(&ana.id).is_none());
+        assert!(!mesh.take_roles(&old).unwrap());
+        // Removing a person takes them off every list.
+        roles_set(&files, "p2", "Other", "ana", "builder").unwrap();
+        remove(&files, "ana").unwrap();
+        let mesh = files.load_mesh().unwrap().unwrap();
+        assert!(mesh.role_list("p2").unwrap().role_of(&ana.id).is_none());
+    }
+
+    #[test]
     fn people_add_remove_and_their_consoles() {
         let (_d, files) = rig();
         upgrade(&files, "Owner Person").unwrap();
@@ -674,14 +865,17 @@ mod tests {
         assert_eq!(ana.handle, "ana");
         assert_eq!(add(&files, "Ana Other").unwrap().handle, "ana2");
         let tab = NodeIdentity::create("console-ana");
-        // A node for Ana is refused; a console is fine.
-        assert!(issue(&files, &tab.join_request(), "node", Some("ana")).is_err());
+        // A node of Ana's own names her (T5: her roles decide what it
+        // may write), and so does a console.
+        let laptop = NodeIdentity::create("ana-laptop");
+        let n = issue(&files, &laptop.join_request(), "node", Some("ana")).unwrap();
+        assert_eq!(n.body().unwrap().person.unwrap().id, ana.id);
         let c = issue(&files, &tab.join_request(), "console", Some("@person:ana")).unwrap();
         assert_eq!(c.body().unwrap().person.unwrap().id, ana.id);
         let mesh = files.load_mesh().unwrap().unwrap();
         mesh.admits(&c).unwrap();
         let (_, names) = remove(&files, "ana").unwrap();
-        assert_eq!(names, vec!["console-ana".to_string()]);
+        assert!(names.contains(&"console-ana".to_string()), "{names:?}");
         let mesh = files.load_mesh().unwrap().unwrap();
         assert!(mesh.admits(&c).is_err());
         assert!(mesh

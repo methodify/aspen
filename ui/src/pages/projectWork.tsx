@@ -434,6 +434,8 @@ function WorkRow({
           <div className="mono-meta">
             added by {bare(w.by)} {relTime(w.at)} ago
             {w.edited > w.at + 1 ? ` · changed ${relTime(w.edited)} ago` : ""}
+            {w.edited_by && w.edited > w.at + 1 ? ` by ${w.edited_by.name}` : ""}
+            {w.via ? `, via ${w.via}` : ""}
             {w.parent ? ` · part of ${w.parent}` : ""}
             {w.found_from ? ` · found from ${w.found_from}` : ""}
             {w.labels && w.labels.length > 0 ? ` · ${w.labels.join(", ")}` : ""}

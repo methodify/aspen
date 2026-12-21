@@ -850,6 +850,7 @@ mod tests {
                 tls_ca: None,
                 revocations: None,
                 directory: None,
+                roles: Default::default(),
             })
             .unwrap();
         let ca = ca_ensure(&files, &[]).unwrap();

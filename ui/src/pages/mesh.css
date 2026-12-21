@@ -149,3 +149,4 @@
 .people-table th { text-align: left; font-weight: 500; color: var(--text-mid); padding: 4px 8px 6px 0; border-bottom: 1px solid var(--line); }
 .people-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line-soft, var(--line)); }
 .people-table tr.revoked td { color: var(--text-mid); text-decoration: line-through; }
+.people-table td.warn { color: var(--sig-notice); }

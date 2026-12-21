@@ -578,14 +578,30 @@ impl MeshState {
     pub fn same_owner(&self, peer: &str) -> bool {
         let primary = self.mesh_name();
         // A version 2 certificate names its person and the mesh's owner,
-        // both signed by the root (Part 2 §5.4). A version 1 certificate
-        // is the owner's when it is from the primary mesh.
+        // both signed by the root (Part 2 §5.4): the peer is this node's
+        // owner's when it names the same person as this node's own
+        // certificate, else (this node not yet re-certified) when it names
+        // the mesh's owner. A version 1 certificate is the owner's when it
+        // is from the primary mesh.
         if let Some(b) = self.peer_cert(peer).and_then(|c| c.body()) {
+            let mine = self.my_person().map(|p| p.id).or_else(|| b.owner.clone());
             return b.org == primary
+                && mine.is_some()
+                && b.person.as_ref().map(|p| &p.id) == mine.as_ref();
+        }
+        self.mesh_of_peer(peer).unwrap_or_else(|| primary.clone()) == primary
+    }
+
+    /// Whether `peer` speaks for the mesh's owner, who is owner of every
+    /// project (§5.3). A version 1 peer of the primary mesh does, as
+    /// before people.
+    pub fn mesh_owner_peer(&self, peer: &str) -> bool {
+        if let Some(b) = self.peer_cert(peer).and_then(|c| c.body()) {
+            return b.org == self.mesh_name()
                 && b.owner.is_some()
                 && b.person.as_ref().map(|p| &p.id) == b.owner.as_ref();
         }
-        self.mesh_of_peer(peer).unwrap_or_else(|| primary.clone()) == primary
+        self.mesh_of_peer(peer).unwrap_or_else(|| self.mesh_name()) == self.mesh_name()
     }
 
     /// The person a peer's certificate names (version 2 only).
@@ -615,6 +631,34 @@ impl MeshState {
     /// This node's own certificate in the primary mesh.
     pub fn my_cert(&self) -> Option<NodeCert> {
         self.cert.read().unwrap().clone()
+    }
+
+    /// The person this node's own certificate names (version 2 only).
+    pub fn my_person(&self) -> Option<aspen_wire::identity::Person> {
+        self.my_cert().and_then(|c| c.body()).and_then(|b| b.person)
+    }
+
+    /// The mesh's owner, as this node's own certificate names them
+    /// (version 2 only).
+    pub fn owner_id(&self) -> Option<String> {
+        self.my_cert().and_then(|c| c.body()).and_then(|b| b.owner)
+    }
+
+    /// Whether `person` is the mesh's owner. With no version 2
+    /// certificate here, nobody is named, so this is false.
+    pub fn is_mesh_owner(&self, person: &str) -> bool {
+        self.owner_id().is_some_and(|o| o == person)
+    }
+
+    /// A project's role list in the primary mesh.
+    pub fn role_list(&self, project: &str) -> Option<aspen_wire::identity::RoleList> {
+        self.config.read().unwrap().role_list(project)
+    }
+
+    /// Every role list in the primary mesh.
+    pub fn role_lists(&self) -> Vec<aspen_wire::identity::RoleList> {
+        let c = self.config.read().unwrap();
+        c.roles.keys().filter_map(|p| c.role_list(p)).collect()
     }
 
     /// Whether a certificate may link here now, by its mesh's rules.
@@ -1288,6 +1332,8 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "certs_v2": true,
         "revocations": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().revocations.clone()) } else { None },
         "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
+        // Every project's role list (§5.3), so each spreads to every member.
+        "roles": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().roles.values().cloned().collect::<Vec<_>>()) } else { None },
         "cert": if for_primary { inner.mesh().and_then(|m| m.my_cert()) } else { None },
     })
 }
@@ -1327,15 +1373,36 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
             }
         }
     }
+    // Role lists, one per project; each verified, the highest serial wins.
+    let lists: Vec<aspen_wire::identity::Signed> = payload
+        .get("roles")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    for s in &lists {
+        let took = mesh.config.write().unwrap().take_roles(s);
+        match took {
+            Ok(true) => {
+                changed = true;
+                tracing::info!(peer, "took a newer role list from a roster");
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(peer, error = %e, "ignoring a role list that doesn't verify"),
+        }
+    }
     if changed {
         if let Some(f) = &files {
             if let Ok(Some(mut disk)) = f.load_mesh() {
-                let (r, d) = {
+                let (r, d, roles) = {
                     let cfg = mesh.config.read().unwrap();
-                    (cfg.revocations.clone(), cfg.directory.clone())
+                    (
+                        cfg.revocations.clone(),
+                        cfg.directory.clone(),
+                        cfg.roles.clone(),
+                    )
                 };
                 disk.revocations = r;
                 disk.directory = d;
+                disk.roles = roles;
                 if let Err(e) = f.save_mesh(&disk) {
                     tracing::warn!(error = %e, "could not keep the notice and directory");
                 }
@@ -2353,7 +2420,22 @@ async fn link_loop(
                 let need = crate::authz::op_need(&op);
                 let verdict = match need {
                     None => Err(format!("forbidden: unknown op '{op}'")),
-                    Some(n) => crate::authz::allowed(&inner, n, &caller),
+                    Some(n) => {
+                        // What it is about, for the role check (T5); the
+                        // mesh's owner passes every project entry.
+                        let about = if caller.mesh_owner {
+                            crate::authz::About::default()
+                        } else if !agent.is_empty() {
+                            crate::authz::about_agent(&inner, &agent)
+                        } else {
+                            ["project", "id", "board"]
+                                .iter()
+                                .find_map(|k| body.get(*k).and_then(|v| v.as_str()))
+                                .map(crate::authz::About::project)
+                                .unwrap_or_default()
+                        };
+                        crate::authz::allowed_about(&inner, n, &caller, &about)
+                    }
                 };
                 if let Err(e) = verdict {
                     let reply = json!({ "t": "api_res", "id": id, "ok": false, "error": e });
@@ -3023,10 +3105,23 @@ async fn serve_api_req(
                 .subagent(&row.repo, sid, id)
                 .unwrap_or_default()))
         }
-        "boards" => Ok(json!(node.inner.store.boards(true)?)),
-        "project_files" => Ok(json!(node.inner.store.file_entries(None)?)),
+        // Each list holds only the projects the caller may read (T5).
+        "boards" => {
+            let mut b = node.inner.store.boards(true)?;
+            b.retain(|b| crate::authz::may_read_project(&node.inner, &b.id));
+            Ok(json!(b))
+        }
+        "project_files" => {
+            let mut f = node.inner.store.file_entries(None)?;
+            f.retain(|e| crate::authz::may_read_project(&node.inner, &e.project));
+            Ok(json!(f))
+        }
         // The work ledger (PROPOSALS-2026-12-G §G1), every project's.
-        "project_work" => Ok(json!(node.inner.store.work_items(None)?)),
+        "project_work" => {
+            let mut w = node.inner.store.work_items(None)?;
+            w.retain(|i| crate::authz::may_read_project(&node.inner, &i.project));
+            Ok(json!(w))
+        }
         // Linked folders this node keeps (PROPOSALS-2026-12-C).
         "project_links" | "project_link_add" | "project_link_remove" | "project_link_act" => {
             let project = body
@@ -4266,48 +4361,238 @@ fn spawn_relay_client(inner: Arc<NodeInner>, relay_url: String) {
 
 /// Pull a peer's boards and merge them (newer wins per id, tombstones
 /// included). If anything changed, our digest changes and the next roster
-/// lets everyone else pull from us.
+/// lets everyone else pull from us. Each field is checked against what the
+/// peer's owner may change (PROPOSALS-2026-12-I Part 2 §5.3).
 async fn sync_boards_from(inner: &Arc<NodeInner>, peer: &str) {
+    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    let refused = std::sync::atomic::AtomicUsize::new(0);
     // Membership changes made on another console reach this node's agents
     // the same way (boards.rs).
-    pull_table(
-        inner,
-        peer,
-        "boards",
-        "boards",
-        |b: &crate::store::Board| crate::boards::upsert_and_notify(inner, b).unwrap_or(false),
-    )
+    pull_table(inner, peer, "boards", "boards", |v: &Value| {
+        let Some(b) = gate_board(inner, &gate, v) else {
+            refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        };
+        let changed = crate::boards::upsert_and_notify(inner, &b).unwrap_or(false);
+        if changed {
+            if let Some(after) = crate::boards::find(inner, &b.id) {
+                note_via(
+                    inner,
+                    &gate,
+                    "board",
+                    &b.id,
+                    after
+                        .edited_by
+                        .as_ref()
+                        .and_then(|e| e.get("node"))
+                        .and_then(|n| n.as_str()),
+                    after.updated_at,
+                );
+            }
+        }
+        changed
+    })
     .await;
+    log_refused(&gate, "boards", refused.into_inner());
+}
+
+/// A peer's board as this node may take it: `None` when it is too far
+/// ahead of this clock, or new from a peer whose owner isn't the mesh's
+/// owner; otherwise with each field the peer's owner may not change put
+/// back to ours, its stamp dropped, so the merge keeps ours.
+fn gate_board(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    inc: &Value,
+) -> Option<crate::store::Board> {
+    let stamps = inc.get("stamps").and_then(|s| s.as_object());
+    let latest = stamps
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|t| t.as_f64())
+        .fold(
+            inc.get("updated_at")
+                .and_then(|t| t.as_f64())
+                .unwrap_or(0.0),
+            f64::max,
+        );
+    if !gate.fresh(latest) {
+        return None;
+    }
+    if gate.trusted() {
+        return serde_json::from_value(inc.clone()).ok();
+    }
+    let id = inc.get("id").and_then(|i| i.as_str())?;
+    // A project with no role list allows only the owner, so a new one from
+    // anyone else is refused.
+    let cur = serde_json::to_value(crate::boards::find(inner, id)?).ok()?;
+    let mut v = inc.clone();
+    let o = v.as_object_mut()?;
+    for &f in crate::store::BOARD_FIELDS {
+        let Some(cap) = crate::authz::board_field_cap(f) else {
+            continue;
+        };
+        if gate.may(id, cap) {
+            continue;
+        }
+        match cur.get(f) {
+            Some(c) => o.insert(f.to_owned(), c.clone()),
+            None => o.remove(f),
+        };
+        if let Some(st) = o.get_mut("stamps").and_then(|s| s.as_object_mut()) {
+            st.remove(f);
+        }
+    }
+    serde_json::from_value(v).ok()
+}
+
+/// Whether to pull the mesh-wide library (skills, templates, harness
+/// defaults, plugins) from `peer`: both this node and the peer are the
+/// mesh's owner's.
+fn library_sync(inner: &Arc<NodeInner>, peer: &str) -> bool {
+    crate::caller::local(inner).mesh_owner
+        && crate::authz::MergeGate::for_peer(inner, peer).trusted()
+}
+
+/// Remember the peer a version came through when that peer didn't make
+/// it, so the console shows "by X, via P".
+fn note_via(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    kind: &str,
+    id: &str,
+    made_on: Option<&str>,
+    at: f64,
+) {
+    if made_on.is_some_and(|n| n != gate.peer) {
+        inner.store.set_via(kind, id, &gate.peer, at);
+    }
+}
+
+fn log_refused(gate: &crate::authz::MergeGate, what: &str, n: usize) {
+    if n > 0 {
+        tracing::info!(
+            peer = %gate.peer,
+            what,
+            n,
+            "refused versions the peer's owner ({}) may not write, or stamped too far ahead",
+            gate.who()
+        );
+    }
 }
 
 /// Pull a peer's project-file manifest and merge it entry by entry
-/// (PROPOSALS-2026-11-A §5); the blobs follow on their own.
+/// (PROPOSALS-2026-11-A §5); the blobs follow on their own. An entry is
+/// taken when the peer's owner may write the project's files.
 async fn sync_project_files_from(inner: &Arc<NodeInner>, peer: &str) {
+    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    let refused = std::sync::atomic::AtomicUsize::new(0);
     pull_table(
         inner,
         peer,
         "project_files",
         "project files",
-        |e: &crate::projfiles::FileEntry| crate::projfiles::merge_incoming(inner, e),
+        |e: &crate::projfiles::FileEntry| {
+            // What this node holds already isn't a write.
+            if inner
+                .store
+                .file_entry(&e.project, &e.path)
+                .ok()
+                .flatten()
+                .as_ref()
+                == Some(e)
+            {
+                return false;
+            }
+            if !gate.fresh(e.at) || !gate.may(&e.project, crate::authz::Cap::FilesWrite) {
+                refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+            let changed = crate::projfiles::merge_incoming(inner, e);
+            if changed {
+                let made_on = e.edited_by.as_ref().map(|b| b.node.as_str());
+                note_via(
+                    inner,
+                    &gate,
+                    "file",
+                    &format!("{}\0{}", e.project, e.path),
+                    made_on,
+                    e.at,
+                );
+            }
+            changed
+        },
     )
     .await;
+    log_refused(&gate, "project files", refused.into_inner());
 }
 
 /// Pull a peer's work ledger (PROPOSALS-2026-12-G §G1), merged per item.
+/// An item is taken when the peer's owner may write the project's work,
+/// or, for a new item, send it a request.
 async fn sync_work_from(inner: &Arc<NodeInner>, peer: &str) {
+    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    let refused = std::sync::atomic::AtomicUsize::new(0);
     pull_table(
         inner,
         peer,
         "project_work",
         "work items",
-        |w: &crate::work::WorkItem| crate::work::merge_incoming(inner, w),
+        |w: &crate::work::WorkItem| {
+            let latest = w
+                .stamps
+                .values()
+                .copied()
+                .fold(w.edited.max(w.at), f64::max);
+            let held = inner.store.work_item(&w.id).ok().flatten();
+            if held.as_ref() == Some(w) {
+                return false;
+            }
+            let ok = gate.fresh(latest)
+                && (gate.trusted()
+                    || match &held {
+                        None => {
+                            gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                                || gate.may(&w.project, crate::authz::Cap::WorkRequest)
+                        }
+                        Some(h) => {
+                            gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                                && gate.may(&h.project, crate::authz::Cap::WorkWrite)
+                        }
+                    });
+            if !ok {
+                refused.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return false;
+            }
+            let changed = crate::work::merge_incoming(inner, w);
+            if changed {
+                if let Ok(Some(after)) = inner.store.work_item(&w.id) {
+                    let made_on = after.edited_by.as_ref().map(|b| b.node.as_str());
+                    note_via(
+                        inner,
+                        &gate,
+                        "work",
+                        &w.id,
+                        made_on,
+                        after.edited.max(after.at),
+                    );
+                }
+            }
+            changed
+        },
     )
     .await;
+    log_refused(&gate, "work items", refused.into_inner());
 }
 
 /// Pull a peer's skill library (PROPOSALS-2026-11-F); if anything changed,
 /// the running agents' skill folders follow.
 async fn sync_skills_from(inner: &Arc<NodeInner>, peer: &str) {
+    // Mesh-wide settings: only the mesh's owner changes them, and they
+    // are theirs, so another person's node keeps its own (T5).
+    if !library_sync(inner, peer) {
+        return;
+    }
     let before = inner.store.skills_digest();
     pull_table(
         inner,
@@ -4324,6 +4609,11 @@ async fn sync_skills_from(inner: &Arc<NodeInner>, peer: &str) {
 
 /// Pull a peer's templates and merge (newer wins per id).
 async fn sync_templates_from(inner: &Arc<NodeInner>, peer: &str) {
+    // Mesh-wide settings: only the mesh's owner changes them, and they
+    // are theirs, so another person's node keeps its own (T5).
+    if !library_sync(inner, peer) {
+        return;
+    }
     pull_table(
         inner,
         peer,
@@ -4336,6 +4626,11 @@ async fn sync_templates_from(inner: &Arc<NodeInner>, peer: &str) {
 
 /// Pull a peer's harness defaults and merge (newer wins per row).
 async fn sync_harness_defaults_from(inner: &Arc<NodeInner>, peer: &str) {
+    // Mesh-wide settings: only the mesh's owner changes them, and they
+    // are theirs, so another person's node keeps its own (T5).
+    if !library_sync(inner, peer) {
+        return;
+    }
     pull_table(
         inner,
         peer,
@@ -4396,6 +4691,11 @@ async fn pull_table<T: serde::de::DeserializeOwned>(
 /// re-broadcasts our digest and triggers a sync so activated plugins get
 /// cached here.
 async fn sync_plugin_registry_from(inner: &Arc<NodeInner>, peer: &str) {
+    // Mesh-wide settings: only the mesh's owner changes them, and they
+    // are theirs, so another person's node keeps its own (T5).
+    if !library_sync(inner, peer) {
+        return;
+    }
     let Some(mesh) = inner.mesh() else { return };
     let v = match mesh
         .api_call(
@@ -5124,6 +5424,7 @@ mod capability_tests {
             tls_ca: None,
             revocations: None,
             directory: None,
+            roles: Default::default(),
         };
         let st = MeshState::new(me, cfg("home", None));
         st.extra.write().unwrap().push(cfg("work", None));
@@ -5209,6 +5510,7 @@ mod capability_tests {
                 tls_ca: None,
                 revocations: None,
                 directory: None,
+                roles: Default::default(),
             },
         );
         let relay = "wss://r/relay";
@@ -5271,6 +5573,7 @@ mod capability_tests {
             tls_ca: None,
             revocations: None,
             directory: None,
+            roles: Default::default(),
         };
         let st = MeshState::new(me, cfg);
         st.extra.write().unwrap().push(MeshConfig {
@@ -5286,6 +5589,7 @@ mod capability_tests {
             tls_ca: None,
             revocations: None,
             directory: None,
+            roles: Default::default(),
         });
         assert_eq!(st.mesh_of_peer("w1").as_deref(), Some("work"));
         assert_eq!(st.policy_of("work"), "observe");

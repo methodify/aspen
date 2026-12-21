@@ -1059,6 +1059,32 @@ pub async fn refresh_mcp(
     Ok(now)
 }
 
+/// On the root node, re-issue role lists more than a day old at start and
+/// every few hours, so they never run out while the root runs
+/// (PROPOSALS-2026-12-I Part 2 §5.3). Peers get them with the roster.
+fn spawn_roles_reissue(node: Node) {
+    let Some(dir) = node.inner.data_dir.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        loop {
+            let files = crate::mesh::MeshFiles::new(&dir);
+            match tokio::task::spawn_blocking(move || crate::people::reissue_roles(&files)).await {
+                Ok(Ok(n)) if n > 0 => {
+                    tracing::info!(n, "role lists re-issued");
+                    // The reload sends the roster, which carries the lists.
+                    if let Err(e) = node.reload_mesh() {
+                        tracing::warn!(error = %e, "mesh reload after re-issuing role lists");
+                    }
+                }
+                Ok(Err(e)) => tracing::warn!(error = %e, "re-issuing role lists"),
+                _ => {}
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
 fn schedule_mcp_refresh(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>, delay_ms: u64) {
     let inner = inner.clone();
     let sess = sess.clone();
@@ -1673,6 +1699,7 @@ impl Node {
             crate::federation::ensure_dialers(node.inner.clone());
         }
         crate::gitstate::spawn_refresher(node.inner.clone(), 30);
+        spawn_roles_reissue(node.clone());
         Ok(node)
     }
 

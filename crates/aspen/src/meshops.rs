@@ -64,6 +64,7 @@ pub fn init(files: &MeshFiles, mesh: &str, node_name: &str) -> Result<Done> {
         tls_ca: None,
         revocations: None,
         directory: None,
+        roles: Default::default(),
     })?;
     let blob = identity::to_blob("cert", id.cert.as_ref().unwrap())?;
     Ok(done(
@@ -265,6 +266,7 @@ pub fn join_with_policy(files: &MeshFiles, blob: &str, policy: Option<&str>) -> 
             tls_ca: None,
             revocations: None,
             directory: None,
+            roles: Default::default(),
         })?;
     }
     let mut summary = format!("joined mesh '{}' as node '{}'", cert.mesh, cert.node);
@@ -333,6 +335,7 @@ fn join_extra(
         tls_ca: None,
         revocations: None,
         directory: None,
+        roles: Default::default(),
     };
     let mut summary = format!(
         "joined a SECOND mesh '{}' as '{}' (policy {}); existing repos stay in '{}', new ones are exposed to no mesh until you say",

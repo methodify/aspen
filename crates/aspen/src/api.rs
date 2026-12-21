@@ -264,6 +264,7 @@ pub async fn serve(
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
         .route("/mesh/people", get(get_mesh_people).post(post_mesh_people))
+        .route("/mesh/roles", get(get_mesh_roles).post(post_mesh_roles))
         .route("/mesh/inspect", post(post_mesh_inspect))
         .route(
             "/mesh/pending",
@@ -1845,7 +1846,35 @@ async fn authz_middleware(
     };
     let caller =
         aspen_node::caller::current().unwrap_or_else(|| aspen_node::caller::local(&s.node.inner));
-    if let Err(e) = authz::allowed(&s.node.inner, need, &caller) {
+    // What the request is about, for the role check (T5): the mesh's owner
+    // passes every project entry, so it is worked out only for others.
+    let mut req = req;
+    let about = if caller.mesh_owner {
+        authz::About::default()
+    } else if let Some(id) =
+        path_param(&template, req.uri().path(), "{id}").filter(|_| template.starts_with("/boards/"))
+    {
+        authz::About::project(id)
+    } else if let Some(a) = path_param(&template, req.uri().path(), "{name}")
+        .filter(|_| template.starts_with("/agents/"))
+    {
+        authz::about_agent(&s.node.inner, &fold_self(&s, &a))
+    } else if template == "/bus/send" {
+        // The agent it goes to is in the body.
+        let (parts, body) = req.into_parts();
+        let bytes = axum::body::to_bytes(body, 64 * 1024 * 1024)
+            .await
+            .unwrap_or_default();
+        let to = serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("to").and_then(|t| t.as_str()).map(str::to_owned))
+            .unwrap_or_default();
+        req = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
+        authz::about_agent(&s.node.inner, &fold_self(&s, &to))
+    } else {
+        authz::About::default()
+    };
+    if let Err(e) = authz::allowed_about(&s.node.inner, need, &caller, &about) {
         return err(StatusCode::FORBIDDEN, e).into_response();
     }
     if !need.trust() || caller.console.is_none() {
@@ -2607,6 +2636,12 @@ async fn get_agents(State(s): S) -> impl IntoResponse {
                     }
                 }
             }
+            // Only the agents the caller may see (T5).
+            out.retain(|a| {
+                a["name"]
+                    .as_str()
+                    .is_none_or(|n| aspen_node::authz::may_see_agent(&s.node.inner, n))
+            });
             Json(out).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
@@ -3460,7 +3495,11 @@ async fn get_plugins_effective(
 
 async fn get_boards(State(s): S) -> impl IntoResponse {
     match s.node.inner.store.boards(false) {
-        Ok(b) => Json(json!(b)).into_response(),
+        Ok(mut b) => {
+            // Only the projects the caller may read (T5).
+            b.retain(|b| aspen_node::authz::may_read_project(&s.node.inner, &b.id));
+            Json(json!(b)).into_response()
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
@@ -3673,6 +3712,10 @@ async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoRespo
             let mut v = json!(w);
             let who = w.assignee.as_deref();
             v["ready"] = json!(w.ready(&items, now, who));
+            // Relayed by a peer that didn't make it (T5): "by X, via P".
+            if let Some(p) = s.node.inner.store.via("work", &w.id, w.edited.max(w.at)) {
+                v["via"] = json!(p);
+            }
             // In progress with its assignee stopped (§G3): nobody on it.
             if w.status == "in_progress" {
                 if let Some(a) = who {
@@ -4219,6 +4262,10 @@ async fn get_project_files(State(s): S, Path(id): Path<String>) -> impl IntoResp
         .map(|(e, here)| {
             let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
             v["here"] = json!(here);
+            let key = format!("{}\0{}", e.project, e.path);
+            if let Some(p) = inner.store.via("file", &key, e.at) {
+                v["via"] = json!(p);
+            }
             v
         })
         .collect();
@@ -8584,7 +8631,10 @@ async fn get_mesh_people(State(s): S) -> impl IntoResponse {
         .map(aspen_node::mesh::MeshFiles::new)
         .and_then(|f| f.load_root().ok().flatten())
         .is_some();
-    let consoles: Vec<Value> = if root_here {
+    // Consoles are the owner's to see (another person sees only people
+    // and roles).
+    let owner_asks = aspen_node::caller::current().is_none_or(|c| c.owner);
+    let consoles: Vec<Value> = if root_here && owner_asks {
         let dd = inner.data_dir.as_deref().unwrap();
         let reg = aspen_node::people::load(dd);
         let up = mesh.up_peers();
@@ -8619,6 +8669,138 @@ async fn get_mesh_people(State(s): S) -> impl IntoResponse {
         "without_part2": nodes_without_part2(&s),
     }))
     .into_response()
+}
+
+/// Each project's role list, for the console and `aspen roles show`
+/// (Part 2 §5.3): one project's (by id or name), or every one with a list.
+fn roles_json(s: &AppState, project: Option<&str>) -> Value {
+    let inner = &s.node.inner;
+    let Some(mesh) = inner.mesh() else {
+        return json!({ "lists": [] });
+    };
+    let boards = inner.store.boards(false).unwrap_or_default();
+    let name_of = |id: &str| {
+        boards
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.name.clone())
+            .unwrap_or_default()
+    };
+    let want: Option<String> = project.map(|p| {
+        boards
+            .iter()
+            .find(|b| b.id == p || b.name.eq_ignore_ascii_case(p))
+            .map(|b| b.id.clone())
+            .unwrap_or_else(|| p.to_owned())
+    });
+    let cfg = mesh.config.read().unwrap();
+    let names: std::collections::HashMap<String, String> = cfg
+        .directory()
+        .map(|d| d.people.into_iter().map(|p| (p.id, p.name)).collect())
+        .unwrap_or_default();
+    let now = aspen_node::mesh::now_secs();
+    let day = |t: u64| {
+        chrono::DateTime::from_timestamp(t as i64, 0)
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_default()
+    };
+    let lists: Vec<Value> = cfg
+        .roles
+        .keys()
+        .filter(|id| want.as_deref().is_none_or(|w| w == id.as_str()))
+        .filter(|id| aspen_node::authz::may_read_project(inner, id))
+        .filter_map(|id| cfg.role_list(id))
+        .map(|l| {
+            json!({
+                "project": l.project,
+                "project_name": name_of(&l.project),
+                "serial": l.serial,
+                "issued_at": l.issued_at,
+                "not_after": l.not_after,
+                "until": day(l.not_after),
+                "expired": now > l.not_after,
+                "expiring": l.not_after.saturating_sub(now) < aspen_wire::identity::ROLES_WARN,
+                "roles": l.roles,
+                "members": l.members.iter().map(|m| json!({
+                    "person": m.person,
+                    "name": names.get(&m.person).cloned().unwrap_or_else(|| m.name.clone()),
+                    "role": m.role,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let owner = cfg
+        .directory()
+        .and_then(|d| d.people.into_iter().find(|p| p.owner))
+        .map(|p| p.name);
+    // Every project the caller may read, with or without a list: one with
+    // none allows only the owner (§5.3).
+    let projects: Vec<Value> = boards
+        .iter()
+        .filter(|b| b.status.as_ref().and_then(|s| s.as_str()) != Some("archived"))
+        .filter(|b| aspen_node::authz::may_read_project(inner, &b.id))
+        .map(|b| json!({ "id": b.id, "name": b.name }))
+        .collect();
+    json!({ "lists": lists, "owner": owner, "projects": projects })
+}
+
+#[derive(Deserialize, Default)]
+struct RolesQuery {
+    project: Option<String>,
+}
+
+/// GET /api/mesh/roles?project= — role lists (anyone on the mesh: every
+/// node holds them).
+async fn get_mesh_roles(State(s): S, Query(q): Query<RolesQuery>) -> impl IntoResponse {
+    Json(roles_json(&s, q.project.as_deref())).into_response()
+}
+
+#[derive(Deserialize)]
+struct RolesSetBody {
+    project: String,
+    person: String,
+    role: String,
+}
+
+/// POST /api/mesh/roles `{project, person, role}` — `aspen roles set`, on
+/// the root node, from its shell. Signs the project's new role list and
+/// spreads it at once.
+async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoResponse {
+    let Some(dd) = s.node.inner.data_dir.clone() else {
+        return err(StatusCode::BAD_REQUEST, "no data folder").into_response();
+    };
+    let boards = s.node.inner.store.boards(false).unwrap_or_default();
+    let Some(board) = boards
+        .iter()
+        .find(|x| x.id == b.project || x.name.eq_ignore_ascii_case(&b.project))
+    else {
+        return err(
+            StatusCode::NOT_FOUND,
+            format!("no project {:?} here", b.project),
+        )
+        .into_response();
+    };
+    let files = aspen_node::mesh::MeshFiles::new(&dd);
+    match aspen_node::people::roles_set(&files, &board.id, &board.name, &b.person, &b.role) {
+        Ok(list) => {
+            let _ = s.node.reload_mesh();
+            let who = aspen_node::people::load(&dd)
+                .by_handle(&b.person)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| b.person.clone());
+            let said = if b.role == "none" {
+                format!("{who} has no role on {}", board.name)
+            } else {
+                format!("{who} is {} on {}", b.role, board.name)
+            };
+            let until = chrono::DateTime::from_timestamp(list.not_after as i64, 0)
+                .map(|d| d.format("%Y-%m-%d").to_string())
+                .unwrap_or_default();
+            Json(json!({ "ok": true, "said": said, "project_name": board.name, "serial": list.serial, "until": until }))
+                .into_response()
+        }
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
 }
 
 #[derive(Deserialize)]

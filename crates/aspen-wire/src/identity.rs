@@ -41,6 +41,7 @@ pub const CERT_V2_CTX: &[u8] = b"aspen-cert-v2\0";
 pub const NOTICE_CTX: &[u8] = b"aspen-revoke-v1\0";
 pub const DIRECTORY_CTX: &[u8] = b"aspen-directory-v1\0";
 pub const RENEW_CTX: &[u8] = b"aspen-renew-v1\0";
+pub const ROLES_CTX: &[u8] = b"aspen-roles-v1\0";
 
 /// How far `not_before` is set back, for clocks that differ.
 pub const CLOCK_SLACK: u64 = 300;
@@ -179,6 +180,120 @@ pub struct Notice {
 }
 fn one() -> u32 {
     1
+}
+
+// ---------------------------------------------------------- role lists
+//
+// 2026-12-I-formats-certificates-and-role-lists.md, "Role list, version
+// 1": one signed list for each project, naming its members and what each
+// role may do. Roles are data and capabilities are code: a node knows the
+// capability names below and nothing about role names, and ignores a
+// capability it doesn't know, so an older node denies what it doesn't
+// understand.
+
+/// Every capability a role may grant.
+pub const CAPABILITIES: &[&str] = &[
+    "project.read",
+    "project.admin",
+    "files.write",
+    "memory.write",
+    "work.write",
+    "work.request",
+    "proposal.write",
+    "proposal.comment",
+    "proposal.approve",
+    "gate.sign",
+    "agent.run.read",
+    "agent.run.write",
+    "agent.message",
+    "consult.ask",
+    "desk.read",
+    "desk.control",
+];
+
+/// How long a role list lasts on a personal mesh, and when the console
+/// warns that it is running out.
+pub const ROLES_LIFETIME: u64 = 30 * 86400;
+pub const ROLES_WARN: u64 = 7 * 86400;
+
+/// The starting roles (PROPOSALS-2026-12-I Part 2 §5.3): owner, builder,
+/// and observer. Others, such as contributor and reviewer, are data.
+pub fn starting_roles() -> std::collections::BTreeMap<String, Vec<String>> {
+    let all: Vec<String> = CAPABILITIES.iter().map(|c| c.to_string()).collect();
+    let builder: Vec<String> = [
+        "project.read",
+        "files.write",
+        "memory.write",
+        "work.write",
+        "work.request",
+        "proposal.write",
+        "proposal.comment",
+        "proposal.approve",
+        "gate.sign",
+        "agent.run.read",
+        "agent.run.write",
+        "agent.message",
+        "consult.ask",
+        "desk.read",
+    ]
+    .iter()
+    .map(|c| c.to_string())
+    .collect();
+    let mut m = std::collections::BTreeMap::new();
+    m.insert("owner".to_owned(), all);
+    m.insert("builder".to_owned(), builder);
+    m.insert("observer".to_owned(), vec!["project.read".to_owned()]);
+    m
+}
+
+/// One member of a project.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoleMember {
+    pub person: String,
+    #[serde(default)]
+    pub name: String,
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+}
+
+/// A project's role list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoleList {
+    pub v: u32,
+    /// The mesh (an organization's name, later).
+    pub org: String,
+    pub project: String,
+    pub serial: u64,
+    pub issued_at: u64,
+    pub not_after: u64,
+    pub roles: std::collections::BTreeMap<String, Vec<String>>,
+    pub members: Vec<RoleMember>,
+}
+
+impl RoleList {
+    /// The role a person holds here, if any.
+    pub fn role_of(&self, person: &str) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|m| m.person == person)
+            .map(|m| m.role.as_str())
+    }
+
+    /// Whether `person` holds `cap` at `now`. A list past its `not_after`
+    /// allows only `project.read`, to existing members, until a fresh one
+    /// arrives.
+    pub fn allows(&self, person: &str, cap: &str, now: u64) -> bool {
+        let Some(role) = self.role_of(person) else {
+            return false;
+        };
+        if now > self.not_after && cap != "project.read" {
+            return false;
+        }
+        self.roles
+            .get(role)
+            .is_some_and(|caps| caps.iter().any(|c| c == cap))
+    }
 }
 
 /// One person in the directory.
@@ -349,6 +464,11 @@ impl MeshRoot {
     /// Sign a directory.
     pub fn sign_directory(&self, d: &Directory) -> Result<Signed> {
         Signed::make(&self.signing_key()?, DIRECTORY_CTX, d)
+    }
+
+    /// Sign a project's role list.
+    pub fn sign_roles(&self, r: &RoleList) -> Result<Signed> {
+        Signed::make(&self.signing_key()?, ROLES_CTX, r)
     }
 
     /// Verify an enroll request and mint the node's certificate.
@@ -869,6 +989,34 @@ mod tests {
         assert_eq!(s.open::<Notice>(NOTICE_CTX, &root.root_public).unwrap(), n);
         // Not a directory, and not another root's.
         assert!(s.open::<Notice>(DIRECTORY_CTX, &root.root_public).is_err());
+        // A role list verifies under its own context only, and its rules
+        // hold: a member's role, and read-only once it has expired.
+        let list = RoleList {
+            v: 1,
+            org: root.mesh.clone(),
+            project: "p1".into(),
+            serial: 3,
+            issued_at: 100,
+            not_after: 1000,
+            roles: starting_roles(),
+            members: vec![RoleMember {
+                person: "ana".into(),
+                name: "Ana".into(),
+                role: "builder".into(),
+                via: None,
+            }],
+        };
+        let signed = root.sign_roles(&list).unwrap();
+        let back: RoleList = signed.open(ROLES_CTX, &root.root_public).unwrap();
+        assert_eq!(back, list);
+        assert!(signed
+            .open::<RoleList>(DIRECTORY_CTX, &root.root_public)
+            .is_err());
+        assert!(back.allows("ana", "work.write", 500));
+        assert!(!back.allows("ana", "project.admin", 500));
+        assert!(!back.allows("bob", "project.read", 500));
+        assert!(!back.allows("ana", "work.write", 2000));
+        assert!(back.allows("ana", "project.read", 2000));
         assert!(s
             .open::<Notice>(NOTICE_CTX, &MeshRoot::create("home").root_public)
             .is_err());

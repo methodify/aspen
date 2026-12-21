@@ -22,10 +22,12 @@ pub struct Caller {
     /// was minted over that link. `None` for the node token, the CLI, and
     /// a peer node's op.
     pub console: Option<String>,
-    /// The caller is this node's owner. Until certificates name people,
-    /// every console this node serves and every node of its primary mesh
-    /// is the owner's.
+    /// The caller is this node's owner: the person its certificate names,
+    /// or, before people, every console and node of its primary mesh.
     pub owner: bool,
+    /// The caller is the mesh's owner, who is owner of every project
+    /// (§5.3). Before people, the same as `owner` on the primary mesh.
+    pub mesh_owner: bool,
     /// The request came with this node's own token (the CLI, a shell on
     /// the machine, an agent's tools), not over a link or a console token.
     pub local: bool,
@@ -61,12 +63,12 @@ pub struct By {
 impl Caller {
     pub fn by(&self) -> By {
         By {
-            person: match (&self.person, self.owner) {
+            person: match (&self.person, self.mesh_owner) {
                 (_, true) => "owner".into(),
                 (Some(p), false) => p.id.clone(),
                 (None, false) => format!("owner@{}", self.node),
             },
-            name: match (&self.person, self.owner) {
+            name: match (&self.person, self.mesh_owner) {
                 (Some(p), false) => p.name.clone(),
                 _ => self.name.clone(),
             },
@@ -90,33 +92,65 @@ pub fn by(inner: &NodeInner) -> By {
 pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
     let me = inner.node_name();
     let node = crate::addr::home_node(sender).unwrap_or(&me).to_owned();
-    let owner = node == me || inner.mesh().map(|m| m.same_owner(&node)).unwrap_or(true);
+    if node == me {
+        return Caller {
+            local: false,
+            ..local(inner)
+        }
+        .by();
+    }
+    let mesh = inner.mesh();
+    let owner = mesh.as_ref().map(|m| m.same_owner(&node)).unwrap_or(true);
+    let mesh_owner = mesh
+        .as_ref()
+        .map(|m| m.mesh_owner_peer(&node))
+        .unwrap_or(true);
+    let person = mesh.as_ref().and_then(|m| m.person_of(&node));
     Caller {
         console: None,
         owner,
+        mesh_owner,
         local: false,
-        name: if owner {
+        name: if mesh_owner {
             owner_name(inner)
+        } else if let Some(p) = &person {
+            p.name.clone()
         } else {
             format!("the owner of {node}")
         },
         node,
-        person: None,
+        person,
         serial: None,
     }
     .by()
 }
 
 /// This node's owner on this node, with no console.
+/// On a node another person was certified for, that person, who isn't
+/// the mesh's owner.
 pub fn local(inner: &NodeInner) -> Caller {
+    let mesh = inner.mesh();
+    let person = mesh.as_ref().and_then(|m| m.my_person());
+    let mesh_owner = match (&mesh, &person) {
+        (Some(m), Some(p)) => m.is_mesh_owner(&p.id),
+        _ => true,
+    };
     Caller {
         console: None,
         owner: true,
+        mesh_owner,
         local: true,
         node: inner.node_name(),
-        name: owner_name(inner),
-        person: None,
-        serial: None,
+        name: match (&person, mesh_owner) {
+            (Some(p), false) => p.name.clone(),
+            _ => owner_name(inner),
+        },
+        person,
+        serial: mesh
+            .as_ref()
+            .and_then(|m| m.my_cert())
+            .and_then(|c| c.body())
+            .map(|b| b.serial),
     }
 }
 
@@ -126,18 +160,23 @@ pub fn local(inner: &NodeInner) -> Caller {
 pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
     let mesh = inner.mesh();
     let owner = mesh.as_ref().map(|m| m.same_owner(peer)).unwrap_or(true);
+    let mesh_owner = mesh
+        .as_ref()
+        .map(|m| m.mesh_owner_peer(peer))
+        .unwrap_or(true);
     let person = mesh.as_ref().and_then(|m| m.person_of(peer));
     let serial = mesh.as_ref().and_then(|m| m.serial_of(peer));
     Caller {
         console: console.then(|| peer.to_owned()),
         owner,
+        mesh_owner,
         local: false,
         node: if console {
             inner.node_name()
         } else {
             peer.to_owned()
         },
-        name: if owner {
+        name: if mesh_owner {
             owner_name(inner)
         } else if let Some(p) = &person {
             p.name.clone()
@@ -250,6 +289,7 @@ mod tests {
         let c = Caller {
             console: Some("console-x".into()),
             owner: false,
+            mesh_owner: false,
             local: false,
             node: "mac".into(),
             name: "Ana".into(),
@@ -268,6 +308,7 @@ mod tests {
         let c = Caller {
             console: Some("console-ana".into()),
             owner: false,
+            mesh_owner: false,
             local: false,
             node: "mac".into(),
             name: "x".into(),
@@ -281,7 +322,11 @@ mod tests {
         assert_eq!((b.person.as_str(), b.name.as_str()), ("p-ana", "Ana Ruiz"));
         assert_eq!(b.serial.as_deref(), Some("s1"));
         // The owner stays `owner`, whatever the certificate's id.
-        let o = Caller { owner: true, ..c };
+        let o = Caller {
+            owner: true,
+            mesh_owner: true,
+            ..c
+        };
         assert_eq!(o.by().person, "owner");
     }
 }
