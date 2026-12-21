@@ -1702,6 +1702,13 @@ export interface UsageRow {
   usage: SessionUsage;
   window: { cost_usd: number; turns: number };
 }
+/** Rows whose runtime reported usage. A node before v0.68.1 sends
+ *  `usage: null` for a session whose file it can't read yet (a new Codex
+ *  session before its first turn is written). */
+export function withUsage(rows: UsageRow[]): UsageRow[] {
+  return rows.filter((r) => r.usage != null && typeof r.usage === "object");
+}
+
 export interface NoticesPage {
   notices: Notice[];
   cursors: Record<string, number>;
@@ -2392,8 +2399,8 @@ export const api = {
   deleteHarnessDefault: (scope: string, harness: string) =>
     request<{ ok: boolean }>("/api/harness-defaults", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, harness }) }),
   fleetActivities: () => request<FleetActivityItem[]>("/api/activities"),
-  usage: (from: number) => request<UsageRow[]>(`/api/usage?from=${from}`),
-  agentUsage: (name: string) => request<UsageRow[]>(`/api/agents/${enc(name)}/usage`),
+  usage: (from: number) => request<UsageRow[]>(`/api/usage?from=${from}`).then(withUsage),
+  agentUsage: (name: string) => request<UsageRow[]>(`/api/agents/${enc(name)}/usage`).then(withUsage),
   notices: (since: string) => request<NoticesPage>(`/api/notices?since=${encodeURIComponent(since)}`),
   /** Web Push (CONSOLE_APP.md §5): subscribe/unsubscribe, a test. */
   pushSubscribe: (subscription: unknown, consoleName: string, kinds: string[], vapid?: { private_key: string; public_key: string }) =>

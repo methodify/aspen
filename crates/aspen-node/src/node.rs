@@ -776,6 +776,11 @@ pub fn usage_rows(
             continue;
         };
         let u = inner.store_for(row.harness).usage(&row.repo, sid);
+        // A session whose file isn't readable yet (a new Codex session
+        // before its first turn is written) has no usage to report.
+        if u.is_null() {
+            continue;
+        }
         let (win_cost, win_turns) = observed
             .iter()
             .find(|(a, _, _)| a == &row.name)
