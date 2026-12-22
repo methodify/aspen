@@ -38,7 +38,9 @@ interface PushNotice {
  *  switches before it navigates (profiles.ts followMeshLink). */
 function targetUrl(link: string | null | undefined, mesh: string | null | undefined): string {
   const scope = self.registration.scope;
-  const hosted = scope.endsWith("/aspen/");
+  // A node serves the console at its origin's root; a hosted build
+  // (GitHub Pages, a controller's /console/) lives under a path.
+  const hosted = new URL(scope).pathname !== "/";
   const path = link && link.startsWith("/") ? link : "/";
   if (!hosted) return new URL(path, scope).toString();
   const withMesh = mesh ? `${path}${path.includes("?") ? "&" : "?"}mesh=${encodeURIComponent(mesh)}` : path;

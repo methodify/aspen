@@ -517,6 +517,29 @@ switch is automatic (TLS.md §8): the console probes each node's
 advertised https URLs, fetches a console token over the sealed link, and
 routes direct while keeping the relay registered as the fallback.
 
+**Served by an organization's controller (w-2bb3).** The hosted build has
+a relative base, so the same files (`console.zip` in each release) run at
+GitHub Pages and at a controller's `/console/`. At start, the console asks
+for `.well-known/aspen-grove` one level above its own directory. A node
+and GitHub Pages answer 404 there, and nothing changes. When the document
+is there, the console works with the controller instead of `/attach`:
+
+1. To get a certificate, the console calls `GET <api>/session`. When the
+   person is signed out, it sends the browser to the controller's sign-in
+   page, with a `next` link back.
+2. It calls `POST <api>/cert/console` with a renewal request for a key of
+   its own. It keeps the organization's root, issuer statements, relays,
+   and revocation notice from that bundle only. It verifies its own
+   certificate and every node's against them (`ui/src/grove.ts`, the same
+   checks as `NodeCert::verify_with`).
+3. It registers with the organization's relay and picks a node: the last
+   one first, then each present node in turn until one names the same
+   person. When none does, it uses the first that answered.
+4. Past half its 24-hour life, the certificate renews at the controller,
+   never through a node's `renew`. When the relay rejects the console with
+   `removed` or `cert_expired`, it asks the controller once. After a
+   sign-out, that request goes to the sign-in page.
+
 ## 12. Big frames travel in pieces (v0.27.3)
 
 A relay caps a WebSocket message — Cloudflare's Durable Objects at

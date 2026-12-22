@@ -27,9 +27,11 @@ function gitSha(): string {
 
 // Hosted build (PROPOSALS-2026-09-D.md §3): the console as a static site
 // at methodify.github.io/aspen — served from a sub-path, hash-routed,
-// connecting to nodes and relays it is pointed at.
+// connecting to nodes and relays it is pointed at. The base is relative,
+// so the same build (console.zip) also runs at an organization
+// controller's /console/ (w-2bb3).
 const hosted = process.env.VITE_HOSTED === "1";
-const base = hosted ? "/aspen/" : "/";
+const base = hosted ? "./" : "/";
 const route = (p: string) => (hosted ? `${base}#${p}` : p);
 
 // Dev proxy: /api (REST + WebSocket) → the aspen node daemon.

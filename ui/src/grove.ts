@@ -1,0 +1,261 @@
+// The console served by an organization's controller (w-2bb3; the
+// controller's docs/SIGN_IN.md, "Consoles"). The page finds the controller
+// by asking for `.well-known/aspen-grove` one level above its own directory.
+// A node's console and GitHub Pages answer 404 there, and nothing here runs.
+// Signed in at the controller, the console takes a certificate from
+// `POST /cert/console` and reaches the organization's nodes through its
+// relay. Trust comes only from that bundle: the root, the issuer
+// statements, and the newest revocation notice.
+
+import { ed25519 } from "@noble/curves/ed25519";
+import { sha256 } from "@noble/hashes/sha2";
+import { hosted } from "./profiles";
+
+/** A signed document (aspen-wire `Signed`): the signature covers the
+ *  context string followed by the payload. */
+export interface Signed {
+  payload: string;
+  issuer: string;
+  sig: string;
+}
+
+/** The well-known document, as `aspen login` reads it (grove.rs
+ *  `WellKnown`), plus `sign_in`. */
+export interface WellKnown {
+  org: string;
+  name?: string;
+  api: string;
+  sign_in?: string;
+}
+
+/** What the console keeps from a controller: where it is, and the trust
+ *  material from its last bundle. */
+export interface OrgTrust {
+  id: string;
+  name: string;
+  api: string;
+  sign_in: string;
+  root_public: string;
+  issuers: Signed[];
+  relays: string[];
+  revocations?: Signed | null;
+}
+
+export interface Session {
+  person: { id: string; name: string; email?: string };
+  csrf: string;
+  org: { id: string; name: string };
+  sign_in: string;
+}
+
+/** A controller's refusal: `{"error": code, "message": text}`. */
+export class Refusal extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message || `the controller refused (${status}): ${code}`);
+  }
+}
+
+const te = new TextEncoder();
+export const CERT_V2_CTX = "aspen-cert-v2\0";
+const ISSUER_CTX = "aspen-issuer-v1\0";
+const CLOCK_SLACK = 300;
+
+function b64d(s: string): Uint8Array {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function hex(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+/** The id a document names when the root signs it: `root:` and the start
+ *  of the key's SHA-256. */
+export function rootId(rootPublic: string): string {
+  return `root:${hex(sha256(b64d(rootPublic))).slice(0, 16)}`;
+}
+
+function check(s: Signed, ctx: string, publicKey: Uint8Array): boolean {
+  try {
+    const p = b64d(s.payload);
+    const c = te.encode(ctx);
+    const msg = new Uint8Array(c.length + p.length);
+    msg.set(c);
+    msg.set(p, c.length);
+    return ed25519.verify(b64d(s.sig), msg, publicKey);
+  } catch {
+    return false;
+  }
+}
+
+function parse<T>(s: Signed): T | null {
+  try {
+    return JSON.parse(new TextDecoder().decode(b64d(s.payload))) as T;
+  } catch {
+    return null;
+  }
+}
+
+interface IssuerStatement {
+  id: string;
+  public: string;
+  alg: string;
+  uses: string[];
+  not_before: number;
+  not_after: number;
+}
+
+/** What an issuer key may sign, by context (aspen-wire `use_for`). */
+function useFor(ctx: string): string | null {
+  if (ctx === CERT_V2_CTX) return "cert";
+  if (ctx === "aspen-roles-v1\0") return "roles";
+  if (ctx === "aspen-revoke-v1\0") return "notice";
+  return null;
+}
+
+/** Verify and parse a document signed by the root, or by an issuer key a
+ *  root-signed statement vouches for, for this use, at `now`
+ *  (aspen-wire `Signed::open_with`). Null when it doesn't verify. */
+export function openWith<T>(s: Signed, ctx: string, rootPublic: string, issuers: Signed[], now: number): T | null {
+  const root = b64d(rootPublic);
+  if (s.issuer === rootId(rootPublic)) return check(s, ctx, root) ? parse<T>(s) : null;
+  const want = useFor(ctx);
+  if (!want) return null;
+  const st = issuers
+    .filter((i) => i.issuer === rootId(rootPublic) && check(i, ISSUER_CTX, root))
+    .map((i) => parse<IssuerStatement>(i))
+    .filter((i): i is IssuerStatement => !!i && i.id === s.issuer)
+    .sort((a, b) => b.not_after - a.not_after)[0];
+  if (!st) return null;
+  if (now + CLOCK_SLACK < st.not_before || now > st.not_after) return null;
+  if (!st.uses.includes(want) || st.alg !== "ed25519") return null;
+  return check(s, ctx, b64d(st.public)) ? parse<T>(s) : null;
+}
+
+/** The certificate fields this check reads (tunnel.ts `NodeCert`). */
+interface CertLike {
+  mesh: string;
+  node: string;
+  ed_public: string;
+  x_public: string;
+  v2?: Signed | null;
+  issuer_statement?: Signed | null;
+}
+
+interface Body {
+  v: number;
+  org: string;
+  kind: string;
+  name: string;
+  ed_public: string;
+  x_public: string;
+  person?: { id: string; name: string } | null;
+  not_before: number;
+  not_after: number;
+  serial: string;
+  issuer: string;
+}
+
+/** A version 2 certificate signed by an issuer the root vouches for
+ *  (aspen-wire `NodeCert::verify_with`): the body matches the
+ *  certificate, names its issuer, is of a kind with a person (or a
+ *  service without one), and stands now. */
+export function verifyIssued(c: CertLike, rootPublic: string, issuers: Signed[], now = Math.floor(Date.now() / 1000)): boolean {
+  if (!c.v2) return false;
+  const known = c.issuer_statement ? [...issuers, c.issuer_statement] : issuers;
+  const b = openWith<Body>(c.v2, CERT_V2_CTX, rootPublic, known, now);
+  if (!b) return false;
+  if (b.v !== 2 || b.org !== c.mesh || b.name !== c.node || b.ed_public !== c.ed_public || b.x_public !== c.x_public) return false;
+  if (b.issuer !== c.v2.issuer) return false;
+  const kindOk = ["node", "console", "workspace"].includes(b.kind) ? !!b.person : b.kind === "service" && !b.person;
+  if (!kindOk) return false;
+  return now + CLOCK_SLACK >= b.not_before && now <= b.not_after;
+}
+
+/** Whether a revocation notice names this certificate's serial or key. */
+export function revoked(c: CertLike, trust: OrgTrust, now = Math.floor(Date.now() / 1000)): boolean {
+  if (!trust.revocations) return false;
+  const n = openWith<{ mesh: string; revoked: string[] }>(trust.revocations, "aspen-revoke-v1\0", trust.root_public, trust.issuers, now);
+  if (!n || n.mesh !== trust.id) return false;
+  const serial = c.v2 ? parse<Body>(c.v2)?.serial : undefined;
+  const fp = hex(sha256(b64d(c.ed_public)));
+  return n.revoked.some((r) => r === serial || r === fp);
+}
+
+// ── the controller over http ────────────────────────────────────────────
+
+/** The controller serving this page, or null (a node's console, GitHub
+ *  Pages, or a build that isn't hosted). */
+export async function discover(): Promise<WellKnown | null> {
+  if (!hosted || typeof location === "undefined") return null;
+  try {
+    const r = await fetch(new URL("../.well-known/aspen-grove", location.href).toString(), { cache: "no-store", credentials: "same-origin" });
+    if (!r.ok) return null;
+    const w = (await r.json()) as WellKnown;
+    return typeof w?.org === "string" && typeof w?.api === "string" ? w : null;
+  } catch {
+    return null;
+  }
+}
+
+async function refusal(r: Response): Promise<Refusal> {
+  let code = "";
+  let message = "";
+  try {
+    const v = (await r.json()) as { error?: string; message?: string };
+    code = v.error ?? "";
+    message = v.message ?? "";
+  } catch {
+    // no body
+  }
+  return new Refusal(r.status, code, message);
+}
+
+/** The person signed in at the controller, or null when signed out. */
+export async function session(api: string): Promise<Session | null> {
+  const r = await fetch(`${api}/session`, { credentials: "include", cache: "no-store" });
+  if (r.status === 401) return null;
+  if (!r.ok) throw await refusal(r);
+  return (await r.json()) as Session;
+}
+
+/** The bundle `POST /cert/console` answers with. */
+export interface ConsoleBundle {
+  cert: CertLike & { root_public: string; root_sig: string };
+  issuers?: Signed[];
+  revocations?: Signed | null;
+  org: { id: string; name?: string; root_public: string };
+  relays?: string[];
+  renew_every?: number;
+}
+
+export async function certConsole(api: string, csrf: string, request: unknown): Promise<ConsoleBundle> {
+  const r = await fetch(`${api}/cert/console`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json", "x-csrf": csrf },
+    body: JSON.stringify({ request }),
+  });
+  if (!r.ok) throw await refusal(r);
+  return (await r.json()) as ConsoleBundle;
+}
+
+/** Where to sign in: the controller's page, sent back to this one after. */
+export function signInUrl(w: { api: string; sign_in?: string }): string {
+  const here = location.pathname + location.search + location.hash;
+  const path = w.sign_in || "/sign-in";
+  const base = /^https?:/.test(path) ? path : `${w.api}${path}`;
+  return `${base}${base.includes("?") ? "&" : "?"}next=${encodeURIComponent(here)}`;
+}
+
+/** A relay address for this page: `ws:` moves to `wss:` on an https page. */
+export function relayFor(url: string): string {
+  if (typeof location !== "undefined" && location.protocol === "https:" && url.startsWith("ws:")) return `wss:${url.slice(3)}`;
+  return url;
+}

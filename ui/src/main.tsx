@@ -8,6 +8,7 @@ import { tunnel } from "./tunnel";
 import { pwa } from "./pwa";
 import { followMeshLink, onProfilesChange, switchGeneration } from "./profiles";
 import { peek } from "./peek";
+import * as orgConsole from "./orgConsole";
 
 // A notification tapped while another mesh is active: switch first
 // (docs/PROPOSALS-2026-09-F.md §2.5).
@@ -16,9 +17,13 @@ window.addEventListener("hashchange", followMeshLink);
 
 // Attached through a relay (docs/RELAY.md §11)? Bring the tunnel up
 // before the first request; requests await it.
-if (tunnel.enabled) void tunnel.start().catch(() => {});
-pwa.start();
-peek.start();
+function startTunnel() {
+  // start() reads the saved configuration again: the controller's step
+  // may have just written it. It does nothing when the tunnel is off.
+  void tunnel.start().catch(() => {});
+  pwa.start();
+  peek.start();
+}
 
 /** The app, remounted on a mesh switch (profiles.ts switchGeneration):
  *  every poll and every piece of React state starts over against the
@@ -63,12 +68,36 @@ class Boundary extends Component<{ children: ReactNode }, { error: Error | null 
 // so routes live in the hash. Served by a node: real paths.
 const Router = __ASPEN_HOSTED__ ? HashRouter : BrowserRouter;
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <Boundary>
-      <Router>
-        <Root />
-      </Router>
-    </Boundary>
-  </StrictMode>,
-);
+function render(content: ReactNode = <Root />) {
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <Boundary>
+        <Router>{content}</Router>
+      </Boundary>
+    </StrictMode>,
+  );
+}
+
+// Served by an organization's controller (w-2bb3)? Take a certificate
+// from it first, so the tunnel starts with the organization's relay.
+if (__ASPEN_HOSTED__) {
+  orgConsole
+    .start()
+    .then(() => {
+      startTunnel();
+      render();
+    })
+    .catch((e: unknown) => {
+      const why = e instanceof Error ? e.message : String(e);
+      render(
+        <div style={{ padding: 24, fontFamily: "system-ui, sans-serif" }}>
+          <h2 style={{ margin: "0 0 8px" }}>The console couldn't get a certificate from the organization's controller</h2>
+          <pre style={{ whiteSpace: "pre-wrap", opacity: 0.8 }}>{why}</pre>
+          <button onClick={() => window.location.reload()}>try again</button>
+        </div>,
+      );
+    });
+} else {
+  startTunnel();
+  render();
+}

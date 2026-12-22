@@ -18,6 +18,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { scoped } from "./profiles";
 import { safeDecode } from "./util";
+import { verifyIssued, revoked, type OrgTrust, type Signed } from "./grove";
 
 export interface NodeCert {
   mesh: string;
@@ -28,6 +29,9 @@ export interface NodeCert {
   root_sig: string;
   /** Version 2 (PROPOSALS-2026-12-I Part 2 §5.4): the root-signed body. */
   v2?: { payload: string; issuer: string; sig: string } | null;
+  /** An organization's certificate carries the statement of the issuer
+   *  key that signed it. */
+  issuer_statement?: Signed | null;
 }
 
 /** The parts of a version 2 body the console reads. */
@@ -50,12 +54,17 @@ export interface ConsoleIdentity {
   known?: Record<string, NodeCert>;
   /** The relay from the join bundle, if any. */
   relay?: string | null;
+  /** Set when an organization's controller issued the certificate
+   *  (grove.ts): the trust material from its last bundle. */
+  org?: OrgTrust | null;
 }
 
 export interface TunnelConfig {
   enabled: boolean;
   relay: string;
   node: string;
+  /** Pick the node: the person's own first (an organization's console). */
+  auto?: boolean;
 }
 
 const ID_KEY = "aspen.console.identity";
@@ -183,6 +192,14 @@ export function verifyCert(c: NodeCert, rootPublic: string): boolean {
   }
 }
 
+/** Whether this identity trusts `c`: signed by an issuer of its
+ *  organization and not revoked, or (a personal mesh) by the root its own
+ *  certificate names. */
+export function trusts(id: ConsoleIdentity, c: NodeCert): boolean {
+  if (id.org) return c.mesh === id.org.id && verifyIssued(c, id.org.root_public, id.org.issuers) && !revoked(c, id.org);
+  return !!id.cert && verifyCert(c, id.cert.root_public);
+}
+
 /** The version 2 body of a certificate, unverified (the node verifies
  *  every certificate it is shown); null for version 1. */
 export function certBody(c: NodeCert | null | undefined): CertBody | null {
@@ -208,8 +225,8 @@ export function wantsRenewal(c: NodeCert | null | undefined, nowSecs = Date.now(
 /** A renewal request: proves possession with the console's own key and
  *  names its record (mesh, name, keys), so an expired certificate renews
  *  too. A version 1 certificate rides along for the root's first record. */
-export function renewRequest(id: ConsoleIdentity, nowSecs = Math.floor(Date.now() / 1000)) {
-  const mesh = id.cert!.mesh;
+export function renewRequest(id: ConsoleIdentity, nowSecs = Math.floor(Date.now() / 1000), forMesh?: string) {
+  const mesh = forMesh ?? id.cert?.mesh ?? id.org?.id ?? "";
   const at = new Uint8Array(8);
   new DataView(at.buffer).setBigUint64(0, BigInt(nowSecs));
   const bytes = cat(te.encode("aspen-renew-v1\0"), te.encode(mesh), Z, te.encode(id.node), Z, b64d(id.ed_public), b64d(id.x_public), at);
@@ -329,6 +346,9 @@ export class Tunnel {
   private pingTimer = 0;
   private retryTimer = 0;
   private stopped = true;
+  /** Asking the controller for a new certificate: the close that follows
+   *  a rejection doesn't redial. */
+  private stoppedForOrg = false;
   // One relay connection per identity across a browser profile's tabs
   // (RELAY.md §8, C-1): the relay keeps one socket per console name, so
   // tabs elect a leader with the Web Locks API — the lock's holder dials
@@ -360,8 +380,16 @@ export class Tunnel {
   persist = true;
 
   get enabled(): boolean {
-    return this.config.enabled && !!this.config.relay && !!this.config.node;
+    return this.config.enabled && !!this.config.relay && (!!this.config.node || !!this.config.auto);
   }
+  /** Asks the organization's controller for a new certificate (set by
+   *  orgConsole.ts): the identity holding it, or null if none came. */
+  orgRenew: (() => Promise<ConsoleIdentity | null>) | null = null;
+  /** Asked the controller since the last link came up. */
+  private orgAsked = false;
+  /** Picking a node: the ones tried, the first that isn't the person's
+   *  own (used when none is), and whether the pick is made. */
+  private pick: { tried: string[]; fallback: string | null; settled: boolean; timer: number } | null = null;
   private frags = new Map<string, { n: number; pieces: (string | null)[]; at: number }>();
   /** Put a fragmented frame back together; null until every piece is in. */
   private reassemble(data: string): string | null {
@@ -763,6 +791,9 @@ export class Tunnel {
 
   stop(): void {
     this.stopped = true;
+    this.stoppedForOrg = false;
+    if (this.pick) window.clearTimeout(this.pick.timer);
+    this.pick = null;
     this.stopProbing();
     if (this.role === "leader") this.post({ t: "leader_gone" });
     else if (this.role === "follower") this.post({ t: "bye", from: this.tabId });
@@ -838,13 +869,39 @@ export class Tunnel {
         }
         const t = f["t"];
         if (t === "rejected") {
+          const code = typeof f["code"] === "string" ? f["code"] : "";
           this.set("down", `relay rejected: ${String(f["reason"] ?? "")}`);
+          // An organization's console asks its controller once: a removed
+          // or expired certificate is replaced while the person is
+          // signed in, and otherwise the controller sends them to sign in.
+          if (id.org && this.orgRenew && !this.orgAsked && (code === "removed" || code === "cert_expired")) {
+            this.orgAsked = true;
+            this.stoppedForOrg = true;
+            ws.close();
+            void this.orgRenew()
+              .then((next) => {
+                this.stoppedForOrg = false;
+                if (!next || this.stopped) return;
+                this.id = next;
+                this.connect();
+              })
+              .catch((e: unknown) => {
+                this.stoppedForOrg = false;
+                this.set("down", e instanceof Error ? e.message : String(e));
+              });
+            return;
+          }
           ws.close();
           return;
         }
         if (t === "welcome") {
           this.present = (f["peers"] as string[]) ?? [];
           this.set("registered");
+          if (this.config.auto) {
+            phase = "hello";
+            this.startPick();
+            return;
+          }
           if (!this.present.includes(this.config.node)) {
             this.set("registered", `${this.config.node} is not on this relay right now (present: ${this.present.join(", ") || "nobody"}); waiting`);
             phase = "hello";
@@ -858,7 +915,8 @@ export class Tunnel {
           const node = String(f["node"]);
           if (f["online"]) {
             if (!this.present.includes(node)) this.present.push(node);
-            if (node === this.config.node && phase === "hello" && !this.target) this.sendHello();
+            if (this.config.auto && phase === "hello" && !this.target && !this.pick) this.startPick();
+            else if (node === this.config.node && phase === "hello" && !this.target && !this.pick) this.sendHello();
           } else {
             this.present = this.present.filter((p) => p !== node);
             // Gone mid-handshake counts too: a link left in "auth" kept its
@@ -892,10 +950,24 @@ export class Tunnel {
           if (phase === "hello") {
             const h = JSON.parse(data) as { hello: NodeCert; nonce: string; certs?: NodeCert[] };
             const offered = [h.hello, ...(h.certs ?? [])];
-            const theirs = offered.find((c) => c.mesh === cert.mesh && verifyCert(c, cert.root_public));
+            const theirs = offered.find((c) => c.mesh === cert.mesh && trusts(id, c));
             if (!theirs) {
+              if (this.pick && !this.pick.settled) {
+                this.nextPick();
+                return;
+              }
               this.set("down", `${from} presented no cert for mesh ${cert.mesh}`);
               return;
+            }
+            // Picking: the person's own node, else the first that answered.
+            if (this.pick && !this.pick.settled) {
+              const mine = certBody(cert)?.person?.id;
+              if (!mine || certBody(theirs)?.person?.id !== mine) {
+                this.pick.fallback ??= from;
+                this.nextPick();
+                return;
+              }
+              this.settlePick();
             }
             this.target = theirs;
             id.known = { ...(id.known ?? {}), [theirs.node]: theirs };
@@ -911,7 +983,7 @@ export class Tunnel {
             const m = JSON.parse(data) as { t: string; cert?: NodeCert; reason?: string };
             if (m.t === "renewed" && m.cert) {
               const c = m.cert;
-              if (c.node === id.node && c.ed_public === id.ed_public && c.x_public === id.x_public && verifyCert(c, cert.root_public)) {
+              if (c.node === id.node && c.ed_public === id.ed_public && c.x_public === id.x_public && trusts(id, c)) {
                 id.cert = c;
                 this.id = id;
                 saveIdentity(id);
@@ -941,6 +1013,7 @@ export class Tunnel {
           if (phase === "auth") {
             if (payload["t"] === "auth" && payload["nonce"] === this.myNonce) {
               phase = "up";
+              this.orgAsked = false;
               this.set("up");
               this.readyResolve?.();
               // Direct paths (T-5): learn and probe once linked.
@@ -978,7 +1051,7 @@ export class Tunnel {
       if (this.ws !== ws) return;
       window.clearInterval(this.pingTimer);
       this.dropLink();
-      if (this.stopped) return;
+      if (this.stopped || this.stoppedForOrg) return;
       // The relay keeps one socket per console name: a newer registration
       // of this identity — another tab, the installed app beside a tab,
       // a second device sharing the profile — closes this one as
@@ -1007,10 +1080,53 @@ export class Tunnel {
       nonce: this.myNonce,
       proto: 1,
       certs: [],
-      ...(wantsRenewal(this.id.cert) ? { renew: renewRequest(this.id) } : {}),
+      // An organization's console renews at its controller: a node knows
+      // only its own mesh's root.
+      ...(!this.id.org && wantsRenewal(this.id.cert) ? { renew: renewRequest(this.id) } : {}),
     };
     this.ws.send(JSON.stringify({ t: "route", to: this.config.node, data: JSON.stringify(hello) }));
     this.set("linking");
+  }
+
+  /** Pick a node (an organization's console): the last one first, then
+   *  each present node in turn until one is the person's own. */
+  private startPick() {
+    if (this.pick) window.clearTimeout(this.pick.timer);
+    this.pick = { tried: [], fallback: null, settled: false, timer: 0 };
+    this.nextPick();
+  }
+  private nextPick() {
+    const p = this.pick;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    const nodes = this.present.filter((n) => !n.startsWith("console-") && !p.tried.includes(n));
+    nodes.sort((a, b) => Number(b === this.config.node) - Number(a === this.config.node));
+    const next = nodes[0];
+    if (next) {
+      p.tried.push(next);
+      this.config = { ...this.config, node: next };
+      this.sendHello();
+      // A node that doesn't answer doesn't hold the pick up.
+      p.timer = window.setTimeout(() => {
+        if (this.pick === p && !p.settled && !this.target) this.nextPick();
+      }, 6000);
+      return;
+    }
+    if (p.fallback) {
+      this.config = { ...this.config, node: p.fallback };
+      this.settlePick();
+      this.sendHello();
+      return;
+    }
+    this.pick = null;
+    this.set("registered", "no node of the organization is on its relay right now; waiting");
+  }
+  private settlePick() {
+    if (!this.pick) return;
+    window.clearTimeout(this.pick.timer);
+    this.pick.settled = true;
+    if (this.persist) saveConfig(this.config);
+    this.emit();
   }
 
   private dropLink() {
