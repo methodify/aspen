@@ -1063,6 +1063,12 @@ fn additive_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Is Litestream copying this node's `bus.db` (`ASPEN_LITESTREAM` set to
+/// anything but empty or `0`)? Then it, not SQLite, checkpoints the WAL.
+fn litestream() -> bool {
+    std::env::var("ASPEN_LITESTREAM").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
 /// Fleet event rows kept (History); older ones are pruned on insert.
 const EVENTS_KEEP: i64 = 50_000;
 
@@ -1080,6 +1086,12 @@ impl BusStore {
         // WAL + NORMAL: durable across a crash, no fsync per insert (the
         // pump records an event per tool call).
         conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // Beside Litestream (`ASPEN_LITESTREAM=1`), no automatic
+        // checkpoints: Litestream makes them, and one of ours would make it
+        // take a fresh snapshot. Otherwise SQLite's default (1000 pages).
+        if litestream() {
+            conn.pragma_update(None, "wal_autocheckpoint", 0)?;
+        }
         let found: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if found != 0 && found != SCHEMA_VERSION {
             anyhow::bail!(
@@ -2277,8 +2289,14 @@ impl BusStore {
     ) -> Result<Notice> {
         let conn = self.conn.lock().unwrap();
         let ts = now_epoch();
+        // The id starts from the clock in milliseconds, not the last id: a
+        // store restored from a copy a moment old (Litestream) would hand
+        // out the lost ids again, and a console whose cursor had passed
+        // them would skip that many new notices.
         conn.execute(
-            "INSERT INTO notices(ts, agent, kind, title, body, link, person) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO notices(id, ts, agent, kind, title, body, link, person)
+             VALUES(MAX(CAST(?1 * 1000 AS INTEGER), COALESCE((SELECT MAX(id) FROM notices), 0) + 1),
+                    ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![ts, agent, kind, title, body, link, person],
         )?;
         let id = conn.last_insert_rowid();
@@ -4982,6 +5000,26 @@ mod queue_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restored_store_never_hands_out_a_lost_notice_id_again() {
+        let st = BusStore::open_in_memory().unwrap();
+        let a = st.add_notice("x", "k", "a", None, None, None).unwrap();
+        let b = st.add_notice("x", "k", "b", None, None, None).unwrap();
+        assert!(b.id > a.id);
+        // A copy a moment old: the newest notice is gone, and a console's
+        // cursor stands at it.
+        st.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM notices WHERE id=?1", params![b.id])
+            .unwrap();
+        // A restart takes longer than this; the clock has moved on.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let c = st.add_notice("x", "k", "c", None, None, None).unwrap();
+        assert!(c.id > b.id, "{} after {}", c.id, b.id);
+        assert_eq!(st.notices_since(b.id, 10).unwrap().len(), 1);
+    }
 
     #[test]
     fn send_pending_deliver_ingest_roundtrip() {

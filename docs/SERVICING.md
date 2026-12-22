@@ -391,6 +391,28 @@ updater's restart go through the supervisor instead of signalling and
 re-spawning. The unit's `KillMode=process` is what lets the updater the
 daemon launched outlive it. Details in AUTOSTART.md §3.
 
+## Beside Litestream (w-65ab)
+
+A node in a container can keep its databases on local disk and have
+[Litestream](https://litestream.io) copy them to object storage, restoring
+at start. A restored copy can be about a second old (aspen-grove's
+`docs/STORAGE_TEST.md` measured 0.84 s).
+
+- **Which files.** Only `<data>/bus.db` needs copying. `index.db` is the
+  search index, rebuilt when it's missing. Keys, certificates, settings,
+  and folders are plain files, which Litestream doesn't copy; keep them on
+  a persistent volume.
+- **Checkpoints.** To leave checkpoints to Litestream, set
+  `ASPEN_LITESTREAM=1` in the node's environment. The node then sets
+  `wal_autocheckpoint = 0` on `bus.db`. Without Litestream, leave it unset:
+  with no checkpoints the WAL grows without limit.
+- **Notice ids.** A notice's id starts from the clock in milliseconds, so
+  a restored store never hands out an id it lost again, and a console's
+  cursor past the lost ids still sees every new notice.
+- **What a restore loses.** Mesh-wide rows come back from peers. Bus
+  messages the node had acknowledged in that second, and its own events,
+  are lost.
+
 ## Local development cycle (2026-09-06)
 
 Releases are for the fleet; day-to-day work on a node runs from its own
