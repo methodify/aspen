@@ -49,7 +49,7 @@ pub struct Controller {
     /// The code behind `stopped`, so the console can word it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_code: Option<String>,
-    /// A development controller, whose sign-in checks nothing.
+    /// A development controller: its root key is a development one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev: bool,
 }

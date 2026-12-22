@@ -227,7 +227,7 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
           <div key={m.mesh} className="mesh-row" style={{ flexWrap: "wrap" }}>
             <span className="mono" style={{ color: "var(--text-hi)" }}>{c.name || m.mesh}</span>
             <span className="chip mono" title={`${node} joined with aspen login. Its peers there may do what their roles allow.`}>organization</span>
-            {c.dev && <span className="chip mono" style={gate} title="A development controller: its sign-in checks nothing.">development</span>}
+            {c.dev && <span className="chip mono" style={gate} title="A development controller: it signs certificates with a development key. Use it only for testing.">development</span>}
             {c.needs_sign_in ? (
               <span className="chip mono" style={gate} title={c.needs_sign_in}>needs sign-in</span>
             ) : c.stopped ? (

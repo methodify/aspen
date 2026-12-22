@@ -346,7 +346,7 @@ aspen login https://grove.example.com
    from then on. The https certificate of the address is what this first
    contact trusts. Plain http is accepted only for a loopback address (a rig
    controller). When the controller says it's a development controller, the
-   node says so: its sign-in checks nothing.
+   node says so: it signs certificates with a development key.
 2. The node sends a request signed with its own key (`/device/start`) and
    prints an address, a code, and the fingerprint of its key: the first 16
    bytes of the key's SHA-256, as hex in groups of four. The node computes

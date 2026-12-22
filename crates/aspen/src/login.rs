@@ -67,7 +67,7 @@ pub fn login(
         grove::fingerprint(&wk.root.public)
     );
     if wk.dev {
-        println!("This is a development controller: its sign-in checks nothing. Use it only for testing.");
+        println!("This is a development controller: it signs certificates with a development key. Use it only for testing.");
     }
 
     // This node's identity: the same keys and name in every mesh.
