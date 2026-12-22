@@ -43,6 +43,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-21: peers say what they answer, file links that work (v0.70.0)
+
+- **Peers say what they answer** (Proposal L, docs/MESHES.md §4): each node lists the groups of calls it answers, and fan-outs ask only nodes that list the call's group. A service node leaves out agents, mail, repos, and plugins; a console answers nothing. A call to a node that doesn't answer it fails at once instead of waiting out the timeout. Mesh → Machines shows what each node answers.
+- **Fix:** a WSL node opens the Windows paths its agents name, such as `C:\localdata\tmp\file.png`.
+- **Fix:** a link to a project's file opens it, wherever the agent named it from, and the file view links to the file in the project's files.
+
 ## Shipped — 2026-12-21: project-scoped replication, organizations, streamed search (v0.69.0)
 
 - **Project-scoped replication** (Proposal J, J1–J6, docs/MESHES.md): a project and its files sync only to the nodes of the people on it, by blob as well as by record. Removing someone stops sync within one roster and applies the project's `on_removal`. Each person has their own desk. Agents' transcripts replicate to the project's home node, where only their person can read them. A project belongs to one mesh, so personal and organization projects never cross. A `service` node holds a project for its team and is never trusted on merge. Adding people and granting roles wait until every node runs project sync.
