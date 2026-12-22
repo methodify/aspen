@@ -35,6 +35,11 @@ export function viewPath(base: string, name: string, path: string): string {
   return base.startsWith("/project/") ? `${base}/view?path=${enc(path)}` : `/view/${enc(name)}?path=${enc(path)}`;
 }
 
+/** The agent's Files page with the folder `dir` open. */
+export function folderPath(base: string, dir: string): string {
+  return `${base}/files?dir=${enc(dir)}`;
+}
+
 // ------------------------------------------------------------ homes
 
 let cache: { at: number; boards: Promise<Board[]> } | null = null;

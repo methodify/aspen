@@ -5,8 +5,8 @@
 // anything else as a download.
 
 import { useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { AgentTrail, useAgentBase, viewPath } from "../agentRoutes";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { AgentTrail, folderPath, useAgentBase, viewPath } from "../agentRoutes";
 import { api, ApiError, type FileStat } from "../api";
 import { ErrorBar, relTime } from "../components";
 import { linkifyPaths } from "../pathLinks";
@@ -60,7 +60,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   // browser like Safari refuses them after a fetch); up to the size a
   // copy carries.
   useEffect(() => {
-    if (!stat?.exists || (stat.size ?? 0) > 8 * 1024 * 1024) return;
+    if (!stat?.exists || stat.is_dir || (stat.size ?? 0) > 8 * 1024 * 1024) return;
     void prepareFile(fileRef(), stat.size ?? null, name).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stat?.path, stat?.mtime]);
@@ -133,6 +133,8 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
           setErr(`no such file on ${node ?? "this node"}: ${path}`);
           return;
         }
+        // A folder has nothing to read here: Files opens it (below).
+        if (st.is_dir) return;
         const k = kindOf(st.media_type ?? "", st.name ?? "");
         if (k === "markdown" || k === "text" || k === "json") {
           if ((st.size ?? 0) > 4 * 1024 * 1024) {
@@ -165,6 +167,12 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
     if (loading) return <div className="dim">loading from {node ?? "this node"}…</div>;
     if (err) return null;
     if (!stat || !stat.exists) return null;
+    if (stat.is_dir)
+      return (
+        <div className="dim">
+          This is a folder. <Link to={folderPath(base, stat.path)}>Open it in Files</Link>
+        </div>
+      );
     switch (kind) {
       case "image":
         return (
@@ -205,6 +213,11 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
     }
   })();
 
+  // An agent often names a folder, and its link can't tell: go to Files, in
+  // place of this page, so Back returns to the conversation. A pane on a
+  // desk stays, with a link.
+  if (stat?.is_dir && !embedded) return <Navigate to={folderPath(base, stat.path)} replace />;
+
   return (
     <div className={embedded ? "view-page view-embedded" : "view-page"}>
       <div className="view-head">
@@ -217,12 +230,12 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         {stat?.exists && (
           <span className="mono-meta">
             {node ? `on ${node} · ` : ""}
-            {stat.media_type} · {fmtBytes(stat.size ?? 0)}
+            {stat.is_dir ? "folder" : `${stat.media_type} · ${fmtBytes(stat.size ?? 0)}`}
             {stat.mtime ? ` · ${relTime(stat.mtime)} ago` : ""}
           </span>
         )}
         <span style={{ flex: 1 }} />
-        {hasModes(kind) && (
+        {hasModes(kind) && !stat?.is_dir && (
           <span className="seg">
             <button className={mode === "rendered" ? "on" : ""} onClick={() => setMode("rendered")}>
               {kind === "json" ? "pretty" : "rendered"}
@@ -232,7 +245,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
             </button>
           </span>
         )}
-        {stat?.exists && (
+        {stat?.exists && !stat.is_dir && (
           <>
             <a className="btn sm" href={rawLink} target="_blank" rel="noreferrer" title={viaTunnel ? "opens the copy this console fetched through the relay" : undefined}>
               raw ↗

@@ -2301,7 +2301,7 @@ export type OthersGet = "copy" | "fresh" | "merge";
 async function blobAt(p: string): Promise<Blob> {
   if (tunnel.enabled) {
     const r = await tunnel.http("GET", p);
-    if (r.status < 200 || r.status >= 300) throw new ApiError(r.status, r.body ?? `${r.status}`);
+    if (r.status < 200 || r.status >= 300) return finish<Blob>(r.status, "", r.body ?? "");
     const type = r.content_type ?? "application/octet-stream";
     if (r.body_b64) {
       const bin = atob(r.body_b64);
@@ -2315,7 +2315,7 @@ async function blobAt(p: string): Promise<Blob> {
   const headers = new Headers();
   if (token) headers.set("X-Aspen-Token", token);
   const res = await fetch(`${apiBase()}${p}`, { headers });
-  if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+  if (!res.ok) return finish<Blob>(res.status, res.statusText, await res.text());
   return res.blob();
 }
 
@@ -2585,27 +2585,7 @@ export const api = {
   /** The file's bytes (viewer), as a Blob with its media type — through
    *  the tunnel when attached (a plain fetch would leave for whatever
    *  origin served this page), else straight from the node. */
-  fileBlob: async (name: string, path: string): Promise<Blob> => {
-    const p = `/api/agents/${enc(name)}/file?path=${enc(path)}`;
-    if (tunnel.enabled) {
-      const r = await tunnel.http("GET", p);
-      if (r.status < 200 || r.status >= 300) throw new ApiError(r.status, r.body ?? `${r.status}`);
-      const type = r.content_type ?? "application/octet-stream";
-      if (r.body_b64) {
-        const bin = atob(r.body_b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        return new Blob([bytes], { type });
-      }
-      return new Blob([r.body ?? ""], { type });
-    }
-    const token = nodeToken();
-    const headers = new Headers();
-    if (token) headers.set("X-Aspen-Token", token);
-    const res = await fetch(`${apiBase()}${p}`, { headers });
-    if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
-    return res.blob();
-  },
+  fileBlob: (name: string, path: string): Promise<Blob> => blobAt(`/api/agents/${enc(name)}/file?path=${enc(path)}`),
   /** The file's text (viewer). */
   fileText: async (name: string, path: string): Promise<string> => {
     const b = await api.fileBlob(name, path);
