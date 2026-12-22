@@ -895,6 +895,9 @@ impl MeshState {
                 if let Some(n) = &disk.revocations {
                     let _ = cfg.take_notice(n);
                 }
+                for r in disk.roles.values() {
+                    let _ = cfg.take_roles(r);
+                }
                 for r in &disk.relays {
                     cfg.add_relay(r);
                 }
@@ -1902,7 +1905,9 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         // Issuer statements, so a document signed by an issuer key verifies
         // on a node that hasn't seen that issuer before.
         "issuers": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().issuers.clone()).filter(|v| !v.is_empty()) } else { None },
-        "cert": if for_primary { inner.mesh().and_then(|m| m.my_cert()) } else { None },
+        // This node's certificate in that mesh: a renewal in an
+        // organization joined beside the personal mesh reaches its peers too.
+        "cert": inner.mesh().and_then(|m| m.cert_for(&target)),
     })
 }
 
@@ -2053,14 +2058,24 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
     {
         let cur = mesh.peer_cert(peer);
         let newer = cert.node == peer
-            && cur
-                .as_ref()
-                .is_some_and(|c| c.ed_public == cert.ed_public && c.x_public == cert.x_public)
+            && cur.as_ref().is_some_and(|c| {
+                c.mesh == cert.mesh && c.ed_public == cert.ed_public && c.x_public == cert.x_public
+            })
             && cur.as_ref().map(|c| (&c.root_sig, &c.v2)) != Some((&cert.root_sig, &cert.v2))
             && mesh.admits(&cert).is_ok();
         if newer {
             {
                 let mut cfg = mesh.config.write().unwrap();
+                if cfg.mesh == cert.mesh {
+                    if let Some(p) = cfg.peers.iter_mut().find(|p| p.cert.node == peer) {
+                        p.cert = cert.clone();
+                    }
+                }
+            }
+            for cfg in mesh.extra.write().unwrap().iter_mut() {
+                if cfg.mesh != cert.mesh {
+                    continue;
+                }
                 if let Some(p) = cfg.peers.iter_mut().find(|p| p.cert.node == peer) {
                     p.cert = cert.clone();
                 }
@@ -2207,6 +2222,75 @@ pub fn take_notice_in(
     trust_sweep(inner);
     broadcast_roster(inner);
     Ok(true)
+}
+
+/// Keep the newer of `lists` for `org` (the primary mesh or one more
+/// membership), each verified against that mesh's root and issuers,
+/// written to its file. Then make records for projects that now name this
+/// node, apply removals, and spread the lists. Returns how many were newer.
+pub fn take_roles_in(
+    inner: &Arc<NodeInner>,
+    org: &str,
+    lists: &[aspen_wire::identity::Signed],
+) -> usize {
+    let Some(mesh) = inner.mesh() else {
+        return 0;
+    };
+    let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
+    let mut took = 0;
+    let primary = mesh.mesh_name() == org;
+    {
+        let mut take = |c: &mut crate::mesh::MeshConfig| {
+            for s in lists {
+                match c.take_roles(s) {
+                    Ok(true) => took += 1,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(mesh = %org, error = %e, "ignoring a role list that doesn't verify")
+                    }
+                }
+            }
+        };
+        if primary {
+            take(&mut mesh.config.write().unwrap());
+        } else if let Some(c) = mesh
+            .extra
+            .write()
+            .unwrap()
+            .iter_mut()
+            .find(|c| c.mesh == org)
+        {
+            take(c);
+        }
+    }
+    if took == 0 {
+        return 0;
+    }
+    if let Some(f) = &files {
+        let saved = if primary {
+            f.load_mesh().ok().flatten().map(|mut disk| {
+                disk.roles = mesh.config.read().unwrap().roles.clone();
+                f.save_mesh(&disk)
+            })
+        } else {
+            let c = mesh
+                .extra
+                .read()
+                .unwrap()
+                .iter()
+                .find(|c| c.mesh == org)
+                .cloned();
+            c.map(|c| f.save_extra_mesh(&c))
+        };
+        if let Some(Err(e)) = saved {
+            tracing::warn!(mesh = %org, error = %e, "could not keep the role lists");
+        }
+    }
+    tracing::info!(mesh = %org, lists = took, "took newer role lists");
+    let inner2 = inner.clone();
+    tokio::task::spawn_blocking(move || crate::holders::apply_removals(&inner2));
+    broadcast_roster(inner);
+    took
 }
 
 pub fn trust_sweep(inner: &Arc<NodeInner>) {

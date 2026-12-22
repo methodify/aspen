@@ -280,7 +280,59 @@ fn default_removal(inner: &NodeInner, mesh: &str) -> String {
 /// (the holder tests); the copy is hidden or deleted and the owner told.
 /// A hidden project whose list names this node again comes back. Returns
 /// how many projects changed.
+/// Make a record for each project an organization's role list names this
+/// node in (its person in any role, or this node as `service`) that this
+/// node has no record of. In an organization no machine speaks for the
+/// mesh's owner, so a record new to a node can't come from a peer's
+/// roster; the signed list is what says the project exists. Returns how
+/// many it made.
+pub fn adopt_listed(inner: &Arc<NodeInner>) -> usize {
+    let Some(mesh) = inner.mesh() else {
+        return 0;
+    };
+    let now = crate::mesh::now_secs();
+    let mut n = 0;
+    for cfg in mesh.configs() {
+        if cfg.controller.is_none() {
+            continue;
+        }
+        let who = me(inner, &cfg.mesh);
+        for s in cfg.roles.values() {
+            let Some(list) = s.peek::<RoleList>() else {
+                continue;
+            };
+            if list.org != cfg.mesh || now > list.not_after || !holds(Some(&list), None, &who) {
+                continue;
+            }
+            if crate::boards::find(inner, &list.project).is_some_and(|b| !b.deleted) {
+                continue;
+            }
+            let name = list
+                .settings
+                .other
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&list.project)
+                .to_owned();
+            let b = crate::boards::listed_board(&list.project, &name, &cfg.mesh);
+            match crate::boards::upsert_and_notify(inner, &b) {
+                Ok(_) => {
+                    tracing::info!(project = %list.project, name = %name, mesh = %cfg.mesh, "on a project of the organization's: made its record from the role list");
+                    n += 1;
+                }
+                Err(e) => {
+                    tracing::warn!(project = %list.project, error = %e, "couldn't make a project's record from its role list")
+                }
+            }
+        }
+    }
+    n
+}
+
 pub fn apply_removals(inner: &Arc<NodeInner>) -> usize {
+    let adopted = adopt_listed(inner);
     let t = Projects::load(inner);
     let removed: HashMap<String, crate::store::RemovedProject> = inner
         .store
@@ -356,10 +408,10 @@ pub fn apply_removals(inner: &Arc<NodeInner>) -> usize {
         }
     }
     prune_desks(inner, &t);
-    if n > 0 {
+    if n > 0 || adopted > 0 {
         crate::federation::broadcast_roster(inner);
     }
-    n
+    n + adopted
 }
 
 /// Remove a copy of a project with no role list that this node doesn't

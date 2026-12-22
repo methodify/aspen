@@ -221,6 +221,17 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     Ok(changed)
 }
 
+/// A project record made from an organization's signed role list
+/// (holders::adopt_listed): its id, name, and mesh, the rest to come from
+/// the project's other holders.
+pub fn listed_board(id: &str, name: &str, mesh: &str) -> Board {
+    let mut b = empty_board(id);
+    b.name = name.to_owned();
+    b.mesh = Some(mesh.to_owned());
+    b.updated_at = crate::store::now_epoch();
+    b
+}
+
 fn empty_board(id: &str) -> Board {
     serde_json::from_value(json!({ "id": id, "name": "", "updated_at": 0.0 }))
         .expect("an empty board")

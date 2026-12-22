@@ -113,6 +113,10 @@ pub struct Bundle {
     /// The organization's newest revocation notice, signed by an issuer.
     #[serde(default)]
     pub revocations: Option<Signed>,
+    /// The newest role list of each project this machine's person is on,
+    /// or was removed from in the last 7 days.
+    #[serde(default)]
+    pub roles: Vec<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -291,6 +295,14 @@ pub fn revocations(api: &str) -> Result<Option<Signed>> {
     Ok(serde_json::from_value(v["notice"].clone()).ok())
 }
 
+/// `POST <api>/roles`: the role lists of the projects this machine's
+/// person is on (or was removed from in the last 7 days). The proof is the
+/// same as renewal's.
+pub fn roles(api: &str, req: &RenewRequest) -> Result<Vec<Signed>> {
+    let v = post(&api_url(api, "/roles"), &json!({ "request": req }))?;
+    Ok(serde_json::from_value(v["roles"].clone()).unwrap_or_default())
+}
+
 /// How often a node asks its organization's controller for a newer
 /// revocation notice. Renewal can be a day apart; a removed machine's
 /// direct links should drop within minutes.
@@ -302,8 +314,9 @@ fn fetched_at() -> &'static std::sync::Mutex<std::collections::HashMap<String, u
     F.get_or_init(Default::default)
 }
 
-/// Ask each organization's controller for its newest revocation notice,
-/// every `REVOCATIONS_EVERY` seconds. Called on the certificate tick.
+/// Ask each organization's controller for its newest revocation notice
+/// and this machine's role lists, every `REVOCATIONS_EVERY` seconds.
+/// Called on the certificate tick.
 pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
     let Some(mesh) = inner.mesh() else { return };
     let now = crate::mesh::now_secs();
@@ -324,6 +337,22 @@ pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
             f.insert(cfg.mesh.clone(), now);
         }
         let api = ctl.api.clone();
+        let req = mesh.identity.renew_request(&cfg.mesh, None);
+        let api2 = api.clone();
+        let lists = tokio::task::spawn_blocking(move || roles(&api2, &req?))
+            .await
+            .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
+        match lists {
+            Ok(l) => {
+                crate::federation::take_roles_in(inner, &cfg.mesh, &l);
+            }
+            Err(e) => match refusal(&e).map(|r| r.code.clone()) {
+                Some(c) if halts(&c) => halt(inner, &cfg.mesh, &c),
+                _ => {
+                    tracing::debug!(mesh = %cfg.mesh, error = %e, "couldn't fetch the organization's role lists")
+                }
+            },
+        }
         let got = tokio::task::spawn_blocking(move || revocations(&api))
             .await
             .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
@@ -423,6 +452,11 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
             tracing::warn!(mesh = %org, error = %e, "ignoring a revocation notice in the bundle that doesn't verify");
         }
     }
+    for r in &b.roles {
+        if let Err(e) = m.take_roles(r) {
+            tracing::warn!(mesh = %org, error = %e, "ignoring a role list in the bundle that doesn't verify");
+        }
+    }
     m.controller = Some(ctl);
     if as_primary {
         id.install_cert(cert)?;
@@ -520,8 +554,13 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                         // client on yet: start one now, not at the next
                         // restart.
                         crate::federation::ensure_dialers(inner.clone());
-                        // The bundle's notice may revoke a linked peer.
+                        // The bundle's notice may revoke a linked peer, and
+                        // its role lists may add or remove a project.
                         crate::federation::trust_sweep(inner);
+                        let inner2 = inner.clone();
+                        tokio::task::spawn_blocking(move || {
+                            crate::holders::apply_removals(&inner2)
+                        });
                         let until = cert.body().map(|b| b.not_after).unwrap_or(0);
                         tracing::info!(mesh = %cfg.mesh, until, "renewed this node's certificate with the organization's controller");
                         let _ = inner.store.record_event(
@@ -708,9 +747,13 @@ mod tests {
     fn org_bundle(root: &MeshRoot, id: &NodeIdentity) -> Bundle {
         let key = NodeIdentity::create("issuer");
         let now = crate::mesh::now_secs();
-        let st =
-            IssuerStatement::ed25519(&key.ed_public, &["cert", "notice"], now - 60, now + 3600)
-                .unwrap();
+        let st = IssuerStatement::ed25519(
+            &key.ed_public,
+            &["cert", "notice", "roles"],
+            now - 60,
+            now + 3600,
+        )
+        .unwrap();
         let signed = root.vouch(&st).unwrap();
         let iss = Issuer::new(&key.ed_secret, &st.id, &root.mesh, &root.root_public)
             .unwrap()
@@ -748,6 +791,25 @@ mod tests {
                 })
                 .unwrap(),
             ),
+            roles: vec![iss
+                .sign_roles(&aspen_wire::identity::RoleList {
+                    v: 1,
+                    org: root.mesh.clone(),
+                    project: "aa11bb22".into(),
+                    serial: 1,
+                    issued_at: now,
+                    not_after: now + 7 * 86400,
+                    roles: aspen_wire::identity::starting_roles(),
+                    members: vec![aspen_wire::identity::RoleMember {
+                        person: "p1".into(),
+                        name: "Ana".into(),
+                        role: "builder".into(),
+                        via: None,
+                    }],
+                    service: vec![],
+                    settings: Default::default(),
+                })
+                .unwrap()],
         }
     }
 
@@ -814,6 +876,8 @@ mod tests {
         // The bundle's notice, signed by the issuer, is kept with the
         // membership; it doesn't revoke this node.
         assert_eq!(extra[0].notice().map(|n| n.serial), Some(1));
+        // And its role lists, signed by the issuer too.
+        assert_eq!(extra[0].role_list("aa11bb22").map(|r| r.serial), Some(1));
         assert!(extra[0].admits(&b.cert).is_ok());
         let id = files.load_identity().unwrap().unwrap();
         assert!(id.cert_for("rig").is_some());

@@ -1859,9 +1859,10 @@ async fn authz_middleware(
     let caller =
         aspen_node::caller::current().unwrap_or_else(|| aspen_node::caller::local(&s.node.inner));
     // What the request is about, for the role check (T5): the mesh's owner
-    // passes every project entry, so it is worked out only for others.
+    // passes every project entry, so it is worked out only for others, and
+    // for this node's own token, whose projects may be in another mesh.
     let mut req = req;
-    let about = if caller.mesh_owner {
+    let about = if caller.mesh_owner && !caller.local {
         authz::About::default()
     } else if let Some(id) =
         path_param(&template, req.uri().path(), "{id}").filter(|_| template.starts_with("/boards/"))
@@ -9153,6 +9154,28 @@ async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoR
     // it (Proposal J §4.1). This node's root is its primary mesh's.
     if let Some(mesh) = s.node.inner.mesh() {
         let pm = aspen_node::boards::mesh_of(&s.node.inner, board);
+        // An organization's projects change members and roles in its
+        // controller, which signs their lists; no node holds its root.
+        if let Some(ctl) = mesh
+            .configs()
+            .into_iter()
+            .find(|c| c.mesh == pm)
+            .and_then(|c| c.controller)
+        {
+            let org = if ctl.name.is_empty() {
+                pm.clone()
+            } else {
+                ctl.name
+            };
+            return err(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Members and roles of {} change in {org}'s controller ({}).",
+                    board.name, ctl.url
+                ),
+            )
+            .into_response();
+        }
         if pm != mesh.mesh_name() {
             return err(
                 StatusCode::BAD_REQUEST,

@@ -755,6 +755,34 @@ pub fn allowed_about(
     {
         return Ok(());
     }
+    // This node's own caller on a project of another mesh it isn't the
+    // owner of (an organization joined beside the personal mesh): the
+    // person its certificate there names, under that mesh's policy, as its
+    // peers judge it. Otherwise the console shows a write no peer takes.
+    if let Some((c, policy, ctl)) = local_in_other_mesh(inner, caller, about) {
+        let hint = |e: String| match &ctl {
+            Some(ctl) => e.replace(
+                "the mesh's owner gives roles with `aspen roles set`",
+                &format!("roles change in {}'s controller ({})", ctl.name, ctl.url),
+            ),
+            None => e,
+        };
+        return match inner.mesh() {
+            Some(m) => check_about(
+                need,
+                &c,
+                &policy,
+                about,
+                &ProjectRoles {
+                    inner,
+                    mesh: m.as_ref(),
+                },
+                now(),
+            )
+            .map_err(hint),
+            None => Ok(()),
+        };
+    }
     let policy = policy_for(inner, caller);
     match inner.mesh() {
         Some(m) => check_about(
@@ -770,6 +798,49 @@ pub fn allowed_about(
         ),
         None => check_about(need, caller, &policy, about, &NoRoles, now()),
     }
+}
+
+/// The caller, policy, and controller (an organization's) for this node's
+/// own token on projects all in one other mesh whose certificate names a
+/// person who isn't that mesh's owner. None when the primary mesh's rules
+/// apply.
+fn local_in_other_mesh(
+    inner: &NodeInner,
+    caller: &Caller,
+    about: &About,
+) -> Option<(Caller, String, Option<crate::grove::Controller>)> {
+    if !caller.local || caller.console.is_some() || about.projects.is_empty() {
+        return None;
+    }
+    let st = inner.mesh()?;
+    let mut meshes = about
+        .projects
+        .iter()
+        .map(|p| crate::boards::project_mesh(inner, p));
+    let mesh = meshes.next()??;
+    if mesh == st.mesh_name() || meshes.any(|m| m.as_deref() != Some(mesh.as_str())) {
+        return None;
+    }
+    let person = st.cert_for(&mesh)?.body()?.person?;
+    if owner_in_mesh(inner, &mesh) {
+        return None;
+    }
+    let mut c = caller.clone();
+    c.mesh_owner = false;
+    c.name = person.name.clone();
+    c.person = Some(person);
+    let ctl = st
+        .configs()
+        .into_iter()
+        .find(|m| m.mesh == mesh)
+        .and_then(|m| m.controller)
+        .map(|mut ctl| {
+            if ctl.name.is_empty() {
+                ctl.name = mesh.clone();
+            }
+            ctl
+        });
+    Some((c, st.policy_of(&mesh), ctl))
 }
 
 /// Whether this node's person is the owner of `mesh`, one of this node's
