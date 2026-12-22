@@ -4564,7 +4564,13 @@ impl Node {
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
-        sess.handle.set_model(model).await
+        sess.handle.set_model(model).await?;
+        // The readouts name the pick now, not at the next reply. Back to
+        // default waits for the reply to say which model that is.
+        if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
+            sess.summary.lock().unwrap().model = Some(m.to_owned());
+        }
+        Ok(())
     }
 
     /// The effort an agent runs at (A-10): kept for its next start
@@ -5378,17 +5384,13 @@ async fn pump(
             SessionEvent::SignInFailed => crate::signin::on_failed(&inner, &sess),
             SessionEvent::AssistantMessage { raw, .. } => {
                 // A real reply (not the CLI's synthetic notice) ends a pause.
-                let model = raw.pointer("/message/model").and_then(|m| m.as_str());
+                let model = message_model(raw);
                 if model.is_some_and(|m| m != "<synthetic>") && crate::limits::clear(&sess) {
                     crate::federation::broadcast_roster(&inner);
                 }
                 // The runtime names the model on every message; "default"
                 // in the select resolves to this.
-                if let Some(m) = raw
-                    .pointer("/message/model")
-                    .and_then(|m| m.as_str())
-                    .filter(|m| !m.is_empty())
-                {
+                if let Some(m) = model.filter(|m| !m.is_empty() && *m != "<synthetic>") {
                     sess.summary.lock().unwrap().model = Some(m.to_owned());
                 }
                 // Each message carries its request's usage: what the model
@@ -5727,6 +5729,27 @@ fn project_relative(path: &str) -> bool {
         && !p.starts_with(['/', '\\', '~'])
         && !p.starts_with("..")
         && !(p.len() > 1 && p.as_bytes()[1] == b':')
+}
+
+/// The model a reply names. Claude's frames carry it in `message`; the
+/// Codex and ACP harnesses build their own message and put it at the top.
+fn message_model(raw: &serde_json::Value) -> Option<&str> {
+    raw.pointer("/message/model")
+        .or_else(|| raw.get("model"))
+        .and_then(|m| m.as_str())
+}
+
+#[cfg(test)]
+mod message_model_tests {
+    #[test]
+    fn every_harness_names_its_model() {
+        use serde_json::json;
+        let claude = json!({ "type": "assistant", "message": { "model": "claude-x" } });
+        let codex = json!({ "id": "i", "role": "assistant", "model": "gpt-6.3-astra" });
+        assert_eq!(super::message_model(&claude), Some("claude-x"));
+        assert_eq!(super::message_model(&codex), Some("gpt-6.3-astra"));
+        assert_eq!(super::message_model(&json!({ "model": null })), None);
+    }
 }
 
 #[cfg(test)]
