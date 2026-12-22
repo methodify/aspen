@@ -440,6 +440,36 @@ Code's sign-in and transcripts, are on the person's volume at `ASPEN_DATA`.
 - `ASPEN_LISTEN` sets the address the node listens on inside the container
   (default `0.0.0.0:7420`), and `GET /healthz` answers without a token.
 
+### With Litestream (w-1663)
+
+Where the volume is a network share, use the image that has Litestream. It
+keeps the databases on the container's own disk at `/local`, restores
+`bus.db` before the node starts, and copies it away while the node runs.
+
+To build it, run
+`docker build -f docker/workspace/Dockerfile --target litestream -t aspen-workspace-litestream .`
+
+- **Where the copy goes.** Set `ASPEN_LITESTREAM_URL`, for example
+  `abs://<account>@<container>` for Azure Blob Storage or `s3://<bucket>`.
+  Each workspace's copy is in a folder of its own there,
+  `<ASPEN_ORG>/<ASPEN_NODE>`, so one address serves every workspace. Never
+  run two containers for one workspace at once: both would write to the
+  same copy, and it might not restore.
+- **Access to the storage.** Use the platform's managed identity where there
+  is one. Otherwise pass Litestream's own variables, such as
+  `LITESTREAM_AZURE_ACCOUNT_KEY`, as secrets. The node and its agents don't
+  get storage keys in their environment, but they run as the same user as
+  Litestream, so an agent that looks for a key can find it. Give the key or
+  the identity rights to this storage only.
+- **When the restore fails,** the container ends with exit code 1 and the
+  node doesn't start, so an empty database never replaces a good copy. The
+  same happens when a workspace that has joined its organization has no copy
+  at the address. To start that one with an empty database, set
+  `ASPEN_START_EMPTY=1` for one start.
+- **On a stop,** the node ends first, then Litestream sends the last
+  changes. Allow 30 seconds. If the container is killed instead, about the
+  last second of changes is lost.
+
 ## Local development cycle (2026-09-06)
 
 Releases are for the fleet; day-to-day work on a node runs from its own
