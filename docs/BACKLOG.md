@@ -43,6 +43,17 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-22: project homes and workspaces for organizations; the model a Codex agent runs (v0.73.0)
+
+- **An organization's project home (w-2630):** `aspen login <controller> --service project-home` joins a machine that belongs to the organization, approved only by an administrator. It holds every project whose role list names it, and runs no agents. Two members whose nodes are never on at once sync through it.
+- **What members trust a home with:** a member's node takes the versions a home passes on, for the projects whose signed list names it as `project-home`. Before, a home could only read (Proposal J §4.2). A compromised home could now change the projects it holds. Members' nodes need this release to take versions from a home.
+- **Workspaces (w-354a):** a node started in a container by an organization's controller enrolls with a one-time token, reports whether an agent is at work and when to start it again, and stops its agents on SIGTERM. `docker/workspace/Dockerfile` builds the image: the node, Claude Code, and git. Tested on the rig with a stand-in for Claude Code; no model has run in a workspace yet.
+- **Messages to your own agents:** a person can message their own agent when it's on no project, here or on another of their nodes, such as their workspace. `/bus/send` refused it.
+- **Beside Litestream (w-65ab):** `ASPEN_LITESTREAM=1` leaves checkpoints on `bus.db` to Litestream. Notice ids start from the clock, so a restored node doesn't reuse one and a console doesn't skip new notices.
+- **Containers:** `GET /healthz` answers without a token, and `ASPEN_DATA` sets the data folder.
+- **The model a Codex or agy agent runs:** the readouts kept the model the session started with. They now name the one it runs, and a model picked on the menu shows at once. A usage-limit pause on those agents now ends when they reply.
+- **Releases:** `SHA256SUMS` covers `console.zip`.
+
 ## Shipped — 2026-12-22: organizations' roles, consoles, and vault keys; a project's first agent (v0.72.0)
 
 - **Roles from the controller:** a node takes its organization's project role lists from the controller, with its bundle, renewals, and a 5-minute fetch. When a list names the node's person, the node makes the project's record. When a newer list leaves the person out, the node deletes its copy. Role changes for such a project happen in the controller, and the console says so.
