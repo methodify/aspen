@@ -231,11 +231,18 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
             {c.needs_sign_in ? (
               <span className="chip mono" style={gate} title={c.needs_sign_in}>needs sign-in</span>
             ) : c.stopped ? (
-              <span className="chip mono" style={gate} title={c.stopped}>renewal stopped</span>
+              <span className="chip mono" style={gate} title={c.stopped}>
+                {c.stopped_code === "removed" ? "removed" : c.stopped_code === "unknown_machine" ? "not in organization" : "person inactive"}
+              </span>
             ) : (
               <span className="mono-meta">
                 certificate until {day(c.until)}
                 {c.renewed_at ? `, renewed ${relTime(c.renewed_at)} ago` : ""}
+              </span>
+            )}
+            {c.stopped && !c.needs_sign_in && (
+              <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }}>
+                {c.stopped} Until then, {node} doesn't renew its certificate there or connect to {c.name || m.mesh}'s relay.
               </span>
             )}
             {c.needs_sign_in && (

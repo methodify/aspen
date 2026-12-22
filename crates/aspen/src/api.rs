@@ -6829,10 +6829,17 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     if let Some(mesh) = s.node.inner.mesh() {
         if viewer.owns_node(&s.node.inner, &me) {
             for c in mesh.configs() {
-                if let Some(ctl) = c.controller.as_ref().filter(|c| c.needs_sign_in.is_some()) {
+                // A membership the organization says is out (`stopped`)
+                // comes first: signing in again alone won't fix it.
+                if let Some(ctl) = c
+                    .controller
+                    .as_ref()
+                    .filter(|c| c.stopped.is_some() || c.needs_sign_in.is_some())
+                {
                     org_sign_in.push(json!({
                         "node": me, "mesh": c.mesh, "name": ctl.name, "url": ctl.url,
-                        "message": ctl.needs_sign_in,
+                        "message": ctl.stopped.as_ref().or(ctl.needs_sign_in.as_ref()),
+                        "stopped": ctl.stopped.as_ref().map(|_| ctl.stopped_code.as_deref().unwrap_or("person_inactive")),
                     }));
                 }
             }

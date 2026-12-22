@@ -246,6 +246,7 @@ async fn broadcast_presence(host: &RelayHost, node: &str, online: bool) {
 async fn reject(socket: &mut WebSocket, reason: &str) {
     if let Ok(msg) = serde_json::to_string(&RelayFrame::Rejected {
         reason: reason.to_owned(),
+        code: None,
     }) {
         let _ = socket.send(Message::Text(msg.into())).await;
     }

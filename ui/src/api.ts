@@ -1882,7 +1882,8 @@ export interface Needs {
   /** Sign-ins that ended, end soon, or wait for you to confirm the account. */
   signin?: (SignInStatus & { node: string; self: boolean })[];
   /** Organizations whose controller asks a node for a sign-in (`aspen login` again). */
-  org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string }[];
+  /** Organizations that ask this node for a sign-in, or say it is out of them (`stopped`: `removed`, `unknown_machine`, or `person_inactive`). */
+  org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string; stopped?: string | null }[];
   /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
   trust?: Notice[];
   /** Work items assigned to you that aren't done (Part 2 §5.6). */
@@ -2030,8 +2031,10 @@ export interface OrgController {
   until: number | null;
   /** The controller asked for a sign-in: run `aspen login <url>` again. */
   needs_sign_in: string | null;
-  /** The controller said the person can no longer use Aspen there. */
+  /** The organization said this node is out of it: renewal and its relays stop until `aspen login`. The node's own words. */
   stopped: string | null;
+  /** Why: `removed`, `unknown_machine`, or `person_inactive`. */
+  stopped_code?: string | null;
   dev: boolean;
 }
 

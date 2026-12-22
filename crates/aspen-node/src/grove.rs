@@ -34,14 +34,21 @@ pub struct Controller {
     /// When the last renewal (or the login) succeeded.
     #[serde(default)]
     pub renewed_at: u64,
-    /// Set when the controller answered `needs_sign_in` or
-    /// `unknown_machine`: the person runs `aspen login` again. The message
+    /// Set when the controller answered `needs_sign_in`: the person runs
+    /// `aspen login` again, and renewal keeps trying meanwhile. The message
     /// is the controller's, written for a person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_sign_in: Option<String>,
-    /// Set when the controller answered `person_inactive`: renewal stops.
+    /// Set when the controller (at renewal) or its relay said this
+    /// machine is out: `removed`, `unknown_machine`, or `person_inactive`.
+    /// Renewal stops and the node stops dialing the organization's relays
+    /// until `aspen login` runs again. The message is the node's, for a
+    /// person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
+    /// The code behind `stopped`, so the console can word it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_code: Option<String>,
     /// A development controller, whose sign-in checks nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev: bool,
@@ -467,43 +474,114 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
             }
             Err(e) => {
                 let r = refusal(&e);
-                let (wait, mark) = match r.map(|r| r.code.as_str()) {
-                    Some("needs_sign_in" | "unknown_machine") => {
-                        (ctl.renew_every.max(60), Some(true))
-                    }
-                    Some("person_inactive") => (u64::MAX / 2, Some(false)),
-                    _ => (r.and_then(|r| r.retry_after).unwrap_or(600), None),
+                let code = r.map(|r| r.code.clone());
+                let text = format!("{e:#}");
+                tracing::warn!(mesh = %cfg.mesh, error = %text, "renewal with the organization's controller failed");
+                if let Some(c) = code.as_deref().filter(|c| halts(c)) {
+                    halt(inner, &cfg.mesh, c);
+                    continue;
+                }
+                let wait = match code.as_deref() {
+                    Some("needs_sign_in") => ctl.renew_every.max(60),
+                    _ => r.and_then(|r| r.retry_after).unwrap_or(600),
                 };
                 retry_at()
                     .lock()
                     .unwrap()
                     .insert(cfg.mesh.clone(), now.saturating_add(wait));
-                let text = format!("{e:#}");
-                tracing::warn!(mesh = %cfg.mesh, error = %text, "renewal with the organization's controller failed");
-                if let Some(sign_in) = mark {
+                if code.as_deref() == Some("needs_sign_in") {
                     let mut ctl = ctl.clone();
-                    if sign_in {
-                        ctl.needs_sign_in = Some(text.clone());
-                    } else {
-                        ctl.stopped = Some(text.clone());
-                    }
+                    ctl.needs_sign_in = Some(text.clone());
                     if let Err(e) = save_controller(&files, &cfg.mesh, ctl.clone()) {
                         tracing::warn!(error = %e, "couldn't record the controller's answer");
                     }
                     mesh.set_controller(&cfg.mesh, ctl);
                     let _ = inner.store.record_event(
                         crate::servicing::NODE_AGENT,
-                        if sign_in {
-                            "needs_sign_in"
-                        } else {
-                            "renewal_stopped"
-                        },
+                        "needs_sign_in",
                         json!({ "mesh": cfg.mesh, "message": text }),
                     );
                 }
             }
         }
     }
+}
+
+/// Whether a refusal (at renewal, or in a relay's `Rejected`) means this
+/// machine is out of the organization until `aspen login` runs again.
+pub fn halts(code: &str) -> bool {
+    matches!(code, "removed" | "unknown_machine" | "person_inactive")
+}
+
+/// What the node tells its person when the organization says it is out.
+pub fn halt_text(code: &str, node: &str, org: &str) -> String {
+    match code {
+        "removed" => format!("{node} was removed from {org}. To add it again, run aspen login."),
+        "unknown_machine" => {
+            format!("{org} has no record of {node}. To add it, run aspen login.")
+        }
+        _ => format!(
+            "The person {node} belongs to can no longer use Aspen in {org}. To use {node} there again, ask an administrator of {org}, then run aspen login."
+        ),
+    }
+}
+
+/// Mark a membership made with `aspen login` as out of its organization:
+/// renewal stops and the node stops dialing the organization's relays
+/// until `aspen login` reloads the membership. Does nothing for a
+/// membership with no controller, or one already stopped for this code.
+pub fn halt(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str, code: &str) {
+    let Some(mesh) = inner.mesh() else { return };
+    let Some(mut ctl) = mesh
+        .configs()
+        .into_iter()
+        .find(|c| c.mesh == org)
+        .and_then(|c| c.controller)
+    else {
+        return;
+    };
+    if ctl.stopped_code.as_deref() == Some(code) {
+        return;
+    }
+    let name = if ctl.name.is_empty() {
+        org.to_owned()
+    } else {
+        ctl.name.clone()
+    };
+    let text = halt_text(code, &mesh.identity.node, &name);
+    ctl.stopped = Some(text.clone());
+    ctl.stopped_code = Some(code.to_owned());
+    ctl.needs_sign_in = None;
+    retry_at().lock().unwrap().remove(org);
+    if let Some(dir) = inner.data_dir.as_deref() {
+        if let Err(e) = save_controller(&MeshFiles::new(dir), org, ctl.clone()) {
+            tracing::warn!(error = %e, "couldn't record the controller's answer");
+        }
+    }
+    mesh.set_controller(org, ctl);
+    tracing::warn!(mesh = %org, code, "out of the organization: renewal and its relays stop until aspen login");
+    let _ = inner.store.record_event(
+        crate::servicing::NODE_AGENT,
+        "renewal_stopped",
+        json!({ "mesh": org, "code": code, "message": text }),
+    );
+}
+
+/// Renew a membership at the next certificate tick (a relay said its
+/// certificate doesn't stand now).
+pub fn renew_soon(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str) {
+    let Some(mesh) = inner.mesh() else { return };
+    let Some(mut ctl) = mesh
+        .configs()
+        .into_iter()
+        .find(|c| c.mesh == org)
+        .and_then(|c| c.controller)
+    else {
+        return;
+    };
+    retry_at().lock().unwrap().remove(org);
+    ctl.renewed_at = 0;
+    mesh.set_controller(org, ctl);
 }
 
 /// Write a membership's controller section back to its file.
@@ -531,6 +609,7 @@ pub fn status_json(ctl: &Controller, cert: Option<&NodeCert>) -> Value {
         "until": cert.and_then(|c| c.body()).map(|b| b.not_after),
         "needs_sign_in": ctl.needs_sign_in,
         "stopped": ctl.stopped,
+        "stopped_code": ctl.stopped_code,
         "dev": ctl.dev,
     })
 }
@@ -681,5 +760,17 @@ mod tests {
             ..fresh.clone()
         };
         assert!(!renewal_due(&stopped, Some(&b.cert), now + 86400 * 30));
+    }
+
+    #[test]
+    fn out_of_the_organization_codes_halt_and_read_plainly() {
+        assert!(halts("removed") && halts("unknown_machine") && halts("person_inactive"));
+        assert!(!halts("needs_sign_in") && !halts("cert_expired") && !halts("busy"));
+        assert_eq!(
+            halt_text("removed", "g1", "Rig"),
+            "g1 was removed from Rig. To add it again, run aspen login."
+        );
+        assert!(halt_text("unknown_machine", "g1", "Rig").starts_with("Rig has no record of g1."));
+        assert!(halt_text("person_inactive", "g1", "Rig").contains("ask an administrator of Rig"));
     }
 }

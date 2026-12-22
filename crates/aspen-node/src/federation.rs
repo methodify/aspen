@@ -908,6 +908,17 @@ impl MeshState {
         }
     }
 
+    /// Why this node doesn't dial `relay_url` now: the organization whose
+    /// relay it is said this machine is out (`Controller.stopped`).
+    pub fn relay_halted(&self, relay_url: &str) -> Option<String> {
+        let org = self.relay_mesh(relay_url);
+        self.configs()
+            .into_iter()
+            .find(|c| c.mesh == org && c.relay_urls().iter().any(|u| u == relay_url))
+            .and_then(|c| c.controller)
+            .and_then(|c| c.stopped)
+    }
+
     /// Record a controller's answer on a membership in the live state.
     pub fn set_controller(&self, mesh: &str, ctl: crate::grove::Controller) {
         if self.mesh_name() == mesh {
@@ -5137,11 +5148,41 @@ pub fn dial_candidates(mesh: &MeshState, peer: &str) -> Vec<String> {
     out
 }
 
+/// A relay refused this node's registration, or dropped it (`Rejected`).
+#[derive(Debug)]
+pub struct RelayRejected {
+    pub reason: String,
+    pub code: Option<String>,
+}
+
+impl std::fmt::Display for RelayRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "relay rejected this node: {}", self.reason)
+    }
+}
+
+impl std::error::Error for RelayRejected {}
+
+/// Seconds to wait after the `n`th rejection in a row: 5, doubling, at
+/// most 5 minutes. A rejection comes after the connection succeeds, so
+/// the dial backoff never grows for it.
+pub fn reject_wait(n: u32) -> u64 {
+    (5u64 << n.saturating_sub(1).min(10)).min(300)
+}
+
 /// Maintain one relay connection, muxing per-peer federation links over it.
 fn spawn_relay_client(inner: Arc<NodeInner>, relay_url: String) {
     tokio::spawn(async move {
+        let mut rejects: u32 = 0;
         loop {
             let Some(mesh) = inner.mesh() else { break };
+            // An organization that said this machine is out: no dialing
+            // its relays until `aspen login` reloads the membership.
+            if let Some(why) = mesh.relay_halted(&relay_url) {
+                mesh.note_relay(&relay_url, Some(why));
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                continue;
+            }
             let wanted = mesh.relay_urls().contains(&relay_url)
                 || mesh
                     .discovered_relays
@@ -5171,9 +5212,36 @@ fn spawn_relay_client(inner: Arc<NodeInner>, relay_url: String) {
             match relay_session(&inner, &relay_url, &dial).await {
                 Ok(()) => {
                     // Clean end (relay closed): try again shortly.
+                    rejects = 0;
                     tokio::time::sleep(std::time::Duration::from_secs(5)).await;
                 }
+                Err(e) if e.downcast_ref::<RelayRejected>().is_some() => {
+                    let r = e.downcast_ref::<RelayRejected>().unwrap();
+                    let org = mesh.relay_mesh(&relay_url);
+                    mesh.note_relay(&relay_url, Some(format!("{e}")));
+                    match r.code.as_deref() {
+                        Some(c) if crate::grove::halts(c) => {
+                            tracing::warn!(relay = %relay_url, code = c, reason = %r.reason, "relay says this machine is out of the organization");
+                            crate::grove::halt(&inner, &org, c);
+                            // A relay with no controller behind it can't
+                            // halt anything: back off like any rejection.
+                            if mesh.relay_halted(&relay_url).is_some() {
+                                rejects = 0;
+                                continue;
+                            }
+                        }
+                        Some("cert_expired") => crate::grove::renew_soon(&inner, &org),
+                        _ => {}
+                    }
+                    rejects = rejects.saturating_add(1);
+                    let wait = reject_wait(rejects);
+                    if rejects == 1 || wait == 300 {
+                        tracing::info!(relay = %relay_url, code = ?r.code, reason = %r.reason, wait, "relay rejected this node; backing off");
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                }
                 Err(e) => {
+                    rejects = 0;
                     let was_up = mesh.relay_up.lock().unwrap().contains_key(&relay_url);
                     let n = mesh.url_failed(&dial, &e.to_string(), cap);
                     if n == 1 || was_up {
@@ -6168,8 +6236,8 @@ async fn relay_read_loop(
             RelayFrame::Undeliverable { to } => {
                 peer_ins.lock().unwrap().remove(&to);
             }
-            RelayFrame::Rejected { reason } => {
-                return Err(anyhow!("relay rejected this node: {reason}"));
+            RelayFrame::Rejected { reason, code } => {
+                return Err(RelayRejected { reason, code }.into());
             }
             RelayFrame::Mail { from, id, data } => {
                 receive_mail(inner, mesh, &from, &id, &data);
@@ -6730,6 +6798,28 @@ mod capability_tests {
 
     /// Who a fan-out asks (Proposal 2026-12-L §3.3): never a console; a
     /// peer with no list, everything; a peer with a list, what it lists.
+    #[test]
+    fn rejections_back_off_and_carry_a_code() {
+        assert_eq!(
+            (1..=8).map(super::reject_wait).collect::<Vec<_>>(),
+            [5, 10, 20, 40, 80, 160, 300, 300]
+        );
+        use aspen_wire::relay::RelayFrame;
+        // An older relay sends no code; a node still reads the frame.
+        let old: RelayFrame = serde_json::from_str(r#"{"t":"rejected","reason":"no"}"#).unwrap();
+        assert!(matches!(old, RelayFrame::Rejected { code: None, .. }));
+        let new: RelayFrame =
+            serde_json::from_str(r#"{"t":"rejected","reason":"gone","code":"removed"}"#).unwrap();
+        assert!(matches!(new, RelayFrame::Rejected { code: Some(ref c), .. } if c == "removed"));
+        // And a node's relay sends none, as before.
+        let out = serde_json::to_string(&RelayFrame::Rejected {
+            reason: "no".into(),
+            code: None,
+        })
+        .unwrap();
+        assert_eq!(out, r#"{"t":"rejected","reason":"no"}"#);
+    }
+
     #[test]
     fn serves_reads_the_list() {
         let root = aspen_wire::identity::MeshRoot::create("home");

@@ -142,6 +142,7 @@ pub fn login(
         renewed_at: aspen_node::mesh::now_secs(),
         needs_sign_in: None,
         stopped: None,
+        stopped_code: None,
         dev: wk.dev,
     };
     grove::install(files, cert, &bundle, ctl)

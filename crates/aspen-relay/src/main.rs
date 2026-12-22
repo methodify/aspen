@@ -274,6 +274,7 @@ async fn broadcast_presence(relay: &Relay, node: &str, online: bool) {
 async fn reject(socket: &mut WebSocket, reason: &str) -> Result<()> {
     let msg = serde_json::to_string(&RelayFrame::Rejected {
         reason: reason.to_owned(),
+        code: None,
     })?;
     let _ = socket.send(Message::Text(msg.into())).await;
     tracing::warn!(reason, "registration rejected");

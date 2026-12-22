@@ -74,8 +74,16 @@ pub enum RelayFrame {
     },
     /// The relay could not deliver to `to` (offline).
     Undeliverable { to: String },
-    /// Registration rejected.
-    Rejected { reason: String },
+    /// Registration rejected, or a registered node dropped. `code` says
+    /// why in a form a node can act on (an organization's relay sends it;
+    /// docs/RELAY.md): `removed`, `unknown_machine`, `person_inactive`,
+    /// `cert_expired`, `bad_certificate`, `replaced`, `busy`, or
+    /// `bad_request`. An older relay sends none.
+    Rejected {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<String>,
+    },
 
     // ---- the mailbox (bounded, TTL'd spool at the BUS layer) ----
     // Live links are sessions; a frame from one cannot be replayed into a

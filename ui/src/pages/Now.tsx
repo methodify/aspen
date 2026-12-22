@@ -434,16 +434,29 @@ export default function Now() {
           </div>
           <UpdateCard />
           <TrustCard list={trustOps} onDone={() => void needsPoll.refresh()} />
-          {orgSignIns.map((o) => (
-            <div key={`org:${o.node}:${o.mesh}`} className="need-card">
-              <div className="mesh-row" style={{ flexWrap: "wrap" }}>
-                <span className="mono" style={{ color: "var(--text-hi)" }}>{o.node} needs a sign-in to {o.name || o.mesh}</span>
-                <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }} title={o.message}>
-                  To keep {o.node} in {o.name || o.mesh}, run <code>aspen login {o.url}</code> on {o.node}. Work on {o.node} continues meanwhile. If its certificate there ends first, its links to the organization's nodes stop until you do.
-                </span>
+          {orgSignIns.map((o) =>
+            o.stopped ? (
+              <div key={`org:${o.node}:${o.mesh}`} className="need-card">
+                <div className="mesh-row" style={{ flexWrap: "wrap" }}>
+                  <span className="mono" style={{ color: "var(--text-hi)" }}>{orgOutTitle(o.stopped, o.node, o.name || o.mesh)}</span>
+                  <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }} title={o.message}>
+                    {o.node} no longer renews its certificate in {o.name || o.mesh} or connects to its relay. Work on {o.node} continues.{" "}
+                    {o.stopped === "person_inactive" ? `To use ${o.node} there again, ask an administrator of ${o.name || o.mesh}, then run ` : `To add ${o.node} again, run `}
+                    <code>aspen login {o.url}</code> on {o.node}.
+                  </span>
+                </div>
               </div>
-            </div>
-          ))}
+            ) : (
+              <div key={`org:${o.node}:${o.mesh}`} className="need-card">
+                <div className="mesh-row" style={{ flexWrap: "wrap" }}>
+                  <span className="mono" style={{ color: "var(--text-hi)" }}>{o.node} needs a sign-in to {o.name || o.mesh}</span>
+                  <span className="micro" style={{ flexBasis: "100%", color: "var(--text-dim)" }} title={o.message}>
+                    To keep {o.node} in {o.name || o.mesh}, run <code>aspen login {o.url}</code> on {o.node}. Work on {o.node} continues meanwhile. If its certificate there ends first, its links to the organization's nodes stop until you do.
+                  </span>
+                </div>
+              </div>
+            ),
+          )}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
           ))}
@@ -715,4 +728,11 @@ function ActivityBand({ items }: { items: FleetActivityItem[] }) {
       </div>
     </section>
   );
+}
+
+/** The heading for a membership its organization says this node is out of. */
+function orgOutTitle(code: string, node: string, org: string): string {
+  if (code === "removed") return `${node} was removed from ${org}`;
+  if (code === "unknown_machine") return `${org} has no record of ${node}`;
+  return `${node}'s person can no longer use Aspen in ${org}`;
 }

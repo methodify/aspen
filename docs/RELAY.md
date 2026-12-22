@@ -20,6 +20,12 @@ A rendezvous point that does four things and knows nothing else:
    cert against the mesh **root public key it was configured with** — never
    the copy embedded in the cert — and the challenge signature against the
    cert's ed25519 key. Membership and identity proven; nothing else learned.
+   A refusal is `Rejected { reason, code }`. An organization's relay sends a
+   `code` a node acts on (`removed`, `unknown_machine`, and
+   `person_inactive` stop the node dialing that organization's relays until
+   `aspen login`; anything else backs off from 5 seconds to 5 minutes). A
+   node's own relay and `aspen-relay` send no code. The organization's
+   codes are in the `aspen login` contract (proposals 2026-12-K).
 2. **Route** frames by node name: `Route { to, data }` in, `Route { from,
    data }` out, `Undeliverable { to }` if the target isn't present.
 3. **Presence**: `Welcome { peers }` on registration, `Presence { node,
