@@ -43,6 +43,17 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-22: organizations' roles, consoles, and vault keys; a project's first agent (v0.72.0)
+
+- **Roles from the controller:** a node takes its organization's project role lists from the controller, with its bundle, renewals, and a 5-minute fetch. When a list names the node's person, the node makes the project's record. When a newer list leaves the person out, the node deletes its copy. Role changes for such a project happen in the controller, and the console says so.
+- **Removals in seconds:** an organization's relay pushes role lists and revocation notices as they're signed (`Documents` frame). A node takes them only from a relay of a mesh with a controller, verified as fetched ones. On the rig, a removal reached the node in about 40 ms instead of nearly 5 minutes.
+- **A console from the controller:** the hosted console (`console.zip`) now has a relative base, so it also runs at a controller's `/console/`. There it signs the person in through the controller, takes a 24-hour console certificate, reaches the organization's nodes through its relay, and attaches to the person's own node.
+- **Issuer keys in a key vault:** an issuer statement may name a P-256 key (`alg: p256`), because Azure Key Vault holds no Ed25519 keys. Nodes, relays, and the console verify its documents. A controller signs them without holding the key, through `Issuer::remote` and its drafts. A node on v0.71.0 or earlier refuses them, naming the algorithm, so an organization moves to vault keys only after its nodes run this release.
+- **Fixes found on the rig:** a renewed certificate in an organization joined beside the personal mesh now reaches linked peers at once. The node's own console is judged by the organization's role lists on that organization's projects.
+- **A project's first agent in a new repo:** "choose what to show" offers any node, an existing repo, or a new folder named for the project, made a git repository. A folder made this way gets its own repository even inside another one. In an empty project the new-agent choice is already open.
+- **Work goes to the team as it is:** a project's For list offers its current members, not every agent that ever held an item.
+- **Updates:** a new daemon that's slow to start is no longer rolled back while it starts; the health check decides.
+
 ## Shipped — 2026-12-21: organizations stay in step with their controller, requests on their own (v0.71.0)
 
 - **Revocation notices from the organization** (docs/MESHES.md, the aspen login contract): a node takes its organization's notice from every certificate bundle and asks the controller for a newer one every 5 minutes. Rosters carry each mesh's notice to that mesh's peers, so a node that can't reach the controller hears it from a peer. A newer notice drops live links to the machines it revokes.
