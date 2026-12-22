@@ -251,7 +251,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/agents/{name}/transcript", AR),
     ("GET", "/sessions", NR),
     ("GET", "/bus/log", NR),
-    ("POST", "/bus/send", PM),
+    // To an agent: the caller's own (here or on their other node), or one
+    // on a project whose role allows messaging it, as `/agents/{name}/message`.
+    ("POST", "/bus/send", AM),
     ("GET", "/operator/inbox", NR),
     ("POST", "/operator/inbox/read", NW),
     ("GET", "/channels", NR),
@@ -888,12 +890,13 @@ pub fn about_agent(inner: &Arc<NodeInner>, agent: &str) -> About {
     let me = inner.node_name();
     let key = crate::addr::strip_node(agent, &me);
     let own_agent = !key.is_empty()
-        && inner
+        && (inner
             .store
             .agents()
             .unwrap_or_default()
             .iter()
-            .any(|a| a.name == key);
+            .any(|a| a.name == key)
+            || same_persons_node(inner, crate::addr::home_node(agent)));
     About {
         projects: crate::projects::of_agent(inner, key)
             .into_iter()
@@ -901,6 +904,25 @@ pub fn about_agent(inner: &Arc<NodeInner>, agent: &str) -> About {
             .collect(),
         own_agent,
     }
+}
+
+/// Whether `node`, another node, is this node's person's in the mesh they
+/// share: an agent there is as much the person's own as one here (their
+/// workspace, w-354a). Never on a mesh before people, where no certificate
+/// names a person.
+fn same_persons_node(inner: &NodeInner, node: Option<&str>) -> bool {
+    let (Some(node), Some(mesh)) = (node, inner.mesh()) else {
+        return false;
+    };
+    if node == inner.node_name() {
+        return false;
+    }
+    let Some(cert) = mesh.peer_cert(node) else {
+        return false;
+    };
+    let theirs = cert.body().and_then(|b| b.person).map(|p| p.id);
+    let mine = crate::holders::me(inner, &cert.mesh).person;
+    theirs.is_some() && theirs == mine
 }
 
 /// Whether the caller of the request being served may read project `id`:
