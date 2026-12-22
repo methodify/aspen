@@ -666,7 +666,11 @@ pub async fn serve(
             .data_dir
             .as_deref()
             .map(aspen_node::node::stop_agents_flag)
-            .is_some_and(|f| std::fs::remove_file(f).is_ok());
+            .is_some_and(|f| std::fs::remove_file(f).is_ok())
+            // A workspace's container goes with its node (w-354a): its
+            // agents stop now, while they can finish writing, and resume at
+            // the next start.
+            || aspen_node::workspace::is_workspace(&shutdown_node.inner);
         // Tell peers which agents keep running (H-7) before detaching them:
         // every roster from here on names them.
         if !stop_all {

@@ -413,6 +413,25 @@ at start. A restored copy can be about a second old (aspen-grove's
   messages the node had acknowledged in that second, and its own events,
   are lost.
 
+## In an organization's workspace (w-354a)
+
+An organization's controller starts a workspace as a container from
+`docker/workspace/Dockerfile` (the node, Claude Code, and git; build it from
+the repository's root). The node's data, and its user's home with Claude
+Code's sign-in and transcripts, are on the person's volume at `ASPEN_DATA`.
+
+- **Enrolling.** With `ASPEN_CONTROLLER`, `ASPEN_ORG`, `ASPEN_NODE`, and
+  `ASPEN_ENROLL_TOKEN` set, `aspen up` enrolls at `POST /workspace/enroll`
+  before the node opens, unless it already belongs to the organization. If
+  enrolling fails, `aspen up` exits.
+- **Reporting.** Every 60 seconds, and when it changes, the node tells the
+  controller whether an agent is in a turn and when to start the workspace
+  again (`POST /workspace/report`, `aspen-node/src/workspace.rs`).
+- **Stopping.** SIGTERM stops the node and its agents, which resume at the
+  next start. On other nodes, agents keep running under their hosts.
+- `ASPEN_LISTEN` sets the address the node listens on inside the container
+  (default `0.0.0.0:7420`), and `GET /healthz` answers without a token.
+
 ## Local development cycle (2026-09-06)
 
 Releases are for the fleet; day-to-day work on a node runs from its own

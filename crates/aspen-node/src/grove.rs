@@ -300,6 +300,33 @@ pub fn revocations(api: &str) -> Result<Option<Signed>> {
     Ok(serde_json::from_value(v["notice"].clone()).ok())
 }
 
+/// `POST <api>/workspace/enroll`: a workspace's node enrolls with the
+/// one-time token its container was started with. The answer is the bundle
+/// an approved machine gets, with a `workspace` certificate.
+pub fn workspace_enroll(api: &str, req: &RenewRequest, token: &str) -> Result<Bundle> {
+    let v = post(
+        &api_url(api, "/workspace/enroll"),
+        &json!({ "request": req, "token": token }),
+    )?;
+    Ok(serde_json::from_value(v)?)
+}
+
+/// `POST <api>/workspace/report`: whether an agent is at work, and when to
+/// start the workspace again. Answers how long the workspace may sit idle
+/// before the controller stops it.
+pub fn workspace_report(
+    api: &str,
+    req: &RenewRequest,
+    busy: bool,
+    wake_at: Option<f64>,
+) -> Result<Option<u64>> {
+    let v = post(
+        &api_url(api, "/workspace/report"),
+        &json!({ "request": req, "busy": busy, "wake_at": wake_at.map(|t| t as u64) }),
+    )?;
+    Ok(v["stops_after_idle"].as_u64())
+}
+
 /// `POST <api>/roles`: the role lists of the projects this machine's
 /// person is on (or was removed from in the last 7 days). The proof is the
 /// same as renewal's.

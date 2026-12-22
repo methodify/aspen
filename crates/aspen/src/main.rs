@@ -40,8 +40,12 @@ struct Cli {
     command: Command,
 }
 
+/// `ASPEN_DATA` when set (a workspace's volume, w-354a), else `~/.aspen`.
 pub(crate) fn default_data_dir() -> PathBuf {
-    dirs_home().join(".aspen")
+    match std::env::var_os("ASPEN_DATA").filter(|v| !v.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => dirs_home().join(".aspen"),
+    }
 }
 
 pub(crate) fn dirs_home() -> PathBuf {
@@ -745,6 +749,19 @@ async fn cli_main() -> Result<()> {
                     no_resume,
                     headless,
                 );
+            }
+            // In an organization's workspace, the container's environment
+            // carries a one-time token: enroll with it before the node opens
+            // (w-354a). A node that already belongs leaves it unused.
+            if let Some(env) = aspen_node::workspace::Env::from_env() {
+                let files = aspen_node::mesh::MeshFiles::new(&cli.data_dir);
+                let done = tokio::task::spawn_blocking(move || {
+                    aspen_node::workspace::enroll_if_needed(&files, &env)
+                })
+                .await??;
+                if let Some(summary) = done {
+                    eprintln!("[aspen] workspace: {summary}");
+                }
             }
             let node = Node::open(&cli.data_dir)?;
             // Windows Firewall probe (PowerShell, seconds): start it now so

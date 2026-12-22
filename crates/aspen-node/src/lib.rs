@@ -62,6 +62,7 @@ pub mod truststore;
 pub mod watchdog;
 pub mod winfw;
 pub mod work;
+pub mod workspace;
 pub mod worktree;
 
 pub use node::{Node, SpawnOpts, TurnState};

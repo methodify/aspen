@@ -5212,6 +5212,9 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                 // own schedule and back-off.
                 crate::grove::renew_due(&inner3).await;
                 crate::grove::fetch_notices(&inner3).await;
+                // A workspace's node tells its controller whether it's at
+                // work (w-354a); nothing on any other node.
+                crate::workspace::report_due(&inner3).await;
                 if wait > 0 {
                     wait -= 1;
                     continue;
