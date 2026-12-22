@@ -93,7 +93,7 @@ export function MoveRepoDialog({ agent, onClose }: { agent: Agent; onClose: () =
             <span className="micro" style={{ display: "block", color: "var(--text-dim)" }}>
               Carrying copies every file, including notes that are only about the old repo.
               {plan.memory_clashes
-                ? ` The new repo's memory already has ${plan.memory_clashes} of these files with other text. Each old copy goes next to its namesake and shows in Needs you, where you choose which to keep.`
+                ? ` The new repo's memory already has ${plan.memory_clashes} of these files with other text. Each old copy goes next to the file with the same name and shows in Needs you, where you choose which to keep.`
                 : ""}
             </span>
           </label>

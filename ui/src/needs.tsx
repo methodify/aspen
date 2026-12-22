@@ -338,7 +338,7 @@ export function MemoryConflictCard({ c, onDone }: { c: MemoryConflict; onDone: (
       <span className="chip mono" style={{ color: "var(--sig-normal)" }}>memory conflict</span>
       {moved ? (
         <span>
-          An agent moved from <span className="mono">#{c.from}</span> to <span className="mono">#{c.handle}</span>. #{c.handle} already had a different <span className="mono">{c.rel}</span>, so #{c.from}'s copy is next to it as <span className="mono">{c.copy}</span>.
+          An agent moved from <span className="mono">#{c.from}</span> to <span className="mono">#{c.handle}</span>. #{c.handle} already had a different <span className="mono">{c.rel}</span>, so the copy from #{c.from} is next to it as <span className="mono">{c.copy}</span>.
         </span>
       ) : (
         <span>
