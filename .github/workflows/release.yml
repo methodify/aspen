@@ -170,3 +170,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --ref main --repo "${{ github.repository }}"
+
+  # console.zip's line in SHA256SUMS. Its own job after macos and console:
+  # both would otherwise download, change, and upload SHA256SUMS at once,
+  # and the later upload would drop the other's line. Runs when macos
+  # fails too, so the console's checksum doesn't wait on a macOS retry.
+  console-sum:
+    needs: [macos, console]
+    if: ${{ always() && needs.console.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: add console.zip to SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" -p SHA256SUMS -p console.zip
+          grep -v -- " console.zip\$" SHA256SUMS > sums || true
+          sha256sum console.zip >> sums
+          mv sums SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "${{ github.ref_name }}" --repo "${{ github.repository }}" --clobber SHA256SUMS
