@@ -416,6 +416,8 @@ pub fn conflicts(inner: &Arc<NodeInner>) -> Vec<Value> {
     let Ok(repos) = inner.store.repos() else {
         return out;
     };
+    let handles: std::collections::HashSet<String> =
+        repos.iter().map(|r| r.handle.clone()).collect();
     for r in repos {
         let dir = memory_dir(&r.path);
         let mut stack = vec![(dir.clone(), String::new())];
@@ -472,6 +474,10 @@ pub fn conflicts(inner: &Arc<NodeInner>) -> Vec<Value> {
                     "handle": r.handle,
                     "rel": original,
                     "from": peer,
+                    // A repo move on this node names the copy after the
+                    // repo it came from (repomove.rs); sync and moves
+                    // between nodes name it after the node.
+                    "from_kind": if handles.contains(peer) { "repo" } else { "node" },
                     "copy": rel,
                     "at": mtime,
                 }));

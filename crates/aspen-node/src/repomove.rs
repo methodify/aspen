@@ -47,6 +47,10 @@ pub struct Plan {
     pub harness: Harness,
     /// Files in the agent's memory (Claude), carried when asked.
     pub memory_files: usize,
+    /// Of those, files the new repo's memory already has under the same
+    /// name with other text. Carried, each lands beside its namesake as
+    /// `<name>.from-<old handle>` and shows as a memory conflict.
+    pub memory_clashes: usize,
     /// Uncommitted changes in the old repo; they stay there.
     pub dirty: u32,
     pub live: bool,
@@ -137,10 +141,16 @@ pub fn plan(
             "@{name} is in the middle of a turn; the move stops it"
         ));
     }
-    let memory_files = if row.harness == Harness::Claude {
-        crate::memory::read_dir_files(&crate::memory::memory_dir(&row.repo)).len()
+    let (memory_files, memory_clashes) = if row.harness == Harness::Claude {
+        (
+            crate::memory::read_dir_files(&crate::memory::memory_dir(&row.repo)).len(),
+            memory_clashes(
+                &crate::memory::memory_dir(&row.repo),
+                &crate::memory::memory_dir(&new_repo),
+            ),
+        )
     } else {
-        0
+        (0, 0)
     };
     Ok(Plan {
         from: name.to_owned(),
@@ -149,6 +159,7 @@ pub fn plan(
         new_repo: new_repo.to_string_lossy().into_owned(),
         harness: row.harness,
         memory_files,
+        memory_clashes,
         dirty,
         live,
         warnings,
@@ -175,6 +186,21 @@ fn copy_dir(src: &Path, dst: &Path) -> Result<usize> {
         }
     }
     Ok(n)
+}
+
+/// Files `carry_memory` would put beside a namesake: the same name in
+/// both folders, other bytes.
+fn memory_clashes(old: &Path, new: &Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(old) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| {
+            let dst = new.join(e.file_name());
+            dst.is_file() && std::fs::read(e.path()).ok() != std::fs::read(&dst).ok()
+        })
+        .count()
 }
 
 /// Copy memory, keeping both where the target already holds a different
@@ -411,7 +437,9 @@ mod tests {
         std::fs::write(a.join("same.md"), "x").unwrap();
         std::fs::write(b.join("MEMORY.md"), "new").unwrap();
         std::fs::write(b.join("same.md"), "x").unwrap();
+        let clashes = memory_clashes(&a, &b);
         let (n, beside) = carry_memory(&a, &b, "hub").unwrap();
+        assert_eq!(clashes, beside.len());
         assert_eq!(n, 1);
         assert_eq!(std::fs::read_to_string(b.join("MEMORY.md")).unwrap(), "new");
         assert_eq!(

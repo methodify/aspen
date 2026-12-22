@@ -962,8 +962,18 @@ fn news(inner: &Arc<NodeInner>, before: Option<&WorkItem>, after: &WorkItem) {
     // doesn't announce old requests.
     let fresh = crate::store::now_epoch() - after.at < 86_400.0;
     if before.is_none() && r.state == "open" && !after.deleted && fresh {
+        // The line reaches members from the node, not from the asker, so
+        // it names who to answer.
+        let ask = if r.from == "operator" {
+            String::new()
+        } else {
+            format!(
+                " To ask {} about it, message that address with bus_send.",
+                r.sender()
+            )
+        };
         let text = format!(
-            "[work] {}{from_where} asks \u{201c}{}\u{201d}: {}. It isn't ready until a member accepts it (work_accept) or declines it with a reason (work_decline).",
+            "[work] {}{from_where} asks \u{201c}{}\u{201d}: {}. It isn't ready until a member accepts it (work_accept) or declines it with a reason (work_decline).{ask}",
             r.sender(),
             b.name,
             after.line()

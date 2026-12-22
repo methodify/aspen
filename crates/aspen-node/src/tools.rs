@@ -937,8 +937,25 @@ fn work_request_tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<S
     let from = mine.first();
     let w =
         crate::work::request(inner, &to, me, from, title, body).map_err(|e| format!("{e:#}"))?;
+    // Say who hears of it, so the sender needn't send a message as well.
+    let told: Vec<String> = crate::topology::board_panes(inner, &to)
+        .into_iter()
+        .filter(|m| m != me)
+        .map(|m| format!("@{m}"))
+        .collect();
+    let who = if told.is_empty() {
+        format!(
+            "\u{201c}{}\u{201d} has no agents on it, so it waits in its ledger until someone opens the project's Work view. The operator was told.",
+            to.name
+        )
+    } else {
+        format!(
+            "Its members were told ({}), and so was the operator. Nobody there takes it until one of them accepts it.",
+            told.join(", ")
+        )
+    };
     Ok(format!(
-        "Sent {} to \u{201c}{}\u{201d}. Nobody there takes it until a member accepts it; you'll be told when they answer.",
+        "Sent {} to \u{201c}{}\u{201d}. {who} You'll be told when they answer.",
         w.id, to.name
     ))
 }

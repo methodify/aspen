@@ -17,6 +17,7 @@ interface Plan {
   new_repo: string;
   harness: string;
   memory_files: number;
+  memory_clashes?: number;
   dirty: number;
   live: boolean;
   warnings: string[];
@@ -89,6 +90,12 @@ export function MoveRepoDialog({ agent, onClose }: { agent: Agent; onClose: () =
           <label className="move-repo-memory">
             <input type="checkbox" checked={memory} onChange={(e) => setMemory(e.target.checked)} />
             Carry its memory to the new repo{plan.memory_files ? ` (${plan.memory_files} file${plan.memory_files === 1 ? "" : "s"})` : ""}. Clear it to start clean there.
+            <span className="micro" style={{ display: "block", color: "var(--text-dim)" }}>
+              Carrying copies every file, including notes that are only about the old repo.
+              {plan.memory_clashes
+                ? ` The new repo's memory already has ${plan.memory_clashes} of these files with other text. Each old copy goes next to its namesake and shows in Needs you, where you choose which to keep.`
+                : ""}
+            </span>
           </label>
         )}
         {plan && (

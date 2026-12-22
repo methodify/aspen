@@ -1871,6 +1871,8 @@ export interface MemoryConflict {
   handle: string;
   rel: string;
   from: string;
+  /** `repo`: an agent moved here from that repo on the same node; `node`: sync or a move from that node. */
+  from_kind?: "repo" | "node";
   copy: string;
   at: number;
 }

@@ -3,6 +3,7 @@
 // prompt needs answering.
 
 import { useMemo, useState } from "react";
+import { conflictWords } from "./memoryConflict";
 import { useNavigate } from "react-router-dom";
 import {
   type MemoryConflict, api, type Adoption, type OpenPrompt, type PermissionAnswer } from "./api";
@@ -313,8 +314,11 @@ export function QuestionCard({ prompt, onAnswered }: { prompt: OpenPrompt; onAns
 }
 
 /** A memory conflict card (MEMORY.md): keep mine drops the incoming copy;
- *  take theirs replaces the file with it. */
+ *  take theirs replaces the file with it. After a repo move both files are
+ *  the same agent's, so the card names the two repos instead. */
 export function MemoryConflictCard({ c, onDone }: { c: MemoryConflict; onDone: () => void }) {
+  const w = conflictWords(c);
+  const moved = w.moved;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   async function act(choice: "mine" | "theirs") {
@@ -332,14 +336,20 @@ export function MemoryConflictCard({ c, onDone }: { c: MemoryConflict; onDone: (
   return (
     <div className="need-card need-cue" style={{ flexWrap: "wrap" }}>
       <span className="chip mono" style={{ color: "var(--sig-normal)" }}>memory conflict</span>
-      <span>
-        <span className="mono">#{c.handle}</span> memory <span className="mono">{c.rel}</span> was changed here and on {c.from} since the two last matched; {c.from}'s copy is next to it as <span className="mono">{c.copy}</span>
-      </span>
+      {moved ? (
+        <span>
+          An agent moved from <span className="mono">#{c.from}</span> to <span className="mono">#{c.handle}</span>. #{c.handle} already had a different <span className="mono">{c.rel}</span>, so #{c.from}'s copy is next to it as <span className="mono">{c.copy}</span>.
+        </span>
+      ) : (
+        <span>
+          <span className="mono">#{c.handle}</span> memory <span className="mono">{c.rel}</span> was changed here and on {c.from} since the two last matched; {c.from}'s copy is next to it as <span className="mono">{c.copy}</span>
+        </span>
+      )}
       <span className="mono-meta">{relTime(c.at)} ago</span>
       {c.node && <NodeChip node={c.node} />}
       <span style={{ flex: 1 }} />
-      <button className="btn sm" disabled={busy} onClick={() => void act("mine")} title="drop the incoming copy; keep this node's file">keep mine</button>
-      <button className="btn sm" disabled={busy} onClick={() => void act("theirs")} title="replace this node's file with the incoming copy">take theirs</button>
+      <button className="btn sm" disabled={busy} onClick={() => void act("mine")} title={w.mineTitle}>{w.mine}</button>
+      <button className="btn sm" disabled={busy} onClick={() => void act("theirs")} title={w.theirsTitle}>{w.theirs}</button>
       {err && <span className="error-text mono-meta">{err}</span>}
     </div>
   );
