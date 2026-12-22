@@ -84,6 +84,16 @@ pub enum RelayFrame {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<String>,
     },
+    /// Signed documents an organization's relay pushes as they're signed
+    /// (relay to node): role lists and the newest revocation notice, as a
+    /// certificate bundle carries them. The node verifies each against the
+    /// organization's root and issuers, so a relay can only withhold one.
+    Documents {
+        #[serde(default)]
+        roles: Vec<crate::identity::Signed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revocations: Option<crate::identity::Signed>,
+    },
 
     // ---- the mailbox (bounded, TTL'd spool at the BUS layer) ----
     // Live links are sessions; a frame from one cannot be replayed into a

@@ -31,6 +31,13 @@ A rendezvous point that does four things and knows nothing else:
 3. **Presence**: `Welcome { peers }` on registration, `Presence { node,
    online }` after.
 4. **Mailbox** (§4): keep sealed bus envelopes for nodes that are absent.
+5. **Signed documents** (an organization's relay only): `Documents { roles,
+   revocations }` carries role lists and the newest revocation notice as
+   they're signed, so a removal reaches a node in seconds, not at its next
+   5-minute fetch. A node takes the frame only on a relay session for a mesh
+   with a controller, and verifies each document against that mesh's root
+   and issuers as it does a fetched one. A relay can withhold a document but
+   can't forge one, and the fetch stays for what a relay withholds.
 
 `data` is opaque. Two peers meeting through a relay run the ordinary
 federation handshake and then sealed envelopes *over* it; they authenticate

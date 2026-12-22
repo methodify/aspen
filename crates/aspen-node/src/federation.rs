@@ -6391,6 +6391,14 @@ async fn relay_read_loop(
             RelayFrame::Rejected { reason, code } => {
                 return Err(RelayRejected { reason, code }.into());
             }
+            RelayFrame::Documents { roles, revocations } => {
+                take_documents(
+                    inner,
+                    &mesh.relay_mesh(relay_url),
+                    &roles,
+                    revocations.as_ref(),
+                );
+            }
             RelayFrame::Mail { from, id, data } => {
                 receive_mail(inner, mesh, &from, &id, &data);
             }
@@ -6408,6 +6416,47 @@ async fn relay_read_loop(
     pinger.abort();
     relinker.abort();
     result
+}
+
+/// Role lists and a revocation notice an organization's relay pushed
+/// (w-5847), for that relay's mesh. Taken only when the mesh has a
+/// controller; each document is verified as a fetched one is. Returns how
+/// many lists and notices were new.
+fn take_documents(
+    inner: &Arc<NodeInner>,
+    org: &str,
+    roles: &[aspen_wire::identity::Signed],
+    notice: Option<&aspen_wire::identity::Signed>,
+) -> usize {
+    let has_controller = inner.mesh().is_some_and(|m| {
+        m.configs()
+            .into_iter()
+            .any(|c| c.mesh == org && c.controller.is_some())
+    });
+    if !has_controller {
+        tracing::debug!(
+            mesh = org,
+            "ignoring signed documents from a relay of a mesh with no controller"
+        );
+        return 0;
+    }
+    let mut n = 0;
+    if let Some(s) = notice {
+        match take_notice_in(inner, org, s) {
+            Ok(true) => {
+                tracing::info!(mesh = org, "took a newer revocation notice from the relay");
+                n += 1;
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(mesh = org, error = %e, "ignoring a revocation notice from the relay that doesn't verify")
+            }
+        }
+    }
+    if !roles.is_empty() {
+        n += take_roles_in(inner, org, roles);
+    }
+    n
 }
 
 /// A link handshake (hello → auth) must complete within this.
@@ -6970,6 +7019,35 @@ mod capability_tests {
         })
         .unwrap();
         assert_eq!(out, r#"{"t":"rejected","reason":"no"}"#);
+    }
+
+    #[test]
+    fn an_organizations_relay_pushes_signed_documents() {
+        use aspen_wire::relay::RelayFrame;
+        let sig = r#"{"payload":"e30=","issuer":"iss:ab","sig":"AA=="}"#;
+        // Role lists and a notice, as the controller sends them.
+        let both: RelayFrame = serde_json::from_str(&format!(
+            r#"{{"t":"documents","roles":[{sig},{sig}],"revocations":{sig}}}"#
+        ))
+        .unwrap();
+        assert!(
+            matches!(both, RelayFrame::Documents { ref roles, revocations: Some(_) } if roles.len() == 2)
+        );
+        // Either may be missing: no notice, or no lists at all.
+        let lists: RelayFrame =
+            serde_json::from_str(&format!(r#"{{"t":"documents","roles":[{sig}]}}"#)).unwrap();
+        assert!(matches!(
+            lists,
+            RelayFrame::Documents {
+                revocations: None,
+                ..
+            }
+        ));
+        let notice: RelayFrame =
+            serde_json::from_str(&format!(r#"{{"t":"documents","revocations":{sig}}}"#)).unwrap();
+        assert!(
+            matches!(notice, RelayFrame::Documents { ref roles, revocations: Some(_) } if roles.is_empty())
+        );
     }
 
     #[test]
