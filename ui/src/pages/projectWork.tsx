@@ -155,13 +155,16 @@ export function WorkView({
     );
   }, [scope, lookup, filter, who, source]);
 
+  // Members come as name@repo@node and the ledger keeps name@repo, so
+  // one agent would show twice; keep one entry for each name@repo.
+  // Work goes to the team as it is now (w-a5e9): an agent removed from the
+  // project is no longer offered, though the filter still finds its items.
+  const team = useMemo(() => [...new Set(members.map(agentKey))].sort(), [members]);
   const assignees = useMemo(() => {
-    // Members come as name@repo@node and the ledger keeps name@repo, so
-    // one agent would show twice; keep one entry for each name@repo.
-    const s = new Set<string>(members.map(agentKey));
+    const s = new Set<string>(team);
     for (const w of all) if (w.assignee) s.add(agentKey(w.assignee));
     return [...s].sort();
-  }, [all, members]);
+  }, [all, team]);
 
   const save = (w: WorkItem, patch: Parameters<typeof api.projectWorkUpdate>[2]) =>
     api
@@ -353,7 +356,7 @@ export function WorkView({
               key={w.id}
               w={w}
               all={all}
-              assignees={assignees}
+              assignees={team}
               open={open === w.id}
               readOnly={readOnly}
               onToggle={() => setOpen(open === w.id ? null : w.id)}
@@ -382,7 +385,7 @@ export function WorkView({
       {adding && (
         <AddItem
           board={board}
-          assignees={assignees}
+          assignees={team}
           all={all}
           onClose={() => setAdding(false)}
           onAdded={(w) => {
@@ -462,9 +465,19 @@ function WorkRow({
               title="who it is for"
             >
               <option value="">nobody</option>
-              {[...new Set([...assignees, "operator", ...people.map(personKey)])].map((a) => (
-                <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
-              ))}
+              {(() => {
+                const offered = [...new Set([...assignees, "operator", ...people.map(personKey)])];
+                const cur = w.assignee ? agentKey(w.assignee) : "";
+                return [
+                  ...offered.map((a) => (
+                    <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
+                  )),
+                  // Who it is for now, though no longer on the project.
+                  cur && !offered.includes(cur) ? (
+                    <option key={cur} value={cur}>{whoLabel(bare(cur), people)} (not on the project)</option>
+                  ) : null,
+                ];
+              })()}
             </select>
           )}
           {readOnly ? (
