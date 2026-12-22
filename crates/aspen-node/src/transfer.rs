@@ -154,14 +154,18 @@ pub fn prepare_repo_dir(path: &str, create: bool, git_init: bool) -> Result<Path
     if p.exists() && !p.is_dir() {
         bail!("{}: a file, not a folder", p.display());
     }
-    if !p.exists() {
+    let fresh = !p.exists();
+    if fresh {
         if !create {
             bail!("{}: not there yet (create it to add it)", p.display());
         }
         std::fs::create_dir_all(&p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
     }
     let p = dunce::canonicalize(&p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
-    if git_init && !in_work_tree(&p) {
+    // A folder made here gets its own repository, even inside another work
+    // tree (a home directory kept in git); an existing one inside a work
+    // tree is already in a repository.
+    if git_init && (fresh || !in_work_tree(&p)) {
         let out = crate::gitstate::quiet_command("git")
             .arg("init")
             .arg("-q")
@@ -698,6 +702,21 @@ mod tests {
         assert!(fs_mkdir(&t.path().to_string_lossy(), "a/b").is_err());
         assert!(fs_mkdir(&t.path().to_string_lossy(), "..").is_err());
         assert!(fs_mkdir(&t.path().to_string_lossy(), "note.txt").is_err());
+        // A new folder inside that repository gets its own; an existing
+        // one inside it stays in the outer repository.
+        let inner = p.join("aura");
+        let made = prepare_repo_dir(&inner.to_string_lossy(), true, true).unwrap();
+        assert!(
+            made.join(".git").exists(),
+            "a folder made inside a repo gets its own"
+        );
+        let old = p.join("notes");
+        std::fs::create_dir(&old).unwrap();
+        let kept = prepare_repo_dir(&old.to_string_lossy(), true, true).unwrap();
+        assert!(
+            !kept.join(".git").exists(),
+            "an existing folder in a repo is left alone"
+        );
     }
 
     #[test]

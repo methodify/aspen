@@ -19,6 +19,7 @@ import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
 import { MenuGroup, MenuRow, PanelFrame, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
+import { StartWhere, type StartPlace } from "../startWhere";
 import { findAgent, sameAgent } from "../agentAddr";
 import { SessionView } from "./Session";
 import View from "./View";
@@ -1631,27 +1632,18 @@ function Picker({
   const elsewhere = (name: string) => (project ? projectsOf(allBoards, name).filter((b) => b.id !== project.id) : []);
   const [viewPath, setViewPath] = useState("");
   const [viewAgent, setViewAgent] = useState("");
-  // A new agent, started into the board (T §4): a repo on any node, a name.
+  // A new agent, started into the board (T §4): a repo on any node, or a
+  // new folder named for the project (w-c6af), then a name.
   const trust = useTrustedStart();
-  const [repos, setRepos] = useState<{ key: string; node: string; self: boolean; path: string; handle: string }[]>([]);
-  const [newRepo, setNewRepo] = useState("");
+  // A project with no one on it yet most likely wants its first agent.
+  const [adding, setAdding] = useState(!members || members.size === 0);
+  const [place, setPlace] = useState<StartPlace | null>(null);
   const [starting, setStarting] = useState(false);
   const [newErr, setNewErr] = useState<string | null>(null);
-  useEffect(() => {
-    api
-      .meshRepos()
-      .then((r) => {
-        const list = r.nodes
-          .filter((n) => n.self || n.reachable)
-          .flatMap((n) => n.repos.map((x) => ({ key: `${n.node}\u0000${x.path}`, node: n.node, self: n.self, path: x.path, handle: x.handle ?? x.path.split(/[\\/]/).pop() ?? x.path })));
-        setRepos(list);
-      })
-      .catch(() => {});
-  }, []);
   // A template that fits the repo, a starter prompt (PROPOSALS-2026-11-B):
   // the same start dialog as the Mesh view's, joining this project.
   async function startNew(c: StartChoice) {
-    const r = repos.find((x) => x.key === newRepo);
+    const r = place;
     if (!r) return;
     setStarting(true);
     setNewErr(null);
@@ -1700,30 +1692,29 @@ function Picker({
           {list.length === 0 && <div className="dim" style={{ padding: 8 }}>no agents match</div>}
         </div>
         <div className="picker-view">
-          <span className="mono-meta">or a new agent in:</span>
-          <select value={newRepo} onChange={(e) => setNewRepo(e.target.value)} aria-label="repo for the new agent">
-            <option value="">repo…</option>
-            {repos.map((r) => (
-              <option key={r.key} value={r.key}>#{r.handle}{r.self ? "" : ` · ${r.node}`}</option>
-            ))}
-          </select>
+          <span className="mono-meta">or</span>
+          <button className={`btn sm${adding ? " primary" : ""}`} aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+            a new agent…
+          </button>
           {starting && <span className="mono-meta">starting…</span>}
           {newErr && <span className="error-text mono-meta">{newErr}</span>}
         </div>
-        {(() => {
-          const r = repos.find((x) => x.key === newRepo);
-          return r && !starting ? (
-            <StartDialog
-              key={r.key}
-              node={r.node}
-              self={r.self}
-              repo={{ path: r.path, handle: r.handle }}
-              project={project}
-              onStart={(c) => void startNew(c)}
-              onCancel={() => setNewRepo("")}
-            />
-          ) : null;
-        })()}
+        {adding && (
+          <div className="picker-new">
+            <StartWhere newFolderName={project?.name} onChange={setPlace} />
+            {place && !starting && (
+              <StartDialog
+                key={`${place.node}\u0000${place.path}`}
+                node={place.node}
+                self={place.self}
+                repo={{ path: place.path, handle: place.handle ?? undefined }}
+                project={project}
+                onStart={(c) => void startNew(c)}
+                onCancel={() => setAdding(false)}
+              />
+            )}
+          </div>
+        )}
         {trust.dialog}
         <div className="picker-view">
           <span className="mono-meta">or a file on an agent's node:</span>
