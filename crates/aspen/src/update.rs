@@ -214,10 +214,16 @@ pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
         return Ok(());
     };
 
-    // Start the new daemon and make sure it is really the new one.
-    match start_daemon(&exe, data_dir, &params)
-        .and_then(|()| health_check(data_dir, remote_version))
-    {
+    // Start the new daemon and make sure it is really the new one. A
+    // daemon slow to confirm (`up -d` waits 15 s) is not yet a failure:
+    // it may still bind, and rolling back under it leaves the new daemon
+    // running on the old binary's file. The health check waits for it to
+    // answer as the new version; only that decides.
+    let started = start_daemon(&exe, data_dir, &params);
+    if let Err(e) = &started {
+        eprintln!("{e:#}; waiting for it to answer before deciding");
+    }
+    match health_check(data_dir, remote_version) {
         Ok(()) => {
             let _ = write_outcome(data_dir, &outcome(true, false, None));
             Ok(())
