@@ -1189,6 +1189,8 @@ export interface FileStat {
   mtime?: number | null;
   media_type?: string;
   name?: string;
+  /** Set when the file is one of a project's files: which, and its path there. */
+  project?: { id: string; path: string };
 }
 
 export interface HistoryToolChip {

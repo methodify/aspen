@@ -3564,13 +3564,32 @@ impl Node {
         out
     }
 
+    /// The folders of the agent's projects on this node: (project id,
+    /// folder). An agent finds them in its repo at `.aspen/projects/<slug>`
+    /// and often names a file there by its path in the project alone.
+    fn agent_project_folders(&self, name: &str) -> Vec<(String, std::path::PathBuf)> {
+        crate::projects::of_agent(&self.inner, name)
+            .into_iter()
+            .filter_map(|b| {
+                let f = crate::projfiles::folder(&self.inner, &b.id)?;
+                let f = dunce::canonicalize(&f).ok()?;
+                f.is_dir().then_some((b.id, f))
+            })
+            .collect()
+    }
+
     /// Everything this agent's files may come from (artifacts.rs).
     pub fn agent_space(&self, row: &crate::store::AgentRow) -> crate::artifacts::Space {
-        let extra: Vec<(String, std::path::PathBuf)> = self
+        let mut extra: Vec<(String, std::path::PathBuf)> = self
             .added_roots(row)
             .into_iter()
             .map(|(l, p, _)| (l, p))
             .collect();
+        // Its projects' files: the agent reads and writes them, and the
+        // person who sees the agent is on the project.
+        for (_, f) in self.agent_project_folders(&row.name) {
+            extra.push(("the project's files".to_owned(), f));
+        }
         crate::artifacts::space(
             self.inner.data_dir.as_deref(),
             &row.repo,
@@ -3582,9 +3601,26 @@ impl Node {
 
     /// Resolve a path the operator wants to see for this agent, under the
     /// serving rule (artifacts.rs).
+    ///
+    /// A relative path that isn't in the repo but is in one of the agent's
+    /// projects is that project's file: agents name project files by their
+    /// path in the project (`proposals/x.md`), as the project's Files tab
+    /// shows them.
     pub fn agent_file(&self, name: &str, path: &str) -> Result<std::path::PathBuf> {
         let row = self.agent_row(name)?;
-        crate::artifacts::resolve(&self.agent_space(&row), &row.repo, path)
+        let space = self.agent_space(&row);
+        let found = crate::artifacts::resolve(&space, &row.repo, path);
+        if found.as_ref().is_ok_and(|p| p.exists()) || !project_relative(path) {
+            return found;
+        }
+        let rel = path.trim().trim_start_matches("./");
+        for (_, f) in self.agent_project_folders(name) {
+            let p = f.join(rel);
+            if p.exists() {
+                return crate::artifacts::resolve(&space, &row.repo, &p.to_string_lossy());
+            }
+        }
+        found
     }
 
     /// Add (or remove) a folder the agent's files may come from: for this
@@ -3624,7 +3660,19 @@ impl Node {
 
     pub fn file_stat(&self, name: &str, path: &str) -> Result<serde_json::Value> {
         let p = self.agent_file(name, path)?;
-        Ok(crate::artifacts::stat(&p))
+        let mut v = crate::artifacts::stat(&p);
+        // A project's file: say which, so the console can open it in the
+        // project's Files, with its history.
+        for (id, f) in self.agent_project_folders(name) {
+            if let Ok(rel) = p.strip_prefix(&f) {
+                let rel = rel.to_string_lossy().replace('\\', "/");
+                if !rel.is_empty() {
+                    v["project"] = serde_json::json!({ "id": id, "path": rel });
+                }
+                break;
+            }
+        }
+        Ok(v)
     }
 
     /// The agent's file space for the Files page (PROPOSALS-2026-10-R.md):
@@ -5669,6 +5717,29 @@ pub fn expand_starter(inner: &NodeInner, text: &str, key: &str, project: Option<
         .replace("{{repo}}", &repo)
         .replace("{{project}}", &pname)
         .replace("{{charter}}", &charter)
+}
+
+/// Whether a path an agent named could be a path inside a project:
+/// relative, not under home, not a drive path.
+fn project_relative(path: &str) -> bool {
+    let p = path.trim();
+    !p.is_empty()
+        && !p.starts_with(['/', '\\', '~'])
+        && !p.starts_with("..")
+        && !(p.len() > 1 && p.as_bytes()[1] == b':')
+}
+
+#[cfg(test)]
+mod project_relative_tests {
+    #[test]
+    fn only_plain_relative_paths_may_be_a_projects() {
+        for p in ["proposals/x.md", "./t.md", "a.md"] {
+            assert!(super::project_relative(p), "{p}");
+        }
+        for p in ["/etc/x", "~/x", "../x", r"C:\x", "C:/x", "", r"\\srv\x"] {
+            assert!(!super::project_relative(p), "{p}");
+        }
+    }
 }
 
 #[cfg(test)]

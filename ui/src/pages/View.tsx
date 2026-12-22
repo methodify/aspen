@@ -248,7 +248,16 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
                 share
               </button>
             )}
-            <PinToProject agent={name} path={path} onNote={setCopied} />
+            {stat.project && (
+              <Link
+                className="btn sm"
+                to={`/project/${encodeURIComponent(stat.project.id)}?view=files&file=${encodeURIComponent(stat.project.path)}`}
+                title="This is one of the project's files. Its page there has its history."
+              >
+                in project files
+              </Link>
+            )}
+            {!stat.project && <PinToProject agent={name} path={path} onNote={setCopied} />}
             {!embedded && (
               <Link className="btn ghost sm" to={`${base}/files${/[\\/]/.test(path) ? `?dir=${encodeURIComponent(path.replace(/[\\/][^\\/]*$/, ""))}` : ""}`} title="this file's folder in Files">
                 folder
