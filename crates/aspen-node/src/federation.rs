@@ -892,6 +892,9 @@ impl MeshState {
                 let mut cfg = self.config.write().unwrap();
                 cfg.issuers = disk.issuers;
                 cfg.controller = disk.controller;
+                if let Some(n) = &disk.revocations {
+                    let _ = cfg.take_notice(n);
+                }
                 for r in &disk.relays {
                     cfg.add_relay(r);
                 }
@@ -1887,7 +1890,12 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "certs_v2": true,
         // The groups of calls this node answers (Proposal 2026-12-L).
         "serves": my_serves(inner),
-        "revocations": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().revocations.clone()) } else { None },
+        // The notice of the mesh this roster goes to: an organization's
+        // spreads among its members as the personal mesh's does.
+        "revocations": inner.mesh().and_then(|st| {
+            let want = mesh.map(str::to_owned).unwrap_or_else(|| st.mesh_name());
+            st.configs().into_iter().find(|c| c.mesh == want).and_then(|c| c.revocations)
+        }),
         "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
         // Every project's role list (§5.3), so each spreads to every member.
         "roles": inner.mesh().map(|m| m.signed_roles_of(&target)),
@@ -1905,7 +1913,6 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
 fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Value) {
     let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
     let mut changed = false;
-    let mut notice = false;
     // Issuer statements first: the notice and role lists may need them.
     let statements: Vec<aspen_wire::identity::Signed> = payload
         .get("issuers")
@@ -1935,30 +1942,36 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
             }
         }
     }
-    for (key, is_notice) in [("revocations", true), ("directory", false)] {
-        let Some(s) = payload
-            .get(key)
-            .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
-        else {
-            continue;
-        };
-        let took = {
-            let mut cfg = mesh.config.write().unwrap();
-            if is_notice {
-                cfg.take_notice(&s)
-            } else {
-                cfg.take_directory(&s)
-            }
-        };
-        match took {
+    // The revocation notice goes to the mesh of the link it came on: a
+    // peer in an organization carries that organization's.
+    if let Some(s) = payload
+        .get("revocations")
+        .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
+    {
+        let link_mesh = mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
+        match take_notice_in(inner, &link_mesh, &s) {
             Ok(true) => {
-                changed = true;
-                notice |= is_notice;
-                tracing::info!(peer, kind = key, "took a newer one from a roster");
+                tracing::info!(peer, mesh = %link_mesh, "took a newer revocation notice from a roster");
             }
             Ok(false) => {}
             Err(e) => {
-                tracing::warn!(peer, kind = key, error = %e, "ignoring one that doesn't verify")
+                tracing::warn!(peer, error = %e, "ignoring a revocation notice that doesn't verify")
+            }
+        }
+    }
+    if let Some(s) = payload
+        .get("directory")
+        .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
+    {
+        let took = mesh.config.write().unwrap().take_directory(&s);
+        match took {
+            Ok(true) => {
+                changed = true;
+                tracing::info!(peer, kind = "directory", "took a newer one from a roster");
+            }
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(peer, kind = "directory", error = %e, "ignoring one that doesn't verify")
             }
         }
     }
@@ -2026,9 +2039,6 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
                     tracing::warn!(error = %e, "could not keep the notice and directory");
                 }
             }
-        }
-        if notice {
-            trust_sweep(inner);
         }
         // A new role list may remove this node from a project, or bring it
         // back (Proposal J §4.5).
@@ -2142,6 +2152,63 @@ pub fn install_own_cert(inner: &Arc<NodeInner>, mesh: &MeshState, cert: NodeCert
 /// Check every live link against the certificate on file (Part 2 §5.4):
 /// a peer that is revoked, expired, or of a version the mesh no longer
 /// accepts loses its link within one link tick (5 s).
+/// Keep a newer revocation notice for `org` (the primary mesh or one
+/// more membership): verified against that mesh's root and issuers,
+/// written to its file, links to peers it revokes dropped, and spread in
+/// the next rosters. Returns whether it was newer.
+pub fn take_notice_in(
+    inner: &Arc<NodeInner>,
+    org: &str,
+    s: &aspen_wire::identity::Signed,
+) -> Result<bool> {
+    let Some(mesh) = inner.mesh() else {
+        return Ok(false);
+    };
+    let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
+    if mesh.mesh_name() == org {
+        if !mesh.config.write().unwrap().take_notice(s)? {
+            return Ok(false);
+        }
+        if let Some(f) = &files {
+            if let Ok(Some(mut disk)) = f.load_mesh() {
+                disk.revocations = Some(s.clone());
+                if let Err(e) = f.save_mesh(&disk) {
+                    tracing::warn!(error = %e, "could not keep the revocation notice");
+                }
+            }
+        }
+    } else {
+        let kept = {
+            let mut extra = mesh.extra.write().unwrap();
+            let Some(c) = extra.iter_mut().find(|c| c.mesh == org) else {
+                bail!("not a member of mesh {org}");
+            };
+            if !c.take_notice(s)? {
+                return Ok(false);
+            }
+            c.clone()
+        };
+        if let Some(f) = &files {
+            if let Err(e) = f.save_extra_mesh(&kept) {
+                tracing::warn!(error = %e, mesh = %org, "could not keep the revocation notice");
+            }
+        }
+    }
+    let serial = s
+        .peek::<aspen_wire::identity::Notice>()
+        .map(|n| n.serial)
+        .unwrap_or(0);
+    tracing::info!(mesh = %org, serial, "took a newer revocation notice");
+    let _ = inner.store.record_event(
+        crate::servicing::NODE_AGENT,
+        "revocation_notice",
+        json!({ "mesh": org, "serial": serial }),
+    );
+    trust_sweep(inner);
+    broadcast_roster(inner);
+    Ok(true)
+}
+
 pub fn trust_sweep(inner: &Arc<NodeInner>) {
     let Some(mesh) = inner.mesh() else { return };
     for peer in mesh.up_peers() {
@@ -5060,6 +5127,7 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                 // organization's controller (proposals 2026-12-K), on their
                 // own schedule and back-off.
                 crate::grove::renew_due(&inner3).await;
+                crate::grove::fetch_notices(&inner3).await;
                 if wait > 0 {
                     wait -= 1;
                     continue;

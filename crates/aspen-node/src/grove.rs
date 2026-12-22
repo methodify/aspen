@@ -110,6 +110,9 @@ pub struct Bundle {
     #[serde(default)]
     pub relays: Vec<String>,
     pub renew_every: u64,
+    /// The organization's newest revocation notice, signed by an issuer.
+    #[serde(default)]
+    pub revocations: Option<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -280,6 +283,64 @@ pub fn cert_renew(api: &str, req: &RenewRequest) -> Result<Bundle> {
     Ok(serde_json::from_value(v)?)
 }
 
+/// `GET <api>/revocations`: the organization's newest notice, if any.
+pub fn revocations(api: &str) -> Result<Option<Signed>> {
+    let url = api_url(api, "/revocations");
+    check_scheme(&url)?;
+    let v = answer(agent().get(&url).call())?;
+    Ok(serde_json::from_value(v["notice"].clone()).ok())
+}
+
+/// How often a node asks its organization's controller for a newer
+/// revocation notice. Renewal can be a day apart; a removed machine's
+/// direct links should drop within minutes.
+pub const REVOCATIONS_EVERY: u64 = 300;
+
+fn fetched_at() -> &'static std::sync::Mutex<std::collections::HashMap<String, u64>> {
+    static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
+        std::sync::OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Ask each organization's controller for its newest revocation notice,
+/// every `REVOCATIONS_EVERY` seconds. Called on the certificate tick.
+pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
+    let Some(mesh) = inner.mesh() else { return };
+    let now = crate::mesh::now_secs();
+    for cfg in mesh.configs() {
+        let Some(ctl) = cfg.controller.clone() else {
+            continue;
+        };
+        if ctl.stopped.is_some() {
+            continue;
+        }
+        {
+            let mut f = fetched_at().lock().unwrap();
+            if f.get(&cfg.mesh)
+                .is_some_and(|t| now < t.saturating_add(REVOCATIONS_EVERY))
+            {
+                continue;
+            }
+            f.insert(cfg.mesh.clone(), now);
+        }
+        let api = ctl.api.clone();
+        let got = tokio::task::spawn_blocking(move || revocations(&api))
+            .await
+            .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
+        match got {
+            Ok(Some(n)) => {
+                if let Err(e) = crate::federation::take_notice_in(inner, &cfg.mesh, &n) {
+                    tracing::warn!(mesh = %cfg.mesh, error = %e, "ignoring the controller's revocation notice: it doesn't verify");
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::debug!(mesh = %cfg.mesh, error = %e, "couldn't fetch the organization's revocation notice")
+            }
+        }
+    }
+}
+
 /// Check a bundle against the pinned root: the organization's root equals
 /// it, and the certificate verifies against it and names this node's name
 /// and keys (`me`, from `NodeIdentity::join_request`). Returns the
@@ -356,6 +417,11 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
     }
     for r in &b.relays {
         m.add_relay(r);
+    }
+    if let Some(n) = &b.revocations {
+        if let Err(e) = m.take_notice(n) {
+            tracing::warn!(mesh = %org, error = %e, "ignoring a revocation notice in the bundle that doesn't verify");
+        }
     }
     m.controller = Some(ctl);
     if as_primary {
@@ -454,6 +520,8 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                         // client on yet: start one now, not at the next
                         // restart.
                         crate::federation::ensure_dialers(inner.clone());
+                        // The bundle's notice may revoke a linked peer.
+                        crate::federation::trust_sweep(inner);
                         let until = cert.body().map(|b| b.not_after).unwrap_or(0);
                         tracing::info!(mesh = %cfg.mesh, until, "renewed this node's certificate with the organization's controller");
                         let _ = inner.store.record_event(
@@ -640,7 +708,9 @@ mod tests {
     fn org_bundle(root: &MeshRoot, id: &NodeIdentity) -> Bundle {
         let key = NodeIdentity::create("issuer");
         let now = crate::mesh::now_secs();
-        let st = IssuerStatement::ed25519(&key.ed_public, &["cert"], now - 60, now + 3600).unwrap();
+        let st =
+            IssuerStatement::ed25519(&key.ed_public, &["cert", "notice"], now - 60, now + 3600)
+                .unwrap();
         let signed = root.vouch(&st).unwrap();
         let iss = Issuer::new(&key.ed_secret, &st.id, &root.mesh, &root.root_public)
             .unwrap()
@@ -668,6 +738,16 @@ mod tests {
             },
             relays: vec!["ws://127.0.0.1:7901/relay".into()],
             renew_every: 86400,
+            revocations: Some(
+                iss.sign_notice(&aspen_wire::identity::Notice {
+                    mesh: root.mesh.clone(),
+                    serial: 1,
+                    revoked: vec!["some-other-serial".into()],
+                    min_cert: 2,
+                    issued_at: now,
+                })
+                .unwrap(),
+            ),
         }
     }
 
@@ -731,6 +811,10 @@ mod tests {
         assert_eq!(extra[0].policy.as_deref(), Some("roles"));
         assert_eq!(extra[0].issuers.len(), 1);
         assert!(extra[0].controller.is_some());
+        // The bundle's notice, signed by the issuer, is kept with the
+        // membership; it doesn't revoke this node.
+        assert_eq!(extra[0].notice().map(|n| n.serial), Some(1));
+        assert!(extra[0].admits(&b.cert).is_ok());
         let id = files.load_identity().unwrap().unwrap();
         assert!(id.cert_for("rig").is_some());
         assert!(id.cert_for("home").is_some());
