@@ -8,6 +8,7 @@
 // statements, and the newest revocation notice.
 
 import { ed25519 } from "@noble/curves/ed25519";
+import { p256 } from "@noble/curves/p256";
 import { sha256 } from "@noble/hashes/sha2";
 import { hosted } from "./profiles";
 
@@ -81,14 +82,26 @@ export function rootId(rootPublic: string): string {
   return `root:${hex(sha256(b64d(rootPublic))).slice(0, 16)}`;
 }
 
-function check(s: Signed, ctx: string, publicKey: Uint8Array): boolean {
+/** The issuer key algorithms this console verifies (aspen-wire
+ *  `ISSUER_ALGS`): `p256` for a key a key vault holds (w-9c76). */
+export const ISSUER_ALGS = ["ed25519", "p256"];
+
+/** Check `s` over the context and payload with `publicKey`, a key of
+ *  `alg`. A P-256 key is a compressed point (33 bytes) and its signature
+ *  ECDSA over SHA-256, 64 bytes `r || s` with a low `s`, as Rust checks. */
+function check(s: Signed, ctx: string, publicKey: Uint8Array, alg = "ed25519"): boolean {
   try {
     const p = b64d(s.payload);
     const c = te.encode(ctx);
     const msg = new Uint8Array(c.length + p.length);
     msg.set(c);
     msg.set(p, c.length);
-    return ed25519.verify(b64d(s.sig), msg, publicKey);
+    if (alg === "ed25519") return ed25519.verify(b64d(s.sig), msg, publicKey);
+    if (alg === "p256") {
+      if (publicKey.length !== 33) return false;
+      return p256.verify(b64d(s.sig), sha256(msg), publicKey, { lowS: true, prehash: false, format: "compact" });
+    }
+    return false;
   } catch {
     return false;
   }
@@ -134,8 +147,8 @@ export function openWith<T>(s: Signed, ctx: string, rootPublic: string, issuers:
     .sort((a, b) => b.not_after - a.not_after)[0];
   if (!st) return null;
   if (now + CLOCK_SLACK < st.not_before || now > st.not_after) return null;
-  if (!st.uses.includes(want) || st.alg !== "ed25519") return null;
-  return check(s, ctx, b64d(st.public)) ? parse<T>(s) : null;
+  if (!st.uses.includes(want) || !ISSUER_ALGS.includes(st.alg)) return null;
+  return check(s, ctx, b64d(st.public), st.alg) ? parse<T>(s) : null;
 }
 
 /** The certificate fields this check reads (tunnel.ts `NodeCert`). */

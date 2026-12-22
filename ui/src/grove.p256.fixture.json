@@ -1,0 +1,33 @@
+{
+  "cert": {
+    "ed_public": "J0e3KmEnnILtqpPUguEI/zvDkS0Yx2TyZe7EBvSVu1M=",
+    "issuer_statement": {
+      "issuer": "root:deecf8b6d93eb1f1",
+      "payload": "eyJpZCI6ImlzczozNDFiMmJlMGJlZDc1ZTI3IiwicHVibGljIjoiQXg0WVV5L1VkVXdDOHdRZG5IWE9zenVELzlnYXg4NVA2SUxNc2NtTHhZbHUiLCJhbGciOiJwMjU2IiwidXNlcyI6WyJjZXJ0Iiwicm9sZXMiLCJub3RpY2UiXSwibm90X2JlZm9yZSI6MTc5NzkxODU1MSwibm90X2FmdGVyIjoxODI5NDU0NTYxfQ==",
+      "sig": "8+IRr0fsB7DBQb0R3I61LqDX46n0H59qmAzUif4GxWOxWCn2vkkGWklVV94AioYBQ6IUXPd3EEsdXDnZBrXzBg=="
+    },
+    "mesh": "acme",
+    "node": "ws-ana",
+    "root_public": "mj+KvJ78fHWq6QcKDcSp/34HMQW4W4KJ+6GivnsmGvE=",
+    "root_sig": "",
+    "v2": {
+      "issuer": "iss:341b2be0bed75e27",
+      "payload": "eyJ2IjoyLCJvcmciOiJhY21lIiwia2luZCI6Im5vZGUiLCJuYW1lIjoid3MtYW5hIiwiZWRfcHVibGljIjoiSjBlM0ttRW5uSUx0cXBQVWd1RUkvenZEa1MwWXgyVHlaZTdFQnZTVnUxTT0iLCJ4X3B1YmxpYyI6IkJOby84QVN3VmxoNFBvQ1JwNmdTQ1pjVUpkbS9JRlZrSXFEVUgvL2p3Uzg9IiwicGVyc29uIjp7ImlkIjoiYW5hIiwibmFtZSI6IkFuYSJ9LCJub3RfYmVmb3JlIjoxNzk3OTE4MjYxLCJub3RfYWZ0ZXIiOjE5NTU1OTg1NjEsInNlcmlhbCI6IjVhMWRjNDkxMGQ0ZDk5MDg2ZjZjODEzMTA3MzcwMjM4IiwiaXNzdWVyIjoiaXNzOjM0MWIyYmUwYmVkNzVlMjcifQ==",
+      "sig": "T3iDqkZ5jZT6O6WAMl+54agHKAAB3rRTq3E64xhv1P8axsIQjSnBGOFU+UlC/qRas2TMjhOTKXV5xbydCrnG6w=="
+    },
+    "x_public": "BNo/8ASwVlh4PoCRp6gSCZcUJdm/IFVkIqDUH//jwS8="
+  },
+  "issuers": [
+    {
+      "issuer": "root:deecf8b6d93eb1f1",
+      "payload": "eyJpZCI6ImlzczozNDFiMmJlMGJlZDc1ZTI3IiwicHVibGljIjoiQXg0WVV5L1VkVXdDOHdRZG5IWE9zenVELzlnYXg4NVA2SUxNc2NtTHhZbHUiLCJhbGciOiJwMjU2IiwidXNlcyI6WyJjZXJ0Iiwicm9sZXMiLCJub3RpY2UiXSwibm90X2JlZm9yZSI6MTc5NzkxODU1MSwibm90X2FmdGVyIjoxODI5NDU0NTYxfQ==",
+      "sig": "8+IRr0fsB7DBQb0R3I61LqDX46n0H59qmAzUif4GxWOxWCn2vkkGWklVV94AioYBQ6IUXPd3EEsdXDnZBrXzBg=="
+    }
+  ],
+  "notice": {
+    "issuer": "iss:341b2be0bed75e27",
+    "payload": "eyJtZXNoIjoiYWNtZSIsInNlcmlhbCI6MSwicmV2b2tlZCI6WyJ4Il0sIm1pbl9jZXJ0IjoxLCJpc3N1ZWRfYXQiOjEwMH0=",
+    "sig": "Bpr41Itvujpc6Ysaw47xw1C/7ixj3J6qbNEq31KFJ7kUf0Tf5HCvue2HA9R0RrpxkNd7eT6bLEDKYd6INomfbA=="
+  },
+  "root_public": "mj+KvJ78fHWq6QcKDcSp/34HMQW4W4KJ+6GivnsmGvE="
+}

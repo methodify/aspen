@@ -60,6 +60,39 @@ pub fn use_for(ctx: &[u8]) -> Option<&'static str> {
 /// The uses an issuer statement may list.
 pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice"];
 
+/// The algorithms of issuer keys this release verifies. A node on an older
+/// release refuses a document from an issuer of another one, naming it.
+pub const ISSUER_ALGS: &[&str] = &["ed25519", "p256"];
+
+/// Check a P-256 key: a compressed SEC1 point (33 bytes), the one form, so
+/// a key has one fingerprint and one issuer id.
+fn p256_key(public: &[u8]) -> Result<p256::ecdsa::VerifyingKey> {
+    if public.len() != 33 {
+        bail!(
+            "a p256 issuer key is a compressed point of 33 bytes, not {} bytes",
+            public.len()
+        );
+    }
+    p256::ecdsa::VerifyingKey::from_sec1_bytes(public).map_err(|_| anyhow!("not a p256 point"))
+}
+
+/// Verify ECDSA P-256 over SHA-256 of `msg`: `sig` is the 64-byte `r || s`
+/// a key vault's ES256 returns, with `s` in its low half (a high one is
+/// refused, so each signature has one form; [`Draft::finish`] makes it so).
+fn p256_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    use sha2::Digest as _;
+    let key = p256_key(public)?;
+    let sig =
+        p256::ecdsa::Signature::from_slice(sig).map_err(|_| anyhow!("malformed p256 signature"))?;
+    if sig.normalize_s().is_some() {
+        bail!("a p256 signature with a high s");
+    }
+    let digest = sha2::Sha256::digest(msg);
+    key.verify_prehash(&digest, &sig)
+        .map_err(|_| anyhow!("p256 signature does not verify"))
+}
+
 /// How far `not_before` is set back, for clocks that differ.
 pub const CLOCK_SLACK: u64 = 300;
 
@@ -124,6 +157,22 @@ impl Signed {
         })
     }
 
+    /// Check the signature over the context and payload with `public`, a
+    /// key of algorithm `alg`: `ed25519`, or `p256` (an issuer key a key
+    /// vault holds, w-9c76).
+    fn check_alg(&self, ctx: &[u8], alg: &str, public: &[u8], whose: &str) -> Result<()> {
+        match alg {
+            "ed25519" => self.check(ctx, public, whose),
+            "p256" => {
+                let mut msg = ctx.to_vec();
+                msg.extend_from_slice(&self.payload);
+                p256_verify(public, &msg, &self.sig)
+                    .map_err(|e| anyhow!("signature invalid for {whose}: {e}"))
+            }
+            other => bail!("{whose} uses {other}, which this node can't verify"),
+        }
+    }
+
     /// Check the signature over the context and payload with `public`.
     fn check(&self, ctx: &[u8], public: &[u8], whose: &str) -> Result<()> {
         let key_bytes: [u8; 32] = public
@@ -186,14 +235,14 @@ impl Signed {
                 st.uses.join(", ")
             );
         }
-        if st.alg != "ed25519" {
+        if !ISSUER_ALGS.contains(&st.alg.as_str()) {
             bail!(
                 "issuer {} uses {}, which this node can't verify",
                 st.id,
                 st.alg
             );
         }
-        self.check(ctx, &st.public, &format!("issuer {}", st.id))?;
+        self.check_alg(ctx, &st.alg, &st.public, &format!("issuer {}", st.id))?;
         Ok(serde_json::from_slice(&self.payload)?)
     }
 
@@ -239,6 +288,16 @@ pub struct IssuerStatement {
 impl IssuerStatement {
     /// A statement for an ed25519 key: `id` is `iss:` and the start of the
     /// key's fingerprint.
+    /// A statement for a P-256 key a key vault holds (w-9c76): `public`
+    /// is the compressed point (33 bytes); `id` is `iss:` and the start of
+    /// its fingerprint, as for an ed25519 key.
+    pub fn p256(public: &[u8], uses: &[&str], not_before: u64, not_after: u64) -> Result<Self> {
+        p256_key(public)?;
+        let mut st = Self::ed25519(public, uses, not_before, not_after)?;
+        st.alg = "p256".into();
+        Ok(st)
+    }
+
     pub fn ed25519(public: &[u8], uses: &[&str], not_before: u64, not_after: u64) -> Result<Self> {
         for u in uses {
             if !ISSUER_USES.contains(u) {
@@ -279,11 +338,68 @@ impl IssuerStatement {
     }
 }
 
+/// A document for an issuer key this process doesn't hold (w-9c76): the
+/// key vault signs [`Draft::digest`] (ES256 takes the SHA-256), and
+/// [`Draft::finish`] turns its signature into the document. Plain data, so
+/// it can wait across the vault's call.
+pub struct Draft<T> {
+    ctx: &'static [u8],
+    payload: Vec<u8>,
+    issuer: String,
+    alg: String,
+    public: Vec<u8>,
+    into: Box<dyn FnOnce(Signed) -> T + Send>,
+}
+
+impl<T> Draft<T> {
+    /// The exact bytes the signature covers: the context, then the payload.
+    pub fn message(&self) -> Vec<u8> {
+        let mut m = self.ctx.to_vec();
+        m.extend_from_slice(&self.payload);
+        m
+    }
+
+    /// SHA-256 of [`Draft::message`]: what a key vault's ES256 sign takes.
+    pub fn digest(&self) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(self.message()).into()
+    }
+
+    /// The document, from the key's signature over the message. A P-256
+    /// signature is the 64-byte `r || s` a vault returns; a high `s` is
+    /// turned into its low form. The signature is checked against the
+    /// issuer statement's key, so a wrong key or a garbled answer fails
+    /// here, not on every node.
+    pub fn finish(self, sig: &[u8]) -> Result<T> {
+        let sig = if self.alg == "p256" {
+            let s = p256::ecdsa::Signature::from_slice(sig)
+                .map_err(|_| anyhow!("malformed p256 signature: want 64 bytes r || s"))?;
+            s.normalize_s().unwrap_or(s).to_bytes().to_vec()
+        } else {
+            sig.to_vec()
+        };
+        let signed = Signed {
+            payload: self.payload,
+            issuer: self.issuer,
+            sig,
+        };
+        signed.check_alg(
+            self.ctx,
+            &self.alg,
+            &self.public,
+            &format!("issuer {}", signed.issuer),
+        )?;
+        Ok((self.into)(signed))
+    }
+}
+
 /// An issuer key and the id of its statement: signs certificates, role
 /// lists, and notices for the root, as [`MeshRoot`] does on a personal
 /// mesh. The controller of an organization signs with this.
 pub struct Issuer {
-    key: SigningKey,
+    /// None for a key this process doesn't hold (a key vault's): it makes
+    /// [`Draft`]s, and the vault signs them.
+    key: Option<SigningKey>,
     /// The statement's id, which documents name as their issuer.
     pub id: String,
     /// The mesh (organization) it signs for.
@@ -302,11 +418,45 @@ impl Issuer {
             .try_into()
             .map_err(|_| anyhow!("malformed issuer secret"))?;
         Ok(Self {
-            key: SigningKey::from_bytes(&bytes),
+            key: Some(SigningKey::from_bytes(&bytes)),
             id: id.to_owned(),
             org: org.to_owned(),
             root_public: root_public.to_vec(),
             statement: None,
+        })
+    }
+
+    /// An issuer whose key this process doesn't hold (w-9c76): a key
+    /// vault's. `statement` is the root's statement for that key, which
+    /// names its id and algorithm and is carried in its certificates. It
+    /// makes drafts ([`Issuer::cert_draft`], [`Issuer::roles_draft`],
+    /// [`Issuer::notice_draft`]); the key-holding calls fail.
+    pub fn remote(org: &str, root_public: &[u8], statement: Signed) -> Result<Self> {
+        let st: IssuerStatement = statement
+            .open(ISSUER_CTX, root_public)
+            .context("the issuer statement doesn't verify against the root")?;
+        if !ISSUER_ALGS.contains(&st.alg.as_str()) {
+            bail!(
+                "issuer {} uses {}, which this release can't verify",
+                st.id,
+                st.alg
+            );
+        }
+        Ok(Self {
+            key: None,
+            id: st.id,
+            org: org.to_owned(),
+            root_public: root_public.to_vec(),
+            statement: Some(statement),
+        })
+    }
+
+    fn key(&self) -> Result<&SigningKey> {
+        self.key.as_ref().ok_or_else(|| {
+            anyhow!(
+                "issuer {} signs in its key vault: make a draft and finish it",
+                self.id
+            )
         })
     }
 
@@ -328,6 +478,76 @@ impl Issuer {
         owner: Option<&str>,
         lifetime: u64,
     ) -> Result<NodeCert> {
+        let (body, shell) = self.cert_parts(req, kind, person, owner, lifetime)?;
+        Ok(NodeCert {
+            v2: Some(Signed::make_as(self.key()?, &self.id, CERT_V2_CTX, &body)?),
+            ..shell
+        })
+    }
+
+    /// [`Issuer::certify_v2`] for a key in a key vault: the vault signs
+    /// the draft's digest, and [`Draft::finish`] makes the certificate.
+    pub fn cert_draft(
+        &self,
+        req: &JoinRequest,
+        kind: &str,
+        person: Option<Person>,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<Draft<NodeCert>> {
+        let (body, shell) = self.cert_parts(req, kind, person, owner, lifetime)?;
+        self.draft(CERT_V2_CTX, &body, move |s| NodeCert {
+            v2: Some(s),
+            ..shell
+        })
+    }
+
+    /// A role list for a key in a key vault, as [`Issuer::sign_roles`].
+    pub fn roles_draft(&self, r: &RoleList) -> Result<Draft<Signed>> {
+        self.draft(ROLES_CTX, r, |s| s)
+    }
+
+    /// A revocation notice for a key in a key vault, as
+    /// [`Issuer::sign_notice`].
+    pub fn notice_draft(&self, n: &Notice) -> Result<Draft<Signed>> {
+        self.draft(NOTICE_CTX, n, |s| s)
+    }
+
+    fn draft<T, D: Serialize>(
+        &self,
+        ctx: &'static [u8],
+        doc: &D,
+        into: impl FnOnce(Signed) -> T + Send + 'static,
+    ) -> Result<Draft<T>> {
+        let st: IssuerStatement = self
+            .statement
+            .as_ref()
+            .ok_or_else(|| {
+                anyhow!(
+                    "issuer {} has no statement to check a signature with",
+                    self.id
+                )
+            })?
+            .open(ISSUER_CTX, &self.root_public)?;
+        Ok(Draft {
+            ctx,
+            payload: serde_json::to_vec(doc)?,
+            issuer: self.id.clone(),
+            alg: st.alg,
+            public: st.public,
+            into: Box::new(into),
+        })
+    }
+
+    /// The body and the rest of a version 2 certificate, unsigned.
+    fn cert_parts(
+        &self,
+        req: &JoinRequest,
+        kind: &str,
+        person: Option<Person>,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<(CertBody, NodeCert)> {
         check_name(&req.node)?;
         check_kind(kind, person.is_some())?;
         let now = now_secs();
@@ -345,26 +565,27 @@ impl Issuer {
             serial: random_id(),
             issuer: self.id.clone(),
         };
-        Ok(NodeCert {
+        let shell = NodeCert {
             mesh: self.org.clone(),
             node: req.node.clone(),
             ed_public: req.ed_public.clone(),
             x_public: req.x_public.clone(),
             root_public: self.root_public.clone(),
             root_sig: Vec::new(),
-            v2: Some(Signed::make_as(&self.key, &self.id, CERT_V2_CTX, &body)?),
+            v2: None,
             issuer_statement: self.statement.clone(),
-        })
+        };
+        Ok((body, shell))
     }
 
     /// Sign a project's role list.
     pub fn sign_roles(&self, r: &RoleList) -> Result<Signed> {
-        Signed::make_as(&self.key, &self.id, ROLES_CTX, r)
+        Signed::make_as(self.key()?, &self.id, ROLES_CTX, r)
     }
 
     /// Sign a revocation notice.
     pub fn sign_notice(&self, n: &Notice) -> Result<Signed> {
-        Signed::make_as(&self.key, &self.id, NOTICE_CTX, n)
+        Signed::make_as(self.key()?, &self.id, NOTICE_CTX, n)
     }
 }
 
@@ -1423,6 +1644,140 @@ mod tests {
         }
     }
 
+    /// A P-256 key, as a key vault holds it, signing a draft's digest:
+    /// what the vault's ES256 returns, `r || s`, with `s` forced high when
+    /// asked (a vault may give either).
+    fn vault_sign(key: &p256::ecdsa::SigningKey, digest: &[u8; 32], high: bool) -> Vec<u8> {
+        use p256::ecdsa::signature::hazmat::PrehashSigner;
+        let sig: p256::ecdsa::Signature = key.sign_prehash(digest).unwrap();
+        let sig = sig.normalize_s().unwrap_or(sig);
+        if !high {
+            return sig.to_bytes().to_vec();
+        }
+        let (r, s) = sig.split_scalars();
+        p256::ecdsa::Signature::from_scalars(r.to_bytes(), (-*s).to_bytes())
+            .unwrap()
+            .to_bytes()
+            .to_vec()
+    }
+
+    #[test]
+    fn a_p256_issuer_in_a_key_vault_signs_through_drafts() {
+        let root = MeshRoot::create("acme");
+        let now = now_secs();
+        let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let point = key.verifying_key().to_encoded_point(true);
+        let st = IssuerStatement::p256(
+            point.as_bytes(),
+            &["cert", "roles", "notice"],
+            now - 10,
+            now + 3600,
+        )
+        .unwrap();
+        assert_eq!(st.alg, "p256");
+        let signed_st = root.vouch(&st).unwrap();
+        let iss = Issuer::remote("acme", &root.root_public, signed_st.clone()).unwrap();
+        assert_eq!(iss.id, st.id);
+        // The key isn't here: the key-holding calls say so.
+        assert!(iss
+            .sign_notice(&notice_for("acme"))
+            .unwrap_err()
+            .to_string()
+            .contains("key vault"));
+
+        // A certificate: the vault signs the digest, finish makes it.
+        let node = NodeIdentity::create("ws-ana");
+        let ana = Person {
+            id: "ana".into(),
+            name: "Ana".into(),
+        };
+        let d = iss
+            .cert_draft(&node.join_request(), "workspace", Some(ana), None, 3600)
+            .unwrap();
+        assert!(d.message().starts_with(CERT_V2_CTX));
+        let sig = vault_sign(&key, &d.digest(), true);
+        let cert = d.finish(&sig).unwrap();
+        cert.verify_with(&root.root_public, &[]).unwrap();
+        // finish stored the low form: the high one is refused on its own.
+        let mut high = cert.clone();
+        high.v2.as_mut().unwrap().sig = sig.clone();
+        assert!(high
+            .verify_with(&root.root_public, &[])
+            .unwrap_err()
+            .to_string()
+            .contains("high s"));
+
+        // A role list and a notice, the same way.
+        let d = iss.roles_draft(&roles_for("acme")).unwrap();
+        let sig = vault_sign(&key, &d.digest(), false);
+        let roles = d.finish(&sig).unwrap();
+        let back: RoleList = roles
+            .open_with(
+                ROLES_CTX,
+                &root.root_public,
+                std::slice::from_ref(&signed_st),
+                now,
+            )
+            .unwrap();
+        assert_eq!(back.project, "p1");
+        let d = iss.notice_draft(&notice_for("acme")).unwrap();
+        let sig = vault_sign(&key, &d.digest(), false);
+        let notice = d.finish(&sig).unwrap();
+        notice
+            .open_with::<Notice>(
+                NOTICE_CTX,
+                &root.root_public,
+                std::slice::from_ref(&signed_st),
+                now,
+            )
+            .unwrap();
+
+        // A signature by another key fails in finish, not on the nodes.
+        let other = p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
+        let d = iss.notice_draft(&notice_for("acme")).unwrap();
+        let bad = vault_sign(&other, &d.digest(), false);
+        assert!(d.finish(&bad).is_err());
+        assert!(iss
+            .notice_draft(&notice_for("acme"))
+            .unwrap()
+            .finish(&[0u8; 10])
+            .is_err());
+    }
+
+    #[test]
+    fn a_p256_key_has_one_form_and_an_unknown_algorithm_is_named() {
+        let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let long = key.verifying_key().to_encoded_point(false);
+        assert!(
+            IssuerStatement::p256(long.as_bytes(), &["cert"], 0, u64::MAX)
+                .unwrap_err()
+                .to_string()
+                .contains("33 bytes")
+        );
+        // A statement for an algorithm this release doesn't know: a document
+        // from that issuer is refused, and the refusal names it.
+        let root = MeshRoot::create("acme");
+        let now = now_secs();
+        let short = key.verifying_key().to_encoded_point(true);
+        let mut st =
+            IssuerStatement::p256(short.as_bytes(), &["notice"], now - 10, now + 3600).unwrap();
+        st.alg = "p384".into();
+        let signed_st = root.vouch(&st).unwrap();
+        let doc = Signed {
+            payload: serde_json::to_vec(&notice_for("acme")).unwrap(),
+            issuer: st.id.clone(),
+            sig: vec![0; 64],
+        };
+        let err = doc
+            .open_with::<Notice>(NOTICE_CTX, &root.root_public, &[signed_st], now)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("uses p384, which this node can't verify"),
+            "{err}"
+        );
+    }
+
     #[test]
     fn issuer_signed_documents_are_accepted() {
         let root = MeshRoot::create("acme");
@@ -1476,7 +1831,13 @@ mod tests {
         assert!(r.open_with::<RoleList>(ROLES_CTX, rp, &[], now).is_err());
         assert!(r.open::<RoleList>(ROLES_CTX, rp).is_err());
         // A document only the root signs: never from an issuer.
-        let d = Signed::make_as(&iss.key, &iss.id, DIRECTORY_CTX, &roles_for("acme")).unwrap();
+        let d = Signed::make_as(
+            iss.key().unwrap(),
+            &iss.id,
+            DIRECTORY_CTX,
+            &roles_for("acme"),
+        )
+        .unwrap();
         assert!(d
             .open_with::<RoleList>(DIRECTORY_CTX, rp, std::slice::from_ref(&st), now)
             .is_err());
