@@ -150,3 +150,6 @@
 .people-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line-soft, var(--line)); }
 .people-table tr.revoked td { color: var(--text-mid); text-decoration: line-through; }
 .people-table td.warn { color: var(--sig-notice); }
+/* What a node answers (MeshMachines.tsx, Proposal 2026-12-L). */
+.mach-answers { margin: 4px 0 6px; }
+.mach-answers-label { color: var(--text-hi); margin-right: 4px; }

@@ -136,6 +136,12 @@ pub struct MeshState {
     pub remote: Mutex<HashMap<String, Vec<RemoteAgent>>>,
     /// Outstanding api_req calls we made, keyed by request id.
     pub pending_api: Mutex<HashMap<String, tokio::sync::oneshot::Sender<Value>>>,
+    /// Calls a peer refused with "unknown remote op", until its link next
+    /// comes up (Proposal 2026-12-L §3.3): an older node lacking a call is
+    /// asked for it once per link, then the call fails at once. By call,
+    /// not group: a node a release behind lacks the newest calls of a
+    /// group it still answers.
+    pub refused: Mutex<HashMap<String, std::collections::HashSet<String>>>,
     /// Event subscriptions WE serve to peers: sub id → forwarder task.
     pub served_subs: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     /// Event subscriptions we REQUESTED: sub id → (serving peer, consumer).
@@ -237,6 +243,172 @@ pub struct PeerHealth {
     pub sync2: Option<bool>,
     /// Where the peer says it can be reached (from its roster).
     pub advertised: Option<Advertised>,
+    /// The groups of calls the peer answers, from its roster (Proposal
+    /// 2026-12-L). `None`: a node from before the list, or no roster yet.
+    pub serves: Option<Vec<String>>,
+}
+
+/// Every group of calls a node can answer (Proposal 2026-12-L §3.1). A
+/// peer lists the ones it serves; a fan-out asks only peers that list its
+/// group. The list routes; it grants nothing.
+pub const GROUPS: &[&str] = &[
+    "sessions", "agents", "mail", "repos", "projects", "blobs", "search", "plugins", "host",
+    "trust",
+];
+
+/// The group a call between nodes belongs to. Every call the dispatcher
+/// serves has one (a test checks), so no call can be added without one.
+pub fn group_of(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "fleet_activities"
+        | "activities"
+        | "history"
+        | "replica_offsets"
+        | "replica_append"
+        | "project_replica_offsets"
+        | "project_replica_append"
+        | "project_transcripts"
+        | "project_transcript"
+        | "session_spec"
+        | "session_export"
+        | "session_pull"
+        | "session_preview"
+        | "node_sessions"
+        | "export_read"
+        | "export_delete" => "sessions",
+        "message"
+        | "interrupt"
+        | "queue_list"
+        | "queue"
+        | "limit_continue"
+        | "shutdown"
+        | "revive"
+        | "move_to"
+        | "set_effort"
+        | "keep_transcript"
+        | "rename"
+        | "branch_undo"
+        | "branch"
+        | "bookmarks"
+        | "resume_bookmark"
+        | "delete_bookmark"
+        | "reload"
+        | "processes"
+        | "process_stop"
+        | "mcp_list"
+        | "recap"
+        | "glance"
+        | "take"
+        | "mcp_reconnect"
+        | "mcp_toggle"
+        | "mcp_auth"
+        | "mcp_add"
+        | "runtime"
+        | "artifacts"
+        | "http"
+        | "workflow"
+        | "subagent"
+        | "changes"
+        | "changes_diff"
+        | "context"
+        | "set_model"
+        | "set_mode"
+        | "title"
+        | "charter"
+        | "permission"
+        | "transcript"
+        | "spawn"
+        | "template_spawn"
+        | "session_preflight"
+        | "node_preflight_target"
+        | "session_moved"
+        | "move_repo_plan"
+        | "move_repo"
+        | "signin_status"
+        | "signin_check"
+        | "signin_start"
+        | "signin_code"
+        | "signin_cancel"
+        | "signin_confirm" => "agents",
+        "needs" | "operator_mail" | "mail_read" | "dm_pairs" | "dm_log" | "inbox_read"
+        | "adoptions" | "adoption" => "mail",
+        "node_repos"
+        | "node_discover"
+        | "node_repo_add"
+        | "node_repo_skip"
+        | "node_repo_rename"
+        | "node_repo_forget"
+        | "worktree_add"
+        | "worktree_remove"
+        | "repo_export_preflight"
+        | "repo_export"
+        | "repo_import_preflight"
+        | "repo_import"
+        | "bundle_read"
+        | "bundle_done"
+        | "file_stat"
+        | "file_list"
+        | "file_find"
+        | "served_root"
+        | "file_recent"
+        | "file_read"
+        | "fs_list"
+        | "fs_mkdir"
+        | "upload_chunk"
+        | "upload_size"
+        | "upload_done"
+        | "transfer_start"
+        | "transfer_get"
+        | "transfer_install" => "repos",
+        "boards"
+        | "project_files"
+        | "project_work"
+        | "project_links"
+        | "project_link_add"
+        | "project_link_remove"
+        | "project_link_act"
+        | "project_pull"
+        | "desk_pull"
+        | "project_activity"
+        | "memory_files"
+        | "memory_conflicts"
+        | "memory_resolve" => "projects",
+        "project_blob" => "blobs",
+        "search" => "search",
+        "templates"
+        | "skills"
+        | "harness_defaults"
+        | "plugin_registry"
+        | "plugins_status"
+        | "plugins_sync"
+        | "plugins_registry_view"
+        | "plugins_effective" => "plugins",
+        "usage" | "node_update" | "node_update_cancel" | "node_update_check"
+        | "node_update_status" | "node_update_policy" | "node_autostart" | "node_autostart_set"
+        | "node_logs" | "node_evacuate" => "host",
+        "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
+        | "trust_seen" => "trust",
+        _ => return None,
+    })
+}
+
+/// The groups this node answers, for its roster. A project home (a
+/// `service` certificate) runs no agents and keeps no repos for work.
+pub fn my_serves(inner: &NodeInner) -> Vec<&'static str> {
+    let service = inner
+        .mesh()
+        .and_then(|m| m.my_cert())
+        .is_some_and(|c| c.kind() == "service");
+    let search = crate::index::get(inner).is_some();
+    GROUPS
+        .iter()
+        .copied()
+        .filter(|g| match *g {
+            "agents" | "mail" | "repos" | "plugins" => !service,
+            "search" => search,
+            _ => true,
+        })
+        .collect()
 }
 
 /// Federation frame protocol. Bump only when a frame format changes
@@ -464,6 +636,7 @@ impl MeshState {
             links: Mutex::new(HashMap::new()),
             remote: Mutex::new(HashMap::new()),
             pending_api: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
             served_subs: Mutex::new(HashMap::new()),
             remote_subs: Mutex::new(HashMap::new()),
             relay_connected_at: Mutex::new(None),
@@ -483,6 +656,24 @@ impl MeshState {
     ) -> Result<Value> {
         // A node forwards only its owner's requests (§5.2, Proxying).
         crate::caller::may_forward().map_err(|e| anyhow!("forbidden: {e}"))?;
+        // A peer known not to answer this group fails at once, not after
+        // the timeout (Proposal 2026-12-L §3.4).
+        if let Some(g) = group_of(op) {
+            if !self.serves(node, g) {
+                return Err(anyhow!("{node} doesn't answer {g}"));
+            }
+        }
+        if self
+            .refused
+            .lock()
+            .unwrap()
+            .get(node)
+            .is_some_and(|r| r.contains(op))
+        {
+            return Err(anyhow!(
+                "unknown remote op {op:?} (asked before; {node} runs an older version)"
+            ));
+        }
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending_api.lock().unwrap().insert(id.clone(), tx);
@@ -499,12 +690,19 @@ impl MeshState {
                 if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
                     Ok(v.get("body").cloned().unwrap_or(Value::Null))
                 } else {
-                    Err(anyhow!(
-                        "{}",
-                        v.get("error")
-                            .and_then(|e| e.as_str())
-                            .unwrap_or("remote error")
-                    ))
+                    let e = v
+                        .get("error")
+                        .and_then(|e| e.as_str())
+                        .unwrap_or("remote error");
+                    if e.starts_with("unknown remote op") {
+                        self.refused
+                            .lock()
+                            .unwrap()
+                            .entry(node.to_owned())
+                            .or_default()
+                            .insert(op.to_owned());
+                    }
+                    Err(anyhow!("{e}"))
                 }
             }
             Ok(Err(_)) => Err(anyhow!("link to {node:?} dropped mid-call")),
@@ -525,13 +723,33 @@ impl MeshState {
         }
         v
     }
-    /// Every peer that is a node, not a console. A console links to read
-    /// and drive a node; it answers none of the calls a node answers, so a
-    /// fan-out that waits for answers asks these only.
-    pub fn node_peers(&self) -> Vec<crate::mesh::PeerConfig> {
-        self.peers()
-            .into_iter()
-            .filter(|p| p.cert.kind() != "console")
+    /// Whether `peer` answers the calls of `group` (Proposal 2026-12-L
+    /// §3.3): a console answers nothing; a peer that sent its list answers
+    /// what it lists; one that sent none (older, or no roster yet) is
+    /// asked for everything, as before, and a call it refuses fails at
+    /// once after (see `refused`).
+    pub fn serves(&self, peer: &str, group: &str) -> bool {
+        if self.is_console(peer) {
+            return false;
+        }
+        match self
+            .health
+            .lock()
+            .unwrap()
+            .get(peer)
+            .and_then(|h| h.serves.clone())
+        {
+            Some(list) => list.iter().any(|g| g == group),
+            None => true,
+        }
+    }
+
+    /// The peers to ask in a fan-out for `group`: every known peer that
+    /// answers it, linked or not (the caller checks the link).
+    pub fn peers_serving(&self, group: &str) -> Vec<crate::mesh::PeerConfig> {
+        let all = self.peers();
+        all.into_iter()
+            .filter(|p| self.serves(&p.cert.node, group))
             .collect()
     }
     /// Every mesh config, the primary first.
@@ -850,11 +1068,11 @@ impl MeshState {
         self.links.lock().unwrap().keys().cloned().collect()
     }
 
-    /// Every node with a link up right now: `up_peers` without consoles,
-    /// for fan-outs that wait for answers (see `node_peers`).
-    pub fn up_nodes(&self) -> Vec<String> {
+    /// Every peer with a link up right now that answers `group` (see
+    /// `serves`): the peers a fan-out for that group asks.
+    pub fn up_serving(&self, group: &str) -> Vec<String> {
         let up = self.up_peers();
-        up.into_iter().filter(|p| !self.is_console(p)).collect()
+        up.into_iter().filter(|p| self.serves(p, group)).collect()
     }
 
     /// A copy of the remote rosters. Iterate this, never the guard, when
@@ -1656,6 +1874,8 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         // newest revocation notice and directory, so they spread to every
         // member; and its own certificate, so peers take a renewal at once.
         "certs_v2": true,
+        // The groups of calls this node answers (Proposal 2026-12-L).
+        "serves": my_serves(inner),
         "revocations": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().revocations.clone()) } else { None },
         "directory": if for_primary { inner.mesh().and_then(|m| m.config.read().unwrap().directory.clone()) } else { None },
         // Every project's role list (§5.3), so each spreads to every member.
@@ -2327,6 +2547,8 @@ pub async fn run_link(
         .unwrap()
         .insert(peer.clone(), out_tx.clone());
     tracing::info!(peer = %peer, kind = %kind, "federation link up");
+    // A peer that refused a call may answer it now (it may have updated).
+    mesh.refused.lock().unwrap().remove(&peer);
     mesh.note(&peer, |h| {
         h.last_up = Some(crate::store::now_epoch());
         h.last_error = None;
@@ -2610,6 +2832,9 @@ async fn link_loop(
                     take_trust(inner, mesh, peer, &payload);
                     let certs_v2 = payload.get("certs_v2").and_then(|b| b.as_bool()) == Some(true);
                     let sync2_seen = payload.get("sync").and_then(|v| v.as_u64()).unwrap_or(1) >= 2;
+                    let serves: Option<Vec<String>> = payload
+                        .get("serves")
+                        .and_then(|v| serde_json::from_value(v.clone()).ok());
                     if let Some(ca) = payload.get("tls_ca").and_then(|c| {
                         serde_json::from_value::<aspen_wire::identity::TlsCa>(c.clone()).ok()
                     }) {
@@ -2797,6 +3022,7 @@ async fn link_loop(
                         }
                         h.certs_v2 = Some(certs_v2);
                         h.sync2 = Some(sync2_seen);
+                        h.serves = serves;
                         if adv.is_some() {
                             h.advertised = adv;
                         }
@@ -6476,11 +6702,36 @@ mod capability_tests {
         st.extra.write().unwrap()[0].policy = Some("observe".into());
         assert!(!st.allows("console-w", Capability::Control));
     }
-    /// A fan-out that waits for answers asks nodes only: a console linked
-    /// to us answers none of a node's calls (a search once waited out its
-    /// whole timeout on one, 2026-12-21).
+    /// Every call the dispatcher serves, and every transfer call, has a
+    /// group, and every group is one a node can list (Proposal 2026-12-L).
     #[test]
-    fn node_peers_leave_consoles_out() {
+    fn every_op_has_a_group() {
+        let src = include_str!("federation.rs").replace("\r\n", "\n");
+        let start = src.find("async fn serve_api_req(").unwrap();
+        let body = &src[start..];
+        let end = body.find("\n}\n").unwrap();
+        let mut n = 0;
+        for line in body[..end].lines() {
+            let t = line.trim_start();
+            if !(line.starts_with("        \"") || line.starts_with("        | \"")) {
+                continue;
+            }
+            for op in t.split("=>").next().unwrap().split('"').skip(1).step_by(2) {
+                n += 1;
+                let g = group_of(op).unwrap_or_else(|| panic!("op '{op}' has no group"));
+                assert!(GROUPS.contains(&g));
+            }
+        }
+        assert!(n > 100, "found only {n} ops");
+        for op in crate::transfer::OPS {
+            assert!(group_of(op).is_some(), "transfer op '{op}' has no group");
+        }
+    }
+
+    /// Who a fan-out asks (Proposal 2026-12-L §3.3): never a console; a
+    /// peer with no list, everything; a peer with a list, what it lists.
+    #[test]
+    fn serves_reads_the_list() {
         let root = aspen_wire::identity::MeshRoot::create("home");
         let mut me = NodeIdentity::create("me");
         me.install_cert(root.certify(&me.join_request()).unwrap())
@@ -6527,10 +6778,49 @@ mod capability_tests {
             v.into_iter().map(|p| p.cert.node).collect()
         };
         assert_eq!(names(st.peers()), ["n1", "work-laptop"]);
-        assert_eq!(names(st.node_peers()), ["n1"]);
         assert!(st.is_console("work-laptop"));
         assert!(st.is_console("console-gone"));
         assert!(!st.is_console("n1"));
+        // No list yet: asked for everything; a console, for nothing.
+        assert_eq!(names(st.peers_serving("search")), ["n1"]);
+        assert!(st.serves("n1", "mail"));
+        // A list: what it says.
+        st.note("n1", |h| {
+            h.serves = Some(vec!["projects".into(), "blobs".into()])
+        });
+        assert!(st.serves("n1", "blobs"));
+        assert!(!st.serves("n1", "search"));
+        assert!(st.peers_serving("mail").is_empty());
+        // A call to a group the peer doesn't answer fails at once.
+        let call = |op: &str| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(st.api_call(
+                "n1",
+                op,
+                "",
+                serde_json::Value::Null,
+                std::time::Duration::from_millis(50),
+            ))
+            .unwrap_err()
+            .to_string()
+        };
+        assert_eq!(call("node_repos"), "n1 doesn't answer repos");
+        // No list again: everything.
+        st.note("n1", |h| h.serves = None);
+        assert!(st.serves("n1", "search"));
+        // A call the peer refused before fails at once, until its link
+        // comes back up; other calls in the same group still go.
+        st.refused
+            .lock()
+            .unwrap()
+            .entry("n1".into())
+            .or_default()
+            .insert("project_transcripts".into());
+        assert!(call("project_transcripts").contains("asked before"));
+        assert!(call("project_transcript").contains("no live link"));
     }
 }
 

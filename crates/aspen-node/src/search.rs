@@ -490,7 +490,7 @@ fn askers(inner: &Arc<NodeInner>, p: &Params, mesh: bool) -> Vec<AnswerFut> {
     if mesh && p.repo.is_none() {
         if let Some(m) = inner.mesh() {
             for peer in m
-                .node_peers()
+                .peers_serving("search")
                 .into_iter()
                 .filter(|peer| m.link_up(&peer.cert.node))
             {
@@ -521,7 +521,7 @@ fn asked(inner: &Arc<NodeInner>, p: &Params, mesh: bool) -> Vec<String> {
     if mesh && p.repo.is_none() {
         if let Some(m) = inner.mesh() {
             v.extend(
-                m.node_peers()
+                m.peers_serving("search")
                     .into_iter()
                     .map(|p| p.cert.node)
                     .filter(|n| m.link_up(n)),

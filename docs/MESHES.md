@@ -637,6 +637,31 @@ header (`aspen-node/src/delivery.rs`):
 For the whole of Part 2 in one place, what each person can do, and the
 rig check of its done-when list, see [PEOPLE.md](PEOPLE.md).
 
+### What a peer answers
+
+Proposal 2026-12-L separates trust from routing. The certificate kind
+(`node`, `service`, or `console`) decides what a peer may do. A `serves`
+list in each roster says which groups of calls it answers:
+`sessions`, `agents`, `mail`, `repos`, `projects`, `blobs`, `search`,
+`plugins`, `host`, and `trust`. Each op between nodes belongs to one
+group (`group_of` in `federation.rs`; a test fails when an op has none).
+
+- A node lists every group. It lists `search` only while its index runs.
+- A service node leaves out `agents`, `mail`, `repos`, and `plugins`.
+- A console lists nothing and is never asked.
+- A peer that sends no list (v0.69 or earlier) is asked for everything.
+
+Fan-outs ask only the peers that list the call's group. A call pointed at
+one peer that doesn't list the group fails at once with "`<node>` doesn't
+answer `<group>`", not after the timeout. When an older peer answers a call
+with "unknown remote op", the node remembers that call for that peer and
+fails it at once until the link next comes up. It remembers the call, not
+the group, because an older node lacks only the newest calls of a group it
+still answers.
+
+The list routes; it grants nothing. A peer that lists a group still
+passes the same authorization table for every call.
+
 ## 5. Console
 
 The Mesh panel groups peers by mesh with the policy, `primary` and

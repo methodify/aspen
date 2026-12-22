@@ -70,6 +70,41 @@ function Trend({ samples }: { samples: HostSample[] }) {
   );
 }
 
+/** The groups of calls a node answers, in the console's words. */
+const GROUP_WORD: Record<string, string> = {
+  sessions: "transcripts",
+  agents: "agents",
+  mail: "mail",
+  repos: "repos",
+  projects: "projects",
+  blobs: "files",
+  search: "search",
+  plugins: "plugins",
+  host: "machine",
+  trust: "certificates",
+};
+
+/** What other nodes ask this one for (Proposal 2026-12-L §5). */
+function Answers({ n }: { n: MeshHostNode }) {
+  if (!n.serves) {
+    if (!n.version || n.link_up === false) return null;
+    return (
+      <p className="mach-answers mono-meta">
+        {n.node} runs v{n.version}, which doesn't say what it answers. Other nodes ask it for everything, and stop asking for what it can't give.
+      </p>
+    );
+  }
+  const words = n.serves.map((g) => GROUP_WORD[g] ?? g);
+  const runsAgents = n.serves.includes("agents");
+  return (
+    <p className="mach-answers mono-meta" title="What other nodes ask this one for. A node that doesn't answer something isn't asked for it.">
+      <span className="mach-answers-label">Answers</span> {words.join(" · ")}
+      {!runsAgents && ". Runs no agents."}
+      {runsAgents && !n.serves.includes("search") && ` · ${n.node} doesn't answer search.`}
+    </p>
+  );
+}
+
 function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSignIn: (harness: string) => void }) {
   const last = n.samples[n.samples.length - 1];
   const disks = last?.disks ?? [];
@@ -99,6 +134,7 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
       <section className="mach mach-none">
         {name}
         {signin}
+        <Answers n={n} />
         <p className="mach-note">
           {older(n.version)
             ? `This node runs v${n.version}. Nodes send machine stats from v0.63.0; to see this one, update it.`
@@ -116,6 +152,7 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
     <section className={`mach mach-${lv}${stale ? " mach-stale" : ""}`}>
       {name}
       {signin}
+      <Answers n={n} />
       <div className="mach-body">
         <div className="mach-cpu-now" title={`CPU across ${last.cores} cores`}>
           <span className="mach-big">{Math.round(last.cpu)}%</span>

@@ -832,6 +832,9 @@ export interface MeshHostNode {
   samples: HostSample[];
   /** Model sign-ins on the node; missing from a peer before v0.68. */
   signin?: SignInStatus[];
+  /** The groups of calls the node answers (Proposal 2026-12-L); null: it
+   *  doesn't say (older than v0.70, or no roster yet). */
+  serves?: string[] | null;
 }
 /** One runtime's sign-in on one node (PROPOSALS-2026-12-I §I2). */
 export interface SignInStatus {
