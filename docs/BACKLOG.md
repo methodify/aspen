@@ -43,6 +43,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-21: organizations stay in step with their controller, requests on their own (v0.71.0)
+
+- **Revocation notices from the organization** (docs/MESHES.md, the aspen login contract): a node takes its organization's notice from every certificate bundle and asks the controller for a newer one every 5 minutes. Rosters carry each mesh's notice to that mesh's peers, so a node that can't reach the controller hears it from a peer. A newer notice drops live links to the machines it revokes.
+- **A removed machine stops asking:** when the controller or its relay says a machine was removed, isn't known, or its person can't use Aspen there, the node stops renewing and stops dialing the organization's relays until `aspen login` runs again. Needs you and the Mesh page say what happened. Other relay rejections back off from 5 seconds to 5 minutes. The relay's `Rejected` frame carries an optional `code`.
+- **A renewal that brings a new relay** connects to it at once, not at the next restart.
+- **Requests on their own:** a project's Work tab has a Source control (All items, From other projects, Sent) beside the status tabs, and waiting requests fold to one line unless you came to read one.
+- **Clearer copy:** a memory conflict left by a repo move says what happened and names the two repos. The move dialog says what carrying memory copies. A request's notice says who to ask, and `work_request` says who was told.
+
 ## Shipped — 2026-12-21: peers say what they answer, file links that work (v0.70.0)
 
 - **Peers say what they answer** (Proposal L, docs/MESHES.md §4): each node lists the groups of calls it answers, and fan-outs ask only nodes that list the call's group. A service node leaves out agents, mail, repos, and plugins; a console answers nothing. A call to a node that doesn't answer it fails at once instead of waiting out the timeout. Mesh → Machines shows what each node answers.
