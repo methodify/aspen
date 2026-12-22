@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { openWith, relayFor, rootId, verifyIssued, type Signed } from "./grove";
 import fixture from "./grove.fixture.json";
 import p256fx from "./grove.p256.fixture.json";
+import vault from "./grove.vault.fixture.json";
 
 // A node certificate the rig's controller issued (aspen-grove 4f46e48):
 // version 2, signed by an issuer key, with that key's statement inside.
@@ -64,6 +65,16 @@ describe("documents from a P-256 issuer key in a key vault", () => {
 
   it("are refused under another document's context", () => {
     expect(openWith(notice, "aspen-roles-v1\0", p256fx.root_public, p256fx.issuers as Signed[], at)).toBeNull();
+  });
+});
+
+// g2's certificate from the rig controller (aspen-grove 967ba8a), signed by
+// a P-256 key in a real Azure key vault through Core's drafts.
+describe("a certificate signed in a real key vault", () => {
+  const body = JSON.parse(atob(vault.cert.v2.payload)) as { not_before: number; issuer: string };
+  it("verifies against the organization's root", () => {
+    expect(body.issuer).toBe("iss:58efc854e9dd0cd6");
+    expect(verifyIssued(vault.cert, vault.root_public, [], body.not_before + 3600)).toBe(true);
   });
 });
 

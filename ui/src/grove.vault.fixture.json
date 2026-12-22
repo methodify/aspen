@@ -1,0 +1,21 @@
+{
+ "root_public": "FJ9xXbkebkx2d2et7xeqjKgsJBSBs3g3Qgd5wNq81Zk=",
+ "cert": {
+  "mesh": "rig",
+  "node": "g2",
+  "ed_public": "Yv1kcPWY3ete1ynhVyw/ARLNhEyC+Ix47V8KBwr4fGk=",
+  "x_public": "HaczQkcNjHsegwJODlZfdUwZD9CPmPNeoQiJtVpplFs=",
+  "root_public": "FJ9xXbkebkx2d2et7xeqjKgsJBSBs3g3Qgd5wNq81Zk=",
+  "root_sig": "",
+  "v2": {
+   "payload": "eyJ2IjoyLCJvcmciOiJyaWciLCJraW5kIjoibm9kZSIsIm5hbWUiOiJnMiIsImVkX3B1YmxpYyI6Ill2MWtjUFdZM2V0ZTF5bmhWeXcvQVJMTmhFeUMrSXg0N1Y4S0J3cjRmR2s9IiwieF9wdWJsaWMiOiJIYWN6UWtjTmpIc2Vnd0pPRGxaZmRVd1pEOUNQbVBOZW9RaUp0VnBwbEZzPSIsInBlcnNvbiI6eyJpZCI6IjI0MTA5YTA2YmZhYmFiMDhmYjBiODdkMjU1ODcwNWQ5IiwibmFtZSI6IlJpZyBUaGlyZCJ9LCJub3RfYmVmb3JlIjoxNzk3OTE4OTYzLCJub3RfYWZ0ZXIiOjE3OTg1MjQwNjMsInNlcmlhbCI6IjdjM2ZmM2IzMGFkYzIwOWFiNDk1MmU5ODBiMTZjZTllIiwiaXNzdWVyIjoiaXNzOjU4ZWZjODU0ZTlkZDBjZDYifQ==",
+   "issuer": "iss:58efc854e9dd0cd6",
+   "sig": "eTHayuQbwt6Yokd0/wLHYZadFufznMW22eUBr9EeXnsZX/UB+VitPcMEhLp5Spy4TBuOFHP2QWUDuT52OIhCaQ=="
+  },
+  "issuer_statement": {
+   "payload": "eyJpZCI6Imlzczo1OGVmYzg1NGU5ZGQwY2Q2IiwicHVibGljIjoiQXVGVFErYlk5Yjh4N2VITEFWOW9JZTBEdW45b1J5dTZTa0ZiRHk5QjFMbWMiLCJhbGciOiJwMjU2IiwidXNlcyI6WyJjZXJ0Iiwicm9sZXMiLCJub3RpY2UiXSwibm90X2JlZm9yZSI6MTc5NzkxODgzMCwibm90X2FmdGVyIjoxODA1Njk1MTMwfQ==",
+   "issuer": "root:bae7c7bc3d4fdc60",
+   "sig": "ulM+fMNGX/hxotdC9nj81gQpaFVc3JczBuTIIRQ6dGqbg2+Oe4lIVYBCSUmixOVu6jqh3IX4OI6AAfJLbvr4DQ=="
+  }
+ }
+}
