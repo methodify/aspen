@@ -1568,6 +1568,13 @@ impl BusStore {
             .is_some())
     }
 
+    /// Whether the store answers a query (`/healthz`).
+    pub fn healthy(&self) -> bool {
+        self.conn
+            .lock()
+            .is_ok_and(|c| c.query_row("SELECT 1", [], |r| r.get::<_, i64>(0)).is_ok())
+    }
+
     // ----------------------------------------------------------------- events
 
     /// Append to the fleet event log (History). `detail` is free-form JSON.

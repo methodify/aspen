@@ -40,6 +40,7 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
         "busy" => " Too many machines are waiting for approval. Try again later.",
         "unknown_code" => " Run aspen login again.",
         "no_issuer" => " The controller can't sign certificates right now. Try again later.",
+        "bad_service" => " This controller doesn't take that kind of machine; it takes --service project-home.",
         _ => "",
     };
     anyhow!("{r}{hint}")
@@ -51,6 +52,7 @@ pub fn login(
     node: Option<String>,
     default_node: impl Fn() -> String,
     browser: bool,
+    service: Option<&str>,
 ) -> Result<String> {
     let url = url.trim_end_matches('/');
     let wk = grove::well_known(url)?;
@@ -95,7 +97,7 @@ pub fn login(
     };
 
     let req = id.renew_request(&wk.org, None)?;
-    let ds = grove::device_start(&wk.api, &req).map_err(explain)?;
+    let ds = grove::device_start(&wk.api, &req, service).map_err(explain)?;
     let page = ds
         .verification_uri_complete
         .clone()
@@ -105,6 +107,9 @@ pub fn login(
         "To add '{}' to {org_name}, open {} and enter the code {}.",
         id.node, ds.verification_uri, ds.user_code
     );
+    if let Some(s) = service {
+        println!("It joins as the organization's {s}, with no person. Only an administrator of {org_name} can approve it.");
+    }
     println!("This machine's key: {}", grove::fingerprint(&id.ed_public));
     println!("Approve only if the page shows the same key.");
     println!();
@@ -134,6 +139,12 @@ pub fn login(
     };
 
     let cert = grove::check_bundle(&id.join_request(), &wk.org, &wk.root.public, &bundle)?;
+    let kind = cert.kind();
+    match (service, kind.as_str()) {
+        (Some(_), "service") | (None, "node") => {}
+        (Some(s), k) => bail!("the controller sent a {k} certificate, not a service one for {s}; nothing was installed"),
+        (None, k) => bail!("the controller sent a {k} certificate, not a node's; nothing was installed"),
+    }
     let ctl = Controller {
         url: url.to_owned(),
         api: wk.api.clone(),

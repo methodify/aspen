@@ -115,6 +115,24 @@ runs beside a personal target when one is set.
   `settings.transcript_retention_days` decides how long a transcript is
   kept after its last write. With no such setting, the home keeps them.
 
+- **An organization's home (w-2630).** A machine joins with
+  `aspen login <controller> --service project-home`, approved only by an
+  administrator. Its certificate is of kind `service`, with no person, and
+  the controller names it in every project's list. It makes each project's
+  record from the list, holds everything the project shares, and refuses
+  every agent start. Members take the versions it passes on for the
+  projects whose list names it as `project-home` (`MergeGate::home_of`): it
+  judged each one by its writer's role when the version reached it. So two
+  members whose nodes are never on at once still sync through it.
+  `GET /healthz` answers without a token, for a container platform's probe.
+
+**Verified (rig, 2026-12-22).** `home1` joined with `--service
+project-home`. Rig Third's approval was refused (`administrators_only`), and
+`admin@rig.test` approved it. It made Billing's record from the list within a
+second and pulled the project from g2. An agent start on it was refused. With
+g2 stopped, g1 added a work item; `home1` had it 0.5 s later. Then g1 was
+stopped and g2 started: g2 had the item at once, by Rig Owner, via `home1`.
+
 **Verified (rig, 2026-12-21).** j2 (`anindor`, the owner's node) named
 the home of `racetest`, with Ana a builder and an agent of hers on j8 on
 the project:

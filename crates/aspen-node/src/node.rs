@@ -1944,6 +1944,12 @@ impl Node {
         repo: PathBuf,
         opts: SpawnOpts,
     ) -> Result<Arc<ManagedSession>> {
+        if crate::holders::is_home(&self.inner) {
+            return Err(anyhow!(
+                "{} is an organization's project home: it holds and serves projects and runs no agents",
+                self.inner.node_name()
+            ));
+        }
         let repo =
             dunce::canonicalize(&repo).map_err(|e| anyhow!("repo {}: {e}", repo.display()))?;
         let channel = self.inner.store.ensure_handle(&repo)?;

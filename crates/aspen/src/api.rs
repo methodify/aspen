@@ -428,7 +428,12 @@ pub async fn serve(
             state.clone(),
             cors_middleware,
         ));
-    let mut app = Router::new().nest("/api", api);
+    // A container platform's probe (aspen-grove w-2630): no token, and it
+    // says only whether the store answers.
+    let mut app = Router::new()
+        .route("/healthz", get(healthz))
+        .with_state(state.clone())
+        .nest("/api", api);
     let ui_for_state = ui_dir.clone();
     if headless {
         // API-only node: another node's console (or the CLI) drives it.
@@ -2152,6 +2157,15 @@ fn live_elsewhere_response(msg: impl Into<String>, le: Value) -> axum::response:
 }
 
 // ------------------------------------------------------------------- handlers
+
+/// `GET /healthz`: 200 `ok` when the store answers, 503 otherwise.
+async fn healthz(State(s): State<Arc<AppState>>) -> (StatusCode, &'static str) {
+    if s.node.inner.store.healthy() {
+        (StatusCode::OK, "ok")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "the store doesn't answer")
+    }
+}
 
 async fn get_node(State(s): S) -> Json<Value> {
     let svc = &s.node.inner.servicing;

@@ -196,6 +196,11 @@ enum Command {
         /// Don't open the approval page in a browser.
         #[arg(long)]
         no_browser: bool,
+        /// Join as a machine of the organization's, with no person:
+        /// `project-home`. Only an administrator can approve it, and the
+        /// node then runs no agents.
+        #[arg(long, value_parser = ["project-home"])]
+        service: Option<String>,
     },
     /// Mesh membership: identity, certification, peers.
     Mesh {
@@ -1094,9 +1099,17 @@ async fn cli_main() -> Result<()> {
             url,
             node,
             no_browser,
+            service,
         } => {
             let files = aspen_node::mesh::MeshFiles::new(&cli.data_dir);
-            let summary = login::login(&files, &url, node, default_node_name, !no_browser)?;
+            let summary = login::login(
+                &files,
+                &url,
+                node,
+                default_node_name,
+                !no_browser,
+                service.as_deref(),
+            )?;
             println!("{summary}");
             notify_daemon_reload(&cli.data_dir);
             Ok(())

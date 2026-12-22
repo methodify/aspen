@@ -96,6 +96,15 @@ pub fn me(inner: &NodeInner, mesh_name: &str) -> Holder {
     }
 }
 
+/// Whether this node is an organization's project home: its certificate
+/// in some mesh is of kind `service`. A home has no person, so it runs no
+/// agents (aspen-grove HOME_AND_WORKSPACES.md, "The project home").
+pub fn is_home(inner: &NodeInner) -> bool {
+    inner
+        .mesh()
+        .is_some_and(|m| m.configs().iter().any(|c| me(inner, &c.mesh).service))
+}
+
 /// What a holder test needs about one project.
 #[derive(Debug, Clone)]
 pub struct Facts {

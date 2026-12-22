@@ -253,9 +253,14 @@ pub fn well_known(url: &str) -> Result<WellKnown> {
     Ok(wk)
 }
 
-/// `POST <api>/device/start`.
-pub fn device_start(api: &str, req: &RenewRequest) -> Result<DeviceStart> {
-    let v = post(&api_url(api, "/device/start"), &json!({ "request": req }))?;
+/// `POST <api>/device/start`. `service` asks to join as a machine of the
+/// organization's (`project-home`), approved only by an administrator.
+pub fn device_start(api: &str, req: &RenewRequest, service: Option<&str>) -> Result<DeviceStart> {
+    let mut body = json!({ "request": req });
+    if let Some(s) = service {
+        body["service"] = json!(s);
+    }
+    let v = post(&api_url(api, "/device/start"), &body)?;
     Ok(serde_json::from_value(v)?)
 }
 

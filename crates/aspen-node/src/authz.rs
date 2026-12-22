@@ -977,8 +977,12 @@ impl MergeGate {
     }
 
     /// May the peer's owner make a write that needs `cap` on `project`?
+    /// A project's home passes on the versions its members made, each
+    /// judged by the writer's role when it reached the home, so a version
+    /// from the home of `project` is taken (w-2630).
     pub fn may(&self, project: &str, cap: Cap) -> bool {
         self.trusted()
+            || self.home_of(project)
             || check_about(
                 ctl(Project(cap)),
                 &self.caller,
@@ -1003,6 +1007,18 @@ impl MergeGate {
                 self.now,
             )
             .is_ok()
+    }
+
+    /// The peer is a `service` node that `project`'s signed list names as
+    /// its home: the organization approved the machine and vouches for it.
+    pub fn home_of(&self, project: &str) -> bool {
+        self.service
+            && self.roles.iter().any(|l| {
+                l.project == project
+                    && l.service
+                        .iter()
+                        .any(|s| s.name == self.peer && s.service == crate::replicate::PROJECT_HOME)
+            })
     }
 
     /// Whether a stamp isn't too far ahead of this node's clock.
@@ -1390,6 +1406,37 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_projects_home_passes_on_its_members_versions_and_no_others() {
+        let mut billing = list("billing", &[("ana", "builder")], u64::MAX);
+        billing.service = vec![aspen_wire::identity::ServiceEntry {
+            name: "home1".into(),
+            service: crate::replicate::PROJECT_HOME.into(),
+        }];
+        let other = list("other", &[("ana", "builder")], u64::MAX);
+        let gate = |peer: &str, service: bool| MergeGate {
+            caller: Caller {
+                node: peer.into(),
+                ..Default::default()
+            },
+            service,
+            policy: "roles".into(),
+            peer: peer.into(),
+            roles: vec![billing.clone(), other.clone()],
+            now: 0,
+            now_f: 0.0,
+        };
+        let home = gate("home1", true);
+        assert!(home.may("billing", Cap::ProjectAdmin));
+        assert!(home.may("billing", Cap::WorkWrite));
+        // Not the home of a project whose list doesn't name it.
+        assert!(!home.may("other", Cap::ProjectAdmin));
+        // Another service node the list doesn't name.
+        assert!(!gate("home2", true).may("billing", Cap::ProjectAdmin));
+        // And it trusts nothing beyond its projects (the library).
+        assert!(!home.trusted());
     }
 
     fn person(id: &str, owner: bool, mesh_owner: bool) -> Caller {
