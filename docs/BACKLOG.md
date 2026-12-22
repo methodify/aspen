@@ -47,7 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 - **Console actions (w-f61e):** a card in **Needs you** names the repo, worktree, folder, or agent that a console changed, with the full path and a link to the repo. The push notification and History say the same. The card gives the command that removes the console, `aspen consoles remove <name>`; the one it gave before doesn't exist. A repo transfer names the node it goes to.
 - **Where the databases go (w-851d):** `ASPEN_DB_DIR` puts `bus.db` and `index.db` in a folder of their own, so the data folder can be on a network share. If the data folder has a `bus.db` and the new folder has none, the node doesn't start and names the files to move.
-- **A workspace image with Litestream (w-1663):** the `litestream` target of `docker/workspace/Dockerfile` restores the node's database at start and copies it away while the node runs. If the restore fails, the node doesn't start. Tested with a local copy; not yet with Azure or S3 storage.
+- **A workspace image with Litestream (w-1663):** the `litestream` target of `docker/workspace/Dockerfile` restores the node's database at start and copies it away while the node runs. If the restore fails, the node doesn't start. Tested with a local copy, and by aspen-grove on Azure Container Apps with Blob Storage and a managed identity; not with S3.
 - **Links to folders (w-2400):** a path link to a folder opens it in Files. A file that can't be fetched gives its reason in words.
 - **Development controllers:** the warning at `aspen login` and in the console speaks of the controller's development key, not its sign-in.
 
