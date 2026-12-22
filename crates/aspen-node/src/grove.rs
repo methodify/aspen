@@ -443,6 +443,10 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 match install(&files, cert.clone(), &b, ctl) {
                     Ok(_) => {
                         mesh.take_renewed(&cert, &files);
+                        // The bundle may name a relay this node has no
+                        // client on yet: start one now, not at the next
+                        // restart.
+                        crate::federation::ensure_dialers(inner.clone());
                         let until = cert.body().map(|b| b.not_after).unwrap_or(0);
                         tracing::info!(mesh = %cfg.mesh, until, "renewed this node's certificate with the organization's controller");
                         let _ = inner.store.record_event(
