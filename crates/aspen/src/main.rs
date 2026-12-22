@@ -3390,7 +3390,10 @@ fn mesh_command(data_dir: &std::path::Path, cmd: MeshCommand) -> Result<()> {
 }
 
 fn bus_log(data_dir: &std::path::Path, lines: i64) -> Result<()> {
-    let store = aspen_node::BusStore::open(&data_dir.join("bus.db"))?;
+    let store = aspen_node::BusStore::open(&aspen_node::store::bus_db(
+        data_dir,
+        &aspen_node::store::db_dir(data_dir),
+    )?)?;
     let rows = store.log(lines)?;
     if rows.is_empty() {
         println!("(no messages)");

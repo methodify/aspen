@@ -62,7 +62,7 @@ fn indexes() -> &'static Mutex<HashMap<PathBuf, Arc<Index>>> {
 /// This node's index, opened (and made, or remade) on first use.
 pub fn get(inner: &NodeInner) -> Option<Arc<Index>> {
     let dir = inner.data_dir.as_ref()?;
-    let path = dir.join(FILE);
+    let path = crate::store::db_dir(dir).join(FILE);
     let mut map = indexes().lock().unwrap();
     if let Some(i) = map.get(&path) {
         return Some(i.clone());

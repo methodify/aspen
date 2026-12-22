@@ -398,10 +398,18 @@ A node in a container can keep its databases on local disk and have
 at start. A restored copy can be about a second old (aspen-grove's
 `docs/STORAGE_TEST.md` measured 0.84 s).
 
-- **Which files.** Only `<data>/bus.db` needs copying. `index.db` is the
-  search index, rebuilt when it's missing. Keys, certificates, settings,
-  and folders are plain files, which Litestream doesn't copy; keep them on
-  a persistent volume.
+- **Which files.** Only `bus.db` needs copying. `index.db` is the search
+  index, rebuilt when it's missing. Keys, certificates, settings, and
+  folders are plain files, which Litestream doesn't copy; keep them on a
+  persistent volume.
+- **Where the databases go.** `bus.db` and `index.db` are both SQLite
+  databases in WAL mode, so neither can be on a network share, such as SMB
+  or Azure Files. If the data folder is on one, set `ASPEN_DB_DIR` to a
+  folder on local disk (w-851d). Both databases go there, and everything
+  else stays in the data folder. Give each node its own folder, and set the
+  variable for `aspen` commands you run beside the node too. If the data
+  folder already has a `bus.db` and the new folder has none, the node
+  doesn't start and tells you which files to move.
 - **Checkpoints.** To leave checkpoints to Litestream, set
   `ASPEN_LITESTREAM=1` in the node's environment. The node then sets
   `wal_autocheckpoint = 0` on `bus.db`. Without Litestream, leave it unset:

@@ -1687,7 +1687,10 @@ fn snippet(text: &str, n: usize) -> String {
 
 impl Node {
     pub fn open(data_dir: &Path) -> Result<Self> {
-        let store = BusStore::open(&data_dir.join("bus.db"))?;
+        let store = BusStore::open(&crate::store::bus_db(
+            data_dir,
+            &crate::store::db_dir(data_dir),
+        )?)?;
         let files = crate::mesh::MeshFiles::new(data_dir);
         let mesh = match (files.load_identity()?, files.load_mesh()?) {
             (Some(identity), Some(mut config)) if identity.cert.is_some() => {

@@ -1069,6 +1069,34 @@ fn litestream() -> bool {
     std::env::var("ASPEN_LITESTREAM").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
+/// Where the node keeps `bus.db` and `index.db`: `ASPEN_DB_DIR` when set
+/// (a container's local disk, with the data folder on a share that can't
+/// hold a SQLite database; w-851d), else the data folder.
+pub fn db_dir(data_dir: &Path) -> PathBuf {
+    match std::env::var_os("ASPEN_DB_DIR").filter(|v| !v.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => data_dir.to_owned(),
+    }
+}
+
+/// The path of `bus.db`, given the folder the databases are in. A store in
+/// the data folder that the setting would leave behind is an error: the
+/// node would otherwise start empty, without its messages and agents.
+pub fn bus_db(data_dir: &Path, db_dir: &Path) -> Result<PathBuf> {
+    let path = db_dir.join("bus.db");
+    let left = data_dir.join("bus.db");
+    if !path.exists() && left != path && left.is_file() {
+        anyhow::bail!(
+            "ASPEN_DB_DIR is {}, which has no bus.db, but this node's messages and agents are in {}. \
+             To keep them, stop the node and move bus.db there, with bus.db-wal and bus.db-shm if \
+             they exist. To start empty, move them somewhere else",
+            db_dir.display(),
+            left.display()
+        );
+    }
+    Ok(path)
+}
+
 /// Fleet event rows kept (History); older ones are pruned on insert.
 const EVENTS_KEEP: i64 = 50_000;
 
@@ -5241,6 +5269,29 @@ mod plugin_library_tests {
         assert_eq!(desk(&s)["bench"][0]["agent"], "keep@pw");
         assert_eq!(desk(&s)["tab_order"], serde_json::json!(["keep@pw"]));
         assert_eq!(on(&s), ["keep@pw"]);
+    }
+
+    /// `ASPEN_DB_DIR` moves the databases, and never leaves a store behind
+    /// without saying so.
+    #[test]
+    fn a_separate_database_folder_never_hides_a_store() {
+        let t = tempfile::tempdir().unwrap();
+        let (data, db) = (t.path().join("data"), t.path().join("db"));
+        std::fs::create_dir_all(&data).unwrap();
+        // New node: the folder is made on open, and the data folder has none.
+        let p = bus_db(&data, &db).unwrap();
+        drop(BusStore::open(&p).unwrap());
+        assert!(db.join("bus.db").is_file() && !data.join("bus.db").exists());
+        // Unset: the data folder, as before.
+        assert_eq!(bus_db(&data, &data).unwrap(), data.join("bus.db"));
+        // A store in both: the setting's is used.
+        std::fs::write(data.join("bus.db"), b"x").unwrap();
+        assert_eq!(bus_db(&data, &db).unwrap(), db.join("bus.db"));
+        // A store only in the data folder: refused, and nothing made.
+        let other = t.path().join("other");
+        let e = bus_db(&data, &other).unwrap_err().to_string();
+        assert!(e.contains("move bus.db"), "{e}");
+        assert!(!other.exists());
     }
 
     #[test]
