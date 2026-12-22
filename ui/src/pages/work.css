@@ -56,6 +56,8 @@
 .work-request.focus { background: var(--surface-hover, rgba(127, 127, 127, 0.08)); }
 .work-request .work-line .spacer, .work-sent-row .spacer { flex: 1; }
 .work-request-body { padding: 0 16px; font-size: 14px; }
+.work-request-toggle { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.work-request-toggle:hover { text-decoration: underline; }
 .work-request .work-actions { padding: 0 16px; }
 .work-sent-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; }
 .work-kind.request, .work-from { color: var(--sig-notice); }

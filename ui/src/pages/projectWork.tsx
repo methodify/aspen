@@ -16,6 +16,9 @@ import { NOBODY, WorkTimeline } from "./workTimeline";
 
 type Filter = "ready" | "progress" | "blocked" | "open" | "done" | "all";
 type View = "list" | "timeline";
+/** Where items came from: being a request is part of what an item is, not
+ *  a status, so it filters beside the status tabs instead of being one. */
+type Source = "all" | "from" | "sent";
 const VIEW_KEY = "aspen.work.view";
 
 const STATUS_LABEL: Record<WorkStatus, string> = {
@@ -58,6 +61,7 @@ export function WorkView({
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "list"));
   const [filter, setFilter] = useState<Filter>(() => (view === "timeline" ? "all" : "open"));
   const [who, setWho] = useState("");
+  const [source, setSource] = useState<Source>("all");
   const setView = (v: View) => {
     setViewState(v);
     localStorage.setItem(VIEW_KEY, v);
@@ -100,35 +104,43 @@ export function WorkView({
   // Open requests from other projects aren't the team's work yet.
   const requests = everything.filter((w) => w.kind === "request" && w.status !== "done");
   const all = everything.filter((w) => !(w.kind === "request" && w.status !== "done"));
+  // Accepted requests: ordinary items that remember who asked.
+  const fromOthers = all.filter((w) => !!w.metadata?.request);
+  const hasRequests = requests.length > 0 || fromOthers.length > 0 || sent.length > 0;
+  // What the status tabs count and list: this project's items, the ones
+  // other projects asked for, or the ones this project asked of others.
+  const scope: WorkItem[] = source === "sent" ? sent : source === "from" ? fromOthers : all;
+  const lookup: WorkItem[] = source === "sent" ? sent : all;
   useEffect(() => {
     if (!itemParam) return;
     const w = all.find((x) => x.id === itemParam);
     if (!w) return;
+    setSource("all");
     setFilter(w.status === "done" ? "done" : "open");
     setOpen(itemParam);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemParam, all.length]);
   const counts = useMemo(() => {
-    const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0, all: all.length };
-    for (const w of all) {
+    const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0, all: scope.length };
+    for (const w of scope) {
       if (w.status === "done") c.done++;
       else c.open++;
       if (w.status === "in_progress") c.progress++;
-      if (w.status === "blocked" || (w.status === "open" && waitingOn(w, all).length > 0)) c.blocked++;
+      if (w.status === "blocked" || (w.status === "open" && waitingOn(w, lookup).length > 0)) c.blocked++;
       if (w.ready) c.ready++;
     }
     return c;
-  }, [all]);
+  }, [scope, lookup]);
 
   const shown = useMemo(() => {
-    let l = all.filter((w) => {
+    let l = scope.filter((w) => {
       switch (filter) {
         case "ready":
           return !!w.ready;
         case "progress":
           return w.status === "in_progress";
         case "blocked":
-          return w.status === "blocked" || (w.status === "open" && waitingOn(w, all).length > 0);
+          return w.status === "blocked" || (w.status === "open" && waitingOn(w, lookup).length > 0);
         case "open":
           return w.status !== "done";
         case "done":
@@ -137,11 +149,11 @@ export function WorkView({
           return true;
       }
     });
-    if (who) l = l.filter((w) => (who === "-" ? !w.assignee : (w.assignee ? agentKey(w.assignee) : "") === who));
+    if (who && source !== "sent") l = l.filter((w) => (who === "-" ? !w.assignee : (w.assignee ? agentKey(w.assignee) : "") === who));
     return [...l].sort((a, b) =>
       filter === "done" ? b.edited - a.edited : a.priority - b.priority || a.at - b.at,
     );
-  }, [all, filter, who]);
+  }, [scope, lookup, filter, who, source]);
 
   const assignees = useMemo(() => {
     // Members come as name@repo@node and the ledger keeps name@repo, so
@@ -218,7 +230,23 @@ export function WorkView({
             { id: "all", label: `All ${counts.all}` },
           ]}
         />
-        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="assignee">
+        {hasRequests && (
+          <Segmented<Source>
+            label="where items came from"
+            value={source}
+            onChange={setSource}
+            items={[
+              { id: "all", label: "All items", title: "Everything on this project's list" },
+              {
+                id: "from",
+                label: `From other projects ${fromOthers.filter((w) => w.status !== "done").length + requests.length}`,
+                title: "Items other projects asked this one for. The count is the open ones, and those still waiting for an answer.",
+              },
+              { id: "sent", label: `Sent ${sent.filter((w) => w.status !== "done").length}`, title: "Requests this project sent to others, and where each stands. The count is the open ones." },
+            ]}
+          />
+        )}
+        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="assignee" disabled={source === "sent"}>
           <option value="">anyone</option>
           <option value="-">nobody yet</option>
           {assignees.map((a) => (
@@ -287,15 +315,25 @@ export function WorkView({
       )}
       {err && <div className="error-bar">{err}</div>}
       {note && <div className="work-note mono-meta">{note}</div>}
-      {requests.length > 0 && <Requests board={board} requests={requests} readOnly={readOnly} focus={itemParam} onDone={load} />}
-      {items === null ? (
+      {requests.length > 0 && source !== "sent" && <Requests board={board} requests={requests} readOnly={readOnly} focus={itemParam} onDone={load} />}
+      {source === "sent" ? (
+        shown.length === 0 ? (
+          <div className="work-empty">{sent.length === 0 ? "This project hasn't sent requests to other projects. To send one, use ask another project." : "No sent requests here."}</div>
+        ) : (
+          <section className="work-sent" aria-label="requests this project sent">
+            {(shown as SentItem[]).map((w) => (
+              <SentRow key={w.id} w={w} />
+            ))}
+          </section>
+        )
+      ) : items === null ? (
         <div className="work-empty">Loading…</div>
       ) : all.length === 0 ? (
         <div className="work-empty">
           No work items yet. Add what the team should do, and agents on the project can list, claim and close items with their work tools.
         </div>
       ) : shown.length === 0 ? (
-        <div className="work-empty">No items here.</div>
+        <div className="work-empty">{source === "from" && fromOthers.length === 0 ? "No item here came from another project yet. Requests waiting for an answer are above." : "No items here."}</div>
       ) : view === "timeline" ? (
         <WorkTimeline
           items={shown}
@@ -329,7 +367,7 @@ export function WorkView({
           ))}
         </div>
       )}
-      <Sent items={sent} />
+      {source === "all" && <Sent items={sent} />}
       {asking && (
         <AskProject
           board={board}
@@ -596,8 +634,14 @@ function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: Wo
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // Folded unless you came to read it (a toast or a search result), so
+  // one long request doesn't fill the view.
+  const [reading, setReading] = useState(focus);
   useEffect(() => {
-    if (focus) ref.current?.scrollIntoView({ block: "center" });
+    if (focus) {
+      setReading(true);
+      ref.current?.scrollIntoView({ block: "center" });
+    }
   }, [focus]);
   const r = w.metadata?.request;
   async function act(f: () => Promise<unknown>) {
@@ -616,13 +660,15 @@ function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: Wo
     <div ref={ref} className={`work-request${focus ? " focus" : ""}`}>
       <div className="work-line">
         <span className="work-id mono">{w.id}</span>
-        <span className="work-title">{w.title}</span>
+        <button type="button" className="work-title work-request-toggle" aria-expanded={reading} onClick={() => setReading(!reading)} title={reading ? "Fold the request" : "Read the request"}>
+          {w.title}
+        </button>
         <span className="spacer" />
         <span className="mono-meta">
           {r ? senderText(r) : bare(w.by)} · {relTime(w.at)} ago
         </span>
       </div>
-      {w.body.trim() && (
+      {reading && w.body.trim() && (
         <div className="work-request-body">
           <MarkdownBody text={w.body} img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>} link={(href, children) => <a href={href} target="_blank" rel="noreferrer">{children}</a>} />
         </div>
@@ -659,8 +705,27 @@ function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: Wo
   );
 }
 
-/** Requests this project sent, still open or answered in the last week. */
-function Sent({ items }: { items: (WorkItem & { to_name?: string | null; state_text: string })[] }) {
+type SentItem = WorkItem & { to_name?: string | null; state_text: string };
+
+/** One request this project sent: where it went and where it stands. */
+function SentRow({ w }: { w: SentItem }) {
+  return (
+    <div className="work-sent-row">
+      <Link className="mono" to={`/project/${encodeURIComponent(w.project)}?view=work&item=${encodeURIComponent(w.id)}`}>
+        {w.id}
+      </Link>
+      <span className="work-title">{w.title}</span>
+      <span className="spacer" />
+      <span className="mono-meta">
+        to {w.to_name ? `\u201c${w.to_name}\u201d` : w.project} · {w.state_text}
+      </span>
+    </div>
+  );
+}
+
+/** Requests this project sent, still open or answered in the last week.
+ *  All of them are under the Sent source. */
+function Sent({ items }: { items: SentItem[] }) {
   const weekAgo = Date.now() / 1000 - 7 * 86400;
   const shown = items.filter((w) => w.status !== "done" || w.edited > weekAgo);
   if (shown.length === 0) return null;
@@ -671,16 +736,7 @@ function Sent({ items }: { items: (WorkItem & { to_name?: string | null; state_t
         <span className="mono-meta">requests this project sent to others</span>
       </div>
       {shown.map((w) => (
-        <div key={w.id} className="work-sent-row">
-          <Link className="mono" to={`/project/${encodeURIComponent(w.project)}?view=work&item=${encodeURIComponent(w.id)}`}>
-            {w.id}
-          </Link>
-          <span className="work-title">{w.title}</span>
-          <span className="spacer" />
-          <span className="mono-meta">
-            to {w.to_name ? `\u201c${w.to_name}\u201d` : w.project} · {w.state_text}
-          </span>
-        </div>
+        <SentRow key={w.id} w={w} />
       ))}
     </section>
   );
