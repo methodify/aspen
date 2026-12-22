@@ -15,7 +15,7 @@ import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./history.css";
 
 type Span = { agent: string; start: number; end: number | null; ask: string; reply?: string; cost?: number | null; node: string };
-type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch" | "reattach"; label: string; node: string };
+type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch" | "reattach" | "trust_op"; label: string; node: string };
 type Dot = { agent: string; ts: number; label: string; urgency: string; node: string };
 
 const H_LANE = 26;
@@ -90,6 +90,11 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
       case "branch":
       case "reattach":
         ticks.push({ agent: e.agent, ts: e.ts, kind: e.kind, label: TICK_LABEL[e.kind] ?? e.kind, node: e.node });
+        break;
+      case "trust_op":
+        // A console action, in its notice's words. An older node's event has none.
+        if (typeof d["did"] === "string")
+          ticks.push({ agent: e.agent, ts: e.ts, kind: "trust_op", label: `${d["did"]}${d["detail"] ? `: ${String(d["detail"])}` : ""}`, node: e.node });
         break;
       default:
         break;
@@ -293,8 +298,8 @@ export default function History() {
               {isToday && now >= w0 && now <= w1 && <line x1={x(now)} x2={x(now)} y1={18} y2={svgH - 8} stroke="var(--sig-gate)" strokeWidth={1} strokeDasharray="3 3" />}
               {agents.map((a, i) => (
                 <g key={a} transform={`translate(0 ${laneY(i)})`}>
-                  <text x={W_LABEL} y={H_LANE / 2 + 4} textAnchor="end" fill="var(--text-hi)" style={{ font: "500 11px/1 var(--font-mono)", cursor: "pointer" }} onClick={() => nav(`/session/${encodeURIComponent(a)}`)}>
-                    @{a}
+                  <text x={W_LABEL} y={H_LANE / 2 + 4} textAnchor="end" fill="var(--text-hi)" style={{ font: "500 11px/1 var(--font-mono)", cursor: a === "node" ? undefined : "pointer" }} onClick={() => a !== "node" && nav(`/session/${encodeURIComponent(a)}`)}>
+                    {a === "node" ? a : `@${a}`}
                   </text>
                   <line x1={W_LABEL + GUTTER} x2={W_LABEL + GUTTER + plotW} y1={H_LANE / 2} y2={H_LANE / 2} stroke="var(--line)" strokeWidth={1} />
                   {spans.filter((s) => s.agent === a && (s.end ?? now) >= w0 && s.start <= w1).map((s, j) => {
@@ -349,8 +354,8 @@ export default function History() {
                 log.map((it) => (
                   <div key={it.key} className={`hist-row${hover === it.key ? " hot" : ""}`} onMouseEnter={() => setHover(it.key)} onMouseLeave={() => setHover(null)} onClick={() => setHover((h) => (h === it.key ? null : it.key))}>
                     <span className="mono-meta" style={{ width: 44, flex: "none" }}>{fmtClock(it.ts)}</span>
-                    <span className={`chip mono kind-${it.kind}`}>{it.kind.replace("bus-", "")}</span>
-                    <span className="mono" style={{ color: "var(--text-hi)", cursor: "pointer" }} onClick={() => nav(`/session/${encodeURIComponent(it.agent)}`)}>@{it.agent}</span>
+                    <span className={`chip mono kind-${it.kind}`}>{it.kind === "trust_op" ? "console" : it.kind.replace("bus-", "")}</span>
+                    <span className="mono" style={{ color: "var(--text-hi)", cursor: it.agent === "node" ? undefined : "pointer" }} onClick={() => it.agent !== "node" && nav(`/session/${encodeURIComponent(it.agent)}`)}>{it.agent === "node" ? "node" : `@${it.agent}`}</span>
                     <span className="hist-text">{it.text}</span>
                     <span className="mono-meta">{relTime(it.ts)} ago</span>
                   </div>

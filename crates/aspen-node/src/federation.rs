@@ -3288,6 +3288,8 @@ async fn link_loop(
                     );
                 }
                 tokio::spawn(async move {
+                    // What a trust-class op was asked, for its notice.
+                    let asked = need.trust().then(|| body.clone());
                     // Exposure (MESHES.md): a peer sees and acts on only what
                     // its mesh is allowed to; checked before and after.
                     let peer_mesh = mesh.mesh_of_peer(&peer).unwrap_or_else(|| mesh.mesh_name());
@@ -3303,8 +3305,8 @@ async fn link_loop(
                         .await
                         .map(|v| exposure_filter(&inner, &peer_mesh, &op, v)),
                     };
-                    if res.is_ok() && need.trust() {
-                        crate::authz::trust_done(&inner, &caller, &op, &agent, None);
+                    if let (Ok(answer), Some(asked)) = (&res, &asked) {
+                        crate::authz::trust_done(&inner, &caller, &op, &agent, None, asked, answer);
                     }
                     let reply = match res {
                         Ok(body) => json!({ "t": "api_res", "id": id, "ok": true, "body": body }),

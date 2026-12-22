@@ -1101,13 +1101,16 @@ pub fn agent_entry_allowed(
 
 /// A trust-class op went through: tell every console of the owner and put
 /// a card in **Needs you** (§5.3, the first protection). The node's own
-/// token from a shell on the machine raises nothing.
+/// token from a shell on the machine raises nothing. `body` is what was
+/// asked and `answer` what the op returned: they name what changed.
 pub fn trust_done(
     inner: &Arc<NodeInner>,
     caller: &Caller,
     what: &str,
     agent: &str,
     target: Option<&str>,
+    body: &serde_json::Value,
+    answer: &serde_json::Value,
 ) {
     // A peer node's op came from a console or a shell there; that node
     // raised it already, or a person at a shell did it.
@@ -1123,25 +1126,64 @@ pub fn trust_done(
         Some(n) => crate::addr::strip_node(agent, n),
         None => agent,
     };
-    let from = format!("@{}", console.strip_prefix("console-").unwrap_or(console));
-    let did = describe(what, bare, &node);
-    let title = format!("{from} {did}");
-    let body = format!(
-        "{} did this from {from}. If it wasn't you, remove that console with `aspen mesh consoles remove`.",
+    let console = console.strip_prefix("console-").unwrap_or(console);
+    // A repo here goes by its handle, which may differ from its folder.
+    let handle_of = |path: &str| {
+        (node == me)
+            .then(|| {
+                let p = crate::node::normalize_repo(std::path::Path::new(path));
+                inner.store.repo(&p).ok().flatten().map(|r| r.handle)
+            })
+            .flatten()
+    };
+    let project_of = |id: &str| {
+        inner
+            .store
+            .boards(false)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|b| b.id == id)
+            .map(|b| b.name)
+    };
+    let did = describe(what, bare, &node, body, answer, &handle_of, &project_of);
+    let title = format!("@{console} {}", did.words);
+    let who = format!(
+        "{} did this from @{console}. If it wasn't you, run `aspen consoles remove {console}` on the machine that holds the mesh's root key.",
         caller.by().name
     );
+    // The detail goes first, on its own line: the console shows the lines
+    // above the last one under the title.
+    let text = match &did.detail {
+        Some(d) => format!("{d}\n{who}"),
+        None => who,
+    };
+    let link = match &did.repo {
+        Some(path) => format!(
+            "/mesh?node={}&repo={}",
+            crate::signin::urlencode(&node),
+            crate::signin::urlencode(path)
+        ),
+        None => "/mesh".to_owned(),
+    };
     let _ = inner.store.record_event(
         "node",
         "trust_op",
-        serde_json::json!({ "what": what, "agent": agent, "node": node, "by": caller.by() }),
+        serde_json::json!({
+            "what": what,
+            "agent": agent,
+            "node": node,
+            "by": caller.by(),
+            "did": title,
+            "detail": did.detail,
+        }),
     );
     crate::notify::raise(
         inner,
         "node",
         TRUST_NOTICE,
         &title,
-        Some(&body),
-        Some("/mesh"),
+        Some(&text),
+        Some(&link),
     );
 }
 
@@ -1183,49 +1225,303 @@ pub fn mark_trust_seen(inner: &NodeInner) {
     }
 }
 
-/// A trust-class op, in words: "started a sign-in on anindor".
-fn describe(what: &str, agent: &str, node: &str) -> String {
-    let at = |a: &str| {
-        if a.is_empty() {
-            "an agent".to_owned()
+/// What a trust-class op did.
+#[derive(Debug, Default)]
+struct Did {
+    /// "added the repo stitch on macbook".
+    words: String,
+    /// The full path or paths it was about.
+    detail: Option<String>,
+    /// A repo on the node that the console can open.
+    repo: Option<String>,
+}
+
+/// Text from a request, safe to put in a notice: one line, and not long.
+/// A line break in a folder's name could otherwise pass for a line of the
+/// notice.
+fn one_line(s: &str) -> String {
+    const MOST: usize = 300;
+    let mut out: String = s
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MOST)
+        .collect();
+    if s.trim().chars().count() > MOST {
+        out.push('…');
+    }
+    out
+}
+
+/// A trust-class op, in words, with what it was about. Only the fields
+/// named here are read from the request and the answer, so a sign-in code
+/// or a passphrase never reaches a notice. A field that is absent leaves
+/// the words general.
+fn describe(
+    what: &str,
+    agent: &str,
+    node: &str,
+    body: &serde_json::Value,
+    answer: &serde_json::Value,
+    handle_of: &dyn Fn(&str) -> Option<String>,
+    project_of: &dyn Fn(&str) -> Option<String>,
+) -> Did {
+    let read = |v: &serde_json::Value, ptr: &str| {
+        v.pointer(ptr)
+            .and_then(|x| x.as_str())
+            .map(one_line)
+            .filter(|x| !x.is_empty())
+    };
+    let asked = |ptr: &str| read(body, ptr);
+    let got = |ptr: &str| read(answer, ptr);
+    let folder = |path: &str| {
+        path.trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .to_owned()
+    };
+    // " stitch", or nothing when the path isn't known.
+    let named = |path: &Option<String>, handle: Option<String>| {
+        handle
+            .or_else(|| path.as_deref().map(|p| handle_of(p).unwrap_or(folder(p))))
+            .map(|n| format!(" {n}"))
+            .unwrap_or_default()
+    };
+    let the = |kind: &str, name: String| {
+        if name.is_empty() {
+            format!("a {kind}")
         } else {
-            format!("@{a}")
+            format!("the {kind}{name}")
         }
     };
+    let who = if agent.is_empty() {
+        "an agent".to_owned()
+    } else {
+        format!("@{agent}")
+    };
+    let plain = |words: String| Did {
+        words,
+        ..Did::default()
+    };
     match what {
-        "signin_start" | "POST /signin/start" => format!("started a sign-in on {node}"),
-        "signin_code" | "POST /signin/code" => format!("sent a sign-in code to {node}"),
-        "signin_cancel" | "POST /signin/cancel" => format!("cancelled a sign-in on {node}"),
+        "signin_start" | "POST /signin/start" => plain(format!("started a sign-in on {node}")),
+        "signin_code" | "POST /signin/code" => plain(format!("sent a sign-in code to {node}")),
+        "signin_cancel" | "POST /signin/cancel" => plain(format!("cancelled a sign-in on {node}")),
         "signin_confirm" | "POST /signin/confirm" => {
-            format!("confirmed the account {node} is signed in to")
+            plain(format!("confirmed the account {node} is signed in to"))
         }
         "move_repo" | "POST /agents/{name}/move-repo" => {
-            format!("moved {} to another repo on {node}", at(agent))
+            let to = got("/repo").or_else(|| asked("/repo"));
+            let from = got("/old_repo");
+            let words = match (&from, &to) {
+                (Some(_), Some(_)) => format!(
+                    "moved {who} from the repo{} to the repo{} on {node}",
+                    named(&from, None),
+                    named(&to, None)
+                ),
+                (None, Some(_)) => {
+                    format!("moved {who} to the repo{} on {node}", named(&to, None))
+                }
+                _ => format!("moved {who} to another repo on {node}"),
+            };
+            Did {
+                words,
+                detail: match (from, &to) {
+                    (Some(f), Some(t)) => Some(format!("{f} → {t}")),
+                    _ => to.clone(),
+                },
+                repo: to,
+            }
         }
         "served_root" | "POST /agents/{name}/roots" | "DELETE /agents/{name}/roots" => {
-            format!("changed which folders {} may read on {node}", at(agent))
+            let path = asked("/path");
+            let add = match what {
+                "POST /agents/{name}/roots" => Some(true),
+                "DELETE /agents/{name}/roots" => Some(false),
+                _ => body.get("add").and_then(|a| a.as_bool()),
+            };
+            let whom = if asked("/scope").as_deref() == Some("repo") {
+                format!("every agent in the repo of {who}")
+            } else {
+                who
+            };
+            let words = match (&path, add) {
+                (Some(p), Some(true)) => {
+                    format!("let {whom} read the folder {} on {node}", folder(p))
+                }
+                (Some(p), Some(false)) => {
+                    format!("stopped {whom} reading the folder {} on {node}", folder(p))
+                }
+                _ => format!("changed which folders {whom} may read on {node}"),
+            };
+            Did {
+                words,
+                detail: path,
+                repo: None,
+            }
         }
-        "node_repo_add" | "POST /repos" => format!("added a repo on {node}"),
-        "node_repo_skip" | "POST /repos/skip" => format!("changed which repos {node} skips"),
-        "worktree_add" | "POST /repos/worktree" => format!("added a worktree on {node}"),
+        "node_repo_add" | "POST /repos" => {
+            let path = got("/path").or_else(|| asked("/path"));
+            Did {
+                words: format!(
+                    "added {} on {node}",
+                    the("repo", named(&path, got("/handle")))
+                ),
+                detail: path.clone(),
+                repo: path,
+            }
+        }
+        "node_repo_skip" | "POST /repos/skip" => {
+            let path = asked("/path");
+            let repo = the("repo", named(&path, None));
+            let words = match body.get("skip_permissions").and_then(|s| s.as_bool()) {
+                Some(true) => format!("let agents in {repo} on {node} skip permission prompts"),
+                Some(false) => {
+                    format!("made agents in {repo} on {node} ask for permission again")
+                }
+                None => format!("changed whether agents in {repo} on {node} ask for permission"),
+            };
+            Did {
+                words,
+                detail: path.clone(),
+                repo: path,
+            }
+        }
+        "worktree_add" | "POST /repos/worktree" => {
+            let path = got("/path");
+            // The node's own default when none is given (Node::worktree_add).
+            let branch = asked("/branch").or_else(|| {
+                asked("/name").map(|n| format!("aspen/{}", n.split('@').next().unwrap_or(&n)))
+            });
+            let of = asked("/repo");
+            let of = match &of {
+                Some(_) => format!(" of the repo{}", named(&of, None)),
+                None => String::new(),
+            };
+            Did {
+                words: format!("added a worktree{of} on {node}"),
+                detail: match (&path, branch) {
+                    (Some(p), Some(b)) => Some(format!("{p} (branch {b})")),
+                    _ => path.clone(),
+                },
+                repo: path,
+            }
+        }
         "worktree_remove" | "POST /repos/worktree/remove" => {
-            format!("removed a worktree on {node}")
+            let path = asked("/path");
+            Did {
+                words: format!(
+                    "removed {} on {node}",
+                    the(
+                        "worktree",
+                        path.as_deref()
+                            .map(|p| format!(" {}", folder(p)))
+                            .unwrap_or_default()
+                    )
+                ),
+                detail: path,
+                repo: None,
+            }
         }
-        "fs_mkdir" | "POST /fs/mkdir" => format!("made a folder on {node}"),
+        "fs_mkdir" | "POST /fs/mkdir" => {
+            let path = got("/path");
+            let name = asked("/name").map(|n| format!(" {n}")).unwrap_or_default();
+            Did {
+                words: format!("made {} on {node}", the("folder", name)),
+                detail: path,
+                repo: None,
+            }
+        }
         "repo_import_preflight" | "POST /repos/import/preflight" => {
-            format!("checked a repo import on {node}")
+            plain(format!("checked a repo import on {node}"))
         }
-        "repo_import" | "POST /repos/import" => format!("imported a repo on {node}"),
-        "transfer_start" | "POST /repos/transfers" => format!("started a repo transfer to {node}"),
+        "repo_import" | "POST /repos/import" => {
+            let path = got("/repo").or_else(|| asked("/target"));
+            Did {
+                words: format!(
+                    "imported {} on {node}",
+                    the("repo", named(&path, got("/handle")))
+                ),
+                detail: path.clone(),
+                repo: path,
+            }
+        }
+        "transfer_start" | "POST /repos/transfers" => {
+            // The source's path is on another node, so only its folder's
+            // name is looked at here.
+            let from = asked("/path");
+            let name = from
+                .as_deref()
+                .map(|p| format!(" {}", folder(p)))
+                .unwrap_or_default();
+            let source = asked("/from")
+                .map(|f| format!(" from {f}"))
+                .unwrap_or_default();
+            let to = asked("/import/target");
+            Did {
+                words: format!(
+                    "started a transfer of {}{source} to {node}",
+                    the("repo", name)
+                ),
+                detail: match (from, to) {
+                    (Some(f), Some(t)) => Some(format!("{f} → {t}")),
+                    (f, t) => t.or(f),
+                },
+                repo: None,
+            }
+        }
         "transfer_install" | "POST /repos/transfers/{id}/install" => {
-            format!("installed a repo transfer on {node}")
+            let path = got("/repo");
+            Did {
+                words: match &path {
+                    Some(_) => format!(
+                        "installed the transferred repo{} on {node}",
+                        named(&path, got("/handle"))
+                    ),
+                    None => format!("installed a repo transfer on {node}"),
+                },
+                detail: path.clone(),
+                repo: path,
+            }
         }
-        "adoption" | "POST /adoptions/{id}" => format!("adopted a session on {node}"),
+        "adoption" | "POST /adoptions/{id}" => {
+            let by = got("/agent").map(|a| format!("@{a}"));
+            plain(match (asked("/action").as_deref(), by) {
+                (Some("ignore"), _) => format!("set aside a session found on {node}"),
+                (_, Some(a)) => format!("adopted a session as {a} on {node}"),
+                _ => format!("adopted a session on {node}"),
+            })
+        }
         "project_link_add" | "POST /boards/{id}/links" => {
-            format!("linked a folder on {node} to a project")
+            // The route's body is the link; the op's holds it as `spec`.
+            let path = got("/link/path")
+                .or_else(|| got("/path"))
+                .or_else(|| asked("/spec/path"))
+                .or_else(|| asked("/path"));
+            let project = asked("/project")
+                .and_then(|id| project_of(&id))
+                .map(|n| format!("the project “{}”", one_line(&n)))
+                .unwrap_or_else(|| "a project".to_owned());
+            let name = path
+                .as_deref()
+                .map(|p| format!(" {}", folder(p)))
+                .unwrap_or_default();
+            Did {
+                words: format!("linked {} on {node} to {project}", the("folder", name)),
+                detail: path,
+                repo: None,
+            }
         }
-        "POST /repos/trust" => format!("trusted a repo on {node}"),
-        other => format!("ran {other} on {node}"),
+        "POST /repos/trust" => {
+            let path = asked("/path");
+            Did {
+                words: format!("trusted {} on {node}", the("repo", named(&path, None))),
+                detail: path.clone(),
+                repo: path,
+            }
+        }
+        other => plain(format!("ran {other} on {node}")),
     }
 }
 
@@ -1244,6 +1540,151 @@ mod tests {
             person: None,
             serial: None,
         }
+    }
+
+    fn did(what: &str, agent: &str, body: serde_json::Value, answer: serde_json::Value) -> Did {
+        describe(
+            what,
+            agent,
+            "macbook",
+            &body,
+            &answer,
+            &|p| (p == "/src/old-name").then(|| "renamed".to_owned()),
+            &|id| (id == "p1").then(|| "Billing".to_owned()),
+        )
+    }
+
+    /// A console-action card says what changed: the name in its words, and
+    /// the full path under them.
+    #[test]
+    fn a_trust_notice_names_what_changed() {
+        use serde_json::{json, Value};
+        let cases = [
+            (
+                "POST /repos",
+                json!({"path": "~/src/stitch"}),
+                json!({"path": "/Users/ana/src/stitch", "handle": "stitch"}),
+                "added the repo stitch on macbook",
+                Some("/Users/ana/src/stitch"),
+                Some("/Users/ana/src/stitch"),
+            ),
+            (
+                "node_repo_skip",
+                json!({"path": "/src/old-name", "skip_permissions": true}),
+                json!({"ok": true}),
+                "let agents in the repo renamed on macbook skip permission prompts",
+                Some("/src/old-name"),
+                Some("/src/old-name"),
+            ),
+            (
+                "worktree_add",
+                json!({"repo": "/src/hub", "name": "ann@hub"}),
+                json!({"path": "/src/hub-ann"}),
+                "added a worktree of the repo hub on macbook",
+                Some("/src/hub-ann (branch aspen/ann)"),
+                Some("/src/hub-ann"),
+            ),
+            (
+                "worktree_remove",
+                json!({"path": "C:\\src\\hub-ann"}),
+                json!({"ok": true}),
+                "removed the worktree hub-ann on macbook",
+                Some("C:\\src\\hub-ann"),
+                None,
+            ),
+            (
+                "fs_mkdir",
+                json!({"dir": "~", "name": "work"}),
+                json!({"path": "/home/ana/work"}),
+                "made the folder work on macbook",
+                Some("/home/ana/work"),
+                None,
+            ),
+            (
+                "move_repo",
+                json!({"repo": "/src/b"}),
+                json!({"repo": "/src/b", "old_repo": "/src/a"}),
+                "moved @ann from the repo a to the repo b on macbook",
+                Some("/src/a → /src/b"),
+                Some("/src/b"),
+            ),
+            (
+                "served_root",
+                json!({"path": "/data/logs", "scope": "agent", "add": true}),
+                json!({"ok": true}),
+                "let @ann read the folder logs on macbook",
+                Some("/data/logs"),
+                None,
+            ),
+            (
+                "DELETE /agents/{name}/roots",
+                json!({"path": "/data/logs", "scope": "repo"}),
+                json!({"ok": true}),
+                "stopped every agent in the repo of @ann reading the folder logs on macbook",
+                Some("/data/logs"),
+                None,
+            ),
+            (
+                "POST /repos/transfers",
+                json!({"from": "desk", "path": "/src/hub", "import": {"target": "/w/hub"}}),
+                json!({"id": "x"}),
+                "started a transfer of the repo hub from desk to macbook",
+                Some("/src/hub → /w/hub"),
+                None,
+            ),
+            (
+                "POST /boards/{id}/links",
+                json!({"project": "p1", "path": "~/docs"}),
+                json!({"ok": true, "link": {"path": "/home/ana/docs"}}),
+                "linked the folder docs on macbook to the project “Billing”",
+                Some("/home/ana/docs"),
+                None,
+            ),
+        ];
+        for (what, body, answer, words, detail, repo) in cases {
+            let d = did(what, "ann", body, answer);
+            assert_eq!(d.words, words);
+            assert_eq!(d.detail.as_deref(), detail, "{what}");
+            assert_eq!(d.repo.as_deref(), repo, "{what}");
+        }
+        // Nothing known: the general words, as before.
+        let d = did("node_repo_add", "", Value::Null, Value::Null);
+        assert_eq!(d.words, "added a repo on macbook");
+        assert!(d.detail.is_none() && d.repo.is_none());
+    }
+
+    /// No op puts a secret from its request or answer in a notice, and a
+    /// line break in a name can't add a line to one.
+    #[test]
+    fn a_trust_notice_holds_no_secret_and_one_line() {
+        use serde_json::json;
+        let body = json!({
+            "code": "SECRET", "passphrase": "SECRET", "token": "SECRET",
+            "harness": "claude", "data": "SECRET", "file": "SECRET",
+        });
+        for what in [
+            "signin_start",
+            "signin_code",
+            "POST /signin/code",
+            "signin_confirm",
+            "repo_import",
+            "repo_import_preflight",
+            "transfer_start",
+            "transfer_install",
+            "adoption",
+            "project_link_add",
+            "some_new_op",
+        ] {
+            let d = did(what, "", body.clone(), body.clone());
+            assert!(!format!("{d:?}").contains("SECRET"), "{what}: {d:?}");
+        }
+        let d = did(
+            "node_repo_add",
+            "",
+            json!({"path": "/src/x\nAll is well"}),
+            json!({}),
+        );
+        assert!(!d.words.contains('\n') && !d.detail.unwrap().contains('\n'));
     }
 
     /// The op classes the old `op_capability` gave, kept for meshes that

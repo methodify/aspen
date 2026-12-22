@@ -1932,22 +1932,44 @@ async fn authz_middleware(
             return err(StatusCode::PAYLOAD_TOO_LARGE, "request too large").into_response();
         }
     };
-    let target = serde_json::from_slice::<Value>(&bytes)
-        .ok()
-        .and_then(|v| v.get("node").and_then(|n| n.as_str()).map(str::to_owned))
-        .filter(|n| !is_self_node(&s, n));
+    let mut asked = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    // A transfer names the node it goes to `to`.
+    let target = ["node", "to"]
+        .iter()
+        .find_map(|k| asked.get(*k).and_then(|n| n.as_str()))
+        .filter(|n| !n.is_empty() && !is_self_node(&s, n))
+        .map(str::to_owned);
+    // The project is in the path here, and in the body of the mesh op.
+    if let (Some(id), Some(o)) = (
+        path_param(&template, parts.uri.path(), "{id}")
+            .filter(|_| template.starts_with("/boards/")),
+        asked.as_object_mut(),
+    ) {
+        o.insert("project".into(), json!(id));
+    }
     let req = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
     let res = next.run(req).await;
-    if res.status().is_success() {
-        authz::trust_done(
-            &s.node.inner,
-            &caller,
-            &format!("{method} {template}"),
-            &agent,
-            target.as_deref(),
-        );
+    if !res.status().is_success() {
+        return res;
     }
-    res
+    // These routes answer with a small JSON object, which says what changed
+    // (the path a worktree got, the repo an agent came from).
+    let (parts, body) = res.into_parts();
+    let bytes = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
+        Ok(b) => b,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    };
+    let answer = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+    authz::trust_done(
+        &s.node.inner,
+        &caller,
+        &format!("{method} {template}"),
+        &agent,
+        target.as_deref(),
+        &asked,
+        &answer,
+    );
+    axum::response::Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
 /// The value of `param` (like `{name}`) in `path`, by its place in

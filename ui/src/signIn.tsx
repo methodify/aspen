@@ -5,10 +5,12 @@
 // you paste from the provider's page to the program. The credential never
 // leaves the node, and neither the address nor the code is kept.
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, type Notice, type SignInJob, type SignInStatus } from "./api";
 import { Modal } from "./channels";
 import { useNodeName } from "./nodeName";
+import { removeCommands, trustDetail, trustRepoLink } from "./trustNotice";
 
 /** "Claude", "Codex". */
 export function runtimeName(harness: string): string {
@@ -299,6 +301,7 @@ export function SignInCard({ st, onDone }: { st: SignInStatus & { node: string; 
 export function TrustCard({ list, onDone }: { list: Notice[]; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   if (list.length === 0) return null;
+  const commands = removeCommands(list);
   const dismiss = async () => {
     setBusy(true);
     try {
@@ -311,14 +314,34 @@ export function TrustCard({ list, onDone }: { list: Notice[]; onDone: () => void
   return (
     <div className="need-card need-cue" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
       <span className="chip mono">console</span>
-      <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
-        {list.slice(-5).map((n) => (
-          <span key={`${n.node ?? ""}:${n.id}`} title={n.body ?? undefined}>
-            {n.title} <span className="mono-meta">{new Date(n.ts * 1000).toLocaleString()}</span>
-          </span>
-        ))}
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 0 }}>
+        {list.slice(-5).map((n) => {
+          const repo = trustRepoLink(n);
+          return (
+            <div key={`${n.node ?? ""}:${n.id}`} title={n.body ?? undefined}>
+              {n.title} <span className="mono-meta">{new Date(n.ts * 1000).toLocaleString()}</span>
+              {trustDetail(n).map((d, i) => (
+                <div key={i} className="mono-meta" style={{ overflowWrap: "anywhere" }}>
+                  {d}
+                  {i === 0 && repo && <> · <Link to={repo}>open the repo</Link></>}
+                </div>
+              ))}
+            </div>
+          );
+        })}
         {list.length > 5 && <span className="mono-meta">and {list.length - 5} more</span>}
-        <span className="mono-meta">If you didn't do this, remove that console with `aspen mesh consoles remove`.</span>
+        {commands.length > 0 && (
+          <span className="mono-meta">
+            If you didn't do this, remove that console. On the machine that holds the mesh's root key, run{" "}
+            {commands.map((c, i) => (
+              <Fragment key={c}>
+                {i > 0 && " or "}
+                <code style={{ userSelect: "all" }}>{c}</code>
+              </Fragment>
+            ))}
+            .
+          </span>
+        )}
       </div>
       <button className="btn sm" disabled={busy} onClick={() => void dismiss()}>that was me</button>
     </div>
