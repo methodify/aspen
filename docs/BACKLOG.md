@@ -20,7 +20,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | H-8 | sessions + console | **Codex activity ledger.** `collabAgentToolCall` / `subAgentActivity` items show as tool cards; fold them into the activity ledger (ACTIVITY.md) with counts and a drawer, and read the agent threads' rollouts. | HARNESSES.md §6 |
 | H-11 | sessions | **Incremental activity derive.** The ledger is rebuilt from the whole transcript whenever it changed; keep the last offset and parse only the appended tail. Cached at turn boundaries since v0.23.2, so this is cost, not correctness. | aspen-claude `activity.rs` |
 | N-1 | servicing | **A supervisor for the daemon.** The `aspen up -d` parent stays as a watchdog: ping, and on silence take a thread dump and restart; peers show a deaf node as such. Parked 2026-09-09: two hangs were bugs, now fixed; revisit if it recurs. | SERVICING.md "Diagnosing a hang" |
-| B-6 | console | **A board's spend.** Usage rolled up per board (its members' window cost and tokens) on the board header and the Usage page's grouping. | USAGE.md |
+| B-6 | console | **A project's spend on its page.** The Usage page groups by project (w-ada2); show the same figures on the project's own header. | USAGE.md |
 | X-6 | console + protocol | **Chunked bundle transfer through the relay.** Download and upload an `.aspen-repo` from a console on the relay in small sealed pieces (resumable), so a phone on cellular can export or import; today a relay console works with paths on the node. | BUNDLES.md §5 |
 | I-1 | node + console | **Transcript images by reference.** Inline base64 images are about half a long session's history bytes; serve them as `{media_type, ref}` with a `GET …/image` endpoint (through the tunnel as blob URLs), so a page carries text and images load as they scroll into view. | API.md transcript |
 | I-2 | node + console | **Tool inputs and results on demand.** The session that hit the relay cap (@impl@plank, 2026-10-04) was 79.6 MB: 69 MB tool inputs and results over ~20,000 Bash calls, 0.3 MB images. Send each tool call's input and result trimmed (a few hundred bytes) with a ref, and fetch the full text when a card is opened, so a page holds many more turns. | API.md transcript |
@@ -42,6 +42,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 |---|---|---|---|
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
+
+## Shipped — 2026-12-22: usage that adds up, and by project (queued)
+
+- **What a turn cost** (w-ada2). The first turn after a restart, or after a node took an agent back, was recorded at the session's whole lifetime cost, so "today" could be many times the lifetime. A turn's cost is now measured from where its process started counting: its last turn, or the total saved in the transcript for a resumed or forked session. At its first start, a node works the old turns out again and keeps what each said (`cost_was`). On a copy of a real node's history it corrected 159 turns; one agent's day went from $9,580 to $35.41.
+- **Lifetime** is never less than what Aspen recorded, so a running session, or one whose process was cut off, no longer reads low.
+- **Tokens and calls** count each message once. Claude repeats a message's usage on a line for each content block, and every line counted: about twice too many.
+- **Group by project**, with "Not on a project" (part of B-6).
+- **Speed.** A node reads only what was added to a transcript, and keeps its place over a restart. The page shows the nodes that answered and names the late ones, where one slow node held it for 30 seconds. Rig: with a stopped peer, 3.8 seconds from opening the page to its rows; a node's own answer 0.03 seconds.
+- A person who isn't the node's owner no longer gets other nodes' direct-message list through this node (the shared mesh request skipped the check that a node forwards only its owner's requests).
+- USAGE.md §1 and §2 describe all of it.
 
 ## Shipped — 2026-12-22: runtime versions and updates from the console (v0.75.0)
 

@@ -1,94 +1,28 @@
-import { fmtTokens } from "./sessionExtras";
 // Usage (docs/USAGE.md, PROPOSALS-B §4): what every session consumed and
 // cost, across the estate. Tokens come from each transcript (subagents
-// folded in); money is the harness's own figure — the session total it
-// wrote to the transcript, and the per-turn deltas Aspen observed in the
-// chosen window. Group by node, repo, or model.
+// folded in); money is the harness's own figure: the session's total, and
+// what each turn Aspen recorded in the chosen range added to it. Grouped by
+// session, node, repo, model, or project (usageGroups.ts).
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type UsageRow } from "../api";
+import { api, type MeshAnswer, type UsageRow } from "../api";
+import { useBoards } from "../boardStatus";
 import { usePoll } from "../hooks";
 import { useHotkeys } from "../hotkeys";
 import { ErrorBar } from "../components";
 import { useAppData } from "../App";
 import { PageHeader, Segmented } from "../pageHead";
+import { aggregate, listed, NO_PROJECT, oldNodes, rangeFrom, type Group } from "../usageGroups";
+import { fmtTokens } from "./sessionExtras";
 import "./usage.css";
 
 type Range = "today" | "week" | "all";
-type Group = "session" | "node" | "repo" | "model";
-const GROUP_HEAD: Record<Group, string> = { session: "Session", node: "Node", repo: "Repo", model: "Model" };
-
-function rangeFrom(r: Range): number {
-  const now = Date.now() / 1000;
-  if (r === "today") {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d.getTime() / 1000;
-  }
-  if (r === "week") return now - 7 * 86400;
-  return 0;
-}
+const GROUP_HEAD: Record<Group, string> = { session: "Session", node: "Node", repo: "Repo", model: "Model", project: "Project" };
 
 export function fmtUsd(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   return n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(3)}`;
-}
-
-interface Agg {
-  key: string;
-  rows: UsageRow[];
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheCreate: number;
-  calls: number;
-  turns: number;
-  cost: number;
-  costKnown: boolean;
-  windowCost: number;
-  windowTurns: number;
-  subagents: number;
-  models: Set<string>;
-}
-
-function aggregate(rows: UsageRow[], group: Group): Agg[] {
-  const m = new Map<string, Agg>();
-  const bump = (key: string, r: UsageRow, mu: { input: number; output: number; cache_read: number; cache_create: number; calls: number; cost_usd: number | null }, whole: boolean) => {
-    const a =
-      m.get(key) ??
-      ({ key, rows: [], input: 0, output: 0, cacheRead: 0, cacheCreate: 0, calls: 0, turns: 0, cost: 0, costKnown: false, windowCost: 0, windowTurns: 0, subagents: 0, models: new Set() } as Agg);
-    a.rows.push(r);
-    a.input += mu.input;
-    a.output += mu.output;
-    a.cacheRead += mu.cache_read;
-    a.cacheCreate += mu.cache_create;
-    a.calls += mu.calls;
-    if (whole) {
-      a.turns += r.usage.turns;
-      a.subagents += r.usage.subagents;
-      a.windowCost += r.window.cost_usd;
-      a.windowTurns += r.window.turns;
-      if (r.usage.cost_usd !== null) {
-        a.cost += r.usage.cost_usd;
-        a.costKnown = true;
-      }
-      for (const [k, mu] of Object.entries(r.usage.models)) if (!k.startsWith("<") || mu.output > 0) a.models.add(k);
-    } else if (mu.cost_usd !== null) {
-      a.cost += mu.cost_usd;
-      a.costKnown = true;
-    }
-    m.set(key, a);
-  };
-  for (const r of rows) {
-    if (group === "model") {
-      for (const [model, mu] of Object.entries(r.usage.models)) if (!model.startsWith("<") || mu.output > 0) bump(model, r, mu, false);
-    } else {
-      const key = group === "session" ? r.agent : group === "node" ? (r.node ?? "local") : `${r.channel}`;
-      bump(key, r, r.usage.total, true);
-    }
-  }
-  return [...m.values()].sort((a, b) => b.cost - a.cost || b.output - a.output);
 }
 
 export default function Usage() {
@@ -98,9 +32,26 @@ export default function Usage() {
   const harnessOf = (name: string) => agents.find((a) => a.name === name)?.harness ?? null;
   const [group, setGroup] = useState<Group>("session");
   const from = rangeFrom(range);
-  const poll = usePoll<UsageRow[]>(() => api.usage(from), 10000);
-  const rows = poll.data ?? [];
-  const aggs = useMemo(() => aggregate(rows, group), [rows, group]);
+  const boards = useBoards();
+  // A node still reading long transcripts answers a little later: look
+  // again soon until each has.
+  const [waiting, setWaiting] = useState(false);
+  const poll = usePoll<{ from: number; rows: UsageRow[]; nodes: MeshAnswer[] }>(async () => {
+    const r = await api.usage(from);
+    setWaiting(r.nodes.some((n) => n.linked && !n.answered));
+    return { from, ...r };
+  }, waiting ? 2000 : 10000);
+  // Costs from another range never show under this one's name.
+  const inRange = poll.data?.from === from || (range === "week" && (poll.data?.from ?? 0) > 0 && Math.abs(poll.data!.from - from) <= 300);
+  const { refresh } = poll;
+  useEffect(() => {
+    void refresh();
+  }, [range, refresh]);
+  const rows = useMemo(() => poll.data?.rows ?? [], [poll.data]);
+  const late = (poll.data?.nodes ?? []).filter((n) => n.linked && !n.answered).map((n) => n.node);
+  const old = oldNodes(rows);
+  const aggs = useMemo(() => aggregate(rows, group, boards), [rows, group, boards]);
+  const shared = group === "project" && aggs.some((a) => a.shared > 0);
   const totals = useMemo(() => aggregate(rows, "node").reduce(
     (t, a) => ({ cost: t.cost + a.cost, window: t.window + a.windowCost, output: t.output + a.output, input: t.input + a.input + a.cacheRead + a.cacheCreate }),
     { cost: 0, window: 0, output: 0, input: 0 },
@@ -111,6 +62,7 @@ export default function Usage() {
     { key: "2", description: "by node", handler: () => setGroup("node") },
     { key: "3", description: "by repo", handler: () => setGroup("repo") },
     { key: "4", description: "by model", handler: () => setGroup("model") },
+    { key: "5", description: "by project", handler: () => setGroup("project") },
     { key: "t", description: "today / week / all", handler: () => setRange((r) => (r === "today" ? "week" : r === "week" ? "all" : "today")) },
   ]);
 
@@ -121,7 +73,7 @@ export default function Usage() {
         title="Usage"
         meta={
           <>
-            {rows.length} sessions · {fmtUsd(totals.cost)} lifetime · {fmtUsd(totals.window)} {range === "all" ? "observed" : range === "today" ? "today" : "this week"} · {fmtTokens(totals.input)} in · {fmtTokens(totals.output)} out
+            {rows.length} sessions · {fmtUsd(totals.cost)} lifetime · {inRange ? fmtUsd(totals.window) : "—"} {range === "all" ? "observed" : range === "today" ? "today" : "this week"} · {fmtTokens(totals.input)} in · {fmtTokens(totals.output)} out
           </>
         }
         actions={
@@ -150,6 +102,7 @@ export default function Usage() {
                   { id: "node", label: "Node", title: "By node (2)" },
                   { id: "repo", label: "Repo", title: "By repo (3)" },
                   { id: "model", label: "Model", title: "By model (4)" },
+                  { id: "project", label: "Project", title: "By project (5)" },
                 ]}
               />
             </span>
@@ -159,8 +112,15 @@ export default function Usage() {
       <div className="stage-body usage-page">
         <ErrorBar error={poll.error} />
         <p className="page-lede usage-note">
-          Lifetime figures come from the runtime: tokens from each transcript (subagents included) and the session cost the runtime reports. The last column is the cost Aspen recorded turn by turn in the chosen range, on every node that was running.
+          Lifetime figures come from the runtime: tokens from each transcript (subagents included) and the session cost the runtime reports. A fork's lifetime includes its parent's, up to the fork. The last column is what the turns in the chosen range cost, as Aspen recorded them.
+          {shared && " A session on more than one project counts in full on each, and once in the total at the top."}
         </p>
+        {late.length > 0 && <p className="page-lede usage-note" role="status">Waiting for {listed(late)}. {late.length === 1 ? "Its" : "Their"} sessions appear here when {late.length === 1 ? "it answers" : "they answer"}.</p>}
+        {old.length > 0 && (
+          <p className="page-lede usage-note">
+            {listed(old)} {old.length === 1 ? "runs" : "run"} a version before 0.76.0, which counts a session's whole cost again after a restart, and counts tokens more than once. To correct {old.length === 1 ? "its" : "their"} figures, update {old.length === 1 ? "it" : "them"} on the <Link to="/mesh">Mesh page</Link>.
+          </p>
+        )}
         <div className="usage-table-wrap usage-card">
           <table className="usage-table">
             <thead>
@@ -189,6 +149,11 @@ export default function Usage() {
                       </Link>
                     ) : group === "repo" ? (
                       `#${a.key}`
+                    ) : group === "project" ? (
+                      <>
+                        {a.key === NO_PROJECT ? <span className="dim">{a.label}</span> : <Link to={`/project/${encodeURIComponent(a.key)}`}>{a.label}</Link>}
+                        {a.shared > 0 && <span className="dim usage-title"> {a.shared} also on another project</span>}
+                      </>
                     ) : (
                       a.key
                     )}
@@ -213,7 +178,7 @@ export default function Usage() {
                     </td>
                   )}
                   <td className="num mono cost">{a.costKnown ? fmtUsd(a.cost) : "—"}</td>
-                  <td className="num mono cost">{group === "model" ? "" : fmtUsd(a.windowCost)}</td>
+                  <td className="num mono cost">{group === "model" ? "" : inRange && a.windowKnown ? fmtUsd(a.windowCost) : "—"}</td>
                 </tr>
               ))}
               {aggs.length === 0 && (

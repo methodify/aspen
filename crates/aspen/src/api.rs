@@ -5200,53 +5200,63 @@ struct UsageQuery {
     from: Option<f64>,
     to: Option<f64>,
     mesh: Option<bool>,
+    nodes: Option<bool>,
 }
 
 /// Usage (USAGE.md) across the estate: every agent's transcript totals and
 /// the spend observed in the window, this node's and every up peer's.
+///
+/// GET /api/usage: every session's usage, from every node. A node that is
+/// slow to answer doesn't hold the rest: its last answer is used, or it is
+/// left out until it answers. With `nodes=true` the answer is `{rows,
+/// nodes}`, which says which nodes answered.
 async fn get_usage(State(s): S, Query(q): Query<UsageQuery>) -> impl IntoResponse {
     let from = q.from.unwrap_or(0.0);
     let to = q.to.unwrap_or(f64::MAX);
     let me = s.node.inner.mesh().map(|m| m.identity.node.clone());
     let inner = s.node.inner.clone();
-    let mut out: Vec<Value> =
-        tokio::task::spawn_blocking(move || aspen_node::node::usage_rows(&inner, from, to, None))
-            .await
-            .unwrap_or_default();
+    let here =
+        tokio::task::spawn_blocking(move || aspen_node::node::usage_rows(&inner, from, to, None));
+    let peers = async {
+        if !q.mesh.unwrap_or(true) {
+            return Vec::new();
+        }
+        // Answers for ranges nobody asks for any more.
+        peer_answers().lock().unwrap().retain(|(k, _), (at, _)| {
+            !k.starts_with("usage\u{0}") || at.elapsed().as_secs() < 3600
+        });
+        fanout(
+            &s,
+            "usage",
+            json!({ "from": from, "to": to }),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(1500),
+        )
+        .await
+    };
+    let (here, parts) = tokio::join!(here, peers);
+    let mut out: Vec<Value> = here.unwrap_or_default();
     for v in out.iter_mut() {
         v["node"] = json!(me);
     }
-    if q.mesh.unwrap_or(true) {
-        if let Some(mesh) = s.node.inner.mesh() {
-            let peers = mesh.up_serving("host");
-            let calls = peers.iter().map(|p| {
-                let mesh = mesh.clone();
-                let p = p.clone();
-                async move {
-                    let r = mesh
-                        .api_call(
-                            &p,
-                            "usage",
-                            "",
-                            json!({ "from": from, "to": to }),
-                            REMOTE_TIMEOUT,
-                        )
-                        .await;
-                    (p, r)
-                }
-            });
-            for (p, r) in futures_util::future::join_all(calls).await {
-                if let Ok(Value::Array(items)) = r {
-                    for mut v in items {
-                        if let Some(a) = v.get("agent").and_then(|a| a.as_str()) {
-                            v["agent"] = json!(format!("{a}@{p}"));
-                        }
-                        v["node"] = json!(p);
-                        out.push(v);
-                    }
-                }
+    for p in parts.iter().filter(|p| p.linked) {
+        for v in p
+            .answer
+            .as_ref()
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let mut v = v.clone();
+            if let Some(a) = v.get("agent").and_then(|a| a.as_str()) {
+                v["agent"] = json!(format!("{a}@{}", p.node));
             }
+            v["node"] = json!(p.node);
+            out.push(v);
         }
+    }
+    if q.nodes.unwrap_or(false) {
+        return Json(json!({ "rows": out, "nodes": nodes_status(&s, &parts) })).into_response();
     }
     Json(out).into_response()
 }
@@ -6634,6 +6644,19 @@ fn peer_answers() -> &'static PeerAnswers {
     C.get_or_init(Default::default)
 }
 
+/// The calls still out, so a second look waits for the first one's.
+type PeerAsks = std::sync::Mutex<
+    std::collections::HashMap<
+        (String, String),
+        futures_util::future::Shared<futures_util::future::BoxFuture<'static, ()>>,
+    >,
+>;
+
+fn peer_asks() -> &'static PeerAsks {
+    static C: std::sync::OnceLock<PeerAsks> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
 /// One peer's part of a fan-out: its answer (the last one, if this round's
 /// is still out), how old it is, and whether this round reached it.
 struct PeerPart {
@@ -6647,7 +6670,7 @@ struct PeerPart {
 /// Ask every linked peer `op` at once. An answer younger than `fresh` is
 /// used as it is; the others are asked in parallel and awaited at most
 /// `wait`; a peer still out gives its last answer, and its new one lands
-/// for the next call.
+/// for the next call. A peer is asked the same thing once at a time.
 async fn fanout(
     s: &AppState,
     op: &str,
@@ -6655,9 +6678,16 @@ async fn fanout(
     fresh: std::time::Duration,
     wait: std::time::Duration,
 ) -> Vec<PeerPart> {
+    use futures_util::FutureExt as _;
     let Some(mesh) = s.node.inner.mesh() else {
         return Vec::new();
     };
+    // The calls run outside this request, so its caller is checked here:
+    // a node speaks only for its owner (§5.2), unless the call names the
+    // person it is for and the peer answers for them.
+    if body.get("for").is_none() && aspen_node::caller::may_forward().is_err() {
+        return Vec::new();
+    }
     // Linked peers are asked; a known peer that is away keeps its last
     // answer and is named as not answering (its mail does not vanish).
     // Consoles hold no mail and answer no ops.
@@ -6676,26 +6706,45 @@ async fn fanout(
     let key = format!("{op}\u{0}{body}");
     let mut asks = Vec::new();
     for peer in peers.iter().filter(|p| linked.contains(*p)) {
+        let at = (key.clone(), peer.clone());
         let stale = peer_answers()
             .lock()
             .unwrap()
-            .get(&(key.clone(), peer.clone()))
-            .is_none_or(|(at, _)| at.elapsed() >= fresh);
-        if stale {
-            let mesh = mesh.clone();
-            let (peer, op, body, key) = (peer.clone(), op.to_owned(), body.clone(), key.clone());
-            asks.push(tokio::spawn(async move {
-                if let Ok(v) = mesh
-                    .api_call(&peer, &op, "", body, std::time::Duration::from_secs(10))
-                    .await
-                {
-                    peer_answers()
-                        .lock()
-                        .unwrap()
-                        .insert((key, peer), (std::time::Instant::now(), v));
-                }
-            }));
+            .get(&at)
+            .is_none_or(|(t, _)| t.elapsed() >= fresh);
+        if !stale {
+            continue;
         }
+        let mut out = peer_asks().lock().unwrap();
+        if let Some(ask) = out.get(&at).filter(|a| a.peek().is_none()) {
+            asks.push(ask.clone());
+            continue;
+        }
+        let mesh = mesh.clone();
+        let (op, body, done) = (op.to_owned(), body.clone(), at.clone());
+        let task = tokio::spawn(async move {
+            // Usage takes a node before v0.76 longer than the rest.
+            let limit = if op == "usage" { 120 } else { 10 };
+            let got = mesh
+                .api_call(
+                    &done.1,
+                    &op,
+                    "",
+                    body,
+                    std::time::Duration::from_secs(limit),
+                )
+                .await;
+            if let Ok(v) = got {
+                peer_answers()
+                    .lock()
+                    .unwrap()
+                    .insert(done.clone(), (std::time::Instant::now(), v));
+            }
+            peer_asks().lock().unwrap().remove(&done);
+        });
+        let ask = task.map(|_| ()).boxed().shared();
+        out.insert(at, ask.clone());
+        asks.push(ask);
     }
     let _ = tokio::time::timeout(wait, futures_util::future::join_all(asks)).await;
     let held = peer_answers().lock().unwrap();

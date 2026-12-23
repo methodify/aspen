@@ -795,6 +795,9 @@ async fn cli_main() -> Result<()> {
             aspen_node::hoststats::spawn_sampler(node.inner.clone());
             // Model sign-ins, checked on a timer (PROPOSALS-2026-12-I §I2).
             aspen_node::signin::spawn_loop(node.inner.clone());
+            // Turn costs recorded wrongly before v0.76, and each session's
+            // usage read ahead of the page (turn_cost.rs).
+            aspen_node::turn_cost::spawn_loop(node.inner.clone());
             // Runtime versions, and an update a restart cut off
             // (PROPOSALS-2026-12-M).
             aspen_node::runtimes::spawn_loop(node.inner.clone());

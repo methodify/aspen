@@ -521,7 +521,22 @@ impl SessionStore for ClaudeStore {
         crate::transcript::transcript_path(repo, sid)
     }
     fn usage(&self, repo: &Path, sid: &str) -> Value {
-        serde_json::to_value(&*crate::usage::session_usage(repo, sid)).unwrap_or(Value::Null)
+        serde_json::to_value(crate::usage::session_usage(repo, sid)).unwrap_or(Value::Null)
+    }
+    fn usage_stamp(&self, repo: &Path, sid: &str) -> Option<String> {
+        crate::usage::usage_stamp(repo, sid)
+    }
+    fn usage_state(&self) -> Option<Value> {
+        crate::usage::save()
+    }
+    fn restore_usage_state(&self, saved: Value) {
+        crate::usage::restore(saved)
+    }
+    fn saved_cost(&self, repo: &Path, sid: &str) -> Option<f64> {
+        crate::usage::last_saved_cost(&crate::transcript::transcript_path(repo, sid))
+    }
+    fn saved_costs(&self, repo: &Path, sid: &str) -> Option<Vec<(String, f64)>> {
+        crate::usage::saved_costs(&crate::transcript::transcript_path(repo, sid))
     }
     fn activities(&self, repo: &Path, sid: &str, since: Option<f64>) -> Vec<Value> {
         crate::activity::activities_for(repo, sid, since)

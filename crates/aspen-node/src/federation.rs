@@ -3962,8 +3962,15 @@ async fn serve_api_req(
         "usage" => {
             let from = body.get("from").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let to = body.get("to").and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
-            let one = if agent.is_empty() { None } else { Some(agent) };
-            Ok(json!(crate::node::usage_rows(&node.inner, from, to, one)))
+            let one = (!agent.is_empty()).then(|| agent.to_owned());
+            let inner = node.inner.clone();
+            // Off the runtime: a long transcript read for the first time
+            // takes seconds.
+            let rows = tokio::task::spawn_blocking(move || {
+                crate::node::usage_rows(&inner, from, to, one.as_deref())
+            })
+            .await?;
+            Ok(json!(rows))
         }
         "notices" => {
             let since = body.get("since").and_then(|v| v.as_i64()).unwrap_or(-1);

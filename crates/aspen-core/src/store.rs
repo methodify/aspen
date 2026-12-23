@@ -118,6 +118,35 @@ pub trait SessionStore: Send + Sync {
     /// The session's main file's path (may not exist yet).
     fn main_path(&self, repo: &Path, session_id: &str) -> PathBuf;
     fn usage(&self, repo: &Path, session_id: &str) -> Value;
+    /// What the session's usage depends on (its files' sizes and times):
+    /// while the stamp stays the same, so does [`SessionStore::usage`].
+    fn usage_stamp(&self, repo: &Path, session_id: &str) -> Option<String> {
+        let m = std::fs::metadata(self.main_path(repo, session_id)).ok()?;
+        let t = m
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(format!("{}:{}", m.len(), t.as_secs_f64()))
+    }
+    /// What a store that reads its files piece by piece needs to go on after
+    /// a restart, and taking it back.
+    fn usage_state(&self) -> Option<Value> {
+        None
+    }
+    fn restore_usage_state(&self, _saved: Value) {}
+    /// The total cost the runtime saved last for a session. A process that
+    /// resumes or forks the session counts on from it. `None`: it saved
+    /// none, so a new process counts from zero.
+    fn saved_cost(&self, _repo: &Path, _session_id: &str) -> Option<f64> {
+        None
+    }
+    /// Every total the runtime saved for a session, oldest first, each
+    /// with the time (RFC 3339) of the line before it. `None`: the session
+    /// can't be read here.
+    fn saved_costs(&self, _repo: &Path, _session_id: &str) -> Option<Vec<(String, f64)>> {
+        None
+    }
     /// The activity ledger (docs/ACTIVITY.md), settled before `since`.
     fn activities(&self, repo: &Path, session_id: &str, since: Option<f64>) -> Vec<Value>;
     fn activity_counts(&self, repo: &Path, session_id: Option<&str>, since: Option<f64>) -> Value;

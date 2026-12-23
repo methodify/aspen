@@ -151,6 +151,9 @@ struct Installed {
     spawned_at: f64,
     /// The compact point passed at start (Claude), if any.
     compact: Option<u64>,
+    /// The session's cost when the process started, or when this node took
+    /// it back: what its next turn's total is measured from (turn_cost.rs).
+    cost_base: Option<f64>,
 }
 
 /// The file `aspen down --stop-agents` leaves for the node's shutdown.
@@ -291,6 +294,8 @@ pub struct NodeInner {
     pub signin: crate::signin::SignInBook,
     /// Runtime versions here and on peers, and updates (runtimes.rs).
     pub runtimes: crate::runtimes::RuntimeBook,
+    /// Each session's usage, kept while its files don't change.
+    pub usage: crate::turn_cost::UsageCache,
     /// What the replication target has acknowledged (replicate.rs).
     pub replication: Mutex<crate::replicate::SourceState>,
     /// Dispatch an HTTP request into this node's own router — the `http`
@@ -767,7 +772,7 @@ pub fn usage_rows(
     let Ok(rows) = inner.store.agents() else {
         return out;
     };
-    let observed = inner.store.observed_cost(from, to).unwrap_or_default();
+    let recorded = inner.store.turn_costs(from, to).unwrap_or_default();
     for row in rows {
         if let Some(a) = agent {
             if row.name != a {
@@ -777,17 +782,18 @@ pub fn usage_rows(
         let Some(sid) = row.session_id.as_deref() else {
             continue;
         };
-        let u = inner.store_for(row.harness).usage(&row.repo, sid);
+        let u = crate::turn_cost::usage(inner, &row, sid);
         // A session whose file isn't readable yet (a new Codex session
         // before its first turn is written) has no usage to report.
         if u.is_null() {
             continue;
         }
-        let (win_cost, win_turns) = observed
-            .iter()
-            .find(|(a, _, _)| a == &row.name)
-            .map(|(_, c, n)| (*c, *n))
-            .unwrap_or((0.0, 0));
+        let mut turns = recorded.get(&row.name).cloned().unwrap_or_default();
+        // The last total is another session's when the name was used again.
+        if turns.last_session.as_deref().is_some_and(|s| s != sid) {
+            turns.last_total = None;
+        }
+        let u = crate::turn_cost::with_lifetime(u, Some(&turns));
         let live = inner.live(&row.name);
         out.push(serde_json::json!({
             "agent": row.name,
@@ -798,7 +804,11 @@ pub fn usage_rows(
             "live": live.is_some(),
             "harness": row.harness,
             "usage": u,
-            "window": { "cost_usd": win_cost, "turns": win_turns },
+            "window": {
+                "cost_usd": turns.window,
+                "turns": turns.window_turns,
+                "priced": turns.window_priced,
+            },
         }));
     }
     out
@@ -1888,6 +1898,7 @@ impl Node {
             host: Default::default(),
             signin: Default::default(),
             runtimes: Default::default(),
+            usage: Default::default(),
             servicing: crate::servicing::Servicing::new(
                 crate::federation::VERSION
                     .get()
@@ -2290,6 +2301,19 @@ impl Node {
                 env
             },
         };
+        // Where the runtime starts counting what the session costs
+        // (turn_cost.rs), read before the process is there to add to it.
+        let cost_base = match opts.resume.clone() {
+            Some(from) => {
+                let (inner, repo) = (self.inner.clone(), repo.clone());
+                tokio::task::spawn_blocking(move || {
+                    inner.store_for(harness).saved_cost(&repo, &from)
+                })
+                .await
+                .unwrap_or(None)
+            }
+            None => None,
+        };
         let (handle, adapter_rx) = match adapter.spawn(spec.clone()).await {
             Ok(x) => x,
             Err(e) if spec.host.is_some() => {
@@ -2361,6 +2385,7 @@ impl Node {
                     "plugins": active_plugins,
                     "fork_from": fork_from,
                     "spawn_note": spawn_note,
+                    "cost_base": cost_base,
                 }),
             );
         }
@@ -2377,6 +2402,7 @@ impl Node {
             spawn_note,
             spawned_at,
             compact,
+            cost_base,
         })
     }
 
@@ -2441,6 +2467,7 @@ impl Node {
                 idle_since: Some(crate::store::now_epoch()),
                 compact_window: i.compact,
                 compact_source: i.compact.map(|_| "aspen"),
+                cost_usd: i.cost_base,
                 ..Default::default()
             }),
         });
@@ -2670,6 +2697,14 @@ impl Node {
             .and_then(|t| t.as_f64())
             .unwrap_or(reg.started_at);
         let busy_since = memo.pointer("/turn/busy_since").and_then(|t| t.as_f64());
+        let cost_base = {
+            let (inner, row, nm) = (self.inner.clone(), row.clone(), nm.clone());
+            tokio::task::spawn_blocking(move || {
+                crate::turn_cost::base_of_running(&inner, &row, &nm, spawned_at)
+            })
+            .await
+            .unwrap_or(None)
+        };
         // The note the next node reads says this version now.
         let mut nm2 = nm.clone();
         if nm2.is_object() {
@@ -2689,6 +2724,7 @@ impl Node {
             spawn_note: None,
             spawned_at,
             compact: nm.get("compact_window").and_then(|w| w.as_u64()),
+            cost_base,
         })?;
         if let Some(t) = busy_since {
             *managed.turn_state.lock().unwrap() = TurnState::Busy;
@@ -5281,11 +5317,9 @@ async fn pump(
                         serde_json::json!({
                             "duration_ms": raw.get("duration_ms").and_then(|d| d.as_u64()),
                             "cost_usd": total_cost_usd,
-                            "cost_delta": match (total_cost_usd, prev_cost) {
-                                (Some(c), Some(p)) => Some((c - p).max(0.0)),
-                                (Some(c), None) => Some(*c),
-                                _ => None,
-                            },
+                            "cost_delta": total_cost_usd
+                                .map(|c| crate::turn_cost::cost_of(c, prev_cost)),
+                            "session": inner.store.agent_session(&sess.name),
                             "reply": result_text.as_deref().map(|x| snippet(x, 160)),
                             "tokens": raw.get("usage").map(|u| {
                                 let n = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);

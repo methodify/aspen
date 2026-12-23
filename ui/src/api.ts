@@ -1775,7 +1775,9 @@ export interface UsageRow {
   session_id: string;
   live: boolean;
   usage: SessionUsage;
-  window: { cost_usd: number; turns: number };
+  /** The chosen range: what its turns cost, how many there were, and how
+   *  many the runtime priced (absent from a node before v0.76). */
+  window: { cost_usd: number; turns: number; priced?: number };
 }
 /** Rows whose runtime reported usage. A node before v0.68.1 sends
  *  `usage: null` for a session whose file it can't read yet (a new Codex
@@ -2481,7 +2483,12 @@ export const api = {
   deleteHarnessDefault: (scope: string, harness: string) =>
     request<{ ok: boolean }>("/api/harness-defaults", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope, harness }) }),
   fleetActivities: () => request<FleetActivityItem[]>("/api/activities"),
-  usage: (from: number) => request<UsageRow[]>(`/api/usage?from=${from}`).then(withUsage),
+  /** Every node's sessions, and which nodes have answered (a node before
+   *  v0.76 answers with the rows alone, once every node has). */
+  usage: (from: number) =>
+    request<UsageRow[] | { rows: UsageRow[]; nodes: MeshAnswer[] }>(`/api/usage?from=${from}&nodes=true`).then((r) =>
+      Array.isArray(r) ? { rows: withUsage(r), nodes: [] as MeshAnswer[] } : { rows: withUsage(r.rows), nodes: r.nodes },
+    ),
   agentUsage: (name: string) => request<UsageRow[]>(`/api/agents/${enc(name)}/usage`).then(withUsage),
   notices: (since: string) => request<NoticesPage>(`/api/notices?since=${encodeURIComponent(since)}`),
   /** Web Push (CONSOLE_APP.md §5): subscribe/unsubscribe, a test. */

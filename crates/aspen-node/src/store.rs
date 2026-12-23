@@ -837,6 +837,23 @@ pub struct FleetEvent {
     pub detail: serde_json::Value,
 }
 
+/// What an agent's recorded turns cost.
+#[derive(Debug, Clone, Default)]
+pub struct TurnCosts {
+    /// In the range asked for: the cost, the turns, and how many of them
+    /// the runtime priced.
+    pub window: f64,
+    pub window_turns: i64,
+    pub window_priced: i64,
+    /// Every turn on record.
+    pub all: f64,
+    pub priced: i64,
+    /// The running total at the last priced turn, and its session (turns
+    /// before v0.76 don't name one).
+    pub last_total: Option<f64>,
+    pub last_session: Option<String>,
+}
+
 /// A session that appeared outside Aspen and relates to an agent: a fork
 /// of its head, or its head being driven from elsewhere (adoption.rs).
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1550,6 +1567,18 @@ impl BusStore {
             params![name],
         )?;
         Ok(())
+    }
+
+    /// The session an agent is on.
+    pub fn agent_session(&self, name: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT session_id FROM agents WHERE name=?1",
+            params![name],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
     }
 
     /// The effort the operator chose for an agent (PROPOSALS-2026-11-A
@@ -2379,26 +2408,95 @@ impl BusStore {
             .unwrap_or(0)
     }
 
-    /// Observed spend per agent in [from, to]: the sum of `cost_delta` on
-    /// `turn` events — the harness's own per-turn figure, kept across
-    /// restarts. Also the turn count in the window.
-    pub fn observed_cost(&self, from: f64, to: f64) -> Result<Vec<(String, f64, i64)>> {
+    /// What each agent's turns cost, from the `turn` events: in [from, to],
+    /// and in all.
+    pub fn turn_costs(
+        &self,
+        from: f64,
+        to: f64,
+    ) -> Result<std::collections::BTreeMap<String, TurnCosts>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT agent, ts, detail FROM events WHERE kind = 'turn' ORDER BY id ASC")?;
+        let mut acc: std::collections::BTreeMap<String, TurnCosts> = Default::default();
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, f64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for (agent, ts, detail) in rows.flatten() {
+            let d: serde_json::Value = serde_json::from_str(&detail).unwrap_or_default();
+            let e = acc.entry(agent).or_default();
+            let within = ts >= from && ts <= to;
+            e.window_turns += i64::from(within);
+            if let Some(t) = d["cost_usd"].as_f64() {
+                e.last_total = Some(t);
+                e.last_session = d["session"].as_str().map(str::to_owned);
+            }
+            if let Some(c) = d["cost_delta"].as_f64() {
+                e.all += c;
+                e.priced += 1;
+                if within {
+                    e.window += c;
+                    e.window_priced += 1;
+                }
+            }
+        }
+        Ok(acc)
+    }
+
+    /// The total at an agent's last turn since `since`.
+    pub fn last_turn_total(&self, agent: &str, since: f64) -> Result<Option<f64>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT agent, detail FROM events WHERE kind = 'turn' AND ts >= ?1 AND ts <= ?2",
+            "SELECT detail FROM events WHERE kind = 'turn' AND agent = ?1 AND ts >= ?2 ORDER BY id DESC LIMIT 20",
         )?;
-        let mut acc: std::collections::BTreeMap<String, (f64, i64)> = Default::default();
-        let rows = stmt.query_map(params![from, to], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        let rows = stmt.query_map(params![agent, since], |r| r.get::<_, String>(0))?;
+        let last = rows
+            .flatten()
+            .find_map(|d| serde_json::from_str::<serde_json::Value>(&d).ok()?["cost_usd"].as_f64());
+        Ok(last)
+    }
+
+    /// Every turn and start on record, oldest first (turn_cost.rs).
+    pub fn cost_events(&self) -> Result<Vec<FleetEvent>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, ts, agent, kind, detail FROM events WHERE kind IN ('turn', 'spawn', 'revive', 'branch') ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(FleetEvent {
+                id: r.get(0)?,
+                ts: r.get(1)?,
+                agent: r.get(2)?,
+                kind: r.get(3)?,
+                detail: r
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or(serde_json::Value::Null),
+            })
         })?;
-        for (agent, detail) in rows.flatten() {
-            let d: serde_json::Value = serde_json::from_str(&detail).unwrap_or_default();
-            let c = d.get("cost_delta").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let e = acc.entry(agent).or_insert((0.0, 0));
-            e.0 += c;
-            e.1 += 1;
-        }
-        Ok(acc.into_iter().map(|(a, (c, n))| (a, c, n)).collect())
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Set a recorded turn's cost, keeping what it said as `cost_was`.
+    pub fn correct_turn_cost(&self, id: i64, cost: Option<f64>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let detail: String = conn.query_row(
+            "SELECT detail FROM events WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        let mut d: serde_json::Value = serde_json::from_str(&detail)?;
+        d["cost_was"] = d["cost_delta"].take();
+        d["cost_delta"] = serde_json::json!(cost);
+        conn.execute(
+            "UPDATE events SET detail = ?2 WHERE id = ?1",
+            params![id, d.to_string()],
+        )?;
+        Ok(())
     }
 
     /// Events in [from, to], optionally for one agent, newest last.

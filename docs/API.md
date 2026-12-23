@@ -449,7 +449,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   title, body, link}], cursors: {node: id}}`; a node missing from `since` answers with its head only.
   Mesh op `notices {since}` → `{head, notices}`.
 - `GET /api/usage?from=&to=` — `[{agent, node, repo, channel, title, session_id, live, usage:
-  SessionUsage, window: {cost_usd, turns}}]`; `GET /api/agents/{name}/usage` for one (proxied).
+  SessionUsage, window: {cost_usd, turns, priced}}]`. With `nodes=true`: `{rows, nodes: [{node, self,
+  answered, linked, age}]}`; a linked node with `answered: false` is late, and is left out of `rows`; `GET /api/agents/{name}/usage` for one (proxied).
   Mesh op `usage {from, to}`. Rehydrated assistant items carry `usage {input, output, cache_read,
   cache_create}` and `model`.
 - Settings: `notify {webhook?, command?, kinds?}`.
