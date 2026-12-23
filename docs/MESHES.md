@@ -85,6 +85,7 @@ route, mesh op, and agent tool maps to what it needs, in
 
 | Rule | Who may |
 |---|---|
+| `Updates` | the node's owner, or an administrator's console on a machine of the organization's |
 | `Project(cap)` | someone whose role on the project grants that capability, such as `project.read`, `work.write`, or `project.admin` |
 | `OwnAgentOr(cap)` | the caller's own agent on this node, or that capability on its project (`desk.read`, `agent.message`, or `desk.control`) |
 | `NodeOwner` | the node's owner only |
@@ -305,12 +306,32 @@ other kind names one. The root itself issues only `node` and `console`.
 Issuer certificates are version 2 only, with an empty version 1 signature,
 because an organization's mesh never accepts version 1.
 
+**An administrator's console (w-19a1).** The body of a console's certificate
+may carry `"admin": true`. It is left out when false, and a node from before
+the mark ignores it. A node reads it only when all of this holds:
+
+- The certificate is of kind `console`, names a person, is signed by an
+  issuer key and not by the root, and was made to last 24 hours at most.
+- This machine's own certificate in the same organization is `service`. If
+  the machine is also in another mesh as someone's node, the mark doesn't
+  count.
+
+It then allows the requests with the rule `Updates`, and nothing else beyond
+the person's own roles: read the update state and the runtimes' versions,
+check now, update, and cancel (SERVICING.md §7). It allows nothing on a
+person's machine or in a workspace. `Issuer::certify_admin_console` signs one,
+or `admin_console_draft` for a key in a vault; both refuse a longer lifetime.
+When someone stops being an administrator, revoke the certificate by its
+serial: each node that takes the notice drops the console's links and its
+tokens.
+
 **Signing outside Aspen.** The private controller signs with the public
 functions in `aspen_wire::identity`: `MeshRoot::vouch` for a statement,
 then `Issuer::new(secret, id, org, root_public)` with
 `Issuer::with_statement`, and `certify_v2`, `sign_roles`, or
 `sign_notice`. For a rig, `cargo run -p aspen-wire --example issuer_rig`
-makes an issuer key from a root key and certifies an enroll blob with it.
+makes an issuer key from a root key and certifies an enroll blob with it. It
+names the person as the mesh's owner too, unless you add `org` or `admin`.
 
 **Verified (rig, 2026-12-21).** Two nodes on a new mesh: `i1` holds the
 root key, and `i2`'s certificate was signed by an issuer key.

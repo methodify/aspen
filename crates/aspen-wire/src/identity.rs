@@ -103,6 +103,9 @@ pub const CLOCK_SLACK: u64 = 300;
 
 /// Lifetimes on a personal mesh (§5.4), in seconds.
 pub const CONSOLE_LIFETIME: u64 = 14 * 86400;
+/// The longest a console's certificate with the administrator's mark lasts
+/// (w-19a1).
+pub const ADMIN_LIFETIME: u64 = 86400;
 pub const NODE_LIFETIME: u64 = 30 * 86400;
 
 /// The full SHA-256 of a public key, hex: what a revocation notice names.
@@ -493,10 +496,44 @@ impl Issuer {
         lifetime: u64,
     ) -> Result<NodeCert> {
         let (body, shell) = self.cert_parts(req, kind, person, owner, lifetime)?;
+        self.sign_cert(body, shell)
+    }
+
+    /// The certificate of an administrator's console (w-19a1): of kind
+    /// `console`, with the mark that lets it update the organization's own
+    /// machines. It lasts [`ADMIN_LIFETIME`] at most. When the person stops
+    /// being an administrator, revoke it by its serial.
+    pub fn certify_admin_console(
+        &self,
+        req: &JoinRequest,
+        person: Person,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<NodeCert> {
+        let (body, shell) = self.admin_parts(req, person, owner, lifetime)?;
+        self.sign_cert(body, shell)
+    }
+
+    fn sign_cert(&self, body: CertBody, shell: NodeCert) -> Result<NodeCert> {
         Ok(NodeCert {
             v2: Some(Signed::make_as(self.key()?, &self.id, CERT_V2_CTX, &body)?),
             ..shell
         })
+    }
+
+    fn admin_parts(
+        &self,
+        req: &JoinRequest,
+        person: Person,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<(CertBody, NodeCert)> {
+        if lifetime > ADMIN_LIFETIME {
+            bail!("the certificate of an administrator's console lasts 24 hours at most");
+        }
+        let (mut body, shell) = self.cert_parts(req, "console", Some(person), owner, lifetime)?;
+        body.admin = true;
+        Ok((body, shell))
     }
 
     /// [`Issuer::certify_v2`] for a key in a key vault: the vault signs
@@ -510,6 +547,21 @@ impl Issuer {
         lifetime: u64,
     ) -> Result<Draft<NodeCert>> {
         let (body, shell) = self.cert_parts(req, kind, person, owner, lifetime)?;
+        self.draft(CERT_V2_CTX, &body, move |s| NodeCert {
+            v2: Some(s),
+            ..shell
+        })
+    }
+
+    /// [`Issuer::certify_admin_console`] for a key in a key vault.
+    pub fn admin_console_draft(
+        &self,
+        req: &JoinRequest,
+        person: Person,
+        owner: Option<&str>,
+        lifetime: u64,
+    ) -> Result<Draft<NodeCert>> {
+        let (body, shell) = self.admin_parts(req, person, owner, lifetime)?;
         self.draft(CERT_V2_CTX, &body, move |s| NodeCert {
             v2: Some(s),
             ..shell
@@ -589,6 +641,7 @@ impl Issuer {
             not_after: now + lifetime,
             serial: random_id(),
             issuer: self.id.clone(),
+            admin: false,
         };
         let shell = NodeCert {
             mesh: self.org.clone(),
@@ -670,6 +723,11 @@ pub struct CertBody {
     pub not_after: u64,
     pub serial: String,
     pub issuer: String,
+    /// The console of one of the organization's administrators (w-19a1).
+    /// Read it with [`NodeCert::admin_console`], which says when it counts.
+    /// A node older than the mark ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
 }
 
 /// A root-signed revocation notice (§5.4). The highest serial wins.
@@ -1056,6 +1114,7 @@ impl MeshRoot {
             not_after: now + life,
             serial: random_id(),
             issuer: issuer_id(&self.root_public),
+            admin: false,
         };
         cert.v2 = Some(Signed::make(&self.signing_key()?, CERT_V2_CTX, &body)?);
         Ok(cert)
@@ -1379,6 +1438,21 @@ impl NodeCert {
             None if self.node.starts_with("console-") => "console".into(),
             None => "node".into(),
         }
+    }
+
+    /// Whether this is an administrator's console (w-19a1): of kind
+    /// `console`, naming a person, signed by an issuer and not by the root,
+    /// made to last [`ADMIN_LIFETIME`] at most. What it allows is the
+    /// node's to say; the mark says nothing about any project. The root is
+    /// the one this node trusts, not the certificate's own copy.
+    pub fn admin_console(&self, trusted_root_public: &[u8]) -> bool {
+        self.body().is_some_and(|b| {
+            b.admin
+                && b.kind == "console"
+                && b.person.is_some()
+                && b.issuer != issuer_id(trusted_root_public)
+                && b.not_after.saturating_sub(b.not_before) <= ADMIN_LIFETIME + CLOCK_SLACK
+        })
     }
 
     pub fn version(&self) -> u32 {
@@ -2100,6 +2174,96 @@ mod tests {
             ..iss
         });
         assert!(c.verify_with(rp, std::slice::from_ref(&st)).is_err());
+    }
+
+    #[test]
+    fn an_administrators_console_carries_a_mark_that_older_nodes_ignore() {
+        let root = MeshRoot::create("contoso");
+        let key = SigningKey::from_bytes(&crate::random());
+        let now = now_secs();
+        let st = IssuerStatement::ed25519(
+            &key.verifying_key().to_bytes(),
+            &["cert"],
+            now - 60,
+            now + 86400,
+        )
+        .unwrap();
+        let iss = Issuer::new(&key.to_bytes(), &st.id, "contoso", &root.root_public)
+            .unwrap()
+            .with_statement(root.vouch(&st).unwrap());
+        let me = || Person {
+            id: "p1".into(),
+            name: "Ana".into(),
+        };
+        let tab = NodeIdentity::create("tab");
+        let req = tab.join_request();
+        let cert = iss.certify_admin_console(&req, me(), None, 3600).unwrap();
+        cert.verify_with(&root.root_public, &[]).unwrap();
+        assert!(cert.admin_console(&root.root_public));
+        assert_eq!(cert.kind(), "console");
+        // The key vault's way signs the same body.
+        assert!(iss.admin_console_draft(&req, me(), None, 3600).is_ok());
+        // 24 hours at most, to sign and to count.
+        assert!(iss
+            .certify_admin_console(&req, me(), None, ADMIN_LIFETIME)
+            .unwrap()
+            .admin_console(&root.root_public));
+        assert!(iss
+            .certify_admin_console(&req, me(), None, ADMIN_LIFETIME + 1)
+            .is_err());
+        assert!(iss
+            .admin_console_draft(&req, me(), None, ADMIN_LIFETIME + 1)
+            .is_err());
+
+        // An ordinary console's certificate doesn't mention the mark, so
+        // its signed bytes are what they were.
+        let plain = iss
+            .certify_v2(&req, "console", Some(me()), None, 3600)
+            .unwrap();
+        assert!(!plain.admin_console(&root.root_public));
+        let text =
+            |c: &NodeCert| String::from_utf8(c.v2.as_ref().unwrap().payload.clone()).unwrap();
+        assert!(!text(&plain).contains("admin"));
+        assert!(text(&cert).contains(r#""admin":true"#));
+
+        // The mark can't be added to a signed certificate, and doesn't
+        // count on another kind, for longer, without a person, or from the
+        // root.
+        let with = |f: &dyn Fn(&mut CertBody)| {
+            let mut b = cert.body().unwrap();
+            f(&mut b);
+            NodeCert {
+                v2: Some(Signed::make_as(&key, &iss.id, CERT_V2_CTX, &b).unwrap()),
+                ..cert.clone()
+            }
+        };
+        assert!(with(&|_| {}).admin_console(&root.root_public));
+        let bad: [&dyn Fn(&mut CertBody); 5] = [
+            &|b| b.kind = "node".into(),
+            &|b| b.kind = "workspace".into(),
+            &|b| b.not_after += 86400,
+            &|b| b.person = None,
+            &|b| b.issuer = issuer_id(&root.root_public),
+        ];
+        for f in bad {
+            assert!(!with(f).admin_console(&root.root_public));
+        }
+        let mut forged = plain.clone();
+        let mut b = plain.body().unwrap();
+        b.admin = true;
+        forged.v2.as_mut().unwrap().payload = serde_json::to_vec(&b).unwrap();
+        assert!(forged.verify_with(&root.root_public, &[]).is_err());
+
+        // A node from before the mark reads the body without it.
+        #[derive(Deserialize)]
+        struct Earlier {
+            kind: String,
+            serial: String,
+            issuer: String,
+        }
+        let e: Earlier = serde_json::from_str(&text(&cert)).unwrap();
+        assert_eq!((e.kind.as_str(), &e.issuer), ("console", &iss.id));
+        assert_eq!(e.serial, cert.body().unwrap().serial);
     }
 
     #[test]

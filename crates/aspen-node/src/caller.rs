@@ -41,6 +41,9 @@ pub struct Caller {
     pub person: Option<aspen_wire::identity::Person>,
     /// The serial of that certificate.
     pub serial: Option<String>,
+    /// An administrator's console, on a machine of its organization's
+    /// (`MeshState::admin_console`, w-19a1).
+    pub admin: bool,
 }
 
 /// Who made a change, as recorded on it (§5.2): the person, the console,
@@ -65,6 +68,13 @@ impl Caller {
     /// is this node), else the node.
     pub fn peer_name(&self) -> String {
         self.console.clone().unwrap_or_else(|| self.node.clone())
+    }
+
+    /// Who an administrator's console asks for, on an update's record: its
+    /// person, as the certificate names them. None for any other caller.
+    pub fn administrator(&self) -> Option<String> {
+        self.admin
+            .then(|| format!("{}, administrator", self.by().name))
     }
 
     pub fn by(&self) -> By {
@@ -127,8 +137,17 @@ pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
         node,
         person,
         serial: None,
+        admin: false,
     }
     .by()
+}
+
+/// Who asks for an update, as recorded on it: the administrator whose
+/// console asks, else `other`.
+pub fn asks(other: &str) -> String {
+    current()
+        .and_then(|c| c.administrator())
+        .unwrap_or_else(|| other.to_owned())
 }
 
 /// This node's owner on this node, with no console.
@@ -164,6 +183,7 @@ pub fn local(inner: &NodeInner) -> Caller {
             .and_then(|m| m.my_cert())
             .and_then(|c| c.body())
             .map(|b| b.serial),
+        admin: false,
     }
 }
 
@@ -198,6 +218,7 @@ pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
         },
         person,
         serial,
+        admin: console && mesh.as_ref().is_some_and(|m| m.admin_console(peer)),
     }
 }
 
@@ -308,6 +329,7 @@ mod tests {
             name: "Ana".into(),
             person: None,
             serial: None,
+            admin: false,
         };
         let seen = scope(c, async { current() }).await;
         let seen = seen.unwrap();
@@ -330,6 +352,7 @@ mod tests {
                 name: "Ana Ruiz".into(),
             }),
             serial: Some("s1".into()),
+            admin: false,
         };
         let b = c.by();
         assert_eq!((b.person.as_str(), b.name.as_str()), ("p-ana", "Ana Ruiz"));

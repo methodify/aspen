@@ -905,6 +905,29 @@ impl MeshState {
         }
     }
 
+    /// Whether `peer` is the console of an administrator of the
+    /// organization this machine belongs to (w-19a1): its certificate has
+    /// the mark, and this node's own certificate in that organization is
+    /// `service`. A machine that is also in a mesh as someone's node, or
+    /// as a workspace, isn't only the organization's, so nobody is.
+    pub fn admin_console(&self, peer: &str) -> bool {
+        let Some(org) = self
+            .peer_cert(peer)
+            .filter(|c| {
+                self.root_for(&c.mesh)
+                    .is_some_and(|root| c.admin_console(&root))
+            })
+            .map(|c| c.mesh)
+        else {
+            return false;
+        };
+        let mine = self.mesh_names();
+        mine.contains(&org)
+            && mine
+                .iter()
+                .all(|m| self.cert_for(m).is_some_and(|c| c.kind() == "service"))
+    }
+
     /// This node's own certificate in the primary mesh.
     pub fn my_cert(&self) -> Option<NodeCert> {
         self.cert.read().unwrap().clone()
@@ -5088,7 +5111,7 @@ async fn serve_api_req(
                 .filter(|b| *b != crate::fleet_notice::ORG)
                 .map(str::to_owned)
                 .unwrap_or_else(|| "peer".into());
-            let st = crate::servicing::request(inner, when, &by)?;
+            let st = crate::servicing::request(inner, when, &crate::caller::asks(&by))?;
             Ok(serde_json::to_value(st)?)
         }
         "node_update_cancel" => {
@@ -5097,7 +5120,7 @@ async fn serve_api_req(
                 .and_then(|b| b.as_str())
                 .filter(|b| *b != crate::fleet_notice::ORG && *b != "system")
                 .unwrap_or("peer");
-            let cancelled = crate::servicing::cancel(inner, by)?;
+            let cancelled = crate::servicing::cancel(inner, &crate::caller::asks(by))?;
             Ok(json!({ "ok": true, "cancelled": cancelled }))
         }
         "node_update_check" => {
@@ -5159,7 +5182,8 @@ async fn serve_api_req(
             match op {
                 "runtime_update" => {
                     let by = body.get("by").and_then(|b| b.as_str()).unwrap_or(peer);
-                    Ok(json!({ "run": crate::runtimes::update(inner, harness, by).await? }))
+                    let by = crate::caller::asks(by);
+                    Ok(json!({ "run": crate::runtimes::update(inner, harness, &by).await? }))
                 }
                 "runtime_again" => {
                     Ok(json!({ "again": crate::runtimes::start_idle_again(inner, harness).await? }))
@@ -7329,6 +7353,107 @@ mod capability_tests {
         );
     }
 
+    /// An organization `contoso` and what its issuer signs: this node's own
+    /// certificate, by kind, and two consoles, `admins` with the mark.
+    fn in_contoso(kind: &str) -> (MeshState, aspen_wire::identity::Issuer) {
+        use aspen_wire::identity::{Issuer, IssuerStatement, MeshRoot, Person};
+        let root = MeshRoot::create("contoso");
+        let key = NodeIdentity::create("issuer");
+        let now = crate::store::now_epoch() as u64;
+        let st =
+            IssuerStatement::ed25519(&key.ed_public, &["cert"], now - 60, now + 86400).unwrap();
+        let iss = Issuer::new(&key.ed_secret, &st.id, "contoso", &root.root_public)
+            .unwrap()
+            .with_statement(root.vouch(&st).unwrap());
+        let person = || Person {
+            id: "p1".into(),
+            name: "Ana".into(),
+        };
+        let mut me = NodeIdentity::create("home1");
+        let named = (kind != "service").then(person);
+        me.install_cert(
+            iss.certify_v2(&me.join_request(), kind, named, None, 3600)
+                .unwrap(),
+        )
+        .unwrap();
+        let (a, b) = (NodeIdentity::create("admins"), NodeIdentity::create("tab"));
+        let peer = |cert| crate::mesh::PeerConfig { cert, url: None };
+        let peers = vec![
+            peer(
+                iss.certify_admin_console(&a.join_request(), person(), None, 3600)
+                    .unwrap(),
+            ),
+            peer(
+                iss.certify_v2(&b.join_request(), "console", Some(person()), None, 3600)
+                    .unwrap(),
+            ),
+        ];
+        let st = MeshState::new(me, bare_mesh("contoso", root.root_public.clone(), peers));
+        (st, iss)
+    }
+
+    fn bare_mesh(
+        name: &str,
+        root_public: Vec<u8>,
+        peers: Vec<crate::mesh::PeerConfig>,
+    ) -> MeshConfig {
+        MeshConfig {
+            mesh: name.into(),
+            root_public,
+            peers,
+            relay: None,
+            relays: vec![],
+            policy: None,
+            tls_ca: None,
+            revocations: None,
+            directory: None,
+            roles: Default::default(),
+            issuers: Vec::new(),
+            controller: None,
+        }
+    }
+
+    #[test]
+    fn an_administrators_console_counts_only_on_the_organizations_own_machine() {
+        let (home, _) = in_contoso("service");
+        assert!(home.admin_console("admins"));
+        assert!(!home.admin_console("tab"));
+        assert!(!home.admin_console("nobody"));
+        // Nothing on a person's machine or a workspace.
+        for kind in ["node", "workspace"] {
+            assert!(!in_contoso(kind).0.admin_console("admins"));
+        }
+        // Another organization's administrator, met on another mesh.
+        let (_, other) = in_contoso("service");
+        let tab = NodeIdentity::create("fabrikam-tab");
+        let cert = aspen_wire::identity::NodeCert {
+            mesh: "fabrikam".into(),
+            ..other
+                .certify_admin_console(
+                    &tab.join_request(),
+                    aspen_wire::identity::Person {
+                        id: "p2".into(),
+                        name: "Ben".into(),
+                    },
+                    None,
+                    3600,
+                )
+                .unwrap()
+        };
+        home.config
+            .write()
+            .unwrap()
+            .peers
+            .push(crate::mesh::PeerConfig { cert, url: None });
+        assert!(!home.admin_console("fabrikam-tab"));
+        // The machine is also in a mesh as someone's node.
+        home.extra
+            .write()
+            .unwrap()
+            .push(bare_mesh("home", vec![1; 32], vec![]));
+        assert!(!home.admin_console("admins"));
+    }
+
     #[test]
     fn serves_reads_the_list() {
         let root = aspen_wire::identity::MeshRoot::create("home");
@@ -7559,6 +7684,7 @@ mod blob_tests {
                 name: p.into(),
             }),
             serial: None,
+            admin: false,
         }
     }
 

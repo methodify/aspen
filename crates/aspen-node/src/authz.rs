@@ -15,6 +15,9 @@
 //! What a caller may do (§5.3):
 //!
 //! - The node's owner, from any of their consoles or nodes: everything.
+//! - An administrator's console, on a machine of the organization's: the
+//!   entries with [`Rule::Updates`], and nothing else beyond the roles of
+//!   its person (w-19a1).
 //! - The mesh's owner: every project, on every node (T5).
 //! - Anyone else, on a mesh with policy `roles`: what their role on the
 //!   project allows, by its signed role list ([`check_about`]). A project
@@ -100,6 +103,11 @@ pub enum Rule {
     OwnAgentOr(Cap),
     /// The node's owner only.
     NodeOwner,
+    /// Reading and updating this machine's Aspen and runtimes: the node's
+    /// owner, or an administrator's console on a machine of the
+    /// organization's ([`Caller::admin`], w-19a1). The entries with this
+    /// rule are all that such a console may do beyond its person's roles.
+    Updates,
     /// Anyone this mesh admits.
     MeshMember,
     /// The node's own token, from a shell on the machine: certify, people,
@@ -165,6 +173,8 @@ const PM: Need = ctl(Project(AgentMessage));
 const NR: Need = obs(NodeOwner);
 const NW: Need = ctl(NodeOwner);
 const MR: Need = obs(MeshMember);
+const UR: Need = obs(Updates);
+const UW: Need = ctl(Updates);
 
 /// Every API route, by method and template (without `/api`).
 pub const ROUTES: &[(&str, &str, Need)] = &[
@@ -316,9 +326,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/signin/code", TRUST),
     ("POST", "/signin/cancel", TRUST),
     ("POST", "/signin/confirm", TRUST),
-    ("GET", "/runtimes", NR),
-    ("POST", "/runtimes/check", NW),
-    ("POST", "/runtimes/update", NW),
+    ("GET", "/runtimes", UR),
+    ("POST", "/runtimes/check", UW),
+    ("POST", "/runtimes/update", UW),
     ("POST", "/runtimes/update-all", NW),
     ("DELETE", "/runtimes/update-all", NW),
     ("POST", "/runtimes/again", NW),
@@ -343,12 +353,12 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     // A console's own timings, checked against the list (measure.rs).
     ("POST", "/measure", ctl(MeshMember)),
     ("PUT", "/settings", NW),
-    ("GET", "/update", NR),
-    ("POST", "/update", NW),
-    ("DELETE", "/update", NW),
+    ("GET", "/update", UR),
+    ("POST", "/update", UW),
+    ("DELETE", "/update", UW),
     ("GET", "/node/autostart", NR),
     ("PUT", "/node/autostart", NW),
-    ("POST", "/update/check", NW),
+    ("POST", "/update/check", UW),
     ("PUT", "/update/policy", NW),
     ("POST", "/update/fleet", NW),
     ("DELETE", "/update/fleet", NW),
@@ -538,19 +548,19 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_sessions"
         | "session_preflight"
         | "node_preflight_target"
-        | "node_update_status"
         | "signin_status"
-        | "runtime_status"
         | "node_autostart"
         | "adoptions"
         | "node_logs" => NR,
         "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
-        | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "node_update"
-        | "node_update_cancel" | "node_update_check" | "move_repo_plan" | "signin_check"
-        | "node_autostart_set" | "node_update_policy" | "trust_seen" | "runtime_check"
-        | "runtime_update" | "runtime_again" | "runtime_dismiss" => NW,
+        | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
+        | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen"
+        | "runtime_again" | "runtime_dismiss" => NW,
+        "node_update_status" | "runtime_status" => UR,
+        "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"
+        | "runtime_update" => UW,
         "spawn" | "template_spawn" => SPAWN,
         "project_link_add"
         | "served_root"
@@ -706,7 +716,8 @@ pub fn check_about(
                 Err("forbidden: run this from a shell on the node (`aspen` on the machine)".into())
             }
         }
-        NodeOwner => {
+        Updates if caller.admin => Ok(()),
+        NodeOwner | Updates => {
             if caller.owner {
                 Ok(())
             } else {
@@ -1588,6 +1599,7 @@ mod tests {
             name: "Ana".into(),
             person: None,
             serial: None,
+            admin: false,
         }
     }
 
@@ -1847,6 +1859,71 @@ mod tests {
         // The owner's other node, over its link, isn't a shell here.
         let other = caller(true, None, false);
         assert!(check(route_need("POST", "/mesh/people").unwrap(), &other, "full").is_err());
+    }
+
+    #[test]
+    fn an_administrators_console_may_only_read_and_make_updates() {
+        let admin = Caller {
+            admin: true,
+            ..person("p-ana", false, false)
+        };
+        let plain = person("p-ana", false, false);
+        let more = |need: Need| {
+            check(need, &admin, "roles").is_ok() && { check(need, &plain, "roles").is_err() }
+        };
+        // Beyond the person's own roles: these routes, and no others.
+        let routes: Vec<String> = ROUTES
+            .iter()
+            .filter(|(_, _, n)| more(*n))
+            .map(|(m, p, _)| format!("{m} {p}"))
+            .collect();
+        assert_eq!(
+            routes,
+            [
+                "GET /runtimes",
+                "POST /runtimes/check",
+                "POST /runtimes/update",
+                "GET /update",
+                "POST /update",
+                "DELETE /update",
+                "POST /update/check",
+            ]
+        );
+        for op in [
+            "node_update_status",
+            "node_update",
+            "node_update_cancel",
+            "node_update_check",
+            "runtime_status",
+            "runtime_check",
+            "runtime_update",
+        ] {
+            assert!(more(op_need(op).unwrap()), "{op}");
+        }
+        for op in [
+            "node_update_policy",
+            "node_evacuate",
+            "node_autostart_set",
+            "node_logs",
+            "runtime_again",
+            "runtime_dismiss",
+            "signin_start",
+            "spawn",
+            "transcript",
+            "message",
+            "usage",
+            "measurements",
+            "mcp_add",
+            "fs_list",
+        ] {
+            assert!(!more(op_need(op).unwrap()), "{op}");
+        }
+        // Their name is on the record, and can't pass for the
+        // organization's own request.
+        assert_eq!(admin.administrator().unwrap(), "p-ana, administrator");
+        assert!(plain.administrator().is_none());
+        // Nothing is passed on to another machine.
+        assert!(!admin.owner && !admin.mesh_owner);
     }
 
     #[test]

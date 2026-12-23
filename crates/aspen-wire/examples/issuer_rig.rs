@@ -7,10 +7,15 @@
 //!     Make an issuer key, have the root vouch for it (uses default
 //!     cert,roles,notice; lifetime default 86400), and keep both in
 //!     issuer.json. Prints the signed statement as JSON.
-//! issuer_rig certify <issuer.json> <enroll blob> <kind> <person id|-> [bare]
+//! issuer_rig certify <issuer.json> <enroll blob> <kind> <person id|-> [bare|org|admin]
 //!     Certify the enrolling node. Prints an `aspen:cert:` blob that
 //!     `aspen mesh join` takes. `bare` leaves the statement out of the
 //!     certificate, so only a node that keeps the statement accepts it.
+//!     The person is also named as the mesh's owner; with `org` nobody is,
+//!     as an organization's controller does it. `admin` is `org` with the
+//!     mark of an administrator's console (w-19a1).
+//! issuer_rig notice <issuer.json> <serial> <certificate serial or key fingerprint,...>
+//!     Sign a revocation notice. Prints the signed document as JSON.
 //! issuer_rig terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]
 //!     Sign the organization's terms with a key that has the use `fleet`.
 //!     Prints the signed document as JSON.
@@ -21,7 +26,7 @@
 use anyhow::{anyhow, bail, Context, Result};
 use aspen_wire::b64;
 use aspen_wire::identity::{
-    from_blob, to_blob, Issuer, IssuerStatement, JoinRequest, MeshRoot, Person, Signed,
+    from_blob, to_blob, Issuer, IssuerStatement, JoinRequest, MeshRoot, Notice, Person, Signed,
 };
 use serde::{Deserialize, Serialize};
 
@@ -92,9 +97,33 @@ fn main() -> Result<()> {
             if !bare {
                 iss = iss.with_statement(f.statement.clone());
             }
-            let owner = person.as_ref().map(|p| p.id.clone());
-            let cert = iss.certify_v2(&req, kind, person, owner.as_deref(), 86400)?;
+            let org = args.get(5).is_some_and(|a| a == "org");
+            let owner = person.as_ref().filter(|_| !org).map(|p| p.id.clone());
+            let cert = match (args.get(5).is_some_and(|a| a == "admin"), person) {
+                // An administrator's console (w-19a1).
+                (true, Some(p)) => iss.certify_admin_console(&req, p, None, 86400)?,
+                (_, person) => iss.certify_v2(&req, kind, person, owner.as_deref(), 86400)?,
+            };
             println!("{}", to_blob("cert", &cert)?);
+        }
+        Some("notice") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let n = Notice {
+                mesh: f.org.clone(),
+                serial: args.get(2).ok_or_else(|| anyhow!("serial"))?.parse()?,
+                revoked: args
+                    .get(3)
+                    .ok_or_else(|| anyhow!("what it revokes"))?
+                    .split(',')
+                    .map(str::to_owned)
+                    .collect(),
+                min_cert: 2,
+                issued_at: now(),
+            };
+            let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            println!("{}", serde_json::to_string(&iss.sign_notice(&n)?)?);
         }
         Some("terms") => {
             let f: IssuerFile = serde_json::from_slice(&std::fs::read(
@@ -145,7 +174,7 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_fleet(&n)?)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare] | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
     }
     Ok(())
 }

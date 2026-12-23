@@ -148,6 +148,10 @@ only their own transcripts there. On an organization's mesh, the home is a
 names one with `aspen roles home <project> <node>`. To learn more, see
 [REPLICATION.md](REPLICATION.md) §6.
 
+An organization's administrators can update its project homes from their
+console. That gives them no access to the projects there: their roles still
+decide that. To learn more, see [SERVICING.md](SERVICING.md) §7.
+
 ## Your personal mesh beside an organization's
 
 If your node is in your personal mesh and an organization's, each mesh's

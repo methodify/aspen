@@ -191,6 +191,15 @@ but from a source that machine verifies for itself. Since Part 2 (DESIGN
 consoles may run them, and another person's may not. A foreign-mesh peer
 never may.
 
+**On an organization's own machine**, such as a project home, an
+administrator's console may also read the update state, check now, update, and
+cancel, for Aspen and for the runtimes (w-19a1). Its certificate says that it's
+an administrator's (MESHES.md, **Issuer keys**). The console asks that machine
+itself, because a node passes on only its owner's requests. It may not change
+the update policy, read the log, dismiss a failed update, or start a rolling
+update. The record says "`<name>`, administrator", with the certificate's
+serial. It can't cancel an update that the organization's fleet notice started.
+
 **Update fleet** (`POST /api/update/fleet { when }`) is a rolling rollout run
 by the node whose console asked:
 
@@ -329,7 +338,7 @@ each machine, and a way to update them. The node side is `runtimes.rs`.
   first failure. It runs on the node your console talks to, takes only your own linked machines, and
   does that node last. If that node restarts, the rest are left; each machine still keeps its own
   ending.
-- **Who may.** The same people who may update Aspen on that node.
+- **Who may.** The same people who may update Aspen on that node (§7).
 - **Not done:** installing a runtime that isn't there, automatic updates, and going back to an
   earlier version. A runtime installed while the node runs shows as such, and the node uses it
   after it starts again.
@@ -417,6 +426,9 @@ organization's urgent update is separate: it waits 10 minutes at most (section 8
   daemon's own environment).
 - **Every remote update request is a fleet event** with the requesting node
   in `detail`, the audit trail §8 asks for.
+- **An administrator's console** can make an organization's own machine install
+  the newest published release at a moment it chooses, and run its runtimes'
+  updaters. It can't supply a program or do anything on a person's machine.
 - **An organization's fleet key.** Whoever holds an issuer key with the use
   `fleet` can make each machine under `managed` install a real, published
   release at a moment they choose. They can't supply a program, go back to an

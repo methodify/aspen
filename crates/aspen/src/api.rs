@@ -2655,6 +2655,7 @@ async fn post_runtimes_update(State(s): S, Json(b): Json<RuntimeBody>) -> impl I
     {
         return r;
     }
+    let by = aspen_node::caller::asks(&by);
     match aspen_node::runtimes::update(&s.node.inner, &harness, &by).await {
         Ok(run) => Json(json!({ "run": run })).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
@@ -2723,7 +2724,8 @@ async fn post_update(State(s): S, body: Option<Json<UpdateBody>>) -> impl IntoRe
         )
         .await;
     }
-    match aspen_node::servicing::request(&s.node.inner, &when, "operator") {
+    let by = aspen_node::caller::asks("operator");
+    match aspen_node::servicing::request(&s.node.inner, &when, &by) {
         Ok(st) => Json(serde_json::to_value(st).unwrap_or_default()).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
@@ -2741,7 +2743,8 @@ async fn delete_update(State(s): S, body: Option<Json<UpdateBody>>) -> impl Into
         )
         .await;
     }
-    match aspen_node::servicing::cancel(&s.node.inner, "operator") {
+    let by = aspen_node::caller::asks("operator");
+    match aspen_node::servicing::cancel(&s.node.inner, &by) {
         Ok(c) => Json(json!({ "ok": true, "cancelled": c })).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
