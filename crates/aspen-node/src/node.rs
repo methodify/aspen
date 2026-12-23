@@ -1943,6 +1943,24 @@ impl Node {
             // `aspen login`): the live state keeps its identity, so take the
             // other meshes' certificates from disk.
             *mesh.extra_certs.write().unwrap() = identity.certs.clone();
+            // And a new certificate for the primary mesh (certified again
+            // after the old one expired), for the same keys.
+            let new = identity.cert.clone().filter(|c| {
+                c.mesh == mesh.mesh_name()
+                    && c.ed_public == mesh.identity.ed_public
+                    && c.node == mesh.identity.node
+            });
+            if let Some(c) = new {
+                let same = mesh.my_cert().is_some_and(|m| {
+                    m.root_sig == c.root_sig
+                        && m.body().map(|b| b.serial) == c.body().map(|b| b.serial)
+                });
+                if !same && mesh.admits(&c).is_ok() {
+                    tracing::info!("took this node's new certificate");
+                    *mesh.cert.write().unwrap() = Some(c);
+                    mesh.reach_clear();
+                }
+            }
             let cur = mesh.config.read().unwrap();
             summary = format!(
                 "mesh '{}' config reloaded: {} peer(s) (was {}){}, relay {}",

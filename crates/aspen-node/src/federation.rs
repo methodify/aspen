@@ -158,6 +158,10 @@ pub struct MeshState {
     /// last worked. Backoff lives here, so a dead candidate is tried less
     /// and less (to a cap) and a proven one is tried first.
     pub reach: Mutex<HashMap<String, UrlReach>>,
+    /// Wakes the dialers that wait out a back-off.
+    redial: tokio::sync::Notify,
+    /// Renewals refused lately, by the key that asked (w-119c).
+    refusals: Mutex<HashMap<Vec<u8>, Refusal>>,
 }
 
 /// What an op does to this node: the old mesh policy classes, now kept
@@ -173,6 +177,22 @@ pub struct UrlReach {
     pub last_ok: Option<f64>,
     pub last_error: Option<String>,
 }
+
+/// A renewal this node refused.
+struct Refusal {
+    why: String,
+    at: std::time::Instant,
+    /// When the log last said so.
+    said: std::time::Instant,
+}
+
+/// For how long a refused renewal gets the same answer again, without
+/// asking the root: a machine from before w-119c asks every second.
+const REFUSED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
+/// How often the log repeats that a machine is refused for the same reason.
+const REFUSED_SAID: std::time::Duration = std::time::Duration::from_secs(3600);
+/// The most refusals remembered.
+const REFUSALS: usize = 256;
 
 /// Connect timeout for any dial (peer or relay). A black-holed address
 /// otherwise holds the dialer for the OS's own timeout (75s on macOS), and
@@ -470,6 +490,60 @@ impl MeshState {
         e.last_error = None;
     }
 
+    /// Forget every dial's failures: this node has a new certificate, which
+    /// is what most peers that refused it were missing.
+    pub fn reach_clear(&self) {
+        self.reach.lock().unwrap().clear();
+        self.redial.notify_waiters();
+    }
+
+    /// When a dial to `url` last ended in a link.
+    fn last_ok(&self, url: &str) -> Option<f64> {
+        self.reach.lock().unwrap().get(url).and_then(|r| r.last_ok)
+    }
+
+    /// The answer a renewal by `key` got within [`REFUSED_FOR`], if it was
+    /// refused.
+    fn refused_lately(&self, key: &[u8]) -> Option<String> {
+        self.refusals
+            .lock()
+            .unwrap()
+            .get(key)
+            .filter(|r| r.at.elapsed() < REFUSED_FOR)
+            .map(|r| r.why.clone())
+    }
+
+    /// Remember a refused renewal. True when the log should say so: the
+    /// first time, for a new reason, and once an hour.
+    fn note_refusal(&self, key: &[u8], why: &str) -> bool {
+        let now = std::time::Instant::now();
+        let mut m = self.refusals.lock().unwrap();
+        if let Some(r) = m.get_mut(key) {
+            let say = r.why != why || r.said.elapsed() >= REFUSED_SAID;
+            r.at = now;
+            r.why = why.to_owned();
+            if say {
+                r.said = now;
+            }
+            return say;
+        }
+        if m.len() >= REFUSALS {
+            m.retain(|_, r| r.at.elapsed() < REFUSED_FOR);
+            if m.len() >= REFUSALS {
+                m.clear();
+            }
+        }
+        m.insert(
+            key.to_vec(),
+            Refusal {
+                why: why.to_owned(),
+                at: now,
+                said: now,
+            },
+        );
+        true
+    }
+
     /// Forget what we know about `url` (a fresh signal makes it worth a
     /// try at once).
     pub fn url_reset(&self, url: &str) {
@@ -654,6 +728,8 @@ impl MeshState {
             relay_connected_at: Mutex::new(None),
             health: Mutex::new(HashMap::new()),
             reach: Mutex::new(HashMap::new()),
+            redial: tokio::sync::Notify::new(),
+            refusals: Mutex::new(HashMap::new()),
         }
     }
 
@@ -2220,6 +2296,14 @@ pub async fn serve_renew(
     Ok(serde_json::from_value(v)?)
 }
 
+/// Whether a link ended because one side has a new certificate, so that it
+/// links again at once.
+fn linking_again(why: &str) -> bool {
+    why == RENEWED || why.ends_with(RENEWED_IT)
+}
+const RENEWED: &str = "certificate renewed; linking again";
+const RENEWED_IT: &str = "'; it links again";
+
 /// The linked peer whose roster says it holds the root key.
 fn root_node(mesh: &MeshState) -> Option<String> {
     let linked = mesh.up_peers();
@@ -2255,6 +2339,7 @@ pub fn install_own_cert(inner: &Arc<NodeInner>, mesh: &MeshState, cert: NodeCert
     }
     let until = cert.body().map(|b| b.not_after).unwrap_or(0);
     *mesh.cert.write().unwrap() = Some(cert);
+    mesh.reach_clear();
     tracing::info!(until, "installed a renewed certificate");
     let _ = inner.store.record_event(
         crate::servicing::NODE_AGENT,
@@ -2580,6 +2665,7 @@ pub async fn run_link(
     out_tx: mpsc::UnboundedSender<String>,
     mut in_rx: mpsc::UnboundedReceiver<String>,
     kind: Option<String>,
+    dialed: Option<&str>,
 ) -> Result<()> {
     let mesh = inner
         .mesh()
@@ -2629,16 +2715,31 @@ pub async fn run_link(
         let stands = peer_hello.hello.node == who && mesh.admits(&peer_hello.hello).is_ok();
         let upgraded = mesh.config.read().unwrap().directory.is_some();
         if !stands || upgraded {
-            match serve_renew(&inner, req).await {
+            // Only a request its own key signed is remembered, so nobody
+            // can have another machine refused.
+            let signed = req.verify().is_ok();
+            let known = mesh.refused_lately(&req.ed_public).filter(|_| signed);
+            let again = known.is_some();
+            let served = match known {
+                Some(why) => Err(anyhow!("{why}")),
+                None => serve_renew(&inner, req).await,
+            };
+            match served {
                 Ok(cert) => {
                     tracing::info!(peer = %who, "renewed a certificate asked in a hello");
                     let _ = out_tx.send(json!({ "t": "renewed", "cert": cert }).to_string());
                     // Let the frame go out before the link closes.
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                    bail!("renewed the certificate of '{who}'; it links again");
+                    bail!("renewed the certificate of '{who}{RENEWED_IT}");
                 }
                 Err(e) if !stands => {
-                    tracing::warn!(peer = %who, error = %e, "refused a renewal asked in a hello");
+                    if !again {
+                        if !signed || mesh.note_refusal(&req.ed_public, &format!("{e:#}")) {
+                            tracing::warn!(peer = %who, error = %e, "refused a renewal asked in a hello");
+                        } else {
+                            tracing::debug!(peer = %who, error = %e, "refused a renewal again");
+                        }
+                    }
                     let _ = out_tx.send(
                         json!({ "t": "renew_refused", "reason": format!("{e:#}") }).to_string(),
                     );
@@ -2664,7 +2765,7 @@ pub async fn run_link(
             Some("renewed") => {
                 let cert: NodeCert = serde_json::from_value(v["cert"].clone())?;
                 install_own_cert(&inner, &mesh, cert)?;
-                bail!("certificate renewed; linking again");
+                bail!("{RENEWED}");
             }
             Some("renew_refused") => {
                 let why = v["reason"].as_str().unwrap_or("no reason given").to_owned();
@@ -2863,6 +2964,9 @@ pub async fn run_link(
         .lock()
         .unwrap()
         .insert(peer.clone(), out_tx.clone());
+    if let Some(key) = dialed {
+        mesh.url_ok(key);
+    }
     tracing::info!(peer = %peer, kind = %kind, "federation link up");
     // A peer that refused a call may answer it now (it may have updated).
     mesh.refused.lock().unwrap().remove(&peer);
@@ -5366,8 +5470,10 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                             .and_then(|r| r.map_err(|e| anyhow!("{e}")));
                     match dialed {
                         Ok((ws, _)) => {
-                            m.url_ok(&url);
-                            tracing::info!(peer = %name, url = %url, "direct dial connected");
+                            // An open socket isn't a link yet: `run_link`
+                            // marks the dial good when the peer admits us.
+                            let before = m.last_ok(&url);
+                            tracing::debug!(peer = %name, url = %url, "direct dial connected");
                             let (mut sink, mut stream) = ws.split();
                             let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
                             let (in_tx, in_rx) = mpsc::unbounded_channel::<String>();
@@ -5391,9 +5497,24 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                                     }
                                 }
                             });
-                            let _ = run_link(inner.clone(), out_tx, in_rx, None).await;
+                            let ended =
+                                run_link(inner.clone(), out_tx, in_rx, None, Some(&url)).await;
                             writer.abort();
                             reader.abort();
+                            // Refused before the link was up (an expired
+                            // certificate, another mesh, a revoked peer):
+                            // a failed dial, so it backs off like one.
+                            if let Err(e) = ended {
+                                let msg = format!("{e:#}");
+                                if m.last_ok(&url) == before && !linking_again(&msg) {
+                                    let n = m.url_failed(&url, &msg, cap);
+                                    if n == 1 {
+                                        tracing::info!(peer = %name, url = %url, error = %msg, "no link after a direct dial; backing off");
+                                    } else {
+                                        tracing::debug!(peer = %name, url = %url, fails = n, error = %msg, "no link after a direct dial");
+                                    }
+                                }
+                            }
                         }
                         Err(e) => {
                             let n = m.url_failed(&url, &e.to_string(), cap);
@@ -5433,7 +5554,10 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                 } else {
                     next_in.clamp(1.0, 30.0)
                 };
-                tokio::time::sleep(std::time::Duration::from_secs_f64(wait)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs_f64(wait)) => {}
+                    _ = m.redial.notified() => {}
+                }
             }
         });
     }
@@ -6969,7 +7093,7 @@ fn start_relay_link(
     let key = MeshState::relay_link_key(relay_url, peer);
     tracing::info!(peer = %peer, relay = %relay_url, "relay link starting");
     tokio::spawn(async move {
-        match run_link(inner2.clone(), out_tx, in_rx, Some(kind)).await {
+        match run_link(inner2.clone(), out_tx, in_rx, Some(kind), Some(&key)).await {
             Ok(()) => {
                 if let Some(m) = inner2.mesh() {
                     m.url_ok(&key);
@@ -6978,7 +7102,8 @@ fn start_relay_link(
             Err(e) => {
                 let msg = e.to_string();
                 // A link superseded by a direct one is not a failure.
-                let benign = msg.contains("already up") || msg.contains("not needed");
+                let benign =
+                    msg.contains("already up") || msg.contains("not needed") || linking_again(&msg);
                 let fails = match (&benign, inner2.mesh()) {
                     (false, Some(m)) => m.url_failed(&key, &msg, BACKOFF_CAP_LEARNED),
                     _ => 0,
@@ -7452,6 +7577,41 @@ mod capability_tests {
             .unwrap()
             .push(bare_mesh("home", vec![1; 32], vec![]));
         assert!(!home.admin_console("admins"));
+    }
+
+    #[test]
+    fn a_refused_renewal_is_remembered_and_said_once() {
+        let (st, _) = in_contoso("node");
+        assert!(st.refused_lately(b"k").is_none());
+        assert!(st.note_refusal(b"k", "no record"));
+        assert_eq!(st.refused_lately(b"k").as_deref(), Some("no record"));
+        assert!(st.refused_lately(b"other").is_none());
+        // Again for the same reason: quiet. Another reason: said.
+        assert!(!st.note_refusal(b"k", "no record"));
+        assert!(st.note_refusal(b"k", "revoked"));
+        // It never grows past its size.
+        for i in 0..2 * REFUSALS {
+            st.note_refusal(&i.to_be_bytes(), "x");
+        }
+        assert!(st.refusals.lock().unwrap().len() <= REFUSALS);
+    }
+
+    #[test]
+    fn a_new_certificate_links_again_at_once() {
+        assert!(linking_again(RENEWED));
+        assert!(linking_again(&format!(
+            "renewed the certificate of 'mac{RENEWED_IT}"
+        )));
+        assert!(!linking_again("renewal refused: no record of 'mac'"));
+        let (st, _) = in_contoso("node");
+        let url = "ws://mac:7420/api/federation/ws".to_string();
+        st.url_failed(&url, "renewal refused", BACKOFF_CAP_CONFIGURED);
+        assert!(st.order_urls(std::slice::from_ref(&url)).is_empty());
+        assert!(st.last_ok(&url).is_none());
+        st.reach_clear();
+        assert_eq!(st.order_urls(std::slice::from_ref(&url)).len(), 1);
+        st.url_ok(&url);
+        assert!(st.last_ok(&url).is_some());
     }
 
     #[test]

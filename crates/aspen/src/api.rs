@@ -6683,7 +6683,7 @@ async fn ws_federation(State(s): S, ws: WebSocketUpgrade) -> impl IntoResponse {
                 }
             }
         });
-        if let Err(e) = aspen_node::federation::run_link(inner, out_tx, in_rx, None).await {
+        if let Err(e) = aspen_node::federation::run_link(inner, out_tx, in_rx, None, None).await {
             tracing::debug!(error = %e, "inbound federation link ended");
         }
         writer.abort();

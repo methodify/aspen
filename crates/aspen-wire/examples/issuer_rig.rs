@@ -7,13 +7,13 @@
 //!     Make an issuer key, have the root vouch for it (uses default
 //!     cert,roles,notice; lifetime default 86400), and keep both in
 //!     issuer.json. Prints the signed statement as JSON.
-//! issuer_rig certify <issuer.json> <enroll blob> <kind> <person id|-> [bare|org|admin]
+//! issuer_rig certify <issuer.json> <enroll blob> <kind> <person id|-> [bare|org|admin|short]
 //!     Certify the enrolling node. Prints an `aspen:cert:` blob that
 //!     `aspen mesh join` takes. `bare` leaves the statement out of the
 //!     certificate, so only a node that keeps the statement accepts it.
 //!     The person is also named as the mesh's owner; with `org` nobody is,
 //!     as an organization's controller does it. `admin` is `org` with the
-//!     mark of an administrator's console (w-19a1).
+//!     mark of an administrator's console (w-19a1). `short` lasts 5 seconds.
 //! issuer_rig notice <issuer.json> <serial> <certificate serial or key fingerprint,...>
 //!     Sign a revocation notice. Prints the signed document as JSON.
 //! issuer_rig terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]
@@ -93,6 +93,11 @@ fn main() -> Result<()> {
                 }),
             };
             let bare = args.get(5).is_some_and(|a| a == "bare");
+            let life = if args.get(5).is_some_and(|a| a == "short") {
+                5
+            } else {
+                86400
+            };
             let mut iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             if !bare {
                 iss = iss.with_statement(f.statement.clone());
@@ -102,7 +107,7 @@ fn main() -> Result<()> {
             let cert = match (args.get(5).is_some_and(|a| a == "admin"), person) {
                 // An administrator's console (w-19a1).
                 (true, Some(p)) => iss.certify_admin_console(&req, p, None, 86400)?,
-                (_, person) => iss.certify_v2(&req, kind, person, owner.as_deref(), 86400)?,
+                (_, person) => iss.certify_v2(&req, kind, person, owner.as_deref(), life)?,
             };
             println!("{}", to_blob("cert", &cert)?);
         }
@@ -174,7 +179,7 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_fleet(&n)?)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin|short] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
     }
     Ok(())
 }

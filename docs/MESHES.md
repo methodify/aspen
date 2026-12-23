@@ -227,6 +227,15 @@ expired certificate renews like a valid one. The root refuses anything
 revoked. Its register is `people.json` and `certs.json` beside the root
 key.
 
+**When a renewal is refused,** the machine waits before it asks that peer
+again, as for an address that doesn't answer: 5 seconds, then twice as long
+each time, up to a minute for an address you set and 10 minutes for one Aspen
+found (w-119c). The same holds for any link a peer refuses before it's up,
+such as one from another mesh. The peer gives the same answer for 30 seconds
+without asking the root, and its log says so once an hour. To bring the
+machine back, certify it again and run `aspen mesh join` there. The running
+node takes the new certificate and dials at once.
+
 **Revocation notices.** A root-signed `{mesh, serial, revoked, min_cert,
 issued_at}`. `revoked` lists certificate serials and key fingerprints (the
 full SHA-256 of the signing key, which covers version 1 too). Every roster
