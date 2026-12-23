@@ -7066,6 +7066,9 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     let mut org_sign_in: Vec<Value> = Vec::new();
     // Terms of an organization that this node's owner hasn't accepted.
     let mut org_terms: Vec<Value> = Vec::new();
+    // Newer versions an organization asks for, when the owner decides, or
+    // when it stopped renewing this node's certificate until then.
+    let mut org_fleet: Vec<Value> = Vec::new();
     if let Some(mesh) = s.node.inner.mesh() {
         if viewer.owns_node(&s.node.inner, &me) {
             for c in mesh.configs() {
@@ -7089,6 +7092,15 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
                     } else {
                         &ctl.name
                     };
+                    let notice = aspen_node::fleet_notice::json_for(&s.node.inner, &c.mesh);
+                    let refused = ctl.behind_refused.as_ref().map(|r| &r.message);
+                    let theirs = notice["managed"] == true || notice["from_image"] == true;
+                    if refused.is_some() || (!notice.is_null() && !theirs) {
+                        org_fleet.push(json!({
+                            "node": me, "mesh": c.mesh, "name": name,
+                            "notice": notice, "refused": refused,
+                        }));
+                    }
                     let terms = aspen_node::terms::json_for(dir, &c.mesh, &c.root_public, name);
                     if !terms["open"].is_null() || ctl.terms_refused.is_some() {
                         org_terms.push(json!({
@@ -7104,7 +7116,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     // Work assigned to the viewer, and requests to their projects.
     let work = attention::assigned_work(&s.node.inner, &viewer);
     let requests = attention::open_requests(&s.node.inner, &viewer);
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "org_fleet": org_fleet, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }
 
@@ -8224,6 +8236,8 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
             "controller": c.controller.as_ref().map(|ctl| aspen_node::grove::status_json(ctl, mesh.cert_for(&c.mesh).as_ref())),
             // What this machine last told that controller, as sent.
             "report": c.controller.as_ref().and_then(|_| aspen_node::fleet::last_sent(&s.node.inner, &c.mesh)),
+            // What its organization's fleet notice asks for and isn't met.
+            "fleet": c.controller.as_ref().map(|_| aspen_node::fleet_notice::json_for(&s.node.inner, &c.mesh)),
             // What its owner accepted, and what waits for them.
             "terms": c.controller.as_ref().zip(s.node.inner.data_dir.as_deref()).map(|(ctl, dir)| aspen_node::terms::json_for(dir, &c.mesh, &c.root_public, if ctl.name.is_empty() { &c.mesh } else { &ctl.name })),
         })).collect::<Vec<_>>(),

@@ -14,6 +14,8 @@
 //! issuer_rig terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]
 //!     Sign the organization's terms with a key that has the use `fleet`.
 //!     Prints the signed document as JSON.
+//! issuer_rig fleet <issuer.json> <serial> <aspen|claude|codex|agy=version,...> [by|-] [urgent,required] [note]
+//!     Sign a fleet notice, the same way.
 //! ```
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -116,7 +118,34 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_terms(&t)?)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare] | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]"),
+        Some("fleet") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let mut runtimes: std::collections::BTreeMap<String, String> = args
+                .get(3)
+                .ok_or_else(|| anyhow!("name=version,..."))?
+                .split(',')
+                .filter_map(|p| p.split_once('='))
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .collect();
+            let flags = args.get(5).map(String::as_str).unwrap_or("");
+            let n = aspen_wire::fleet::FleetNotice {
+                v: 1,
+                org: f.org.clone(),
+                serial: args.get(2).ok_or_else(|| anyhow!("serial"))?.parse()?,
+                issued_at: now(),
+                aspen: runtimes.remove("aspen"),
+                runtimes,
+                by: args.get(4).and_then(|a| a.parse().ok()),
+                urgent: flags.contains("urgent"),
+                required: flags.contains("required"),
+                note: args.get(6).cloned().unwrap_or_default(),
+            };
+            let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            println!("{}", serde_json::to_string(&iss.sign_fleet(&n)?)?);
+        }
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare] | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
     }
     Ok(())
 }

@@ -325,6 +325,40 @@ each machine, and a way to update them. The node side is `runtimes.rs`.
   earlier version. A runtime installed while the node runs shows as such, and the node uses it
   after it starts again.
 
+## 8e. An organization's update (w-0a1d)
+
+When a machine's owner accepted `updates: managed` (MESHES.md), the
+organization's fleet notice starts updates here. `fleet_notice.rs` decides
+when, every 10 seconds; sections 3 to 5 and 8d do the work as for any other
+update, with `organization` as the one who asked.
+
+- **Which version.** Exactly the Aspen version the notice names, and never an
+  earlier one than runs. A runtime's updater goes to its newest.
+- **Not urgent:** in the owner's update window, at a quiet moment. From the
+  notice's `by` date on, at any quiet moment. If the window closes first,
+  the node stops waiting and takes new agents again.
+- **Urgent:** within 5 minutes, at a random moment for each machine. Aspen
+  waits up to 10 minutes for agents without a host, then goes. It always
+  waits for a runtime's update and for agents that are starting again.
+- **Order.** Runtimes first, then Aspen.
+- **After a runtime's update,** the node starts idle agents again, and looks
+  every 5 minutes for others that became idle. It never stops a turn for a
+  runtime.
+- **When it goes wrong.** An update that changed nothing, for example because
+  the version doesn't exist, runs again after 6 hours. One that was rolled
+  back runs again after a day, three times at most. A runtime's updater runs
+  at most once a day. A notice with a higher serial starts over.
+  `fleet-tries.json` keeps the count.
+- **The owner's settings** stay as they are. `soak` and `skip` don't apply,
+  **Cancel** isn't offered, and a notice says afterward what happened and
+  gives the administrators' note.
+
+The updater gets the named version from its download address
+(`github.com/<repo>/releases/download/…`), not through GitHub's API, which
+answers 60 calls an hour for each address without a sign-in. With
+`GITHUB_TOKEN` set, it uses the API. In tests, `ASPEN_RELEASE_BASE` stands in
+for `https://github.com`, and `ASPEN_FLEET_SPREAD` for the 300 seconds.
+
 ## 9. Version skew and compatibility
 
 During a rollout the mesh runs mixed versions for hours; that is normal
@@ -358,7 +392,8 @@ at 2000 lines.
   nodes*.
 
 Two verbs on purpose: *Update* waits for quiet; *Update now* interrupts.
-"Now" is always a human's decision — no policy value produces it.
+"Now" is always a human's decision — no policy value produces it. An
+organization's urgent update is separate: it waits 10 minutes at most (section 8e).
 
 ## 12. Security consequences, stated plainly
 
@@ -373,6 +408,10 @@ Two verbs on purpose: *Update* waits for quiet; *Update now* interrupts.
   daemon's own environment).
 - **Every remote update request is a fleet event** with the requesting node
   in `detail`, the audit trail §8 asks for.
+- **An organization's fleet key.** Whoever holds an issuer key with the use
+  `fleet` can make each machine under `managed` install a real, published
+  release at a moment they choose. They can't supply a program, go back to an
+  earlier version, or change the terms without each owner.
 
 ## 13. Retracting a release
 

@@ -189,6 +189,7 @@ pub fn login(
         stopped: None,
         stopped_code: None,
         terms_refused: None,
+        behind_refused: None,
         dev: wk.dev,
     };
     let summary = grove::install(files, cert, &bundle, ctl)?;

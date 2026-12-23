@@ -18,6 +18,7 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::fleet_notice::ORG;
 use crate::node::{NodeInner, TurnState};
 use crate::release::{self, ReleaseInfo};
 use crate::store::now_epoch;
@@ -41,9 +42,9 @@ pub enum NodeState {
     Ready,
     Draining {
         since: f64,
-        /// policy | operator | peer:<name>
+        /// policy | operator | peer:<name> | organization
         by: String,
-        /// quiet | now
+        /// quiet | now | urgent (an organization's: quiet for 10 minutes)
         when: String,
         /// Why we haven't gone yet (empty = about to).
         waiting_on: Vec<String>,
@@ -345,10 +346,7 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
     if force {
         return Vec::new();
     }
-    let mut out: Vec<String> = crate::runtimes::updating(inner)
-        .into_iter()
-        .map(|r| format!("{r}'s update"))
-        .collect();
+    let mut out = runtime_gate(inner);
     let sessions: Vec<Arc<crate::node::ManagedSession>> =
         inner.sessions.lock().unwrap().values().cloned().collect();
     for s in &sessions {
@@ -387,6 +385,18 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
     }
     out.sort();
     out.dedup();
+    out
+}
+
+/// What a restart would cut off however urgent it is: a runtime's update,
+/// which could leave the runtime broken, and agents on their way to start
+/// again, which would stay stopped.
+fn runtime_gate(inner: &NodeInner) -> Vec<String> {
+    let updates = crate::runtimes::updating(inner);
+    let mut out: Vec<String> = updates.iter().map(|r| format!("{r}'s update")).collect();
+    if crate::runtimes::starting_again(inner) {
+        out.push("agents that start again".into());
+    }
     out
 }
 
@@ -430,7 +440,7 @@ pub fn request(inner: &Arc<NodeInner>, when: &str, by: &str) -> Result<NodeState
             "this daemon has no known executable path to update"
         ));
     }
-    let mut st = s.state.lock().unwrap();
+    let st = s.state.lock().unwrap();
     match &*st {
         NodeState::Updating { .. } => return Err(anyhow!("an update is already running")),
         NodeState::Evacuating { to, .. } => {
@@ -442,29 +452,44 @@ pub fn request(inner: &Arc<NodeInner>, when: &str, by: &str) -> Result<NodeState
         }
         _ => {}
     }
-    *st = NodeState::Draining {
+    drop(st);
+    Ok(drain_to(inner, &target, when, by))
+}
+
+/// Drain toward one version, whatever this node drained for before. The
+/// caller has looked at the state.
+pub fn drain_to(inner: &Arc<NodeInner>, target: &str, when: &str, by: &str) -> NodeState {
+    let s = &inner.servicing;
+    let snapshot = NodeState::Draining {
         since: now_epoch(),
         by: by.to_owned(),
         when: when.to_owned(),
         waiting_on: Vec::new(),
         overdue: false,
-        target: target.clone(),
+        target: target.to_owned(),
     };
-    let snapshot = st.clone();
-    drop(st);
+    *s.state.lock().unwrap() = snapshot.clone();
     let _ = inner.store.record_event(
         NODE_AGENT,
         "update_requested",
         json!({ "to": target, "when": when, "by": by, "caller": crate::caller::by(inner) }),
     );
     s.wake.notify_one();
-    Ok(snapshot)
+    snapshot
 }
 
 pub fn cancel(inner: &Arc<NodeInner>, by: &str) -> Result<bool> {
     let s = &inner.servicing;
     let mut st = s.state.lock().unwrap();
     match &*st {
+        NodeState::Draining { by: whose, .. }
+            if whose == ORG && by != ORG && by != "system" =>
+        {
+            Err(anyhow!(
+                "your organization decides when {} updates, by the terms you accepted; aspen terms shows them",
+                inner.node_name()
+            ))
+        }
         NodeState::Draining { target, .. } => {
             let target = target.clone();
             *st = NodeState::Ready;
@@ -785,7 +810,12 @@ fn drain_tick(inner: &Arc<NodeInner>) {
         .unwrap_or_default()
         .update;
     let force = when == "now";
-    let mut waiting = quiet_gate(inner, force);
+    let past = now_epoch() - since >= crate::fleet_notice::URGENT_WAIT_SECS;
+    let mut waiting = if when == "urgent" && past {
+        runtime_gate(inner)
+    } else {
+        quiet_gate(inner, force)
+    };
     if !force && by == "policy" && !policy.in_window_now() {
         waiting.push(format!(
             "outside update window {}",
@@ -947,6 +977,9 @@ fn launch_updater(inner: &Arc<NodeInner>, by: &str, target: &str) {
     );
     match cmd.spawn() {
         Ok(child) => {
+            if by == ORG {
+                crate::fleet_notice::launched(inner);
+            }
             *s.updater.lock().unwrap() = Some(child);
             *s.state.lock().unwrap() = NodeState::Updating {
                 since: now_epoch(),
@@ -1002,6 +1035,9 @@ pub fn consume_outcome(inner: &Arc<NodeInner>) {
                 "error": o.error, "now_running": inner.servicing.current,
             }),
         );
+        if o.trigger == ORG {
+            tell_of_org_update(inner, &o);
+        }
         o.recorded = true;
         let _ = write_outcome(dir, &o);
     }
@@ -1010,6 +1046,36 @@ pub fn consume_outcome(inner: &Arc<NodeInner>) {
     if changed {
         *cur = Some(o);
     }
+}
+
+/// Tell the owner what an organization's update did, and why it ran.
+fn tell_of_org_update(inner: &Arc<NodeInner>, o: &Outcome) {
+    let node = inner.node_name();
+    let why = crate::fleet_notice::last_try(inner, "aspen").unwrap_or_default();
+    let org = match why.org_name.as_str() {
+        "" => "Your organization",
+        n => n,
+    };
+    let title = if o.rolled_back {
+        format!(
+            "{org} asked for Aspen {} on {node}; it didn't start, so {node} is back on {}",
+            o.to, o.from
+        )
+    } else if o.ok {
+        format!("{org} updated Aspen on {node} from {} to {}", o.from, o.to)
+    } else {
+        format!("{org}'s update of Aspen on {node} to {} failed", o.to)
+    };
+    let note = (!why.note.is_empty()).then(|| format!("Their note: {}", why.note));
+    let body = o.error.clone().filter(|_| !o.ok).or(note);
+    crate::notify::raise(
+        inner,
+        "",
+        "org_update",
+        &title,
+        body.as_deref(),
+        Some("/mesh?view=machines"),
+    );
 }
 
 /// At daemon start: report what the previous updater did (once).
@@ -1048,6 +1114,7 @@ pub fn spawn_loops(inner: Arc<NodeInner>) {
                 _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {}
                 _ = drainer.servicing.wake.notified() => {}
             }
+            crate::fleet_notice::tick(&drainer).await;
             drain_tick(&drainer);
         }
     });

@@ -896,6 +896,18 @@ fn finish(inner: &Arc<NodeInner>, mut run: Run, caller: Value) {
             run.output.last().map(String::as_str),
             Some("/mesh?view=machines"),
         );
+    } else if run.by == crate::fleet_notice::ORG && run.state == RunState::Updated {
+        // The owner didn't ask for it, so say who did and why.
+        let why = crate::fleet_notice::last_try(inner, &run.harness).unwrap_or_default();
+        let note = (!why.note.is_empty()).then(|| format!("Their note: {}", why.note));
+        crate::notify::raise(
+            inner,
+            "",
+            "org_update",
+            &format!("{}: {said}", why.org_name),
+            note.as_deref(),
+            Some("/mesh?view=machines"),
+        );
     }
     crate::federation::broadcast_roster(inner);
 }
@@ -921,6 +933,12 @@ pub fn updating(inner: &NodeInner) -> Vec<&'static str> {
         .filter(|r| r.state == RunState::Running)
         .map(|r| name_of(&r.harness))
         .collect()
+}
+
+/// Idle agents are being started again here: one may be stopped now.
+pub fn starting_again(inner: &NodeInner) -> bool {
+    let a = inner.runtimes.again.lock().unwrap();
+    a.values().any(|a| a.finished_at.is_none())
 }
 
 // ------------------------------------------------------ start agents again

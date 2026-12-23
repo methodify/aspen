@@ -59,8 +59,19 @@ pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
     }
 
     let ch = release::channel();
-    let info = release::fetch(&ch, o.version)
-        .with_context(|| format!("fetching release info from {}", ch.repo))?;
+    let asset_name = format!(
+        "aspen-{}{}",
+        env!("ASPEN_TARGET"),
+        std::env::consts::EXE_SUFFIX
+    );
+    let info = match o.version {
+        // An organization names the version, and many machines follow at once.
+        Some(v) if o.trigger == aspen_node::fleet_notice::ORG && ch.token.is_none() => {
+            release::named(&ch, v, &asset_name)
+        }
+        v => release::fetch(&ch, v)
+            .with_context(|| format!("fetching release info from {}", ch.repo))?,
+    };
     let remote_version = info.version.as_str();
     let tag = info.tag.as_str();
 
@@ -82,6 +93,11 @@ pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
             println!("\n{n}");
         }
         return Ok(());
+    }
+
+    // A person may have updated while the organization's update waited.
+    if o.trigger == aspen_node::fleet_notice::ORG && release::is_newer(current, remote_version) {
+        bail!("aspen {current} is newer than {remote_version}; an organization's notice never goes back");
     }
 
     if remote_version == current && !o.force {
@@ -123,11 +139,6 @@ pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
         recorded: false,
     };
 
-    let asset_name = format!(
-        "aspen-{}{}",
-        env!("ASPEN_TARGET"),
-        std::env::consts::EXE_SUFFIX
-    );
     let find = |name: &str| {
         info.asset_urls
             .iter()
@@ -161,6 +172,13 @@ pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
     let bytes = match fetched {
         Ok(b) => b,
         Err(e) => {
+            let e = if o.trigger == aspen_node::fleet_notice::ORG {
+                e.context(format!(
+                    "couldn't get Aspen {remote_version} for this machine"
+                ))
+            } else {
+                e
+            };
             // Nothing touched yet; the daemon (if it launched us) sees this
             // in the outcome file and returns to ready.
             let _ = write_outcome(data_dir, &outcome(false, false, Some(format!("{e:#}"))));

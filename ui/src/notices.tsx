@@ -26,6 +26,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "usage_limit", label: "usage limits", hint: "a usage limit stopped agents until it resets" },
   { kind: "sign_in", label: "sign-in", hint: "a node's model sign-in ended or ends soon" },
   { kind: "runtime_update", label: "runtime updates", hint: "an update of Claude, Codex, or agy on a node failed or was cut off" },
+  { kind: "org_update", label: "organization's updates", hint: "an organization updated Aspen or a runtime on your node, by the terms you accepted" },
   { kind: "trust_op", label: "console actions", hint: "a console signed a node in, moved an agent to another repo, added a repo, or did another trust-class action" },
   { kind: "work_request", label: "work requests", hint: "a project asked another for work, or a request you sent was answered or closed" },
   { kind: "watch", label: "watchdog", hint: "an agent has been quiet, a tool has run long, the runtime keeps retrying, or an agent exited mid-turn" },
@@ -225,6 +226,7 @@ function kindGlyph(kind: string): string {
     case "sign_in":
       return "⚿";
     case "runtime_update":
+    case "org_update":
       return "↥";
     case "trust_op":
       return "⚑";

@@ -1101,3 +1101,4 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .org-terms { flex-basis: 100%; font-size: 12px; color: var(--text-mid); }
 .org-terms li { margin: 2px 0; }
 .org-terms p { margin: 6px 0; max-width: 72ch; }
+.org-fleet-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

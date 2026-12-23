@@ -80,6 +80,30 @@ pub fn fetch(ch: &Channel, version: Option<&str>) -> Result<ReleaseInfo> {
     parse(&v)
 }
 
+/// A named version by its download address, without asking GitHub's API,
+/// which answers 60 calls an hour for each address without a sign-in: too
+/// few for an office that follows one notice. Names the two files `aspen
+/// update` needs, whether or not they exist. `ASPEN_RELEASE_BASE` stands in
+/// for `https://github.com` in tests.
+pub fn named(ch: &Channel, version: &str, asset: &str) -> ReleaseInfo {
+    let base = std::env::var("ASPEN_RELEASE_BASE").unwrap_or_else(|_| "https://github.com".into());
+    let version = version.trim_start_matches('v').to_owned();
+    let tag = format!("v{version}");
+    let at = |name: &str| {
+        let base = base.trim_end_matches('/');
+        format!("{base}/{}/releases/download/{tag}/{name}", ch.repo)
+    };
+    let names = [asset, "SHA256SUMS"];
+    ReleaseInfo {
+        assets: names.map(str::to_owned).into(),
+        asset_urls: names.map(|n| (n.to_owned(), at(n))).into(),
+        version,
+        tag,
+        published_at: None,
+        notes: None,
+    }
+}
+
 pub fn parse(v: &serde_json::Value) -> Result<ReleaseInfo> {
     let tag = v["tag_name"]
         .as_str()

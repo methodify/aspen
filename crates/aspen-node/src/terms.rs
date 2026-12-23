@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use aspen_wire::fleet::{self, Accepted, Terms};
+use aspen_wire::fleet::{self, Accepted, FleetNotice, Terms};
 use aspen_wire::identity::Signed;
 
 use crate::mesh::now_secs;
@@ -79,7 +79,8 @@ fn read(dir: &Path, org: &str, which: &str, root: &[u8]) -> Option<Kept> {
             return None;
         }
     };
-    (k.root == root && k.terms()?.org == org).then_some(k)
+    let named = k.doc.peek::<Value>()?["org"] == org;
+    (k.root == root && named).then_some(k)
 }
 
 fn write(dir: &Path, org: &str, which: &str, root: &[u8], doc: &Signed) -> Result<()> {
@@ -114,6 +115,28 @@ pub fn take(dir: &Path, org: &str, root: &[u8], issuers: &[Signed], doc: &Signed
     Ok(true)
 }
 
+/// Keep an organization's fleet notice, the same way.
+pub fn take_fleet(
+    dir: &Path,
+    org: &str,
+    root: &[u8],
+    issuers: &[Signed],
+    doc: &Signed,
+) -> Result<bool> {
+    let n = FleetNotice::open(doc, org, root, issuers, now_secs())?;
+    let _one = crate::mesh::files_lock();
+    if fleet(dir, org, root).is_some_and(|h| h.serial >= n.serial) {
+        return Ok(false);
+    }
+    write(dir, org, "fleet", root, doc)?;
+    Ok(true)
+}
+
+/// The newest fleet notice held of an organization.
+pub fn fleet(dir: &Path, org: &str, root: &[u8]) -> Option<FleetNotice> {
+    read(dir, org, "fleet", root)?.doc.peek()
+}
+
 /// Record that the owner accepted `doc`, which was verified before they
 /// read it. Terms this release doesn't know can't be accepted.
 pub fn accept(dir: &Path, org: &str, root: &[u8], doc: &Signed) -> Result<()> {
@@ -136,9 +159,9 @@ pub fn update_first(unknown: &[String]) -> String {
     )
 }
 
-/// Leaving an organization ends its terms here.
+/// Leaving an organization ends its terms and its fleet notice here.
 pub fn forget(dir: &Path, org: &str) {
-    for which in ["offered", "accepted"] {
+    for which in ["offered", "accepted", "fleet"] {
         let _ = std::fs::remove_file(path(dir, org, which));
     }
 }

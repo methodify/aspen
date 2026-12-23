@@ -18,6 +18,7 @@ pub mod changes;
 pub mod delivery;
 pub mod federation;
 pub mod fleet;
+pub mod fleet_notice;
 pub mod gitstate;
 pub mod goals;
 pub mod grove;

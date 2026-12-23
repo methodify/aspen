@@ -23,7 +23,7 @@ import { usePoll } from "./hooks";
 import { useAppData } from "./App";
 import { ErrorBar, relTime } from "./components";
 import { safeDecode } from "./util";
-import { OpenTerms } from "./orgTerms";
+import { FleetNotice, OpenTerms } from "./orgTerms";
 
 type Stage = "solo" | "enrolled" | "root" | "member";
 
@@ -258,6 +258,12 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
               <>
                 <span className="chip mono" style={gate}>terms to accept</span>
                 <OpenTerms org={c.name || m.mesh} node={node} open={m.terms?.open ?? null} refused={c.terms_refused} />
+              </>
+            )}
+            {(m.fleet || c.behind_refused) && !c.stopped && (
+              <>
+                <span className="chip mono" style={c.behind_refused || m.fleet?.urgent ? gate : undefined}>newer versions asked for</span>
+                <FleetNotice org={c.name || m.mesh} node={node} notice={m.fleet ?? null} refused={c.behind_refused} onDone={() => {}} />
               </>
             )}
             {m.terms?.accepted && (

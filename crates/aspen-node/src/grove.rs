@@ -53,15 +53,20 @@ pub struct Controller {
     /// Set when the controller answered `terms`: it renews no more until
     /// this machine's owner accepts the organization's terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terms_refused: Option<TermsRefused>,
+    pub terms_refused: Option<Refused>,
+    /// Set when the controller answered `behind`: it renews no more until
+    /// this machine has the versions its fleet notice names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind_refused: Option<Refused>,
     /// A development controller: its root key is a development one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev: bool,
 }
 
-/// The controller's refusal `terms`: its message, for a person, and when.
+/// A refusal to renew that lasts until something is done on this machine:
+/// the controller's message, for a person, and when.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct TermsRefused {
+pub struct Refused {
     pub message: String,
     pub at: u64,
 }
@@ -132,9 +137,11 @@ pub struct Bundle {
     /// or was removed from in the last 7 days.
     #[serde(default)]
     pub roles: Vec<Signed>,
-    /// The organization's terms in force.
+    /// The organization's terms in force, and its fleet notice.
     #[serde(default)]
     pub terms: Option<Signed>,
+    #[serde(default)]
+    pub fleet: Option<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -427,8 +434,7 @@ pub fn workspace_report(
 }
 
 /// `POST <api>/machine/report`: what this machine runs (`fleet.rs`). The
-/// answer brings the documents in force: this reads the organization's terms
-/// and its issuer statements. A node doesn't act on the fleet notice yet.
+/// answer brings the documents in force.
 pub fn machine_report(
     api: &str,
     id: &NodeIdentity,
@@ -440,6 +446,7 @@ pub fn machine_report(
     // A part this node can't read is left out: the report was taken.
     Ok(ReportAnswer {
         terms: serde_json::from_value(v["terms"].clone()).unwrap_or_default(),
+        fleet: serde_json::from_value(v["fleet"].clone()).unwrap_or_default(),
         issuers: serde_json::from_value(v["issuers"].clone()).unwrap_or_default(),
     })
 }
@@ -448,6 +455,7 @@ pub fn machine_report(
 #[derive(Debug, Default)]
 pub struct ReportAnswer {
     pub terms: Option<Signed>,
+    pub fleet: Option<Signed>,
     pub issuers: Vec<Signed>,
 }
 
@@ -712,6 +720,12 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
             tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring the organization's terms in the bundle: they don't verify");
         }
     }
+    if let Some(n) = &b.fleet {
+        let took = crate::terms::take_fleet(&files.data_dir, &org, &m.root_public, &m.issuers, n);
+        if let Err(e) = took {
+            tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring the organization's fleet notice in the bundle: it doesn't verify");
+        }
+    }
     if crate::terms::is_own(&cert.kind()) {
         if let Err(e) = crate::terms::accept_own(&files.data_dir, &org, &m.root_public) {
             tracing::warn!(mesh = %org, error = %e, "couldn't take the organization's terms");
@@ -781,9 +795,15 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 .accepted
                 .is_some_and(|k| k.at >= r.at)
         });
-        if accepted {
+        // An update that ended may be what the organization waited for.
+        let updated = ctl
+            .behind_refused
+            .as_ref()
+            .is_some_and(|r| update_ended_at(inner) >= r.at as f64);
+        if accepted || updated {
             let mut ctl = ctl.clone();
             ctl.terms_refused = None;
+            ctl.behind_refused = None;
             keep_controller(&mesh, &dir, &cfg.mesh, ctl);
             retry_at().lock().unwrap().remove(&cfg.mesh);
         } else if !renewal_due(&ctl, cert.as_ref(), now) {
@@ -826,6 +846,7 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 ctl.renew_every = b.renew_every;
                 ctl.needs_sign_in = None;
                 ctl.terms_refused = None;
+                ctl.behind_refused = None;
                 match install(&files, cert.clone(), &b, ctl) {
                     Ok(_) => {
                         mesh.take_renewed(&cert, &files);
@@ -869,26 +890,32 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 }
                 let wait = match code.as_deref() {
                     Some("needs_sign_in") => ctl.renew_every.max(60),
-                    Some("terms") => 3600,
+                    Some("terms" | "behind") => 3600,
                     _ => r.and_then(|r| r.retry_after).unwrap_or(600),
                 };
                 retry_at()
                     .lock()
                     .unwrap()
                     .insert(cfg.mesh.clone(), now.saturating_add(wait));
-                if code.as_deref() == Some("terms") {
+                if let Some(c) = code.as_deref().filter(|c| matches!(*c, "terms" | "behind")) {
                     let mut ctl = ctl.clone();
-                    ctl.terms_refused = Some(TermsRefused {
+                    let refused = Some(Refused {
                         message: text.clone(),
                         at: now,
                     });
+                    if c == "terms" {
+                        ctl.terms_refused = refused;
+                    } else {
+                        ctl.behind_refused = refused;
+                    }
                     keep_controller(&mesh, &dir, &cfg.mesh, ctl);
-                    // Its answer brings the terms, if they didn't come yet.
+                    // The controller judges by the report, and its answer
+                    // brings the terms or the notice this node may miss.
                     crate::fleet::report_soon(&cfg.mesh);
                     let _ = inner.store.record_event(
                         crate::servicing::NODE_AGENT,
-                        "terms_refused",
-                        json!({ "mesh": cfg.mesh, "message": text }),
+                        "renewal_waits",
+                        json!({ "mesh": cfg.mesh, "for": c, "message": text }),
                     );
                 } else if code.as_deref() == Some("needs_sign_in") {
                     let mut ctl = ctl.clone();
@@ -951,6 +978,7 @@ pub fn halt(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str, code: &st
     ctl.stopped_code = Some(code.to_owned());
     ctl.needs_sign_in = None;
     ctl.terms_refused = None;
+    ctl.behind_refused = None;
     retry_at().lock().unwrap().remove(org);
     if let Some(dir) = inner.data_dir.as_deref() {
         if let Err(e) = save_controller(&MeshFiles::new(dir), org, ctl.clone()) {
@@ -981,6 +1009,18 @@ pub fn renew_soon(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str) {
     retry_at().lock().unwrap().remove(org);
     ctl.renewed_at = 0;
     mesh.set_controller(org, ctl);
+}
+
+/// When the last update of Aspen or of a runtime ended here.
+fn update_ended_at(inner: &crate::node::NodeInner) -> f64 {
+    let last = inner.servicing.last_outcome.lock().unwrap();
+    let aspen = last.as_ref().map(|o| o.finished_at);
+    drop(last);
+    crate::runtimes::mine(inner)
+        .into_iter()
+        .filter_map(|r| r.run?.finished_at)
+        .chain(aspen)
+        .fold(0.0, f64::max)
 }
 
 /// Change a membership's controller section, live and in its file.
@@ -1024,6 +1064,7 @@ pub fn status_json(ctl: &Controller, cert: Option<&NodeCert>) -> Value {
         "stopped": ctl.stopped,
         "stopped_code": ctl.stopped_code,
         "terms_refused": ctl.terms_refused.as_ref().map(|r| &r.message),
+        "behind_refused": ctl.behind_refused.as_ref().map(|r| &r.message),
         "dev": ctl.dev,
     })
 }
@@ -1143,6 +1184,7 @@ mod tests {
                 .unwrap(),
             ),
             terms: None,
+            fleet: None,
             roles: vec![iss
                 .sign_roles(&aspen_wire::identity::RoleList {
                     v: 1,

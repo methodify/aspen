@@ -4986,13 +4986,19 @@ async fn serve_api_req(
             let by = body
                 .get("by")
                 .and_then(|b| b.as_str())
+                // Only this node acts for an organization.
+                .filter(|b| *b != crate::fleet_notice::ORG)
                 .map(str::to_owned)
                 .unwrap_or_else(|| "peer".into());
             let st = crate::servicing::request(inner, when, &by)?;
             Ok(serde_json::to_value(st)?)
         }
         "node_update_cancel" => {
-            let by = body.get("by").and_then(|b| b.as_str()).unwrap_or("peer");
+            let by = body
+                .get("by")
+                .and_then(|b| b.as_str())
+                .filter(|b| *b != crate::fleet_notice::ORG && *b != "system")
+                .unwrap_or("peer");
             let cancelled = crate::servicing::cancel(inner, by)?;
             Ok(json!({ "ok": true, "cancelled": cancelled }))
         }
@@ -6525,11 +6531,11 @@ async fn relay_read_loop(
                 roles,
                 revocations,
                 terms,
-                ..
+                fleet,
             } => {
                 let org = mesh.relay_mesh(relay_url);
                 let docs = || {
-                    let one = revocations.iter().chain(terms.iter());
+                    let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
                     roles.iter().chain(one).collect::<Vec<_>>()
                 };
                 if crate::grove::wants_statement(inner, &org, docs()) {
@@ -6537,13 +6543,15 @@ async fn relay_read_loop(
                     // the relay's other frames don't wait for it.
                     let inner = inner.clone();
                     tokio::spawn(async move {
-                        let one = revocations.iter().chain(terms.iter());
+                        let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
                         let docs: Vec<_> = roles.iter().chain(one).collect();
                         crate::grove::learn_issuers(&inner, &org, &docs).await;
-                        take_documents(&inner, &org, &roles, revocations.as_ref(), terms.as_ref());
+                        take_documents(&inner, &org, &roles, revocations.as_ref());
+                        take_org_wishes(&inner, &org, terms.as_ref(), fleet.as_ref());
                     });
                 } else {
-                    take_documents(inner, &org, &roles, revocations.as_ref(), terms.as_ref());
+                    take_documents(inner, &org, &roles, revocations.as_ref());
+                    take_org_wishes(inner, &org, terms.as_ref(), fleet.as_ref());
                 }
             }
             RelayFrame::Mail { from, id, data } => {
@@ -6565,7 +6573,7 @@ async fn relay_read_loop(
     result
 }
 
-/// Role lists, a revocation notice, and terms an organization's relay pushed
+/// Role lists and a revocation notice an organization's relay pushed
 /// (w-5847), for that relay's mesh. Taken only when the mesh has a
 /// controller; each document is verified as a fetched one is. Returns how
 /// many lists and notices were new.
@@ -6574,7 +6582,6 @@ fn take_documents(
     org: &str,
     roles: &[aspen_wire::identity::Signed],
     notice: Option<&aspen_wire::identity::Signed>,
-    terms: Option<&aspen_wire::identity::Signed>,
 ) -> usize {
     let has_controller = inner.mesh().is_some_and(|m| {
         m.configs()
@@ -6604,10 +6611,23 @@ fn take_documents(
     if !roles.is_empty() {
         n += take_roles_in(inner, org, roles);
     }
+    n
+}
+
+/// What an organization asks of this machine, as its relay pushed it. The
+/// terms first: they decide what the notice may do.
+fn take_org_wishes(
+    inner: &Arc<NodeInner>,
+    org: &str,
+    terms: Option<&aspen_wire::identity::Signed>,
+    fleet: Option<&aspen_wire::identity::Signed>,
+) {
     if let Some(t) = terms {
         crate::terms::take_in(inner, org, t);
     }
-    n
+    if let Some(n) = fleet {
+        crate::fleet_notice::take_in(inner, org, n);
+    }
 }
 
 /// A link handshake (hello → auth) must complete within this.

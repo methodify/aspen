@@ -33,6 +33,8 @@ export interface NodeRow {
   state: "ready" | "draining" | "updating" | "evacuating" | null;
   detail: string | null;
   policy: string | null;
+  /** An organization's update, by terms the owner accepted: it can't be cancelled here. */
+  by_org?: boolean;
   inventory: Inventory | null;
   last_outcome: Partial<UpdateOutcome> | null;
 }
@@ -65,6 +67,7 @@ export function useFleetServicing(ms = 10000): FleetServicing {
         state: self.state.state,
         detail: self.state.state === "draining" ? draining(self.state) : self.state.state === "updating" ? "updater running" : null,
         policy: self.policy.mode ?? "notify",
+        by_org: self.state.state === "draining" && self.state.by === "organization",
         inventory: self.inventory,
         last_outcome: self.last_outcome,
       });
@@ -420,7 +423,7 @@ function NodeRowView({
             <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop waiting and update; interrupts agents in the middle of a turn">
               now
             </button>
-            <button className="btn ghost sm" onClick={() => void onAct("cancel", () => api.cancelUpdate(target))}>cancel</button>
+            {!row.by_org && <button className="btn ghost sm" onClick={() => void onAct("cancel", () => api.cancelUpdate(target))}>cancel</button>}
           </>
         )}
         {canAct && !updating && (

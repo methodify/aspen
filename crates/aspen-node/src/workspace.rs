@@ -113,6 +113,7 @@ fn enroll(files: &MeshFiles, env: &Env) -> Result<String> {
         stopped: None,
         stopped_code: None,
         terms_refused: None,
+        behind_refused: None,
         dev: wk.dev,
     };
     grove::install(files, cert, &bundle, ctl)

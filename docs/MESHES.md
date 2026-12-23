@@ -443,11 +443,26 @@ come from `fleet::words`, so a machine and an administrator read the same
 text. To sign terms for a test, use `issuer_rig terms`
 (`crates/aspen-wire/examples/issuer_rig.rs`).
 
-**The fleet notice** (w-0ce4) names the lowest version of Aspen and of each
-runtime that an organization wants. Its format is `fleet::FleetNotice`, and a
-relay's documents carry it. A node doesn't act on one yet, also under
-`updates: managed`. The design is in the aspen project's
-`proposals/2026-12-O-fleet-formats.md`.
+**The fleet notice** (w-0a1d) names the lowest version of Aspen and of each
+runtime that an organization wants on its machines. It comes with a bundle,
+the answer to a report, and the relay, and it's signed under
+`aspen-fleet-v1` with the same use, `fleet`. What a node does with it depends
+on the terms its owner accepted for that organization:
+
+- **Under `ask`, or without terms,** **Now** and **Mesh → Setup** show what the
+  organization asks for, with **Update**. When the owner's own policy is
+  `auto`, the node also looks for a release at once and follows that policy.
+- **Under `managed`,** the node updates by itself. SERVICING.md ("An
+  organization's update") has the rules.
+- **A machine that runs from an image** does nothing. Its report says
+  `from_image`.
+
+A machine that is past a version stays there. With notices from several
+organizations that manage the machine, the highest version counts. When the
+controller refuses to renew with `behind`, the card says so, and the node
+renews as soon as an update ends, or tries again after an hour. To sign a
+notice for a test, use `issuer_rig fleet`. The design is in the aspen
+project's `proposals/2026-12-O-fleet-formats.md`.
 
 A node has one name in every mesh. `--node <name>` names a node before it
 joins its first mesh; after that, the name is fixed.

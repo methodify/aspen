@@ -119,7 +119,7 @@ fn runtime_json(r: &RuntimeStatus, activity: bool) -> Value {
 
 /// The report as it would be sent now to an organization, by the terms
 /// this machine's owner accepted for it.
-pub fn report(inner: &NodeInner, terms: &crate::terms::State) -> Value {
+pub fn report(inner: &NodeInner, terms: &crate::terms::State, notice: Option<u64>) -> Value {
     let (accepted, activity) = crate::terms::for_report(terms);
     let s = &inner.servicing;
     let auto = inner
@@ -138,7 +138,7 @@ pub fn report(inner: &NodeInner, terms: &crate::terms::State) -> Value {
         "aspen": aspen_json(&s.current, auto, &s.state(), last.as_ref()),
         "runtimes": crate::runtimes::mine(inner).iter().map(|r| runtime_json(r, activity)).collect::<Vec<_>>(),
         "terms": accepted,
-        "fleet": null,
+        "fleet": notice,
     });
     if activity {
         v["started_at"] = json!(s.inventory.started_at as u64);
@@ -227,7 +227,8 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
     }
     let now = now_secs();
     for (ctl, org, root) in orgs {
-        let current = report(inner, &crate::terms::state(&dir, &org, &root));
+        let notice = crate::terms::fleet(&dir, &org, &root).map(|n| n.serial);
+        let current = report(inner, &crate::terms::state(&dir, &org, &root), notice);
         let (fresh, wait) = {
             let mut t = tracks().lock().unwrap();
             let t = t.entry(org.clone()).or_default();
@@ -259,6 +260,9 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
                 }
                 if let Some(t) = &answer.terms {
                     crate::terms::take_in(inner, &org, t);
+                }
+                if let Some(n) = &answer.fleet {
+                    crate::fleet_notice::take_in(inner, &org, n);
                 }
             }
             Err(e) => {

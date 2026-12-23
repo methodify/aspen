@@ -1948,6 +1948,8 @@ export interface Needs {
   org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string; stopped?: string | null }[];
   /** Organizations whose terms wait for the node's owner; `refused` is the controller's message when it stopped renewing until then. */
   org_terms?: { node: string; mesh: string; name: string; terms: OrgTerms | null; refused: string | null }[];
+  /** Newer versions an organization asks for, when the node's owner decides or the organization stopped renewing until then. */
+  org_fleet?: { node: string; mesh: string; name: string; notice: OrgFleet | null; refused: string | null }[];
   /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
   trust?: Notice[];
   /** Work items assigned to you that aren't done (Part 2 §5.6). */
@@ -2087,6 +2089,24 @@ export interface MeshMembership {
   report?: { at: number; report: unknown } | null;
   /** The organization's terms on the node (after 0.77.0). Null when it has none. */
   terms?: OrgTerms | null;
+  /** The newer versions its organization asks for (after 0.77.0). Null when the node has them. */
+  fleet?: OrgFleet | null;
+}
+
+/** An organization's fleet notice, as far as a node is behind it. */
+export interface OrgFleet {
+  serial: number;
+  /** The node updates by itself: the owner accepted `updates: managed`. */
+  managed: boolean;
+  urgent: boolean;
+  by: number | null;
+  /** After `by`, the organization stops renewing the node's certificate. */
+  required: boolean;
+  note: string;
+  /** The node runs from a container image, so a new image brings updates. */
+  from_image: boolean;
+  /** `what` is `aspen` or a runtime. */
+  items: { what: string; installed: string; wants: string }[];
 }
 
 /** What an organization asks of a node, in the node's own words. Accepted only in a shell on the node. */
@@ -2122,6 +2142,8 @@ export interface OrgController {
   stopped_code?: string | null;
   /** The controller renews no more until the node's owner accepts its terms. */
   terms_refused?: string | null;
+  /** The controller renews no more until the node has the versions it asks for. */
+  behind_refused?: string | null;
   dev: boolean;
 }
 
