@@ -54,6 +54,8 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - USAGE.md §1 and §2 describe all of it.
 - **Mesh → Setup** could say "up to date" and "5 of 5 behind" together: the second was a check's answer from before the update. Both now follow what the nodes run.
 - **Start idle agents again** could stop an agent's background shell command when the command had several lines: it wasn't recognized among the machine's processes. The restart now reads each agent's background work fresh and leaves the agent alone when anything is listed as running, or when that can't be read. Workflows were already recognized (checked on the rig with one running).
+- **Background work, one rule.** A shell command counts as running only while its process does, in every list, count, and notice, and for **Start idle agents again**. Before, a command whose end Claude never reported stayed in the counts all day. If the node can't read the machine's processes, the command still counts as running. While an idle agent has a command running, the node looks again every minute.
+- **Background work, said once and in words.** The status line reads "idle · 1 command running" and opens the list. The header's `1 bg` is gone, and so is the header's model: it's under the message box, where you change it. Now cards use the same words. The list no longer shows a command's own processes as started by a hook or a plugin.
 
 ## Shipped — 2026-12-22: runtime versions and updates from the console (v0.75.0)
 

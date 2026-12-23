@@ -3848,7 +3848,11 @@ async fn serve_api_req(
         }
         "runtime" => node.runtime_info(agent),
         "artifacts" => Ok(json!(node.artifacts(agent)?)),
-        "fleet_activities" => Ok(json!(crate::node::fleet_activities(&node.inner))),
+        "fleet_activities" => {
+            let inner = node.inner.clone();
+            let acts = tokio::task::spawn_blocking(move || crate::node::fleet_activities(&inner));
+            Ok(json!(acts.await.unwrap_or_default()))
+        }
         "http" => {
             // A console peer's request, dispatched into this node's own
             // router (RELAY.md §11). Only /api/ paths; the gateway names

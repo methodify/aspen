@@ -390,69 +390,20 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
     out
 }
 
-/// Background work still going for a session: (shell tasks, subagents).
-///
-/// The ledger (`running_acts`, derived at the last turn boundary) says
-/// what the harness *started*; it cannot see a background shell task
-/// finish while the session is idle — the harness records that only at
-/// the next turn. So a running task counts only while a child process of
-/// the session still runs its command (procs.rs), the same test the
-/// session's processes panel uses. Subagents run inside the harness
-/// process and have nothing to corroborate; the ledger is trusted.
-pub(crate) fn running_work(
-    inner: &Arc<NodeInner>,
-    s: &crate::node::ManagedSession,
-) -> (usize, usize) {
-    let running: Vec<String> = s.running_acts.lock().unwrap().keys().cloned().collect();
-    if running.is_empty() {
+/// Background work still going for a session: (shell commands, the rest),
+/// by the rule every list and count uses (`node::background`).
+fn running_work(inner: &Arc<NodeInner>, s: &crate::node::ManagedSession) -> (usize, usize) {
+    if s.running_acts.lock().unwrap().is_empty() {
         return (0, 0);
     }
-    let agents = running.iter().filter(|k| !k.starts_with("task:")).count();
-    let task_ids: Vec<&str> = running
-        .iter()
-        .filter_map(|k| k.strip_prefix("task:"))
-        .collect();
-    if task_ids.is_empty() {
-        return (0, agents);
-    }
-    let Some(pid) = s.handle.pid() else {
-        return (0, agents);
+    let rows = inner.store.agents().unwrap_or_default();
+    let Some(row) = rows.iter().find(|a| a.name == s.name) else {
+        return (0, 0);
     };
-    let procs = crate::procs::descendants(pid);
-    if procs.is_empty() {
-        return (0, agents);
-    }
-    let sid = inner
-        .store
-        .agents()
-        .ok()
-        .and_then(|rows| rows.into_iter().find(|a| a.name == s.name))
-        .and_then(|a| a.session_id);
-    let Some(sid) = sid else {
-        return (0, agents);
-    };
-    let acts = inner
-        .store_for(s.harness)
-        .activities(&s.repo, &sid, Some(s.spawned_at));
-    let tasks = acts
-        .iter()
-        .filter(|a| {
-            a.get("id")
-                .and_then(|i| i.as_str())
-                .is_some_and(|i| task_ids.contains(&i))
-        })
-        .filter(|a| {
-            a.get("detail")
-                .and_then(|d| d.get("command"))
-                .and_then(|c| c.as_str())
-                .is_some_and(|c| {
-                    procs
-                        .iter()
-                        .any(|p| crate::procs::matches_script(&p.cmdline, c))
-                })
-        })
-        .count();
-    (tasks, agents)
+    let acts = crate::node::background(inner, row, &Default::default());
+    let running = acts.iter().filter(|a| a["status"] == "running");
+    let (tasks, rest): (Vec<_>, Vec<_>) = running.partition(|a| a["kind"] == "task");
+    (tasks.len(), rest.len())
 }
 
 /// Ask this node to update: drain, then go. `when` is "quiet" or "now".

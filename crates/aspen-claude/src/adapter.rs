@@ -544,13 +544,6 @@ impl SessionStore for ClaudeStore {
             .filter_map(|a| serde_json::to_value(a).ok())
             .collect()
     }
-    fn activity_counts(&self, repo: &Path, sid: Option<&str>, since: Option<f64>) -> Value {
-        let c = match sid {
-            Some(s) => crate::activity::counts(&crate::activity::activities_for(repo, s, since)),
-            None => crate::activity::ActivityCounts::default(),
-        };
-        serde_json::to_value(c).unwrap_or(Value::Null)
-    }
     fn workflow(
         &self,
         repo: &Path,

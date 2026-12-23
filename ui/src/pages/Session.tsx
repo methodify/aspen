@@ -1,3 +1,4 @@
+import { backgroundLabel, KIND } from "../background";
 import { MoveRepoDialog } from "../moveRepo";
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { HomeBanner, useHomeless } from "../homeBanner";
@@ -719,9 +720,7 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
     return () => window.clearInterval(t);
   }, [open, agent]);
   const running = counts?.running ?? 0;
-  const label = counts
-    ? [counts.agents ? `${counts.agents} agent${counts.agents === 1 ? "" : "s"}` : "", counts.tasks ? `${counts.tasks} task${counts.tasks === 1 ? "" : "s"}` : "", counts.workflows ? `${counts.workflows} wf` : "", counts.monitors ? `${counts.monitors} mon` : ""].filter(Boolean).join(" · ")
-    : "";
+  const label = backgroundLabel(counts);
   const sorted = (acts ?? []).slice().sort((x, y) => Number(y.status === "running") - Number(x.status === "running"));
   // Child processes no ledger row explains: what hooks and plugins started.
   const orphans = procs.filter((p) => !p.activity);
@@ -748,16 +747,16 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
           setAt(panelAnchor(e.currentTarget as HTMLButtonElement, 580));
           setOpen((o) => !o);
         }}
-        title="background tasks, subagents, workflows and monitors of this session"
+        title="commands, subagents, workflows, and monitors this agent runs in the background"
       >
-        activity{running ? ` ${label}` : ""} ▾
+        activity{label ? `: ${label}` : ""} ▾
       </button>
       {open && (
         <PanelFrame at={at} width={560} className="activity-menu" title="activity" onClose={() => setOpen(false)}>
             {acts === null ? (
               <div className="row dim">loading…</div>
             ) : sorted.length === 0 ? (
-              <div className="row dim">no background tasks, subagents, workflows, or monitors yet</div>
+              <div className="row dim">no commands, subagents, workflows, or monitors in the background yet</div>
             ) : (
               sorted.map((a) => {
                 const key = `${a.kind}:${a.id}:${a.tool_use_id}`;
@@ -767,7 +766,7 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
                 return (
                   <div className={`act-block${isOpen ? " open" : ""}`} key={key}>
                     <div className={`row act-row act-${a.status}`} onClick={() => setDetail(isOpen ? null : key)} style={{ cursor: "pointer" }} title="click for details">
-                      <span className={`chip mono act-kind act-${a.kind}`}>{a.kind}</span>
+                      <span className={`chip mono act-kind act-${a.kind}`}>{KIND[a.kind] ?? a.kind}</span>
                       <span className="act-body">
                         <span className="act-label">
                           {a.kind === "agent" && a.has_transcript ? (
@@ -3110,10 +3109,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   })();
 
   // What the folded menu would otherwise hide: badges on its button.
-  const menuBadges: { key: string; text: string; title: string; live?: boolean; warn?: boolean }[] = [];
+  const menuBadges: { key: string; text: string; title: string; warn?: boolean }[] = [];
   {
-    const running = agent?.activities?.running ?? 0;
-    if (running > 0) menuBadges.push({ key: "act", text: `${running} bg`, title: `${running} background ${running === 1 ? "activity" : "activities"} running`, live: true });
     const updates = agent?.plugin_updates?.length ?? 0;
     if (updates > 0) menuBadges.push({ key: "plug", text: "↑", title: `${updates} plugin ${updates === 1 ? "update" : "updates"} available` });
     const down = (agent?.mcp?.failed ?? 0) + (agent?.mcp?.needs_auth ?? 0);
@@ -3172,8 +3169,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         <span className="bar-ident">
           <span className="mono session-name" title={`@${name}${agent ? ` · ${agent.repo ?? `node ${agent.node}`} · #${agent.channel}` : ""}${title ? ` · ${title}` : ""}`}>@{pane ? name.split("@")[0] : name}</span>
           {agent && (
-            <span className="bar-sub mono" title={`runtime · node · the model of the latest reply`}>
-              {[agent.harness, agent.node ?? (agent.address ?? "").split("@")[2], modelInUse].filter(Boolean).join(" · ")}
+            <span className="bar-sub mono" title={subagent ? "runtime · node · the model of the latest reply" : "runtime · node"}>
+              {/* An agent's model reads under its message box, where it
+                  changes; a subagent's view has no message box. */}
+              {[agent.harness, agent.node ?? (agent.address ?? "").split("@")[2], subagent ? modelInUse : null].filter(Boolean).join(" · ")}
             </span>
           )}
         </span>
@@ -3353,7 +3352,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         >
           ⋯
           {menuBadges.map((b) => (
-            <span key={b.key} className={`menu-btn-badge mono${b.live ? " live" : ""}${b.warn ? " warn" : ""}`} title={b.title}>{b.text}</span>
+            <span key={b.key} className={`menu-btn-badge mono${b.warn ? " warn" : ""}`} title={b.title}>{b.text}</span>
           ))}
         </button>
         {pane?.trailing && <span className="bar-trailing">{pane.trailing}</span>}
@@ -3915,16 +3914,6 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
 
       <div className="status-line">
         <span className="status-left mono">
-          {(agent?.activities?.running ?? 0) > 0 && (
-            <button
-              className="status-activity"
-              onClick={() => setActivitySignal((n) => n + 1)}
-              title="background work of this session — click to manage"
-            >
-              {[agent?.activities?.monitors ? `${agent.activities.monitors} monitor${agent.activities.monitors === 1 ? "" : "s"}` : "", agent?.activities?.tasks ? `${agent.activities.tasks} task${agent.activities.tasks === 1 ? "" : "s"}` : "", agent?.activities?.agents ? `${agent.activities.agents} agent${agent.activities.agents === 1 ? "" : "s"}` : "", agent?.activities?.workflows ? `${agent.activities.workflows} wf` : ""].filter(Boolean).join(" · ")}
-              {" · "}
-            </button>
-          )}
           {!subagent && <GoalChip goal={agent?.summary?.goal} />}
           {busy ? (
             <>
@@ -3961,6 +3950,11 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                 </span>
               )}
             </>
+          )}
+          {backgroundLabel(agent?.activities) && (
+            <button className="status-activity" onClick={() => setActivitySignal((n) => n + 1)} title="see what is running in the background, and stop it">
+              · {backgroundLabel(agent?.activities)}
+            </button>
           )}
         </span>
         {actionError && <span className="error-text">{actionError}</span>}

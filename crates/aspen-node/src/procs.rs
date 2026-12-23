@@ -16,9 +16,26 @@ pub struct Proc {
     pub age_secs: Option<u64>,
 }
 
+/// This machine's processes, read once, when first asked for: one listing
+/// can take seconds on Windows.
+#[derive(Default)]
+pub struct Listing(std::cell::OnceCell<Vec<Proc>>);
+
+impl Listing {
+    /// Every descendant of `root`, or `None` when the processes can't be
+    /// read or `root` isn't among them: nothing is known then.
+    pub fn descendants(&self, root: u32) -> Option<Vec<Proc>> {
+        let all = self.0.get_or_init(list_all);
+        all.iter().any(|p| p.pid == root).then(|| under(all, root))
+    }
+}
+
 /// Every descendant of `root`, breadth-first.
 pub fn descendants(root: u32) -> Vec<Proc> {
-    let all = list_all();
+    under(&list_all(), root)
+}
+
+fn under(all: &[Proc], root: u32) -> Vec<Proc> {
     let mut out = Vec::new();
     let mut frontier = vec![root];
     let mut seen = std::collections::HashSet::new();
@@ -118,7 +135,7 @@ fn list_all() -> Vec<Proc> {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn list_all() -> Vec<Proc> {
     let Ok(out) = std::process::Command::new("ps") // quiet: not windows
-        .args(["-axo", "pid=,ppid=,etimes=,args="])
+        .args(["-axo", "pid=,ppid=,etime=,args="])
         .output()
     else {
         return Vec::new();
@@ -129,7 +146,7 @@ fn list_all() -> Vec<Proc> {
             let mut it = l.split_whitespace();
             let pid = it.next()?.parse().ok()?;
             let parent = it.next()?.parse().ok()?;
-            let age = it.next()?.parse().ok();
+            let age = secs_of(it.next()?);
             let cmdline = it.collect::<Vec<_>>().join(" ");
             Some(Proc {
                 pid,
@@ -139,6 +156,42 @@ fn list_all() -> Vec<Proc> {
             })
         })
         .collect()
+}
+
+/// `ps`'s elapsed time, `[[dd-]hh:]mm:ss`, in seconds (macOS has no
+/// `etimes`).
+#[cfg(any(test, not(any(target_os = "linux", windows))))]
+fn secs_of(etime: &str) -> Option<u64> {
+    let (days, clock) = match etime.split_once('-') {
+        Some((d, c)) => (d.parse::<u64>().ok()?, c),
+        None => (0, etime),
+    };
+    let mut secs = 0;
+    for part in clock.split(':') {
+        secs = secs * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86400 + secs)
+}
+
+/// Mark the shell commands of a ledger whose process is gone as ended. The
+/// runtime reports a command's end at its next turn, and sometimes never
+///. `procs` is `None` when the
+/// processes can't be read: what the ledger says stands.
+pub fn end_gone_commands(acts: &mut [serde_json::Value], procs: Option<&[Proc]>) {
+    let Some(procs) = procs else { return };
+    for a in acts.iter_mut() {
+        if a["kind"] != "task" || a["status"] != "running" {
+            continue;
+        }
+        let Some(cmd) = a["detail"]["command"].as_str() else {
+            continue;
+        };
+        if !procs.iter().any(|p| matches_script(&p.cmdline, cmd)) {
+            a["status"] = serde_json::json!("ended");
+            a["detail"]["note"] =
+                serde_json::json!("its process is gone; the runtime hasn't reported the end");
+        }
+    }
 }
 
 /// Terminate a process (and, on Unix, its own children): SIGTERM, then
@@ -214,6 +267,46 @@ pub fn matches_script(cmdline: &str, script: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_runs_only_while_its_process_does() {
+        let row = |kind: &str, cmd: &str| serde_json::json!({ "kind": kind, "status": "running", "detail": { "command": cmd } });
+        let ledger = || {
+            vec![
+                row("task", "sleep 170 && echo done"),
+                row("task", "gh run watch 5114"),
+                row("workflow", ""),
+            ]
+        };
+        let status = |v: &[serde_json::Value]| -> Vec<String> {
+            v.iter()
+                .map(|a| a["status"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let procs = [Proc {
+            pid: 2,
+            parent: 1,
+            cmdline: "/bin/bash -c eval 'sleep 170 && echo done'".into(),
+            age_secs: None,
+        }];
+        let mut a = ledger();
+        end_gone_commands(&mut a, Some(&procs));
+        assert_eq!(status(&a), ["running", "ended", "running"]);
+        // The processes can't be read: nothing is called ended.
+        let mut a = ledger();
+        end_gone_commands(&mut a, None);
+        assert_eq!(status(&a), ["running", "running", "running"]);
+        assert!(Listing::default().descendants(u32::MAX).is_none());
+        assert!(Listing::default().descendants(std::process::id()).is_some());
+    }
+
+    #[test]
+    fn elapsed_times_read_in_every_length() {
+        assert_eq!(secs_of("05:09"), Some(309));
+        assert_eq!(secs_of("02:00:01"), Some(7201));
+        assert_eq!(secs_of("3-01:00:00"), Some(3 * 86400 + 3600));
+        assert_eq!(secs_of("bash"), None);
+    }
 
     #[test]
     fn a_script_of_several_lines_matches_its_process() {

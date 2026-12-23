@@ -16,6 +16,7 @@
 //
 // This replaces Command, Sessions, and the rail's fleet list.
 
+import { backgroundLabel } from "../background";
 import { PausedChip } from "../usageLimit";
 import { usePeople, whoLabel } from "../people";
 import { useEffect, useMemo, useState } from "react";
@@ -164,7 +165,7 @@ function WorkCard({
         <span className={`wc-state ${p}`}>{state}</span>
         {(a.activities?.running ?? 0) > 0 && (
           <span className="chip mono activity-chip" title="background work beside the main turn">
-            {[a.activities!.agents ? `${a.activities!.agents} agent${a.activities!.agents === 1 ? "" : "s"}` : "", a.activities!.tasks ? `${a.activities!.tasks} task${a.activities!.tasks === 1 ? "" : "s"}` : "", a.activities!.workflows ? `${a.activities!.workflows} wf` : "", a.activities!.monitors ? `${a.activities!.monitors} mon` : ""].filter(Boolean).join(" · ")}
+            {backgroundLabel(a.activities)}
           </span>
         )}
         {a.pending > 0 && (

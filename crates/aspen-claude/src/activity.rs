@@ -46,30 +46,6 @@ pub struct Activity {
     pub has_transcript: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct ActivityCounts {
-    pub running: usize,
-    pub agents: usize,
-    pub tasks: usize,
-    pub workflows: usize,
-    pub monitors: usize,
-}
-
-pub fn counts(acts: &[Activity]) -> ActivityCounts {
-    let mut c = ActivityCounts::default();
-    for a in acts.iter().filter(|a| a.status == "running") {
-        c.running += 1;
-        match a.kind.as_str() {
-            "agent" => c.agents += 1,
-            "task" => c.tasks += 1,
-            "workflow" => c.workflows += 1,
-            "monitor" => c.monitors += 1,
-            _ => {}
-        }
-    }
-    c
-}
-
 fn snippet(s: &str, n: usize) -> String {
     let t = s.trim().replace('\n', " ");
     if t.chars().count() <= n {
@@ -1327,8 +1303,6 @@ mod tests {
         assert_eq!(acts[1].kind, "task");
         assert_eq!(acts[1].id, "bg9");
         assert_eq!(acts[1].status, "running");
-        let c = counts(&acts);
-        assert_eq!((c.running, c.tasks, c.agents), (1, 1, 0));
     }
 
     #[test]

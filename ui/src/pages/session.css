@@ -71,7 +71,6 @@
 }
 .bar-menu-btn:hover, .bar-menu-btn.open { background: var(--bg-strip); color: var(--text-hi); }
 .menu-btn-badge { font-size: 0.62rem; font-weight: 500; padding: 1px 5px; border: 1px solid var(--line-hi); color: var(--text-mid); }
-.menu-btn-badge.live { color: var(--live); border-color: var(--live); animation: pulse 1.6s ease-in-out infinite; }
 .menu-btn-badge.warn { color: var(--sig-gate); border-color: var(--sig-gate); }
 .bar-trailing { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; margin-left: 2px; border-left: 1px solid var(--line); flex: 0 0 auto; }
 .session-bar .stop-confirm { flex-wrap: wrap; }

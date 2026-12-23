@@ -868,17 +868,6 @@ impl SessionStore for CodexStore {
     fn activities(&self, repo: &Path, sid: &str, since: Option<f64>) -> Vec<Value> {
         self.subagent_activities(repo, sid, since)
     }
-    fn activity_counts(&self, repo: &Path, sid: Option<&str>, since: Option<f64>) -> Value {
-        let running = sid
-            .map(|s| {
-                self.subagent_activities(repo, s, since)
-                    .iter()
-                    .filter(|a| a["status"] == "running")
-                    .count()
-            })
-            .unwrap_or(0);
-        json!({ "running": running, "agents": running, "tasks": 0, "workflows": 0, "monitors": 0 })
-    }
     fn subagent(&self, _repo: &Path, sid: &str, agent_id: &str) -> Result<Vec<Value>> {
         // A Codex subagent is a thread of its own: its rollout, when it is
         // this session's.

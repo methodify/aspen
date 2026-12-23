@@ -5137,7 +5137,12 @@ async fn get_workflow(State(s): S, Path((name, run)): Path<(String, String)>) ->
 /// every up peer's, each item tagged `agent` (full address) and `node`.
 async fn get_fleet_activities(State(s): S) -> impl IntoResponse {
     let me = s.node.inner.mesh().map(|m| m.identity.node.clone());
-    let mut out: Vec<Value> = aspen_node::node::fleet_activities(&s.node.inner);
+    let mut out: Vec<Value> = {
+        let inner = s.node.inner.clone();
+        tokio::task::spawn_blocking(move || aspen_node::node::fleet_activities(&inner))
+            .await
+            .unwrap_or_default()
+    };
     for v in out.iter_mut() {
         v["node"] = json!(me);
     }

@@ -33,15 +33,22 @@ re-parsing a large file, and a live session's ledger is always as fresh
 as its last write. **The stale rule**: an activity still "running" that
 started before the current process was spawned (`agents.last_spawned_at`)
 is marked `unknown` — the harness that owned it is gone and its
-notification will never come. Counts (`running`, `agents`, `tasks`,
+notification will never come. **A shell command runs only while its
+process does**: Claude reports a command's end at the next turn, and
+sometimes never, so a command with no matching process under the agent
+reads `ended`. When the node can't read the processes, the ledger stands.
+`node::background` applies both rules, and every list, count, notice, and
+"start idle agents again" uses it; the node looks again every minute while
+an idle agent has a command running. Counts (`running`, `agents`, `tasks`,
 `workflows`, `monitors`) ride the agent JSON and the roster as
 `activities`, for live sessions only.
 
 ## 3. Surfaces
 
-- **Signal**: a Now card shows an activity chip (`2 agents · 1 task`)
-  while anything runs; the session bar's ⋯ button carries a pulsing
-  `N bg` badge (SESSION_BAR.md); and the rail's pinned/recent rows show
+- **Signal**: the status line above the message box says it after the
+  agent's state (`idle · 1 command running`), and a click opens the drawer;
+  the agent's header doesn't repeat it. A Now card has the same words
+  (`background.ts`: commands, subagents, workflows, monitors). The rail's pinned/recent rows show
   a green pip beside the name while anything runs (v0.31.3) — separate
   from the presence bars, which say whether the agent is in a turn. A
   **red pip** (v0.34.1) means the session is waiting on the operator: a

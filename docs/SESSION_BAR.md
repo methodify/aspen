@@ -9,7 +9,7 @@ palette registry) and `ui/src/pages/Board.tsx` (what a pane hands in).
 ## 1. One row
 
 ```
-page:  ● @arch@plank@lt-bryon-wsl [CLAUDE] "board triage"  ~/src/hub · #12      ctx ▓▓▓▓░░ 62%  opus-5   ⏸ ⎇ ■  ⋯ 2 bg
+page:  ● @arch@plank@lt-bryon-wsl [CLAUDE] "board triage"  ~/src/hub · #12      ctx ▓▓▓▓░░ 62%   ⏸ ⎇ ■  ⋯
 pane:  1 ● @arch@plank@lt-bryon-wsl [CLAUDE] [needs you] [⇄ @pdt]    ctx 48%  ⎇ ■  ⋯ │ ⇄ ↗ ⤢ ⇅ ⫿ ⫽ ×
 phone: ● @arch@plank…                                  5%  ⎇ ■  ⋯
 ```
@@ -30,15 +30,14 @@ Left to right:
   (needs you, bcast, paired) sit here instead.
 - Transient notes (reloaded, model changed, an error) in the middle.
 - **Readouts**: the context meter (bar + % on the page; % only in a
-  compact pane and on a phone; click for the breakdown) and the **model
-  in use** as text (hidden in compact panes and on phones — it is then
-  in the ⋯ menu's head and the harness chip's tooltip).
+  compact pane and on a phone; click for the breakdown). The model reads
+  under the message box, where it changes; only a subagent's view, which
+  has no message box, names it in the head.
 - **Verbs**, icons with tooltips, three slots: ⏸ interrupt (only while
   busy; also `i`), ⎇ branch (opens the branch card beside the bar — move the name
   or start a new agent, nothing acts unseen; also `/branch`, `/fork`,
   `/branch <name>`; PROPOSALS-2026-09-J.md §4.2), ■ stop (confirm in place; also `x`).
-- **⋯**, the session menu, with badges for what it folds away: a
-  pulsing `N bg` while activities run, `↑` when a plugin update is
+- **⋯**, the session menu, with badges for what it folds away: `↑` when a plugin update is
   available, `mcp N` in red when servers are down or need auth.
 - In a pane, after a hairline: the pane's **layout buttons** (pair ⇄,
   open as a page ↗, zoom ⤢, change contents ⇅, split ⫿ ⫽, close ×). The
@@ -101,7 +100,7 @@ ships as a menu row in one of the three groups and a `SessionCommand`; it
 never becomes a new button. A *readout* of state can sit where you read
 it and open its own surface: the composer carries the model and effort
 (opens the setup in ⋯) and the repo (opens Files). The head shows the
-name over `runtime · node · model`, and its verbs (⏸ while busy, branch,
+name over `runtime · node`, and its verbs (⏸ while busy, branch,
 stop, ⋯); ⏸ is the only interrupt. On the desk, pair and move to the
 bench are in the pane's ⋯; the head keeps zoom, split and close (Layout
 only). Promotion to the bar needs a demotion, and the bar is

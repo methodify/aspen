@@ -525,9 +525,6 @@ impl SessionStore for AcpStore {
     fn activities(&self, _repo: &Path, _sid: &str, _since: Option<f64>) -> Vec<Value> {
         Vec::new()
     }
-    fn activity_counts(&self, _repo: &Path, _sid: Option<&str>, _since: Option<f64>) -> Value {
-        json!({ "running": 0, "agents": 0, "tasks": 0, "workflows": 0, "monitors": 0 })
-    }
     fn subagent(&self, _repo: &Path, _sid: &str, agent_id: &str) -> Result<Vec<Value>> {
         anyhow::bail!("agy sessions keep no subagent transcripts ({agent_id})")
     }

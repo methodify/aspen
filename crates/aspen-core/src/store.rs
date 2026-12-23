@@ -149,7 +149,6 @@ pub trait SessionStore: Send + Sync {
     }
     /// The activity ledger (docs/ACTIVITY.md), settled before `since`.
     fn activities(&self, repo: &Path, session_id: &str, since: Option<f64>) -> Vec<Value>;
-    fn activity_counts(&self, repo: &Path, session_id: Option<&str>, since: Option<f64>) -> Value;
     /// A subagent's transcript, rehydrated.
     fn subagent(&self, repo: &Path, session_id: &str, agent_id: &str) -> Result<Vec<Value>>;
     /// One workflow run (PROPOSALS-2026-09-O §2.3): phases, agents,

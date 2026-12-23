@@ -897,12 +897,25 @@ fn occupied(s: &ManagedSession) -> Option<String> {
 }
 
 /// Whether an agent has background work, read from its transcript now: the
-/// counts kept at the last turn's end can be moments behind. A restart
-/// stops that work, so whatever is listed as running counts, a shell
-/// command included, and so does a reading that failed.
+/// counts kept at the last turn's end can be moments behind. A reading
+/// that failed counts as work, and so does a shell the runtime started for
+/// a command and still runs, whether or not the ledger knows the command:
+/// a restart would stop it.
 async fn working_behind(inner: &Arc<NodeInner>, s: &ManagedSession) -> bool {
     let (_, counts) = crate::node::derive_activity(inner, s).await;
-    has_work(&counts)
+    if has_work(&counts) {
+        return true;
+    }
+    let Some(pid) = s.handle.pid() else {
+        return false;
+    };
+    tokio::task::spawn_blocking(move || {
+        crate::procs::descendants(pid)
+            .iter()
+            .any(|p| p.cmdline.contains("shell-snapshots"))
+    })
+    .await
+    .unwrap_or(true)
 }
 
 fn has_work(counts: &serde_json::Value) -> bool {

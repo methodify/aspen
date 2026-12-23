@@ -1,3 +1,4 @@
+import { backgroundLabel } from "./background";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GoalPip } from "./goalMark";
 import { scoped } from "./profiles";
@@ -343,7 +344,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
         <span className="col-name mono">@{bare}</span>
         {waiting.has(a.name) && <span className="rail-wait-pip" title="waiting on you: a permission prompt or question is open" aria-label="waiting on you" />}
         {(a.activities?.running ?? 0) > 0 && (
-          <span className="rail-activity-pip" title={`${a.activities!.running} background ${a.activities!.running === 1 ? "activity" : "activities"} running: subagents, tasks, workflows`} aria-label="background activity running" />
+          <span className="rail-activity-pip" title={backgroundLabel(a.activities)} aria-label="background activity running" />
         )}
         <GoalPip goal={a.summary?.goal} />
         {a.pending > 0 && (
@@ -412,7 +413,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
                     <BoardMeter bars={st.bars} label={describeStatus(st)} />
                     <span className={`col-name${st.presence === "off" ? " dim" : ""}`}>{b.name}</span>
                     {st.waiting > 0 && <span className="rail-wait-pip" title={`${st.waiting} agent${st.waiting === 1 ? "" : "s"} in this project waiting on you`} aria-label="an agent in this project is waiting on you" />}
-                    {st.activity > 0 && <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project running background work: subagents, tasks, or workflows`} aria-label="background activity in this project" />}
+                    {st.activity > 0 && <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project with work running in the background`} aria-label="background activity in this project" />}
                   </NavLink>
                   {open &&
                     st.members.map((a) => (

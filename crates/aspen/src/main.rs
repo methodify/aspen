@@ -807,6 +807,8 @@ async fn cli_main() -> Result<()> {
             // The watchdog: tells the operator of quiet agents, long tool
             // calls, retries and projects gone quiet (PROPOSALS-2026-12-G §G3).
             aspen_node::watchdog::spawn_loop(node.inner.clone());
+            // Commands that end while their agent is idle.
+            aspen_node::node::spawn_activity_loop(node.inner.clone());
             // The search index (PROPOSALS-2026-12-I §I1): built in the
             // background, then kept up as things change.
             aspen_node::index::spawn_loop(node.inner.clone());

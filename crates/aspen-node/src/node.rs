@@ -161,30 +161,144 @@ pub fn stop_agents_flag(data_dir: &std::path::Path) -> std::path::PathBuf {
     data_dir.join("stop-agents-on-exit")
 }
 
-/// The session's background work as its transcript says now: what is
-/// running (`kind:id` → label) and the counts the fleet views read.
-/// Reads the whole transcript, so off the runtime workers.
+/// An agent's background work, oldest first: its session's ledger
+/// (docs/ACTIVITY.md) with the operator's stops, and the commands whose
+/// process is gone, marked. Every list and count comes from here. Reads
+/// the transcript and the process list, so off the runtime workers.
+pub(crate) fn background(
+    inner: &NodeInner,
+    row: &crate::store::AgentRow,
+    procs: &crate::procs::Listing,
+) -> Vec<serde_json::Value> {
+    let Some(sid) = row.session_id.as_deref() else {
+        return Vec::new();
+    };
+    let live = inner.live(&row.name);
+    let since = live.as_ref().map(|s| s.spawned_at).or(row.last_spawned_at);
+    let mut acts = inner
+        .store_for(row.harness)
+        .activities(&row.repo, sid, since);
+    let Some(sess) = live else { return acts };
+    let stopped = sess.stopped_acts.lock().unwrap().clone();
+    for a in acts.iter_mut().filter(|a| a["status"] == "running") {
+        let at = ["id", "tool_use_id"]
+            .iter()
+            .find_map(|k| stopped.get(a[k].as_str().unwrap_or("")));
+        if let Some(at) = at {
+            a["status"] = serde_json::json!("stopped");
+            a["ended_at"] = serde_json::json!(iso_of(*at));
+            a["detail"]["stopped_by"] = serde_json::json!("operator");
+        }
+    }
+    let commands = acts
+        .iter()
+        .any(|a| a["kind"] == "task" && a["status"] == "running");
+    if commands {
+        let procs = sess.handle.pid().and_then(|p| procs.descendants(p));
+        crate::procs::end_gone_commands(&mut acts, procs.as_deref());
+    }
+    acts
+}
+
+/// How many of each kind are running, for the fleet views.
+fn counts_of(acts: &[serde_json::Value]) -> serde_json::Value {
+    let n = |kind: &str| {
+        acts.iter()
+            .filter(|a| a["status"] == "running" && (kind.is_empty() || a["kind"] == kind))
+            .count()
+    };
+    serde_json::json!({
+        "running": n(""), "agents": n("agent"), "tasks": n("task"),
+        "workflows": n("workflow"), "monitors": n("monitor"),
+    })
+}
+
+/// What a session runs in the background now (`kind:id` → label), and the
+/// counts; null counts when it can't be read.
 pub(crate) async fn derive_activity(
     inner: &Arc<NodeInner>,
     sess: &ManagedSession,
 ) -> (HashMap<String, String>, serde_json::Value) {
-    let sid = inner
-        .store
-        .agents()
-        .ok()
-        .and_then(|rows| rows.into_iter().find(|a| a.name == sess.name))
-        .and_then(|a| a.session_id);
-    let inner2 = inner.clone();
-    let harness = sess.harness;
-    let repo = sess.repo.clone();
-    let since = Some(sess.spawned_at);
+    let (inner, name) = (inner.clone(), sess.name.clone());
     tokio::task::spawn_blocking(move || {
-        let ids = crate::notify::running_ids(&inner2, harness, &repo, sid.as_deref(), since);
-        let counts = activity_counts(&inner2, harness, &repo, sid.as_deref(), since);
-        (ids, counts)
+        let rows = inner.store.agents().ok()?;
+        let acts = background(
+            &inner,
+            rows.iter().find(|a| a.name == name)?,
+            &Default::default(),
+        );
+        let running = acts
+            .iter()
+            .filter(|a| a["status"] == "running")
+            .map(|a| {
+                let t = |k: &str| a[k].as_str().unwrap_or("").to_owned();
+                (format!("{}:{}", t("kind"), t("id")), t("label"))
+            })
+            .collect();
+        Some((running, counts_of(&acts)))
     })
     .await
+    .ok()
+    .flatten()
     .unwrap_or_default()
+}
+
+/// Work out a session's background work again, keep the counts, and raise
+/// a notice for each piece that has ended since the last look.
+pub(crate) async fn refresh_activity(inner: &Arc<NodeInner>, sess: &ManagedSession) {
+    let (now_running, counts) = derive_activity(inner, sess).await;
+    if counts.is_null() {
+        return;
+    }
+    *sess.activity_counts.lock().unwrap() = counts;
+    let link = format!("/session/{}", sess.name);
+    let mut prev = sess.running_acts.lock().unwrap();
+    for (key, label) in prev.iter() {
+        if !now_running.contains_key(key) {
+            let kind = match key.split(':').next().unwrap_or("task") {
+                "task" => "command",
+                "agent" => "subagent",
+                k => k,
+            };
+            crate::notify::raise(
+                inner,
+                &sess.name,
+                "activity_settled",
+                &format!("{kind} settled for @{}", sess.name),
+                Some(label),
+                Some(&link),
+            );
+        }
+    }
+    *prev = now_running;
+}
+
+/// A command can end while its agent is idle, with no turn to tell: look
+/// again every minute at the sessions that have one running.
+pub fn spawn_activity_loop(inner: Arc<NodeInner>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let live: Vec<Arc<ManagedSession>> =
+                inner.sessions.lock().unwrap().values().cloned().collect();
+            for s in live {
+                let commands = s
+                    .running_acts
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .any(|k| k.starts_with("task:"));
+                if !commands || s.turn_state() == TurnState::Busy {
+                    continue;
+                }
+                let before = s.activity_counts.lock().unwrap().clone();
+                refresh_activity(&inner, &s).await;
+                if *s.activity_counts.lock().unwrap() != before {
+                    crate::federation::broadcast_roster(&inner);
+                }
+            }
+        }
+    });
 }
 
 /// Remove host binaries no running host uses, except this binary's copy.
@@ -725,6 +839,7 @@ fn pin_exposure_on_first_extra(inner: &Arc<NodeInner>) {
 /// Every running activity of every live session on this node, each tagged
 /// with its agent's local key — the node's half of `GET /api/activities`.
 pub fn fleet_activities(inner: &Arc<NodeInner>) -> Vec<serde_json::Value> {
+    let procs = crate::procs::Listing::default();
     let mut out = Vec::new();
     let Ok(rows) = inner.store.agents() else {
         return out;
@@ -733,14 +848,8 @@ pub fn fleet_activities(inner: &Arc<NodeInner>) -> Vec<serde_json::Value> {
         let Some(sess) = inner.live(&row.name) else {
             continue;
         };
-        let Some(sid) = row.session_id.as_deref() else {
-            continue;
-        };
         let prog = sess.task_progress.lock().unwrap().clone();
-        for mut v in inner
-            .store_for(row.harness)
-            .activities(&row.repo, sid, row.last_spawned_at)
-        {
+        for mut v in background(inner, &row, &procs) {
             if v.get("status").and_then(|s| s.as_str()) != Some("running") {
                 continue;
             }
@@ -812,20 +921,6 @@ pub fn usage_rows(
         }));
     }
     out
-}
-
-/// Running-activity counts for a live session (activity.rs), from the
-/// transcript on disk; cached by the file's size and mtime.
-pub fn activity_counts(
-    inner: &Arc<NodeInner>,
-    harness: Harness,
-    repo: &Path,
-    session_id: Option<&str>,
-    process_started: Option<f64>,
-) -> serde_json::Value {
-    inner
-        .store_for(harness)
-        .activity_counts(repo, session_id, process_started)
 }
 
 /// Every session on disk for a repo, across every harness this node runs,
@@ -4833,71 +4928,11 @@ impl Node {
     /// applied (a stopped row reads "stopped" until the harness says so).
     pub async fn activities(&self, name: &str) -> Result<Vec<serde_json::Value>> {
         let row = self.agent_row(name)?;
-        let Some(sid) = row.session_id.clone() else {
-            return Ok(Vec::new());
-        };
-        let st = self.inner.store_for(row.harness);
-        let (repo, since) = (row.repo.clone(), row.last_spawned_at);
-        let mut acts = tokio::task::spawn_blocking(move || st.activities(&repo, &sid, since))
-            .await
-            .unwrap_or_default();
-        if let Some(sess) = self.inner.live(name) {
-            let stopped = sess.stopped_acts.lock().unwrap().clone();
-            for a in acts.iter_mut() {
-                let id = a
-                    .get("id")
-                    .and_then(|i| i.as_str())
-                    .unwrap_or("")
-                    .to_owned();
-                let tu = a
-                    .get("tool_use_id")
-                    .and_then(|i| i.as_str())
-                    .unwrap_or("")
-                    .to_owned();
-                if let Some(at) = stopped.get(&id).or_else(|| stopped.get(&tu)) {
-                    if a.get("status").and_then(|s| s.as_str()) == Some("running") {
-                        a["status"] = serde_json::json!("stopped");
-                        a["ended_at"] = serde_json::json!(iso_of(*at));
-                        a["detail"]["stopped_by"] = serde_json::json!("operator");
-                    }
-                }
-            }
-        }
-        // Second source for a shell task's end (PROPOSALS-MCP.md §6.4):
-        // the process tree. A task still "running" by the ledger whose
-        // command no child process runs any more has ended — the harness
-        // may hold its notification (delivered at the next turn), or have
-        // recorded it in a shape we do not read. Say so rather than
-        // "running 2h".
-        if let Some(sess) = self.inner.live(name) {
-            if let Some(pid) = sess.handle.pid() {
-                let procs = tokio::task::spawn_blocking(move || crate::procs::descendants(pid))
-                    .await
-                    .unwrap_or_default();
-                for a in acts.iter_mut() {
-                    if a.get("kind").and_then(|k| k.as_str()) != Some("task")
-                        || a.get("status").and_then(|s| s.as_str()) != Some("running")
-                    {
-                        continue;
-                    }
-                    let Some(cmd) = a
-                        .get("detail")
-                        .and_then(|d| d.get("command"))
-                        .and_then(|c| c.as_str())
-                    else {
-                        continue;
-                    };
-                    let alive = procs
-                        .iter()
-                        .any(|p| crate::procs::matches_script(&p.cmdline, cmd));
-                    if !alive {
-                        a["status"] = serde_json::json!("ended");
-                        a["detail"]["note"] =
-                            serde_json::json!("process gone; the harness has not reported it yet");
-                    }
-                }
-            }
-        }
+        let inner = self.inner.clone();
+        let mut acts =
+            tokio::task::spawn_blocking(move || background(&inner, &row, &Default::default()))
+                .await
+                .unwrap_or_default();
         // A running workflow's live picture (PROPOSALS-2026-09-O §2.3): the
         // latest streamed progress, summarized onto its row.
         if let Some(sess) = self.inner.live(name) {
@@ -5031,13 +5066,20 @@ impl Node {
         let procs = tokio::task::spawn_blocking(move || crate::procs::descendants(pid))
             .await
             .unwrap_or_default();
+        // Parents come before their children, and what a command starts is
+        // that command's.
+        let mut owner: HashMap<u32, &serde_json::Value> = HashMap::new();
         let list: Vec<serde_json::Value> = procs
             .iter()
             .map(|p| {
-                let matched = acts.iter().find(|a| {
+                let own = acts.iter().find(|a| {
                     a.get("status").and_then(|s| s.as_str()) == Some("running")
                         && a.get("detail").and_then(|d| d.get("command")).and_then(|c| c.as_str()).is_some_and(|c| crate::procs::matches_script(&p.cmdline, c))
                 });
+                let matched = own.or_else(|| owner.get(&p.parent).copied());
+                if let Some(a) = matched {
+                    owner.insert(p.pid, a);
+                }
                 serde_json::json!({
                     "pid": p.pid, "parent": p.parent, "cmdline": p.cmdline, "age_secs": p.age_secs,
                     "activity": matched.map(|a| serde_json::json!({ "id": a.get("id"), "kind": a.get("kind"), "label": a.get("label") })),
@@ -5388,23 +5430,7 @@ async fn pump(
                         first.as_deref(),
                         Some(&link),
                     );
-                    let (now_running, counts) = derive_activity(&inner, &sess).await;
-                    *sess.activity_counts.lock().unwrap() = counts;
-                    let mut prev = sess.running_acts.lock().unwrap();
-                    for (key, label) in prev.iter() {
-                        if !now_running.contains_key(key) {
-                            let kind = key.split(':').next().unwrap_or("task");
-                            crate::notify::raise(
-                                &inner,
-                                &sess.name,
-                                "activity_settled",
-                                &format!("{kind} settled for @{}", sess.name),
-                                Some(label),
-                                Some(&link),
-                            );
-                        }
-                    }
-                    *prev = now_running;
+                    refresh_activity(&inner, &sess).await;
                 }
                 // The MCP picture at the boundary (PROPOSALS-MCP.md §6.2).
                 schedule_mcp_refresh(&inner, &sess, 300);
@@ -5500,20 +5526,9 @@ async fn pump(
                         let inner2 = inner.clone();
                         let sess2 = sess.clone();
                         tokio::spawn(async move {
-                            let sid = inner2
-                                .store
-                                .agents()
-                                .ok()
-                                .and_then(|rows| rows.into_iter().find(|a| a.name == sess2.name))
-                                .and_then(|a| a.session_id);
-                            let (harness, repo, since) =
-                                (sess2.harness, sess2.repo.clone(), Some(sess2.spawned_at));
-                            let counts = tokio::task::spawn_blocking(move || {
-                                activity_counts(&inner2, harness, &repo, sid.as_deref(), since)
-                            })
-                            .await;
-                            if let Ok(c) = counts {
-                                *sess2.activity_counts.lock().unwrap() = c;
+                            let (_, counts) = derive_activity(&inner2, &sess2).await;
+                            if !counts.is_null() {
+                                *sess2.activity_counts.lock().unwrap() = counts;
                             }
                         });
                     }
@@ -5610,25 +5625,7 @@ async fn pump(
                 let inner2 = inner.clone();
                 let sess2 = sess.clone();
                 tokio::spawn(async move {
-                    let (now_running, counts) = derive_activity(&inner2, &sess2).await;
-                    *sess2.activity_counts.lock().unwrap() = counts;
-                    let link = format!("/session/{}", sess2.name);
-                    let mut prev = sess2.running_acts.lock().unwrap();
-                    for (key, label) in prev.iter() {
-                        if !now_running.contains_key(key) {
-                            let kind = key.split(':').next().unwrap_or("task");
-                            crate::notify::raise(
-                                &inner2,
-                                &sess2.name,
-                                "activity_settled",
-                                &format!("{kind} settled for @{}", sess2.name),
-                                Some(label),
-                                Some(&link),
-                            );
-                        }
-                    }
-                    *prev = now_running;
-                    drop(prev);
+                    refresh_activity(&inner2, &sess2).await;
                     crate::federation::broadcast_roster(&inner2);
                 });
             }
