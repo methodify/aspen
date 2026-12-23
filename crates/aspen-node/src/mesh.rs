@@ -428,6 +428,7 @@ impl MeshFiles {
         if !self.remove_extra_mesh(mesh)? {
             bail!("this node is not in a mesh named '{mesh}'");
         }
+        crate::terms::forget(&self.data_dir, mesh);
         if let Some(mut id) = self.load_identity()? {
             id.remove_extra_cert(mesh);
             self.save_identity(&id)?;
@@ -515,6 +516,7 @@ impl MeshFiles {
             self.save_identity(&id)?;
         }
         std::fs::remove_file(self.mesh_path())?;
+        crate::terms::forget(&self.data_dir, &mesh.mesh);
         if has_root {
             std::fs::remove_file(self.root_path())?;
         }

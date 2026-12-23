@@ -20,6 +20,7 @@ mod login;
 mod meshops;
 mod relayhost;
 mod status;
+mod terms;
 mod tlsserve;
 mod update;
 
@@ -214,6 +215,16 @@ enum Command {
         /// node then runs no agents.
         #[arg(long, value_parser = ["project-home"])]
         service: Option<String>,
+        /// Accept the organization's terms without the question, for a
+        /// script: the version you read.
+        #[arg(long, value_name = "VERSION")]
+        accept_terms: Option<u64>,
+    },
+    /// What each organization may ask of this machine, and what you
+    /// accepted; `accept <org>` accepts new terms.
+    Terms {
+        #[command(subcommand)]
+        command: Option<TermsCommand>,
     },
     /// Mesh membership: identity, certification, peers.
     Mesh {
@@ -493,6 +504,18 @@ enum RolesCommand {
         node: String,
         #[arg(long)]
         off: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TermsCommand {
+    /// Read an organization's new terms and accept them for this machine.
+    Accept {
+        /// The organization, as `aspen terms` names it.
+        org: String,
+        /// Accept without the question, for a script: the version you read.
+        #[arg(long, value_name = "VERSION")]
+        serial: Option<u64>,
     },
 }
 
@@ -1147,6 +1170,7 @@ async fn cli_main() -> Result<()> {
             node,
             no_browser,
             service,
+            accept_terms,
         } => {
             let files = aspen_node::mesh::MeshFiles::new(&cli.data_dir);
             let summary = login::login(
@@ -1156,10 +1180,18 @@ async fn cli_main() -> Result<()> {
                 default_node_name,
                 !no_browser,
                 service.as_deref(),
+                accept_terms,
             )?;
             println!("{summary}");
             notify_daemon_reload(&cli.data_dir);
             Ok(())
+        }
+        Command::Terms { command } => {
+            let files = aspen_node::mesh::MeshFiles::new(&cli.data_dir);
+            match command {
+                None => terms::show(&files),
+                Some(TermsCommand::Accept { org, serial }) => terms::accept(&files, &org, serial),
+            }
         }
         Command::Mesh { command } => mesh_command(&cli.data_dir, command),
         Command::People { command } => people_command(&cli.data_dir, command),

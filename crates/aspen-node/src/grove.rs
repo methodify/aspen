@@ -13,6 +13,7 @@
 
 use crate::mesh::{MeshConfig, MeshFiles};
 use anyhow::{anyhow, bail, Context, Result};
+use aspen_wire::fleet::Accepted;
 use aspen_wire::identity::{JoinRequest, NodeCert, NodeIdentity, Signed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -49,9 +50,20 @@ pub struct Controller {
     /// The code behind `stopped`, so the console can word it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped_code: Option<String>,
+    /// Set when the controller answered `terms`: it renews no more until
+    /// this machine's owner accepts the organization's terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms_refused: Option<TermsRefused>,
     /// A development controller: its root key is a development one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev: bool,
+}
+
+/// The controller's refusal `terms`: its message, for a person, and when.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct TermsRefused {
+    pub message: String,
+    pub at: u64,
 }
 
 /// `GET <url>/.well-known/aspen-grove`.
@@ -71,6 +83,9 @@ pub struct WellKnown {
     pub relays: Vec<String>,
     #[serde(default)]
     pub dev: bool,
+    /// The organization's terms in force ([`crate::terms`]).
+    #[serde(default)]
+    pub terms: Option<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -117,6 +132,9 @@ pub struct Bundle {
     /// or was removed from in the last 7 days.
     #[serde(default)]
     pub roles: Vec<Signed>,
+    /// The organization's terms in force.
+    #[serde(default)]
+    pub terms: Option<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -322,15 +340,20 @@ fn body(
 
 /// `POST <api>/device/start`. `service` asks to join as a machine of the
 /// organization's (`project-home`), approved only by an administrator.
+/// `terms` are the ones this machine's owner accepted.
 pub fn device_start(
     api: &str,
     id: &NodeIdentity,
     org: &str,
     service: Option<&str>,
+    terms: Option<&Accepted>,
 ) -> Result<DeviceStart> {
     let mut fields = serde_json::Map::new();
     if let Some(s) = service {
         fields.insert("service".into(), json!(s));
+    }
+    if let Some(t) = terms {
+        fields.insert("terms".into(), json!(t));
     }
     let v = ask(api, "/device/start", id, org, fields)?;
     Ok(serde_json::from_value(v)?)
@@ -404,11 +427,28 @@ pub fn workspace_report(
 }
 
 /// `POST <api>/machine/report`: what this machine runs (`fleet.rs`). The
-/// answer brings the organization's terms and its fleet notice, which a
-/// node doesn't act on yet.
-pub fn machine_report(api: &str, id: &NodeIdentity, org: &str, report: Value) -> Result<()> {
+/// answer brings the documents in force: this reads the organization's terms
+/// and its issuer statements. A node doesn't act on the fleet notice yet.
+pub fn machine_report(
+    api: &str,
+    id: &NodeIdentity,
+    org: &str,
+    report: Value,
+) -> Result<ReportAnswer> {
     let fields = [("report".to_owned(), report)].into_iter().collect();
-    ask(api, "/machine/report", id, org, fields).map(|_| ())
+    let v = ask(api, "/machine/report", id, org, fields)?;
+    // A part this node can't read is left out: the report was taken.
+    Ok(ReportAnswer {
+        terms: serde_json::from_value(v["terms"].clone()).unwrap_or_default(),
+        issuers: serde_json::from_value(v["issuers"].clone()).unwrap_or_default(),
+    })
+}
+
+/// What the controller answers to a report.
+#[derive(Debug, Default)]
+pub struct ReportAnswer {
+    pub terms: Option<Signed>,
+    pub issuers: Vec<Signed>,
 }
 
 /// `POST <api>/roles`: the role lists of the projects this machine's
@@ -667,6 +707,16 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
         }
     }
     m.controller = Some(ctl);
+    if let Some(t) = &b.terms {
+        if let Err(e) = crate::terms::take(&files.data_dir, &org, &m.root_public, &m.issuers, t) {
+            tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring the organization's terms in the bundle: they don't verify");
+        }
+    }
+    if crate::terms::is_own(&cert.kind()) {
+        if let Err(e) = crate::terms::accept_own(&files.data_dir, &org, &m.root_public) {
+            tracing::warn!(mesh = %org, error = %e, "couldn't take the organization's terms");
+        }
+    }
     if as_primary {
         id.install_cert(cert)?;
         files.save_identity(&id)?;
@@ -725,7 +775,18 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
             continue;
         };
         let cert = mesh.cert_for(&cfg.mesh);
-        if !renewal_due(&ctl, cert.as_ref(), now) {
+        // Accepting the terms is what a refused renewal waited for.
+        let accepted = ctl.terms_refused.as_ref().is_some_and(|r| {
+            crate::terms::state(&dir, &cfg.mesh, &cfg.root_public)
+                .accepted
+                .is_some_and(|k| k.at >= r.at)
+        });
+        if accepted {
+            let mut ctl = ctl.clone();
+            ctl.terms_refused = None;
+            keep_controller(&mesh, &dir, &cfg.mesh, ctl);
+            retry_at().lock().unwrap().remove(&cfg.mesh);
+        } else if !renewal_due(&ctl, cert.as_ref(), now) {
             continue;
         }
         if retry_at()
@@ -764,6 +825,7 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 ctl.renewed_at = now;
                 ctl.renew_every = b.renew_every;
                 ctl.needs_sign_in = None;
+                ctl.terms_refused = None;
                 match install(&files, cert.clone(), &b, ctl) {
                     Ok(_) => {
                         mesh.take_renewed(&cert, &files);
@@ -807,19 +869,31 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                 }
                 let wait = match code.as_deref() {
                     Some("needs_sign_in") => ctl.renew_every.max(60),
+                    Some("terms") => 3600,
                     _ => r.and_then(|r| r.retry_after).unwrap_or(600),
                 };
                 retry_at()
                     .lock()
                     .unwrap()
                     .insert(cfg.mesh.clone(), now.saturating_add(wait));
-                if code.as_deref() == Some("needs_sign_in") {
+                if code.as_deref() == Some("terms") {
+                    let mut ctl = ctl.clone();
+                    ctl.terms_refused = Some(TermsRefused {
+                        message: text.clone(),
+                        at: now,
+                    });
+                    keep_controller(&mesh, &dir, &cfg.mesh, ctl);
+                    // Its answer brings the terms, if they didn't come yet.
+                    crate::fleet::report_soon(&cfg.mesh);
+                    let _ = inner.store.record_event(
+                        crate::servicing::NODE_AGENT,
+                        "terms_refused",
+                        json!({ "mesh": cfg.mesh, "message": text }),
+                    );
+                } else if code.as_deref() == Some("needs_sign_in") {
                     let mut ctl = ctl.clone();
                     ctl.needs_sign_in = Some(text.clone());
-                    if let Err(e) = save_controller(&files, &cfg.mesh, ctl.clone()) {
-                        tracing::warn!(error = %e, "couldn't record the controller's answer");
-                    }
-                    mesh.set_controller(&cfg.mesh, ctl);
+                    keep_controller(&mesh, &dir, &cfg.mesh, ctl);
                     let _ = inner.store.record_event(
                         crate::servicing::NODE_AGENT,
                         "needs_sign_in",
@@ -876,6 +950,7 @@ pub fn halt(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str, code: &st
     ctl.stopped = Some(text.clone());
     ctl.stopped_code = Some(code.to_owned());
     ctl.needs_sign_in = None;
+    ctl.terms_refused = None;
     retry_at().lock().unwrap().remove(org);
     if let Some(dir) = inner.data_dir.as_deref() {
         if let Err(e) = save_controller(&MeshFiles::new(dir), org, ctl.clone()) {
@@ -908,6 +983,19 @@ pub fn renew_soon(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str) {
     mesh.set_controller(org, ctl);
 }
 
+/// Change a membership's controller section, live and in its file.
+fn keep_controller(
+    mesh: &crate::federation::MeshState,
+    dir: &std::path::Path,
+    org: &str,
+    ctl: Controller,
+) {
+    if let Err(e) = save_controller(&MeshFiles::new(dir), org, ctl.clone()) {
+        tracing::warn!(error = %e, "couldn't record the controller's answer");
+    }
+    mesh.set_controller(org, ctl);
+}
+
 /// Write a membership's controller section back to its file.
 fn save_controller(files: &MeshFiles, mesh: &str, ctl: Controller) -> Result<()> {
     let _one = crate::mesh::files_lock();
@@ -935,6 +1023,7 @@ pub fn status_json(ctl: &Controller, cert: Option<&NodeCert>) -> Value {
         "needs_sign_in": ctl.needs_sign_in,
         "stopped": ctl.stopped,
         "stopped_code": ctl.stopped_code,
+        "terms_refused": ctl.terms_refused.as_ref().map(|r| &r.message),
         "dev": ctl.dev,
     })
 }
@@ -1053,6 +1142,7 @@ mod tests {
                 })
                 .unwrap(),
             ),
+            terms: None,
             roles: vec![iss
                 .sign_roles(&aspen_wire::identity::RoleList {
                     v: 1,

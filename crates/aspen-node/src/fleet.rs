@@ -4,8 +4,8 @@
 //!
 //! The report holds nothing about the work: no names of people, agents, or
 //! repos, no paths, and not what an update printed. How many agents run and
-//! when the node started belong to terms a node can't accept yet, so they
-//! aren't in it. The last report to each organization is kept as it was
+//! when the node started are in it only when the machine's owner accepted
+//! terms that ask for them (`terms.rs`). The last report to each organization is kept as it was
 //! sent (`fleet-reports.json`), and the console shows it.
 
 use std::collections::HashMap;
@@ -92,12 +92,12 @@ fn aspen_json(version: &str, auto: bool, state: &NodeState, last: Option<&Outcom
     })
 }
 
-fn runtime_json(r: &RuntimeStatus) -> Value {
+fn runtime_json(r: &RuntimeStatus, activity: bool) -> Value {
     if !r.installed {
         return json!({ "name": r.harness, "installed": false });
     }
     let last = r.run.as_ref().filter(|x| x.state != RunState::Running);
-    json!({
+    let mut v = json!({
         "name": r.harness,
         "installed": true,
         "version": r.version,
@@ -110,12 +110,17 @@ fn runtime_json(r: &RuntimeStatus) -> Value {
             "ended": x.state,
             "asked_by": asked_by(&x.by),
         })),
-    })
+    });
+    if activity {
+        v["running"] = json!(r.running);
+    }
+    v
 }
 
-/// The report as it would be sent now. The same for every organization
-/// until a node can accept terms, and keep a notice.
-pub fn report(inner: &NodeInner) -> Value {
+/// The report as it would be sent now to an organization, by the terms
+/// this machine's owner accepted for it.
+pub fn report(inner: &NodeInner, terms: &crate::terms::State) -> Value {
+    let (accepted, activity) = crate::terms::for_report(terms);
     let s = &inner.servicing;
     let auto = inner
         .data_dir
@@ -125,20 +130,24 @@ pub fn report(inner: &NodeInner) -> Value {
         .update
         .auto();
     let last = s.last_outcome.lock().unwrap().clone();
-    json!({
+    let mut v = json!({
         "v": 1,
         "os": s.inventory.os,
         "arch": s.inventory.arch,
         "from_image": from_image(inner),
         "aspen": aspen_json(&s.current, auto, &s.state(), last.as_ref()),
-        "runtimes": crate::runtimes::mine(inner).iter().map(runtime_json).collect::<Vec<_>>(),
-        "terms": null,
+        "runtimes": crate::runtimes::mine(inner).iter().map(|r| runtime_json(r, activity)).collect::<Vec<_>>(),
+        "terms": accepted,
         "fleet": null,
-    })
+    });
+    if activity {
+        v["started_at"] = json!(s.inventory.started_at as u64);
+    }
+    v
 }
 
-/// How the last update of Aspen and of each runtime ended: a change here is
-/// reported at once.
+/// How the last update of Aspen and of each runtime ended. A change here is
+/// reported at once, and so is a change of the accepted terms.
 fn endings(report: &Value) -> Vec<&Value> {
     let runtimes = report["runtimes"].as_array().into_iter().flatten();
     std::iter::once(&report["aspen"]["last"])
@@ -158,6 +167,7 @@ fn due(sent: Option<&Sent>, fresh: bool, now_report: &Value, now: u64) -> bool {
         || s.at > now
         || (s.report != *now_report
             && (age >= CHANGE_EVERY
+                || s.report["terms"] != now_report["terms"]
                 || endings(now_report)
                     .iter()
                     .any(|e| !endings(&s.report).contains(e))))
@@ -173,6 +183,11 @@ struct Track {
 fn tracks() -> &'static Mutex<HashMap<String, Track>> {
     static T: OnceLock<Mutex<HashMap<String, Track>>> = OnceLock::new();
     T.get_or_init(Default::default)
+}
+
+/// Report to `org` at the next tick, whatever was sent or refused before.
+pub fn report_soon(org: &str) {
+    tracks().lock().unwrap().remove(org);
 }
 
 /// How long to wait after a report that wasn't taken. A controller from
@@ -194,7 +209,13 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
     let orgs: Vec<_> = mesh
         .configs()
         .into_iter()
-        .filter_map(|c| Some((c.mesh, c.controller.filter(|x| x.stopped.is_none())?)))
+        .filter_map(|c| {
+            Some((
+                c.controller.filter(|x| x.stopped.is_none())?,
+                c.mesh,
+                c.root_public,
+            ))
+        })
         .collect();
     if orgs.is_empty() {
         return;
@@ -205,8 +226,8 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
         return;
     }
     let now = now_secs();
-    let current = report(inner);
-    for (org, ctl) in orgs {
+    for (ctl, org, root) in orgs {
+        let current = report(inner, &crate::terms::state(&dir, &org, &root));
         let (fresh, wait) = {
             let mut t = tracks().lock().unwrap();
             let t = t.entry(org.clone()).or_default();
@@ -222,7 +243,7 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
         .await
         .unwrap_or_else(|e| Err(anyhow!("report task failed: {e}")));
         match got {
-            Ok(()) => {
+            Ok(answer) => {
                 tracks()
                     .lock()
                     .unwrap()
@@ -233,6 +254,12 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
                     tracing::warn!(error = %format!("{e:#}"), "couldn't keep the report that was sent");
                 }
                 tracing::debug!(mesh = %org, "reported this machine's versions to the organization's controller");
+                if !answer.issuers.is_empty() {
+                    crate::federation::take_issuers_in(inner, &org, &answer.issuers);
+                }
+                if let Some(t) = &answer.terms {
+                    crate::terms::take_in(inner, &org, t);
+                }
             }
             Err(e) => {
                 let wait = wait_after(&e);
@@ -329,7 +356,7 @@ mod tests {
             version: None,
             agents: 4,
         });
-        let j = runtime_json(&r);
+        let j = runtime_json(&r, false);
         assert_eq!(j["older_running"], true);
         assert_eq!(j["last"]["ended"], "failed");
         assert_eq!(j["last"]["asked_by"], "person");
@@ -351,11 +378,13 @@ mod tests {
         for private in ["ana", "billing", "home", "agents", "secret"] {
             assert!(!text.contains(private), "{private} is in {text}");
         }
+        // Only when the accepted terms ask for them.
+        assert_eq!(runtime_json(&r, true)["running"][1]["agents"], 4);
         // Every agent on the installed version, and a runtime that isn't there.
-        assert_eq!(runtime_json(&status())["older_running"], false);
+        assert_eq!(runtime_json(&status(), false)["older_running"], false);
         r.installed = false;
         assert_eq!(
-            runtime_json(&r),
+            runtime_json(&r, false),
             json!({ "name": "claude", "installed": false })
         );
     }
@@ -380,6 +409,10 @@ mod tests {
         assert!(due(Some(&sent), false, &changed, at(CHANGE_EVERY)));
         changed["aspen"]["last"] = json!({ "at": 7, "ended": "updated" });
         assert!(due(Some(&sent), false, &changed, at(60)));
+        // So do terms that were accepted.
+        let mut accepted = base.clone();
+        accepted["terms"] = json!({ "serial": 3, "digest": "00" });
+        assert!(due(Some(&sent), false, &accepted, at(60)));
         // The clock was set back.
         assert!(due(Some(&sent), false, &base, 5));
     }

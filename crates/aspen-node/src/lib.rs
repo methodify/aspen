@@ -55,6 +55,7 @@ pub mod skilllib;
 pub mod skills;
 pub mod store;
 pub mod take;
+pub mod terms;
 pub mod tls;
 pub mod tools;
 pub mod topology;

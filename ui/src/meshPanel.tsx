@@ -23,6 +23,7 @@ import { usePoll } from "./hooks";
 import { useAppData } from "./App";
 import { ErrorBar, relTime } from "./components";
 import { safeDecode } from "./util";
+import { OpenTerms } from "./orgTerms";
 
 type Stage = "solo" | "enrolled" | "root" | "member";
 
@@ -211,6 +212,9 @@ export function AutostartChip({ node, self }: { node: string; self: boolean }) {
 /** The mesh certificate authority (TLS.md): what the root minted, what
  *  this node serves, and whether the computer this console is on trusts
  *  it — with the trust action when that computer is the node's own. */
+/** Whether a report holds what only accepted terms add to it. */
+const reportsActivity = (r: unknown) => typeof r === "object" && r !== null && "started_at" in r;
+
 /** Organizations this node joined with `aspen login` (proposals 2026-12-K):
  * when its certificate there ends, and whether the controller asks for a
  * sign-in. */
@@ -250,11 +254,27 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
                 To sign in again, run <code>aspen login {c.url}</code> on {node}. Work on {node} continues meanwhile.
               </span>
             )}
+            {(m.terms?.open || c.terms_refused) && !c.stopped && (
+              <>
+                <span className="chip mono" style={gate}>terms to accept</span>
+                <OpenTerms org={c.name || m.mesh} node={node} open={m.terms?.open ?? null} refused={c.terms_refused} />
+              </>
+            )}
+            {m.terms?.accepted && (
+              <details className="org-report">
+                <summary>the terms you accepted {relTime(m.terms.accepted.at)} ago</summary>
+                <ul>
+                  {m.terms.accepted.words.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             {m.report && (
               <details className="org-report">
                 <summary>what {c.name || m.mesh}'s administrators can see</summary>
                 <p>
-                  {node} tells the organization which versions of Aspen and the agent runtimes it has, its operating system, and how its updates ended. This is the last report, exactly as sent {relTime(m.report.at)} ago:
+                  {node} tells the organization which versions of Aspen and the agent runtimes it has, its operating system, and how its updates ended.{reportsActivity(m.report.report) ? " By the terms you accepted, also when Aspen started and how many agents run." : ""} This is the last report, exactly as sent {relTime(m.report.at)} ago:
                 </p>
                 <pre>{JSON.stringify(m.report.report, null, 2)}</pre>
               </details>

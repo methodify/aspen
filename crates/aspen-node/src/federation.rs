@@ -6522,21 +6522,28 @@ async fn relay_read_loop(
                 return Err(RelayRejected { reason, code }.into());
             }
             RelayFrame::Documents {
-                roles, revocations, ..
+                roles,
+                revocations,
+                terms,
+                ..
             } => {
                 let org = mesh.relay_mesh(relay_url);
-                let docs: Vec<_> = roles.iter().chain(revocations.as_ref()).collect();
-                if crate::grove::wants_statement(inner, &org, docs) {
+                let docs = || {
+                    let one = revocations.iter().chain(terms.iter());
+                    roles.iter().chain(one).collect::<Vec<_>>()
+                };
+                if crate::grove::wants_statement(inner, &org, docs()) {
                     // Reading the controller's statements can take seconds;
                     // the relay's other frames don't wait for it.
                     let inner = inner.clone();
                     tokio::spawn(async move {
-                        let docs: Vec<_> = roles.iter().chain(revocations.as_ref()).collect();
+                        let one = revocations.iter().chain(terms.iter());
+                        let docs: Vec<_> = roles.iter().chain(one).collect();
                         crate::grove::learn_issuers(&inner, &org, &docs).await;
-                        take_documents(&inner, &org, &roles, revocations.as_ref());
+                        take_documents(&inner, &org, &roles, revocations.as_ref(), terms.as_ref());
                     });
                 } else {
-                    take_documents(inner, &org, &roles, revocations.as_ref());
+                    take_documents(inner, &org, &roles, revocations.as_ref(), terms.as_ref());
                 }
             }
             RelayFrame::Mail { from, id, data } => {
@@ -6558,7 +6565,7 @@ async fn relay_read_loop(
     result
 }
 
-/// Role lists and a revocation notice an organization's relay pushed
+/// Role lists, a revocation notice, and terms an organization's relay pushed
 /// (w-5847), for that relay's mesh. Taken only when the mesh has a
 /// controller; each document is verified as a fetched one is. Returns how
 /// many lists and notices were new.
@@ -6567,6 +6574,7 @@ fn take_documents(
     org: &str,
     roles: &[aspen_wire::identity::Signed],
     notice: Option<&aspen_wire::identity::Signed>,
+    terms: Option<&aspen_wire::identity::Signed>,
 ) -> usize {
     let has_controller = inner.mesh().is_some_and(|m| {
         m.configs()
@@ -6595,6 +6603,9 @@ fn take_documents(
     }
     if !roles.is_empty() {
         n += take_roles_in(inner, org, roles);
+    }
+    if let Some(t) = terms {
+        crate::terms::take_in(inner, org, t);
     }
     n
 }

@@ -11,6 +11,9 @@
 //!     Certify the enrolling node. Prints an `aspen:cert:` blob that
 //!     `aspen mesh join` takes. `bare` leaves the statement out of the
 //!     certificate, so only a node that keeps the statement accepts it.
+//! issuer_rig terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]
+//!     Sign the organization's terms with a key that has the use `fleet`.
+//!     Prints the signed document as JSON.
 //! ```
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -91,7 +94,29 @@ fn main() -> Result<()> {
             let cert = iss.certify_v2(&req, kind, person, owner.as_deref(), 86400)?;
             println!("{}", to_blob("cert", &cert)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare]"),
+        Some("terms") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let pairs = args.get(3).ok_or_else(|| anyhow!("name=value,..."))?;
+            let t = aspen_wire::fleet::Terms {
+                v: 1,
+                org: f.org.clone(),
+                serial: args.get(2).ok_or_else(|| anyhow!("serial"))?.parse()?,
+                issued_at: now(),
+                terms: pairs
+                    .split(',')
+                    .filter_map(|p| p.split_once('='))
+                    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect(),
+                accept_by: args.get(4).and_then(|a| a.parse().ok()),
+                required: args.get(5).is_some_and(|a| a == "required"),
+                note: args.get(6).cloned().unwrap_or_default(),
+            };
+            let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            println!("{}", serde_json::to_string(&iss.sign_terms(&t)?)?);
+        }
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare] | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note]"),
     }
     Ok(())
 }

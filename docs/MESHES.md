@@ -405,15 +405,49 @@ machine. To read the last report exactly as it was sent, open **Mesh →
 Setup**, open **members & add a node**, and select **what <organization>'s
 administrators can see**. The node keeps it in `fleet-reports.json`.
 
-**The organization's terms and the fleet notice** (w-0ce4). Their formats are
-in `aspen_wire::fleet`: signed documents under `aspen-terms-v1` and
-`aspen-fleet-v1`, by an issuer key whose statement has the use `fleet`.
-`Terms` says what the organization asks of a machine (`updates`, `report`),
-and the sentences a person reads for each value come from `fleet::words`, so
-a machine and an administrator read the same text. `FleetNotice` names the
-lowest version of Aspen and of each runtime. A relay's documents carry both.
-A node doesn't accept terms or act on a notice yet; the design is in the
-aspen project's `proposals/2026-12-O-fleet-formats.md`.
+Under terms that say `report: activity`, a report also says when Aspen
+started (`started_at`) and how many agents run each version (`running`).
+
+**The organization's terms** (w-2916). An organization can say what it asks
+of a machine: `updates` is `ask` or `managed`, and `report` is `versions` or
+`activity`. The machine's owner accepts the terms before they hold, and what
+they accepted holds until they accept something else.
+
+- `aspen login` shows the terms and asks before it sends anything. In a
+  script, `--accept-terms <version>` answers the question. It's refused
+  when the terms have another version than the one you name.
+- When the terms change, **Now** and **Mesh → Setup** show what changes and
+  the command to run. To accept, run `aspen terms accept <org>` in a shell
+  on the machine. To read what you accepted, run `aspen terms`.
+- A console can't accept terms, and the API has no route for it: an
+  organization's controller can serve the console, and could then accept its
+  own terms.
+- A new version with the same terms, for example with another date or note,
+  needs no new yes.
+- An organization's own machine (a `service` or `workspace` certificate) has
+  no person to ask, so it takes the terms in force.
+- A release that doesn't know one of the terms can't accept them. It says to
+  update Aspen.
+
+When the controller refuses to renew with `terms`, the card says so, the node
+reports at once, and it tries again an hour later or as soon as you accept.
+The terms come with the well-known document, a bundle, the answer to a
+report, and the relay. Each is checked against the organization's root, and
+only one with a higher serial replaces the one held. The node keeps them in
+`terms/<org>.offered.json` and `terms/<org>.accepted.json`, and leaving the
+organization removes both.
+
+The formats are in `aspen_wire::fleet`, signed under `aspen-terms-v1` by an
+issuer key whose statement has the use `fleet`. The sentences a person reads
+come from `fleet::words`, so a machine and an administrator read the same
+text. To sign terms for a test, use `issuer_rig terms`
+(`crates/aspen-wire/examples/issuer_rig.rs`).
+
+**The fleet notice** (w-0ce4) names the lowest version of Aspen and of each
+runtime that an organization wants. Its format is `fleet::FleetNotice`, and a
+relay's documents carry it. A node doesn't act on one yet, also under
+`updates: managed`. The design is in the aspen project's
+`proposals/2026-12-O-fleet-formats.md`.
 
 A node has one name in every mesh. `--node <name>` names a node before it
 joins its first mesh; after that, the name is fixed.

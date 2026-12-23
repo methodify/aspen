@@ -1946,6 +1946,8 @@ export interface Needs {
   /** Organizations whose controller asks a node for a sign-in (`aspen login` again). */
   /** Organizations that ask this node for a sign-in, or say it is out of them (`stopped`: `removed`, `unknown_machine`, or `person_inactive`). */
   org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string; stopped?: string | null }[];
+  /** Organizations whose terms wait for the node's owner; `refused` is the controller's message when it stopped renewing until then. */
+  org_terms?: { node: string; mesh: string; name: string; terms: OrgTerms | null; refused: string | null }[];
   /** Trust-class actions done from a console, on any node (Part 2 §5.3). */
   trust?: Notice[];
   /** Work items assigned to you that aren't done (Part 2 §5.6). */
@@ -2083,6 +2085,25 @@ export interface MeshMembership {
   controller?: OrgController | null;
   /** What the node last told that controller about itself, exactly as sent (after 0.77.0). */
   report?: { at: number; report: unknown } | null;
+  /** The organization's terms on the node (after 0.77.0). Null when it has none. */
+  terms?: OrgTerms | null;
+}
+
+/** What an organization asks of a node, in the node's own words. Accepted only in a shell on the node. */
+export interface OrgTerms {
+  accepted: { serial: number; at: number; words: string[] } | null;
+  /** Terms that wait for the node's owner; `words` says only what changes. */
+  open: {
+    serial: number;
+    words: string[];
+    /** Terms the node's release doesn't know: update Aspen first. */
+    unknown: string[];
+    accept_by: number | null;
+    /** After `accept_by`, the organization stops renewing the node's certificate. */
+    required: boolean;
+    note: string;
+    command: string;
+  } | null;
 }
 
 /** An organization membership's controller (proposals 2026-12-K). */
@@ -2099,6 +2120,8 @@ export interface OrgController {
   stopped: string | null;
   /** Why: `removed`, `unknown_machine`, or `person_inactive`. */
   stopped_code?: string | null;
+  /** The controller renews no more until the node's owner accepts its terms. */
+  terms_refused?: string | null;
   dev: boolean;
 }
 

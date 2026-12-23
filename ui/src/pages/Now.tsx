@@ -57,6 +57,7 @@ import "./now.css";
 import { WatchLine } from "../watchMark";
 import { fmtElapsed, fmtTokens, meterMax } from "./sessionExtras";
 import { MentionField } from "../mentions";
+import { OpenTerms } from "../orgTerms";
 
 const FINISHED_WINDOW_S = 30 * 60;
 const LONG_IDLE_S = 2 * 60 * 60;
@@ -365,12 +366,13 @@ export default function Now() {
   const signins = needsPoll.data?.signin ?? [];
   const badUpdates = needsPoll.data?.runtimes ?? [];
   const orgSignIns = needsPoll.data?.org_sign_in ?? [];
+  const orgTerms = needsPoll.data?.org_terms ?? [];
   const trustOps = needsPoll.data?.trust ?? [];
   const myWork = needsPoll.data?.work ?? [];
   const people = usePeople();
   const requests = needsPoll.data?.requests ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + badUpdates.length + orgSignIns.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + badUpdates.length + orgSignIns.length + orgTerms.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -460,6 +462,16 @@ export default function Now() {
               </div>
             ),
           )}
+          {orgTerms.map((o) => (
+            <div key={`terms:${o.node}:${o.mesh}`} className="need-card">
+              <div className="mesh-row" style={{ flexWrap: "wrap" }}>
+                <span className="mono" style={{ color: "var(--text-hi)" }}>
+                  {o.terms?.accepted ? `${o.name} changes its terms for ${o.node}` : `${o.name} has terms for ${o.node}`}
+                </span>
+                <OpenTerms org={o.name} node={o.node} open={o.terms?.open ?? null} refused={o.refused} />
+              </div>
+            </div>
+          ))}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
           ))}

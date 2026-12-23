@@ -5,6 +5,8 @@
 use anyhow::{anyhow, bail, Result};
 use aspen_node::grove::{self, Controller, Poll};
 use aspen_node::mesh::MeshFiles;
+use aspen_node::terms;
+use aspen_wire::fleet::{Accepted, Terms};
 use aspen_wire::identity::NodeIdentity;
 
 /// Open a page in this machine's browser, when it has one. Failure is fine:
@@ -41,6 +43,7 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
         "too_many_waiting" => " Approve the machines that wait, or run aspen login again in 10 minutes.",
         "unknown_code" => " Run aspen login again.",
         "no_issuer" => " The controller can't sign certificates right now. Try again later.",
+        "terms" => " Run aspen login again to read them.",
         "bad_service" => " This controller doesn't take that kind of machine; it takes --service project-home.",
         _ => "",
     };
@@ -54,6 +57,7 @@ pub fn login(
     default_node: impl Fn() -> String,
     browser: bool,
     service: Option<&str>,
+    accept_terms: Option<u64>,
 ) -> Result<String> {
     let url = url.trim_end_matches('/');
     let wk = grove::patiently(|| grove::well_known(url))?;
@@ -71,11 +75,31 @@ pub fn login(
         println!("This is a development controller: it signs certificates with a development key. Use it only for testing.");
     }
 
-    if service.is_none() {
-        if let Some(w) = aspen_wire::fleet::words("report", "versions", &org_name) {
-            println!("{w}");
+    // What the organization asks of this machine, before anything is sent.
+    let root = &wk.root.public;
+    match &wk.terms {
+        Some(doc) => {
+            let now = aspen_node::mesh::now_secs();
+            let t = Terms::open(doc, &wk.org, root, &wk.issuers, now).map_err(|e| {
+                anyhow!("{org_name}'s terms don't verify, so this machine can't join: {e:#}")
+            })?;
+            let held = terms::state(&files.data_dir, &wk.org, root).in_effect();
+            crate::terms::at_login(
+                &t,
+                held.as_ref(),
+                &org_name,
+                service.is_some(),
+                accept_terms,
+            )?;
         }
+        None if service.is_none() => {
+            for w in Terms::default().words(&org_name) {
+                println!("{w}");
+            }
+        }
+        None => {}
     }
+    let accepted = wk.terms.as_ref().and_then(Accepted::of);
 
     // This node's identity: the same keys and name in every mesh.
     let id = match files.load_identity()? {
@@ -103,8 +127,9 @@ pub fn login(
         }
     };
 
-    let ds = grove::patiently(|| grove::device_start(&wk.api, &id, &wk.org, service))
-        .map_err(explain)?;
+    let ds =
+        grove::patiently(|| grove::device_start(&wk.api, &id, &wk.org, service, accepted.as_ref()))
+            .map_err(explain)?;
     let page = ds
         .verification_uri_complete
         .clone()
@@ -163,7 +188,15 @@ pub fn login(
         needs_sign_in: None,
         stopped: None,
         stopped_code: None,
+        terms_refused: None,
         dev: wk.dev,
     };
-    grove::install(files, cert, &bundle, ctl)
+    let summary = grove::install(files, cert, &bundle, ctl)?;
+    // The bundle may bring newer terms than the ones the owner read: those
+    // wait for them.
+    if let Some(doc) = &wk.terms {
+        terms::take(&files.data_dir, &wk.org, root, &wk.issuers, doc)?;
+        terms::accept(&files.data_dir, &wk.org, root, doc)?;
+    }
+    Ok(summary)
 }
