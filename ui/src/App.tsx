@@ -1,6 +1,7 @@
 import { backgroundLabel } from "./background";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GoalPip } from "./goalMark";
+import { MeasurePages } from "./measure";
 import { scoped } from "./profiles";
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
@@ -865,6 +866,7 @@ export default function App() {
     <AppDataContext.Provider value={data}>
       <HotkeysProvider>
         <NoticesProvider>
+        <MeasurePages />
         <GlobalHotkeys />
         <Palette />
         <Feedback />

@@ -340,6 +340,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/shutdown", NW),
     ("GET", "/settings", NR),
     ("GET", "/measurements", NR),
+    // A console's own timings, checked against the list (measure.rs).
+    ("POST", "/measure", ctl(MeshMember)),
     ("PUT", "/settings", NW),
     ("GET", "/update", NR),
     ("POST", "/update", NW),
@@ -445,6 +447,40 @@ pub fn route_need(method: &str, template: &str) -> Option<Need> {
         .iter()
         .find(|(rm, rp, _)| rm.eq_ignore_ascii_case(m) && *rp == template)
         .map(|(_, _, n)| *n)
+}
+
+/// The route that a call goes to, as `GET /agents/{name}/transcript`, from
+/// `GET /api/agents/ana/transcript?q=x`. A part that is spelled out wins
+/// over one that is a name.
+pub fn pattern_of(call: &str) -> Option<String> {
+    let (method, path) = call.split_once(' ')?;
+    let path = path.split(['?', '#']).next()?;
+    let parts: Vec<&str> = path
+        .strip_prefix("/api")
+        .unwrap_or(path)
+        .split('/')
+        .collect();
+    let fits = |template: &str| {
+        let mut names = 0;
+        let t: Vec<&str> = template.split('/').collect();
+        (t.len() == parts.len()
+            && t.iter().zip(&parts).all(|(t, p)| {
+                let name = t.starts_with('{');
+                names += usize::from(name);
+                if name {
+                    !p.is_empty()
+                } else {
+                    t == p
+                }
+            }))
+        .then_some(names)
+    };
+    ROUTES
+        .iter()
+        .filter(|(m, _, _)| *m == method)
+        .filter_map(|(m, t, _)| Some((fits(t)?, format!("{m} {t}"))))
+        .min()
+        .map(|(_, r)| r)
 }
 
 /// What a mesh op needs (the ops `serve_api_req` serves, and the transfer

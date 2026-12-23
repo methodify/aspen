@@ -153,6 +153,14 @@ impl Measure {
     }
 }
 
+const STATUSES: &[&str] = &[
+    "400", "401", "403", "404", "409", "410", "413", "422", "429", "500", "502", "503", "504",
+];
+/// The same, or no answer.
+const ENDS: &[&str] = &[
+    "none", "400", "401", "403", "404", "409", "410", "413", "422", "429", "500", "502", "503",
+    "504",
+];
 const MS: &[u64] = &[10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000];
 const SECS: &[u64] = &[1, 5, 30, 60, 300, 900, 3_600, 21_600, 86_400];
 const BYTES: &[u64] = &[1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000];
@@ -166,6 +174,114 @@ const BIG: &[u64] = &[
     5_000_000_000,
 ];
 const FEW: &[u64] = &[0, 1, 2, 5, 10, 20, 50];
+
+/// The console's pages.
+const PAGES: &[&str] = &[
+    "attach",
+    "changes",
+    "files",
+    "flow",
+    "history",
+    "mesh",
+    "mesh_health",
+    "mesh_machines",
+    "mesh_map",
+    "mesh_people",
+    "mesh_setup",
+    "now",
+    "plugins",
+    "preview",
+    "project",
+    "projects",
+    "search",
+    "session",
+    "subagent",
+    "usage",
+    "view",
+    "workflow",
+];
+
+/// What people and agents can use, where a page or a tool's name doesn't
+/// already say it.
+const FEATURES: &[&str] = &[
+    "agent_message",
+    "agent_move",
+    "agent_start",
+    "bookmark",
+    "branch",
+    "channel",
+    "decision",
+    "goal",
+    "linked_folder",
+    "mention_file",
+    "mention_name",
+    "mention_work",
+    "pin",
+    "plugin",
+    "project_file",
+    "project_memory",
+    "project_post",
+    "push",
+    "repo_copy",
+    "search",
+    "skill",
+    "template",
+    "upload",
+    "work_item",
+    "work_request",
+];
+
+/// The feature that a call to this route uses.
+pub fn feature_of_route(method: &str, template: &str) -> Option<&'static str> {
+    Some(match (method, template) {
+        ("POST", "/agents") => "agent_start",
+        ("POST", "/agents/{name}/move" | "/agents/{name}/move-repo" | "/agents/{name}/move-to") => {
+            "agent_move"
+        }
+        ("POST", "/agents/{name}/bookmarks/{id}/resume") => "bookmark",
+        ("POST", "/agents/{name}/branch") => "branch",
+        ("POST", "/channels") => "channel",
+        ("POST", "/boards/{id}/decisions") => "decision",
+        ("POST", "/boards/{id}/links") => "linked_folder",
+        ("POST", "/boards/{id}/pins") => "pin",
+        ("PUT", "/plugins/library/{marketplace}/{plugin}") => "plugin",
+        ("PUT", "/boards/{id}/files") => "project_file",
+        ("POST", "/boards/{id}/memory" | "/boards/{id}/memory/forget") => "project_memory",
+        ("POST", "/boards/{id}/post") => "project_post",
+        ("POST", "/push/subscribe") => "push",
+        ("POST", "/repos/export" | "/repos/import" | "/repos/transfers") => "repo_copy",
+        ("GET", "/search" | "/boards/{id}/search") => "search",
+        ("PUT", "/library/skills/{id}" | "/repo/skill") => "skill",
+        ("PUT", "/templates/{id}") | ("POST", "/templates/{id}/spawn") => "template",
+        ("POST", "/boards/{id}/files/upload") => "upload",
+        (
+            "POST",
+            "/boards/{id}/work"
+            | "/boards/{id}/work/import"
+            | "/boards/{id}/work/{wid}"
+            | "/boards/{id}/work/{wid}/accept"
+            | "/boards/{id}/work/{wid}/decline",
+        ) => "work_item",
+        ("POST", "/boards/{id}/work/request") => "work_request",
+        _ => return None,
+    })
+}
+
+/// The feature that a call to one of Aspen's tools uses.
+pub fn feature_of_tool(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "bus_send" => "agent_message",
+        "project_post" => "project_post",
+        "project_pin" => "pin",
+        "project_write" => "project_file",
+        "project_remember" | "project_forget" | "project_recall" => "project_memory",
+        "project_search" => "search",
+        "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
+        | "work_decline" => "work_item",
+        "work_request" => "work_request",
+        _ => return None,
+    })
+}
 
 const VIA: Label = Label::Of("via", &["direct", "relay"]);
 const AFTER: Label = Label::Of("after", &["first", "stop", "update", "unclean"]);
@@ -191,8 +307,8 @@ measures! {
         "How big are the answers? Which one grows with the size of a project or transcript?";
     API_ERROR = "api.error", Times, &[], [
         Label::Route,
-        Label::Of("status", &["400", "401", "403", "404", "409", "410", "413", "422", "429", "500", "502", "503", "504"])
-    ], "Which actions end in an error?";
+        Label::Of("status", STATUSES)
+    ], "Which calls end in an error?";
     API_LEFT = "api.left", Times, &[], [Label::Route],
         "Which calls did the caller give up on before the answer?";
     LINK_SENT = "link.sent", Bytes, BYTES, [Label::Message, VIA],
@@ -241,6 +357,45 @@ measures! {
         "Does the node's own memory grow over days? Read every 10 minutes.";
     STORE_SIZE = "store.size", Bytes, BIG, [],
         "How big is the node's database? Read every 10 minutes.";
+    PAGE_OPEN = "page.open", Times, &[], [Label::Of("page", PAGES)],
+        "Which pages of the console do people open?";
+    PAGE_TIME = "page.time", Milliseconds, MS, [
+        Label::Of("page", PAGES),
+        Label::Of("load", &["first", "later"])
+    ], "How long until a page of the console shows everything it asked for? `first` is the page that the console opened with, so it includes loading the console itself. A page that you leave or hide before then isn't counted. After 30 seconds it counts as above the highest range.";
+    CONSOLE_TIME = "console.time", Milliseconds, MS, [Label::Route, VIA],
+        "How long does the console wait for an answer, with the time on the network? Compare it with `api.time`, which is the node's part.";
+    CONSOLE_ERROR = "console.error", Times, &[], [
+        Label::Route,
+        Label::Of("status", ENDS)
+    ], "Which actions in the console end in an error? `none` means that no answer came. Reading a page isn't an action.";
+    FEATURE_USED = "feature.used", Times, &[], [
+        Label::Of("feature", FEATURES),
+        Label::Of("by", &["person", "agent"])
+    ], "Which features do people and agents use? Counts what worked. A page is in `page.open` instead, and a goal counts when it ends.";
+}
+
+/// What a console may send. Everything else is the node's own to record.
+static FROM_CONSOLE: &[&Measure] = &[
+    &PAGE_OPEN,
+    &PAGE_TIME,
+    &CONSOLE_TIME,
+    &CONSOLE_ERROR,
+    &FEATURE_USED,
+];
+
+/// At most this many figures in one call from a console.
+pub const CONSOLE_MAX: usize = 500;
+
+/// One figure from a console. A route comes as the path that was called;
+/// the node keeps only its pattern.
+#[derive(Debug, Deserialize)]
+pub struct Sent {
+    pub name: String,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub value: u64,
 }
 
 fn on_list(name: &str) -> Option<&'static Measure> {
@@ -413,6 +568,45 @@ impl Recorder {
     /// Seconds between two moments; a clock that went back counts as 0.
     pub fn since(&self, m: &'static Measure, labels: &[&str], from: f64) {
         self.add(m, labels, (now_epoch() - from).max(0.0) as u64);
+    }
+
+    /// A person or an agent used something. Nothing to record for None.
+    pub fn used(&self, feature: Option<&'static str>, by: &str) {
+        if let Some(f) = feature {
+            self.count(&FEATURE_USED, &[f, by]);
+        }
+    }
+
+    /// Figures from a console, each checked against the list. A name that
+    /// isn't a console's to send, for example from a newer console, is
+    /// skipped. How many were recorded.
+    pub fn from_console(&self, sent: &[Sent]) -> usize {
+        if !self.on() {
+            return 0;
+        }
+        let mut kept = 0;
+        for s in sent.iter().take(CONSOLE_MAX) {
+            let Some(m) = FROM_CONSOLE.iter().copied().find(|m| m.name == s.name) else {
+                continue;
+            };
+            if s.labels.len() != m.labels.len() {
+                continue;
+            }
+            let labels: Vec<String> = m
+                .labels
+                .iter()
+                .zip(&s.labels)
+                .map(|(l, v)| match l {
+                    Label::Route => crate::authz::pattern_of(v).unwrap_or_else(|| OTHER.into()),
+                    _ => v.clone(),
+                })
+                .collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            // Ten minutes is longer than anything a console waits for.
+            self.add(m, &labels, s.value.min(600_000));
+            kept += 1;
+        }
+        kept
     }
 
     fn add_at(&self, m: &'static Measure, labels: &[&str], v: u64, now: f64) {
@@ -942,6 +1136,60 @@ mod tests {
         assert_eq!(figure(&r, "link.sent", "roster|other").n, 1);
         let all = serde_json::to_string(&r.weeks(9)).unwrap();
         assert!(!all.contains("ana") && !all.contains("example"));
+    }
+
+    #[test]
+    fn a_console_sends_only_what_is_its_own_and_no_path_is_kept() {
+        let r = Recorder::new("1.0.0".into(), None);
+        let sent = |name: &str, labels: &[&str], value| Sent {
+            name: name.into(),
+            labels: labels.iter().map(|l| l.to_string()).collect(),
+            value,
+        };
+        let kept = r.from_console(&[
+            sent("page.open", &["session"], 0),
+            sent("page.time", &["ana's page", "first"], 40),
+            sent(
+                "console.time",
+                &["GET /api/agents/ana%40secret/transcript?q=x", "relay"],
+                u64::MAX,
+            ),
+            sent("console.error", &["POST /api/ana/secret", "none"], 0),
+            sent("feature.used", &["mention_work", "person"], 0),
+            // Not a console's to send, not on the list, and malformed.
+            sent("node.start", &["unclean"], 0),
+            sent("secret.name", &[], 0),
+            sent("page.open", &[], 0),
+        ]);
+        assert_eq!(kept, 5);
+        assert_eq!(figure(&r, "page.open", "session").n, 1);
+        assert_eq!(figure(&r, "page.time", "other|first").sum, 40);
+        let f = figure(&r, "console.time", "GET /agents/{name}/transcript|relay");
+        assert_eq!((f.n, f.sum), (1, 600_000));
+        assert_eq!(figure(&r, "console.error", "other|none").n, 1);
+        assert_eq!(figure(&r, "feature.used", "mention_work|person").n, 1);
+        let all = serde_json::to_string(&r.weeks(9)).unwrap();
+        assert!(!all.contains("ana") && !all.contains("secret"));
+        r.set_on(false);
+        assert_eq!(r.from_console(&[sent("page.open", &["now"], 0)]), 0);
+    }
+
+    #[test]
+    fn features_are_on_the_list_and_their_routes_exist() {
+        let mut routes = 0;
+        for (method, path, _) in crate::authz::ROUTES {
+            if let Some(f) = feature_of_route(method, path) {
+                assert!(FEATURES.contains(&f), "{f}");
+                routes += 1;
+            }
+        }
+        // Each route named in `feature_of_route`, so one that is renamed
+        // doesn't stop counting without a word.
+        assert_eq!(routes, 32);
+        for t in ["bus_send", "project_pin", "work_close", "project_recall"] {
+            assert!(FEATURES.contains(&feature_of_tool(t).unwrap()));
+            assert!(crate::authz::tool_need(t).is_some());
+        }
     }
 
     #[test]

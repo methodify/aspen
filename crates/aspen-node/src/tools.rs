@@ -405,13 +405,15 @@ impl aspen_core::ToolProvider for BusTools {
         ]
     }
     fn call(&self, name: &str, args: Value) -> std::result::Result<String, String> {
-        use crate::measure::{refusal, TOOL_REFUSED, TOOL_TIME};
+        use crate::measure::{feature_of_tool, refusal, TOOL_REFUSED, TOOL_TIME};
         let started = std::time::Instant::now();
         let r = self.run(name, args);
         let m = &self.inner.measure;
         m.time(&TOOL_TIME, &[name], started.elapsed());
         if let Err(e) = &r {
             m.count(&TOOL_REFUSED, &[name, refusal(e)]);
+        } else {
+            m.used(feature_of_tool(name), "agent");
         }
         r
     }

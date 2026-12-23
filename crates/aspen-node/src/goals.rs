@@ -38,6 +38,7 @@ pub async fn refresh(inner: &Arc<NodeInner>, sessions: &[Arc<ManagedSession>]) {
         changed = true;
         let t = crate::store::now_epoch();
         if let Some((title, body)) = ended_notice(&s.name, before.as_ref(), now.as_ref(), t) {
+            inner.measure.used(Some("goal"), "person");
             crate::notify::raise(
                 inner,
                 &s.name,

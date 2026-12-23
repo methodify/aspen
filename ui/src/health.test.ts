@@ -47,6 +47,18 @@ describe("health", () => {
     expect(pairs(mesh(weeks.slice(1)), "update")).toEqual([]);
   });
 
+  it("says a page and an action without an answer in words, and an error only once", () => {
+    const span = (figures: Record<string, Record<string, Figure>>) => ({ figures, secs: 7 * DAY });
+    const errors = { "console.error": { "POST /agents|none": { n: 9 }, "POST /agents|409": { n: 9 } } };
+    const page = (v: number[], sum: number) => ({ "page.time": { "session|first": f(v, sum) } });
+    const list = changes([{ node: "mac", versions: null, now: span({ ...errors, ...page([0, 0, 30, 0], 15_000) }), then: span(page([30, 0, 0, 0], 150)) }]);
+    const all = new Map([...entries, ["page.time", { ...time, name: "page.time" }]]);
+    const said = list.map((c) => changeText(c, all)).map((t) => t.subject + t.code + t.rest);
+    expect(said).toHaveLength(2);
+    expect(said).toContain("The page “An agent” got slower as the first page of the console: 95% under 1 s. Before: under 10 ms.");
+    expect(said).toContain("The console got no answer to POST /agents 9 times in 7 days. Before: never in 7 days.");
+  });
+
   it("says what got slower", () => {
     const [p] = pairs(mesh([
       { week: "2026-W52", by_version: { "1.1.0": part(7, 9, slow) } },

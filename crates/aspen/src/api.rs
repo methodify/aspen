@@ -288,6 +288,7 @@ pub async fn serve(
         .route("/shutdown", post(post_shutdown))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/measurements", get(get_measurements))
+        .route("/measure", post(post_measure))
         .route("/mesh/measurements", get(get_mesh_measurements))
         .route("/mesh/report", get(get_mesh_report))
         .route(
@@ -1596,6 +1597,28 @@ async fn get_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl Into
     }
 }
 
+#[derive(Deserialize)]
+struct MeasureBody {
+    #[serde(default)]
+    items: Vec<aspen_node::measure::Sent>,
+}
+
+/// What a console timed and counted, for this node to keep. `on: false`
+/// tells it to stop sending.
+async fn post_measure(State(s): S, Json(b): Json<MeasureBody>) -> impl IntoResponse {
+    let max = aspen_node::measure::CONSOLE_MAX;
+    if b.items.len() > max {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("at most {max} items in one call"),
+        )
+        .into_response();
+    }
+    let m = &s.node.inner.measure;
+    let kept = m.from_console(&b.items);
+    Json(json!({ "on": m.on(), "kept": kept })).into_response()
+}
+
 /// Each machine's measurements: this node's, and every linked one's. A node
 /// that is slow to answer is named, and its answer is there the next time.
 async fn measured(s: &AppState, weeks: usize) -> Vec<Value> {
@@ -1937,7 +1960,9 @@ async fn measure_middleware(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use aspen_node::measure::{Recorder, API_ERROR, API_LEFT, API_SIZE, API_TIME};
+    use aspen_node::measure::{
+        feature_of_route, Recorder, API_ERROR, API_LEFT, API_SIZE, API_TIME,
+    };
     use axum::body::HttpBody;
     /// Dropped before the answer: the caller closed the connection.
     struct Waiting {
@@ -1976,6 +2001,8 @@ async fn measure_middleware(
     }
     if status.is_client_error() || status.is_server_error() {
         w.m.count(&API_ERROR, &[&w.route, status.as_str()]);
+    } else if let Some((method, path)) = w.route.split_once(' ') {
+        w.m.used(feature_of_route(method, path), "person");
     }
     res
 }

@@ -2370,6 +2370,7 @@ function noteServerDate(res: Response): void {
 /** The console-as-peer tunnel (tunnel.ts): when on, every request goes
  *  through the relay to the attached node instead of this origin. */
 import { tunnel } from "./tunnel";
+import { sendWith, timed, type Sent } from "./measure";
 /** Hosted console: a direct connection prefixes every request (connections.ts). */
 import { apiBase, connectionToken } from "./connections";
 
@@ -2400,9 +2401,25 @@ function finish<T>(status: number, statusText: string, text: string): T {
   return JSON.parse(text) as T;
 }
 
+/** An answer of any status, as text. */
+interface Answer {
+  status: number;
+  statusText: string;
+  text: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const linked = !tunnel.enabled || tunnel.state === "up";
+  const r = await timed(init?.method ?? "GET", path, linked, async () => {
+    const { via, ...value } = await answer(path, init);
+    return { via, status: value.status, value };
+  });
+  return finish<T>(r.status, r.statusText, r.text);
+}
+
+async function answer(path: string, init?: RequestInit): Promise<Answer & { via: "direct" | "relay" }> {
   if (tunnel.enabled) {
-    let r: { status: number; body?: string; body_b64?: string };
+    let r: { status: number; body?: string; body_b64?: string; direct?: boolean };
     try {
       const h: Record<string, string> = {};
       new Headers(init?.headers ?? {}).forEach((v, k) => {
@@ -2413,7 +2430,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       throw new ApiError(0, e instanceof Error ? e.message : "tunnel error");
     }
     const text = r.body ?? (r.body_b64 ? atob(r.body_b64) : "");
-    return finish<T>(r.status, "", text);
+    return { via: r.direct ? "direct" : "relay", status: r.status, statusText: "", text };
   }
   let res: Response;
   try {
@@ -2425,8 +2442,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new ApiError(0, e instanceof Error ? e.message : "network error");
   }
-  return finish<T>(res.status, res.statusText, await res.text());
+  return { via: "direct", status: res.status, statusText: res.statusText, text: await res.text() };
 }
+
+// `keepalive`: what a closing page sends still goes out.
+sendWith((items: Sent[]) =>
+  request<{ on: boolean }>("/api/measure", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ items }), keepalive: document.hidden }),
+);
 
 function post<T>(path: string, body?: unknown): Promise<T> {
   return request<T>(path, {

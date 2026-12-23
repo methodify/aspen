@@ -23,6 +23,7 @@ import { useAppData } from "./App";
 import { api, type Board, type WorkItem } from "./api";
 import { useProjectId } from "./agentRoutes";
 import { projectsOf } from "./boardOps";
+import { used } from "./measure";
 import {
   fileMention,
   filterMentions,
@@ -238,6 +239,7 @@ export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, T
   function pick(c: MentionCandidate | undefined) {
     const el = inner.current;
     if (!c || !el || !tok) return;
+    used(c.sigil === "%" ? "mention_work" : c.sigil === "^" ? "mention_file" : "mention_name");
     const caret = el.selectionStart ?? el.value.length;
     const after = el.value.slice(caret);
     const ins = `${c.insert ?? c.sigil + c.address}${after.startsWith(" ") ? "" : " "}`;

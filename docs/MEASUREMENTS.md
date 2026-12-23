@@ -12,13 +12,19 @@ This isn't the **Usage** page, which is about tokens and cost.
 - **No names, paths, or addresses.** A measurement can carry a label only from a fixed set, such as
   `direct` or `relay`, or a route's pattern: `GET /agents/{name}/transcript`, never the agent's name. A value
   outside the set is recorded as `other`. The text of an error or a message is never kept.
+- **What the console sends goes to its node.** A console times its pages and calls, and counts a few
+  things that a node can't see. Once a minute, and when you leave it, it sends them to the node it's
+  linked to, through a relay if that is the link. The node checks each name against the same list, and
+  keeps a route's pattern, never the path. The figures count toward the node's version of Aspen, even
+  when the console has another.
 - **Only what is on this page.** The list below is made from the list in the code, and a test fails
   when the two differ. The code can't record a name that isn't on the list.
 
 ## Turn it off
 
 Measuring is on by default. To turn it off, run `aspen config measure off` on the machine. A running
-node stops within a minute. What it recorded before stays until you delete it.
+node stops within a minute, and so do the consoles linked to it. After you turn it on again, a console
+starts when you reload it. What it recorded before stays until you delete it.
 
 ## See them in the console
 
@@ -30,6 +36,9 @@ notices.
 least a third, with at least 20 calls on both sides. It lists a count, such as dropped links, when it
 happened at least twice as often, or half as often, for each day, and at least 5 times more or fewer
 than the earlier rate gives. A count needs a day of figures on both sides.
+
+**Slowest** has the console's pages, its calls with the time on the network, and the node's part of
+each. **What is used** counts pages and features, and names the ones with no use recorded.
 
 ## Share a report
 
@@ -82,7 +91,7 @@ How big are the answers? Which one grows with the size of a project or transcrip
 
 ### `api.error`
 
-Which actions end in an error?
+Which calls end in an error?
 
 - **Keeps:** how many times.
 - **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
@@ -221,3 +230,42 @@ Does the node's own memory grow over days? Read every 10 minutes.
 How big is the node's database? Read every 10 minutes.
 
 - **Keeps:** how many, the total in bytes, and how many were in each range: up to 50 MB, 100 MB, 200 MB, 400 MB, 800 MB, 1.6 GB, 5 GB, and above.
+
+### `page.open`
+
+Which pages of the console do people open?
+
+- **Keeps:** how many times.
+- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `subagent`, `usage`, `view`, `workflow`.
+
+### `page.time`
+
+How long until a page of the console shows everything it asked for? `first` is the page that the console opened with, so it includes loading the console itself. A page that you leave or hide before then isn't counted. After 30 seconds it counts as above the highest range.
+
+- **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
+- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `subagent`, `usage`, `view`, `workflow`.
+- **By** `load`: `first`, `later`.
+
+### `console.time`
+
+How long does the console wait for an answer, with the time on the network? Compare it with `api.time`, which is the node's part.
+
+- **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+- **By** `via`: `direct`, `relay`.
+
+### `console.error`
+
+Which actions in the console end in an error? `none` means that no answer came. Reading a page isn't an action.
+
+- **Keeps:** how many times.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+- **By** `status`: `none`, `400`, `401`, `403`, `404`, `409`, `410`, `413`, `422`, `429`, `500`, `502`, `503`, `504`.
+
+### `feature.used`
+
+Which features do people and agents use? Counts what worked. A page is in `page.open` instead, and a goal counts when it ends.
+
+- **Keeps:** how many times.
+- **By** `feature`: `agent_message`, `agent_move`, `agent_start`, `bookmark`, `branch`, `channel`, `decision`, `goal`, `linked_folder`, `mention_file`, `mention_name`, `mention_work`, `pin`, `plugin`, `project_file`, `project_memory`, `project_post`, `push`, `repo_copy`, `search`, `skill`, `template`, `upload`, `work_item`, `work_request`.
+- **By** `by`: `person`, `agent`.

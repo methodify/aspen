@@ -6,7 +6,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { api, type Figure, type MeasureEntry, type MeshMeasurements } from "../api";
 import { ErrorBar } from "../components";
-import { changes, changeText, ENOUGH, fmtP95, fmtSpan, fmtValue, groupBy, linked, mean, p95, pairs, sumSpans, total, type Compare, type Pair, type Span } from "../health";
+import { changes, changeText, ENOUGH, FEATURES, fmtP95, fmtSpan, fmtValue, groupBy, linked, mean, p95, PAGES, pairs, saidTwice, sumSpans, timedName, total, type Compare, type Pair, type Span } from "../health";
 import { openFeedback } from "../feedback";
 import { usePoll } from "../hooks";
 import { Segmented, Tabs } from "../pageHead";
@@ -70,6 +70,7 @@ export default function MeshHealth() {
           <Slowest now={now} then={then} entries={entries} />
           <Carried now={now} then={then} />
           <Refused now={now} />
+          <Used now={now} then={then} />
         </>
       )}
     </div>
@@ -221,33 +222,39 @@ function Machines({ ps, by }: { ps: Pair[]; by: Compare }) {
   );
 }
 
-type Timed = "api.time" | "call.time" | "tool.time";
-const TIMED: Record<Timed, { head: string; note: string }> = {
-  "api.time": { head: "Route", note: "What the console asked for." },
+type Timed = "page.time" | "console.time" | "api.time" | "call.time" | "tool.time";
+/** `few`: how many it takes to be listed; people open a page less often than a console calls. */
+const TIMED: Record<Timed, { head: string; note: string; by?: number[]; few?: number; of?: string }> = {
+  "page.time": { head: "Page", note: "From opening a page until it showed everything it asked for.", by: [0, 1], few: 5, of: "visits" },
+  "console.time": { head: "Route", note: "What the console waited for, with the time on the network.", by: [0, 1] },
+  "api.time": { head: "Route", note: "The node's part of what the console waited for." },
   "call.time": { head: "Operation", note: "What one machine asked another for, with the time on the network." },
   "tool.time": { head: "Tool", note: "Aspen's own tools, as agents called them." },
 };
 
 function Slowest({ now, then, entries }: { now: Span; then: Span; entries: Map<string, MeasureEntry> }) {
-  const [name, setName] = useState<Timed>("api.time");
+  const [name, setName] = useState<Timed>("page.time");
+  const { head, note, by = [0], few = ENOUGH, of = "calls" } = TIMED[name];
   const e = entries.get(name);
-  const before = groupBy(then, name, [0]);
+  const before = groupBy(then, name, by);
   const sizes = groupBy(now, "api.size", [0]);
-  const rows = [...groupBy(now, name, [0])]
-    .filter(([, f]) => f.n >= ENOUGH)
+  const rows = [...groupBy(now, name, by)]
+    .filter(([, f]) => f.n >= few)
     .sort((a, b) => p95(b[1]) - p95(a[1]) || mean(b[1]) - mean(a[1]))
     .slice(0, ROWS);
   const avg = (f: Figure | undefined) => (f && f.n > 0 && e ? fmtValue(e.unit, mean(f)) : "—");
   return (
     <Card
       title="Slowest"
-      note={`${TIMED[name].note} Sorted by the time that 95% of calls stayed under. Anything called fewer than ${ENOUGH} times isn't listed.`}
+      note={`${note} Sorted by the time that 95% of ${of} stayed under. Anything with fewer than ${few} ${of} isn't listed.`}
       tools={
         <Tabs<Timed>
           label="What is timed"
           value={name}
           onChange={setName}
           items={[
+            { id: "page.time", label: "Pages" },
+            { id: "console.time", label: "Calls from the console" },
             { id: "api.time", label: "Answers to the console" },
             { id: "call.time", label: "Between machines" },
             { id: "tool.time", label: "Aspen's tools" },
@@ -256,16 +263,16 @@ function Slowest({ now, then, entries }: { now: Span; then: Span; entries: Map<s
       }
     >
       {rows.length === 0 ? (
-        <p className="health-empty">Nothing was called {ENOUGH} times yet.</p>
+        <p className="health-empty">Nothing has {few} {of} yet.</p>
       ) : (
         <div className="health-scroll">
           <table className="health-table">
             <thead>
               <tr>
-                <th>{TIMED[name].head}</th>
-                <th>95% of calls</th>
+                <th>{head}</th>
+                <th>95% of {of}</th>
                 <th>Average</th>
-                <th>Calls</th>
+                <th>{of === "calls" ? "Calls" : "Visits"}</th>
                 {name === "api.time" && <th>Average size</th>}
               </tr>
             </thead>
@@ -275,7 +282,7 @@ function Slowest({ now, then, entries }: { now: Span; then: Span; entries: Map<s
                 const sz = sizes.get(k);
                 return (
                   <tr key={k}>
-                    <th scope="row" className="mono">{k}</th>
+                    <th scope="row" className={name === "page.time" ? undefined : "mono"}>{timedName(name, k)}</th>
                     <Cell now={fmtP95(e, f)} was={fmtP95(e, b)} />
                     <Cell now={avg(f)} was={avg(b)} />
                     <Cell now={f.n.toLocaleString()} />
@@ -347,13 +354,14 @@ const FAILS: [string, string][] = [
   ["api.error", "Answer to the console"],
   ["call.failed", "Call between machines"],
   ["tool.refused", "Aspen's tool"],
+  ["console.error", "Action in the console"],
 ];
 
 function Refused({ now }: { now: Span }) {
   const rows = FAILS.flatMap(([name, kind]) =>
-    [...groupBy(now, name, [0, 1])].map(([k, f]) => {
+    [...groupBy(now, name, [0, 1])].filter(([k]) => !saidTwice(name, k)).map(([k, f]) => {
       const [what, why] = k.split("|");
-      return { kind, what, why: name === "api.error" ? `error ${why}` : why.replace(/_/g, " "), n: f.n };
+      return { kind, what, why: name === "api.error" ? `error ${why}` : name === "console.error" ? "no answer" : why.replace(/_/g, " "), n: f.n };
     }),
   )
     .sort((a, b) => b.n - a.n)
@@ -383,6 +391,65 @@ function Refused({ now }: { now: Span }) {
           </tbody>
         </table>
       </div>
+    </Card>
+  );
+}
+
+/** What people and agents use, and what has no use recorded. */
+function Used({ now, then }: { now: Span; then: Span }) {
+  const [what, setWhat] = useState<"feature.used" | "page.open">("feature.used");
+  const pages = what === "page.open";
+  const names = pages ? PAGES : FEATURES;
+  const all = groupBy(now, what, [0]);
+  const before = groupBy(then, what, [0]);
+  const by = groupBy(now, what, [0, 1]);
+  const rows = [...all].sort((a, b) => b[1].n - a[1].n);
+  const none = Object.keys(names).filter((k) => !all.has(k)).map((k) => names[k]);
+  return (
+    <Card
+      title="What is used"
+      note={pages ? "How often someone opened each page of the console." : "How often each feature worked for a person, or for an agent with Aspen's tools."}
+      tools={
+        <Tabs<typeof what>
+          label="What is counted"
+          value={what}
+          onChange={setWhat}
+          items={[
+            { id: "feature.used", label: "Features" },
+            { id: "page.open", label: "Pages" },
+          ]}
+        />
+      }
+    >
+      {rows.length === 0 ? (
+        <p className="health-empty">Nothing yet.</p>
+      ) : (
+        <>
+          <div className="health-scroll">
+            <table className="health-table">
+              <thead>
+                <tr>
+                  <th>{pages ? "Page" : "Feature"}</th>
+                  <th>Times</th>
+                  {!pages && <th>By people</th>}
+                  {!pages && <th>By agents</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([k, f]) => (
+                  <tr key={k}>
+                    <th scope="row">{names[k] ?? k}</th>
+                    <Cell now={f.n.toLocaleString()} was={before.get(k)?.n.toLocaleString()} />
+                    {!pages && <Cell now={(by.get(`${k}|person`)?.n ?? 0).toLocaleString()} />}
+                    {!pages && <Cell now={(by.get(`${k}|agent`)?.n ?? 0).toLocaleString()} />}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {none.length > 0 && <p className="health-note">No use recorded: {none.join(", ")}.</p>}
+        </>
+      )}
     </Card>
   );
 }

@@ -134,6 +134,8 @@ const TIMED: [string, number[]][] = [
   ["api.time", [0]],
   ["call.time", [0]],
   ["tool.time", [0]],
+  ["page.time", [0, 1]],
+  ["console.time", [0, 1]],
   ["bus.delivered", [0]],
   ["link.apart", []],
 ];
@@ -144,7 +146,36 @@ const COUNTED: [string, number[]][] = [
   ["api.left", [0]],
   ["call.failed", [0, 1]],
   ["tool.refused", [0, 1]],
+  ["console.error", [0, 1]],
 ];
+
+/** The node counts an answer with an error too, as `api.error`, so what the
+ *  console adds is the action that got no answer. */
+export const saidTwice = (name: string, what: string): boolean => name === "console.error" && !what.endsWith("|none");
+
+/** The console's pages, by their names on the list. */
+export const PAGES: Record<string, string> = {
+  now: "Now", flow: "Flow", session: "An agent", subagent: "A subagent", workflow: "A workflow", files: "An agent's files", changes: "An agent's changes",
+  view: "A file", project: "A project", projects: "Projects", mesh: "Mesh → List", mesh_map: "Mesh → Map", mesh_machines: "Mesh → Machines",
+  mesh_health: "Mesh → Health", mesh_people: "Mesh → People", mesh_setup: "Mesh → Setup", history: "History", search: "Search", plugins: "Plugins",
+  usage: "Usage", preview: "Preview", attach: "Connect",
+};
+/** The features, by their names on the list. */
+export const FEATURES: Record<string, string> = {
+  agent_message: "Messages between agents", agent_move: "Moving an agent", agent_start: "Starting an agent", bookmark: "Resuming a bookmark",
+  branch: "Going back in a conversation", channel: "Channels", decision: "Decisions", goal: "Goals", linked_folder: "Linked folders",
+  mention_file: "^ for a file", mention_name: "@ and # for a name", mention_work: "% for a work item", pin: "Pins", plugin: "Plugins",
+  project_file: "Writing a project file", project_memory: "Project memory", project_post: "Posts to a project", push: "Push notifications",
+  repo_copy: "Copying a repo", search: "Search", skill: "Skills", template: "Templates", upload: "Uploads", work_item: "Work items",
+  work_request: "Work for another project",
+};
+/** What a row of a timed measurement is, for people. */
+export function timedName(name: string, what: string): string {
+  const [a, b] = what.split("|");
+  if (name === "page.time") return `${PAGES[a] ?? a}${b === "first" ? ", as the console opens" : ""}`;
+  if (name === "console.time") return `${a}${b === "relay" ? " through a relay" : ""}`;
+  return a;
+}
 
 /** What changed on each node, worst first. A time counts as changed when
  *  the 95% figure moved to another range and the average moved by a third
@@ -170,6 +201,7 @@ export function changes(ps: Pair[]): Change[] {
       const a = groupBy(p.now, name, places);
       const b = groupBy(p.then, name, places);
       for (const what of new Set([...a.keys(), ...b.keys()])) {
+        if (saidTwice(name, what)) continue;
         const now = a.get(what) ?? { n: 0 };
         const then = b.get(what) ?? { n: 0 };
         // Half a time each, so that "never before" has a size too.
@@ -232,6 +264,8 @@ export function changeText(c: Change, entries: Map<string, MeasureEntry>): { sub
       "api.time": ["Answers to ", a, ` got ${c.kind}: ${time}`],
       "call.time": ["Calls to other machines for ", a, ` got ${c.kind}: ${time}`],
       "tool.time": ["The tool ", a, ` got ${c.kind}: ${time}`],
+      "page.time": [`The page “${PAGES[a] ?? a}” got ${c.kind}${b === "first" ? " as the first page of the console" : ""}: ${time}`, "", ""],
+      "console.time": ["The console's calls to ", a, `${b === "relay" ? " through a relay" : ""} got ${c.kind}: ${time}`],
       "bus.delivered": ["Messages with the urgency ", a, ` reach their agents ${c.kind === "slower" ? "later" : "sooner"}: ${time}`],
       "link.apart": [`Links come back ${c.kind === "slower" ? "later" : "sooner"} after a drop: ${time}`, "", ""],
     };
@@ -244,6 +278,7 @@ export function changeText(c: Change, entries: Map<string, MeasureEntry>): { sub
     "link.down": [`Links dropped ${counts}`, "", ""],
     "api.error": ["", a, ` ended with error ${b}, ${counts}`],
     "api.left": ["", a, ` had no answer before its caller left, ${counts}`],
+    "console.error": ["The console got no answer to ", a, ` ${counts}`],
     "call.failed": ["Calls to other machines for ", a, ` failed (${why}) ${counts}`],
     "tool.refused": ["The tool ", a, ` was refused (${why}) ${counts}`],
   };

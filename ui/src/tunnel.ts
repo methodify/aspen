@@ -348,6 +348,8 @@ interface HttpResult {
   content_type?: string;
   body?: string;
   body_b64?: string;
+  /** Set when the node answered without the relay. */
+  direct?: boolean;
 }
 
 type Sub = { onEvent: (ev: unknown) => void; onEnd: () => void };
@@ -1318,9 +1320,9 @@ export class Tunnel {
         } else {
           const ct = r.headers.get("content-type") ?? undefined;
           const texty = !ct || ct.startsWith("application/json") || ct.startsWith("text/");
-          if (texty) return { status: r.status, content_type: ct, body: await r.text() };
+          if (texty) return { status: r.status, content_type: ct, body: await r.text(), direct: true };
           const buf = new Uint8Array(await r.arrayBuffer());
-          return { status: r.status, content_type: ct, body_b64: b64e(buf) };
+          return { status: r.status, content_type: ct, body_b64: b64e(buf), direct: true };
         }
       } catch {
         // A network failure, not an HTTP status: the path is gone; the
