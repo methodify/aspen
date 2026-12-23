@@ -37,6 +37,19 @@ notification will never come. **A shell command runs only while its
 process does**: Claude reports a command's end at the next turn, and
 sometimes never, so a command with no matching process under the agent
 reads `ended`. When the node can't read the processes, the ledger stands.
+
+A process is matched to a command (`runs` in `procs.rs`) by the first of
+these that applies:
+
+1. **Its output file.** On Linux, a command's output goes to
+   `…/tasks/<id>.output`, and `<id>` is the command's.
+2. **Its text**, on the command line, when the process started when the
+   command did. Many commands start alike, and the same one runs again and
+   again, so the text alone isn't enough.
+3. **Its time.** Claude can also give a shell its command in a variable or
+   through its input, and the command line then doesn't show it. Such a
+   shell matches the command that was launched within 10 seconds of its
+   start.
 `node::background` applies both rules, and every list, count, notice, and
 "start idle agents again" uses it; the node looks again every minute while
 an idle agent has a command running. Counts (`running`, `agents`, `tasks`,
@@ -113,7 +126,8 @@ again from its resume and ended at its later notification.
 The composer's status line carries the running count (`1 monitor ·`)
 and opens the drawer; a row opens to status, runtime, script, purpose
 and output; **stop** terminates the process running the script (a child
-of the session's process matched by command line), after which the
+of the session's process, matched as described above; when only the time
+matches and another command could be meant, it refuses), after which the
 harness reports the task ended and the ledger settles it — until it
 does, the row reads `stopped (by you)`. Child processes no ledger row
 explains (a hook-launched monitor) are listed under "processes under

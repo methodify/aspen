@@ -5074,7 +5074,7 @@ impl Node {
             .map(|p| {
                 let own = acts.iter().find(|a| {
                     a.get("status").and_then(|s| s.as_str()) == Some("running")
-                        && a.get("detail").and_then(|d| d.get("command")).and_then(|c| c.as_str()).is_some_and(|c| crate::procs::matches_script(&p.cmdline, c))
+                        && crate::procs::runs(p, a).is_some()
                 });
                 let matched = own.or_else(|| owner.get(&p.parent).copied());
                 if let Some(a) = matched {
@@ -5133,16 +5133,12 @@ impl Node {
                         || a.get("tool_use_id").and_then(|i| i.as_str()) == Some(id)
                 })
                 .ok_or_else(|| anyhow!("no activity {id}"))?;
-            let script = act
-                .get("detail")
-                .and_then(|d| d.get("command"))
-                .and_then(|c| c.as_str())
-                .ok_or_else(|| anyhow!("that activity has no script to match a process by"))?;
-            procs
-                .iter()
-                .find(|p| crate::procs::matches_script(&p.cmdline, script))
+            if !act["detail"]["command"].is_string() {
+                return Err(anyhow!("that activity has no script to match a process by"));
+            }
+            crate::procs::process_of(&procs, act, sess.turn_state() == TurnState::Busy)
                 .cloned()
-                .ok_or_else(|| anyhow!("no running process under this session matches the script; it may have already ended"))?
+                .map_err(|e| anyhow!(e))?
         };
         let tpid = target.pid;
         tokio::task::spawn_blocking(move || crate::procs::terminate(tpid)).await??;

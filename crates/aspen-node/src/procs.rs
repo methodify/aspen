@@ -14,6 +14,13 @@ pub struct Proc {
     /// Seconds since the process started, when the platform says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub age_secs: Option<u64>,
+    /// When it started (epoch seconds), to a few seconds.
+    #[serde(skip)]
+    pub started: Option<f64>,
+    /// The id of the Claude command it runs for, from the file its output
+    /// goes to (`…/tasks/<id>.output`). Linux only.
+    #[serde(skip)]
+    pub command_id: Option<String>,
 }
 
 /// This machine's processes, read once, when first asked for: one listing
@@ -50,8 +57,29 @@ fn under(all: &[Proc], root: u32) -> Vec<Proc> {
     out
 }
 
-#[cfg(target_os = "linux")]
 fn list_all() -> Vec<Proc> {
+    // The ages are counted from when each platform reads its clock, which is
+    // near the end of a slow listing.
+    let mut v = read_all();
+    let now = crate::store::now_epoch();
+    for p in v.iter_mut() {
+        p.started = p.age_secs.map(|a| now - a as f64);
+    }
+    v
+}
+
+/// `b1x2y3` from `/tmp/…/tasks/b1x2y3.output`, where Claude sends a
+/// command's output.
+#[cfg(any(test, target_os = "linux"))]
+fn command_id_of(output: &str) -> Option<String> {
+    let file = output.trim_end_matches(" (deleted)");
+    let (dir, name) = file.rsplit_once('/')?;
+    let id = name.strip_suffix(".output")?;
+    (dir.ends_with("/tasks") && !id.is_empty()).then(|| id.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn read_all() -> Vec<Proc> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir("/proc") else {
         return out;
@@ -92,19 +120,26 @@ fn list_all() -> Vec<Proc> {
             (Some(u), Some(st)) => Some((u - st / hz).max(0.0) as u64),
             _ => None,
         };
+        let command_id = std::fs::read_link(e.path().join("fd/1"))
+            .ok()
+            .and_then(|f| command_id_of(&f.to_string_lossy()));
         out.push(Proc {
             pid,
             parent,
             cmdline,
             age_secs,
+            started: None,
+            command_id,
         });
     }
     out
 }
 
 #[cfg(windows)]
-fn list_all() -> Vec<Proc> {
-    let script = "Get-CimInstance Win32_Process | ForEach-Object { $age = if ($_.CreationDate) { [int]((Get-Date) - $_.CreationDate).TotalSeconds } else { -1 }; \"$($_.ProcessId)|$($_.ParentProcessId)|$age|$($_.CommandLine)\" }";
+fn read_all() -> Vec<Proc> {
+    // One line for each process: a command line can have line breaks of its
+    // own. UTF-8, or other characters than English ones come out changed.
+    let script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | ForEach-Object { $age = if ($_.CreationDate) { [int]((Get-Date) - $_.CreationDate).TotalSeconds } else { -1 }; \"$($_.ProcessId)|$($_.ParentProcessId)|$age|$($_.CommandLine -replace '[\\r\\n]+', ' ')\" }";
     let Ok(out) = aspen_core::quiet_command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
@@ -127,13 +162,15 @@ fn list_all() -> Vec<Proc> {
                 parent,
                 cmdline,
                 age_secs: (age >= 0).then_some(age as u64),
+                started: None,
+                command_id: None,
             })
         })
         .collect()
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn list_all() -> Vec<Proc> {
+fn read_all() -> Vec<Proc> {
     let Ok(out) = std::process::Command::new("ps") // quiet: not windows
         .args(["-axo", "pid=,ppid=,etime=,args="])
         .output()
@@ -153,6 +190,8 @@ fn list_all() -> Vec<Proc> {
                 parent,
                 cmdline,
                 age_secs: age,
+                started: None,
+                command_id: None,
             })
         })
         .collect()
@@ -174,24 +213,122 @@ fn secs_of(etime: &str) -> Option<u64> {
 }
 
 /// Mark the shell commands of a ledger whose process is gone as ended. The
-/// runtime reports a command's end at its next turn, and sometimes never
-///. `procs` is `None` when the
-/// processes can't be read: what the ledger says stands.
+/// runtime reports a command's end at its next turn, and sometimes never.
+/// `procs` is `None` when the processes can't be read: what the ledger says
+/// stands.
 pub fn end_gone_commands(acts: &mut [serde_json::Value], procs: Option<&[Proc]>) {
     let Some(procs) = procs else { return };
     for a in acts.iter_mut() {
-        if a["kind"] != "task" || a["status"] != "running" {
+        if a["kind"] != "task" || a["status"] != "running" || !a["detail"]["command"].is_string() {
             continue;
         }
-        let Some(cmd) = a["detail"]["command"].as_str() else {
-            continue;
-        };
-        if !procs.iter().any(|p| matches_script(&p.cmdline, cmd)) {
+        if !procs.iter().any(|p| runs(p, a).is_some()) {
             a["status"] = serde_json::json!("ended");
             a["detail"]["note"] =
                 serde_json::json!("its process is gone; the runtime hasn't reported the end");
         }
     }
+}
+
+/// What marks a Claude shell that doesn't show its command: it gets the
+/// command from a variable, or through its input.
+const HIDES_COMMAND: [&str; 2] = ["__CLAUDE_CC_COMMAND_TEXT", "__CLAUDE_MARK_PATH"];
+
+fn hides_command(cmdline: &str) -> bool {
+    HIDES_COMMAND.iter().any(|m| cmdline.contains(m))
+}
+
+/// Whether Claude started this shell for a command, whether or not the
+/// command shows. Its other shells read a snapshot of the person's shell.
+pub fn is_command_shell(cmdline: &str) -> bool {
+    cmdline.contains("shell-snapshots") || hides_command(cmdline)
+}
+
+/// How a process was recognized as the one a ledger's command runs in,
+/// the surest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Known {
+    /// Its output goes to the command's own file.
+    Output,
+    /// The command is on its command line.
+    Text,
+    /// Its times fit, and it doesn't show its command: another command
+    /// can look the same.
+    Time,
+}
+
+/// Whether the ledger's command `act` runs in process `p`, and how that is
+/// known. Commands often start alike (`cd …; S=…;`), and the same command
+/// runs again and again, so a like text alone proves little: the process
+/// must have started when the command did.
+pub fn runs(p: &Proc, act: &serde_json::Value) -> Option<Known> {
+    // Clocks are read to a second, and a listing can take a few.
+    const NEAR: f64 = 10.0;
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_owned();
+    let (id, call) = (text(&act["id"]), text(&act["tool_use_id"]));
+    if let Some(c) = &p.command_id {
+        if *c == id {
+            return Some(Known::Output);
+        }
+        // Until the launch is reported, a row has the call's id.
+        if act["kind"] == "task" && id != call {
+            return None;
+        }
+    }
+    let epoch = |v: &serde_json::Value| v.as_str().and_then(aspen_core::time::parse_iso);
+    let asked = epoch(&act["started_at"]);
+    let launched = epoch(&act["detail"]["launched_at"]);
+    if matches!((p.started, asked), (Some(s), Some(a)) if s < a - NEAR)
+        || matches!((p.started, launched), (Some(s), Some(l)) if s > l + NEAR)
+    {
+        return None;
+    }
+    let on_time = p.started.is_some() && asked.is_some() && launched.is_some();
+    let script = act["detail"]["command"].as_str().unwrap_or("");
+    if shows_script(&p.cmdline, script, on_time) {
+        return Some(Known::Text);
+    }
+    (on_time && act["kind"] == "task" && hides_command(&p.cmdline)).then_some(Known::Time)
+}
+
+/// The process to stop for the ledger's command `act`: the surest match,
+/// and the outermost of those. An error, never a guess, when only the times
+/// fit and it could be another command's: one of several that match, or,
+/// while the agent is `busy`, the one it runs now.
+pub fn process_of<'a>(
+    procs: &'a [Proc],
+    act: &serde_json::Value,
+    busy: bool,
+) -> Result<&'a Proc, String> {
+    let mut found: Vec<(Known, &Proc)> = procs
+        .iter()
+        .filter_map(|p| Some((runs(p, act)?, p)))
+        .collect();
+    found.sort_by_key(|(k, _)| *k);
+    let Some((known, first)) = found.first().copied() else {
+        return Err(
+            "no running process under this session matches the script; it may have already ended"
+                .into(),
+        );
+    };
+    // Inside the first: the same command's own processes.
+    let inside = |p: &Proc| {
+        let mut at = Some(p);
+        while let Some(q) = at {
+            if q.pid == first.pid {
+                return true;
+            }
+            at = procs.iter().find(|x| x.pid == q.parent);
+        }
+        false
+    };
+    if known == Known::Time && (busy || found.iter().any(|(_, p)| !inside(p))) {
+        return Err(
+            "its process can't be told from another command's; try again when the agent is idle, or ask the agent to stop it"
+                .into(),
+        );
+    }
+    Ok(first)
 }
 
 /// Terminate a process (and, on Unix, its own children): SIGTERM, then
@@ -241,27 +378,23 @@ pub fn terminate(pid: u32) -> std::io::Result<()> {
     }
 }
 
-/// A loose match between a ledger row's script and a process's command
-/// line: the script whole, or its first 60 characters. The ledger keeps a
-/// script on one line, and a shell wrapper (`bash -c '…'`) quotes it, so
-/// both are compared without line breaks, quotes, or escapes.
-pub fn matches_script(cmdline: &str, script: &str) -> bool {
-    let plain = |s: &str| {
-        s.replace(['\'', '"', '\\'], "")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+/// Whether a command line shows a ledger's script. The ledger keeps a
+/// script on one line, cut with `…` when it's long; a shell wrapper quotes
+/// it, and on Windows Claude can pass it in pieces. So both are compared
+/// without spaces, line breaks, quotes, and escapes. `start_is_enough`: the
+/// first 60 characters do, for a command line that was cut.
+fn shows_script(cmdline: &str, script: &str, start_is_enough: bool) -> bool {
+    let plain = |s: &str| -> String {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '\'' | '"' | '\\'))
+            .collect()
     };
-    let (cmdline, s) = (plain(cmdline), plain(script));
+    let (cmdline, s) = (plain(cmdline), plain(script.trim_end_matches('…')));
     if s.is_empty() {
         return false;
     }
-    if cmdline.contains(&s) {
-        return true;
-    }
-    // The first 60 chars, if distinctive.
     let head: String = s.chars().take(60).collect();
-    head.len() >= 12 && cmdline.contains(head.trim())
+    cmdline.contains(&s) || (start_is_enough && head.len() >= 12 && cmdline.contains(&head))
 }
 
 #[cfg(test)]
@@ -288,6 +421,8 @@ mod tests {
             parent: 1,
             cmdline: "/bin/bash -c eval 'sleep 170 && echo done'".into(),
             age_secs: None,
+            started: None,
+            command_id: None,
         }];
         let mut a = ledger();
         end_gone_commands(&mut a, Some(&procs));
@@ -309,10 +444,127 @@ mod tests {
     }
 
     #[test]
-    fn a_script_of_several_lines_matches_its_process() {
+    fn a_script_shows_through_quotes_line_breaks_and_pieces() {
         let run = "/bin/bash -c eval 'cd /tmp\necho '\\''long job'\\''\nsleep 170' < /dev/null";
-        assert!(matches_script(run, "cd /tmp echo 'long job' sleep 170"));
-        assert!(!matches_script(run, "cd /tmp echo 'other' sleep 170"));
-        assert!(!matches_script(run, ""));
+        assert!(shows_script(
+            run,
+            "cd /tmp echo 'long job' sleep 170",
+            false
+        ));
+        assert!(!shows_script(run, "cd /tmp echo 'other' sleep 170", false));
+        assert!(!shows_script(run, "", true));
+        // Windows: the script comes in pieces, each with a space around it.
+        let pieces =
+            r#"bash.exe -c "…" /usr/bin/bash " 'target/release/au " " ra.exe bow > \"$TEMP/x\"' ""#;
+        assert!(shows_script(
+            pieces,
+            "target/release/aura.exe bow > \"$TEMP/x\"",
+            false
+        ));
+        // The ledger's cut of a long script.
+        assert!(shows_script(
+            "sh -c 'make one two three'",
+            "make one tw…",
+            false
+        ));
+    }
+
+    const VARIABLE: &str = r#"/bin/bash -c \eval "\builtin unset -v __CLAUDE_CC_COMMAND_TEXT; ${__CLAUDE_CC_COMMAND_TEXT?}""#;
+    const T0: f64 = 1_797_998_280.0; // 2026-12-23T03:58:00Z
+
+    fn proc(pid: u32, parent: u32, cmdline: &str, after: f64, id: Option<&str>) -> Proc {
+        Proc {
+            pid,
+            parent,
+            cmdline: cmdline.into(),
+            age_secs: None,
+            started: Some(T0 + after),
+            command_id: id.map(str::to_owned),
+        }
+    }
+
+    /// A command asked for and launched at `at` (`03:58:00` is `T0`).
+    fn command(id: &str, at: &str, script: &str) -> serde_json::Value {
+        let at = format!("2026-12-23T{at}Z");
+        serde_json::json!({
+            "id": id, "tool_use_id": format!("toolu_{id}"), "kind": "task", "status": "running",
+            "started_at": at, "detail": { "command": script, "launched_at": at },
+        })
+    }
+
+    #[test]
+    fn commands_that_start_alike_are_told_apart() {
+        let start = "S=/tmp/claude-1000/-home-me-src-grove/5c5a5010-b726-42de-81ea-ea26904e74e7/scratchpad;";
+        let old = command("b1", "01:00:00", &format!("{start} make one"));
+        let new = command("b2", "03:58:00", &format!("{start} make two"));
+        let line = format!("/bin/bash -c source shell-snapshots/x && eval '{start} make two'");
+        // By the output file (Linux), and by the time and the text.
+        for id in [Some("b2"), None] {
+            let p = proc(9, 1, &line, 0.5, id);
+            assert_eq!(runs(&p, &old), None);
+            assert!(runs(&p, &new).is_some());
+        }
+        // The same command, run again: only the new run.
+        let again = command("b0", "01:00:00", &format!("{start} make two"));
+        assert_eq!(runs(&proc(9, 1, &line, 0.5, None), &again), None);
+    }
+
+    #[test]
+    fn a_command_kept_in_a_variable_is_known_by_its_output_or_its_time() {
+        assert!(is_command_shell(VARIABLE));
+        let a = command("b1", "03:58:00", "target/release/aura.exe bow");
+        assert_eq!(
+            runs(&proc(9, 1, VARIABLE, 0.0, Some("b1")), &a),
+            Some(Known::Output)
+        );
+        assert_eq!(runs(&proc(9, 1, VARIABLE, 0.0, Some("b7")), &a), None);
+        assert_eq!(
+            runs(&proc(9, 1, VARIABLE, 2.0, None), &a),
+            Some(Known::Time)
+        );
+        assert_eq!(runs(&proc(9, 1, VARIABLE, 90.0, None), &a), None);
+        // Another program that started then isn't the command.
+        assert_eq!(runs(&proc(9, 1, "node server.js", 0.0, None), &a), None);
+        assert_eq!(
+            command_id_of("/tmp/claude-1000/x/tasks/bb540y8zo.output (deleted)").as_deref(),
+            Some("bb540y8zo")
+        );
+        assert_eq!(command_id_of("/tmp/x/bb540y8zo.output"), None);
+    }
+
+    #[test]
+    fn a_stop_never_guesses_between_two_commands() {
+        let a = command("b1", "03:58:00", "make one");
+        let one = [
+            proc(9, 1, VARIABLE, 0.0, None),
+            proc(10, 9, VARIABLE, 0.0, None),
+        ];
+        assert_eq!(process_of(&one, &a, false).unwrap().pid, 9);
+        let two = [
+            proc(9, 1, VARIABLE, 0.0, None),
+            proc(11, 1, VARIABLE, 1.0, None),
+        ];
+        assert!(process_of(&two, &a, false).is_err());
+        let sure = [
+            proc(9, 1, VARIABLE, 0.0, None),
+            proc(11, 1, "sh -c 'make one'", 1.0, None),
+        ];
+        assert_eq!(process_of(&sure, &a, false).unwrap().pid, 11);
+        assert!(process_of(&[], &a, false).is_err());
+    }
+
+    /// From a real command line on Windows, cut short.
+    #[test]
+    fn a_command_sent_through_the_input_is_known_by_its_time() {
+        let shell = r#"bash.exe -c "(( BASH_VERSINFO[0] )) && \builtin printf . >> \"$__CLAUDE_MARK_PATH\" && IFS= \builtin read""#;
+        assert!(is_command_shell(shell));
+        let a = command("b1", "03:58:00", "target/release/aura.exe bow");
+        let procs = [proc(9, 1, shell, -1.0, None), proc(10, 9, shell, 0.0, None)];
+        assert_eq!(runs(&procs[0], &a), Some(Known::Time));
+        assert_eq!(process_of(&procs, &a, false).unwrap().pid, 9);
+        // The agent runs something now, and it could be that.
+        assert!(process_of(&procs, &a, true).is_err());
+        let old = command("b0", "03:00:00", "cargo build");
+        assert_eq!(runs(&procs[0], &old), None);
     }
 }

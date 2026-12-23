@@ -910,7 +910,7 @@ async fn working_behind(inner: &Arc<NodeInner>, s: &ManagedSession) -> bool {
     tokio::task::spawn_blocking(move || {
         crate::procs::descendants(pid)
             .iter()
-            .any(|p| p.cmdline.contains("shell-snapshots"))
+            .any(|p| crate::procs::is_command_shell(&p.cmdline))
     })
     .await
     .unwrap_or(true)

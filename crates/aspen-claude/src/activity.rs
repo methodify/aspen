@@ -421,9 +421,18 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
                         if let Some(a) = acts.iter_mut().find(|a| a.tool_use_id == tuid) {
                             match a.kind.as_str() {
                                 "agent" => {
-                                    if let Some(id) = find_after(&text, "agentId:") {
+                                    // A subagent this one waited for names its
+                                    // id too, after its answer; only the
+                                    // result's status tells it from a launch.
+                                    let waited =
+                                        v.pointer("/toolUseResult/status").and_then(|s| s.as_str())
+                                            == Some("completed");
+                                    let id = find_after(&text, "agentId:");
+                                    let launched = id.is_some() && !waited && !is_err;
+                                    if let Some(id) = id {
                                         a.id = id;
-                                    } else {
+                                    }
+                                    if !launched {
                                         // Synchronous: the result is the work.
                                         a.status = if is_err {
                                             "failed".into()
@@ -437,6 +446,10 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
                                 "task" => {
                                     if let Some(id) = find_after(&text, "background with ID:") {
                                         a.id = id;
+                                        // When its process started, for telling
+                                        // it from others (procs.rs).
+                                        a.detail["launched_at"] =
+                                            ts.clone().map(Value::String).unwrap_or(Value::Null);
                                     } else {
                                         a.status = if is_err {
                                             "failed".into()
@@ -1426,6 +1439,28 @@ mod tests {
         let acts = derive(more.into_iter(), None);
         assert_eq!(acts[0].status, "completed");
         assert_eq!(acts[0].ended_at.as_deref(), Some("2026-11-12T13:00:00Z"));
+    }
+
+    /// From a real transcript: the parent waited for this subagent, and its
+    /// result ends with its id, as a launch's does.
+    #[test]
+    fn a_subagent_waited_for_is_done_though_its_result_names_its_id() {
+        let lines = [
+            r#"{"type":"assistant","timestamp":"t1","message":{"content":[{"type":"tool_use","id":"tu1","name":"Agent","input":{"description":"Read a page","subagent_type":"web-fetch"}}]}}"#,
+            r#"{"type":"user","timestamp":"t2","toolUseResult":{"status":"completed","agentId":"acc27e1"},"message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":[{"type":"text","text":"The answer."},{"type":"text","text":"agentId: acc27e1 (use SendMessage with to: 'acc27e1' to continue this agent)"}]}]}}"#,
+            r#"{"type":"assistant","timestamp":"t3","message":{"content":[{"type":"tool_use","id":"tu2","name":"Agent","input":{"description":"In the background"}}]}}"#,
+            r#"{"type":"user","timestamp":"t4","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"bdd38f2"},"message":{"content":[{"type":"tool_result","tool_use_id":"tu2","content":"Async agent launched successfully. agentId: bdd38f2 (internal)"}]}}"#,
+        ];
+        let acts = derive(lines.iter().map(|s| s.to_string()), None);
+        assert_eq!(
+            (acts[0].id.as_str(), acts[0].status.as_str()),
+            ("acc27e1", "done")
+        );
+        assert_eq!(acts[0].ended_at.as_deref(), Some("t2"));
+        assert_eq!(
+            (acts[1].id.as_str(), acts[1].status.as_str()),
+            ("bdd38f2", "running")
+        );
     }
 
     #[test]
