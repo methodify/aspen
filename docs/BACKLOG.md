@@ -47,6 +47,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 - **Runtime versions and updates (w-bcbb, Proposal 2026-12-M):** Mesh → Machines has a table under the cards with the version of Claude, Codex, and agy on every machine, the newest known, and how many running agents are still on another version. **Update** runs the runtime's own updater on that machine and follows it to an ending: updated, already the newest, failed with its output, stopped after 10 minutes, or cut off by a restart. A bad ending is a card in **Needs you**, and every ending is in History. **Start idle agents again** moves idle agents to the installed version and never touches a busy one. **Update all** goes one machine at a time and stops at the first failure. Checked on Linux with a real update of each runtime. Not yet checked with a real update on macOS or Windows.
 - **History:** a peer's own events carry that node's name.
+- **Agents started again at once:** when an agent stopped and started again within a moment (a branch, a move, a quick stop and start), its old host could delete the new host's file. The next node start then didn't find the agent and started a second process on its conversation. A host now touches only its own file, and a new one waits for the old one to go.
 
 ## Shipped — 2026-12-22: console actions say what they changed; databases on their own disk (v0.74.0)
 

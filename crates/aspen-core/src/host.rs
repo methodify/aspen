@@ -124,6 +124,40 @@ fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// Whether the file at `path` was written by the host `reg` describes.
+fn is_ours(path: &Path, reg: &Registry) -> bool {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Registry>(&b).ok())
+        .is_some_and(|r| r.secret == reg.secret)
+}
+
+/// Wait for an agent's previous host to go, a few seconds at most. It
+/// writes how the agent ended and then removes its file, by name; a host
+/// from before v0.75.0 does so even when the file is the next host's, and
+/// then no node can find the agent again.
+async fn previous_gone(path: &Path) {
+    let read = || {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Registry>(&b).ok())
+    };
+    for i in 0..50 {
+        let Some(reg) = read() else { return };
+        // Asking about a process is slow on Windows: once a second.
+        if i % 10 == 0 {
+            let pid = reg.host_pid;
+            if !tokio::task::spawn_blocking(move || alive(pid))
+                .await
+                .unwrap_or(false)
+            {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 fn write_registry(path: &Path, reg: &Registry) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -504,7 +538,11 @@ async fn start(spec: HostSpec, secret: String) -> Result<(u16, Option<u32>, Run)
         };
         let mut reg = reg;
         reg.exited = Some(Exited { code, at: now() });
-        let _ = write_registry(&registry, &reg);
+        // Only while the file is this host's: the agent may have started
+        // again by now, and the file is then its new host's.
+        if is_ours(&registry, &reg) {
+            let _ = write_registry(&registry, &reg);
+        }
         if connected {
             // A node is here: wait (a little) for it to say it saw the exit.
             for _ in 0..150 {
@@ -515,7 +553,7 @@ async fn start(spec: HostSpec, secret: String) -> Result<(u16, Option<u32>, Run)
             }
         }
         // Seen: nothing left to tell. Unseen: the file tells the next node.
-        if shared.lock().unwrap().exit_seen {
+        if shared.lock().unwrap().exit_seen && is_ours(&registry, &reg) {
             let _ = std::fs::remove_file(&registry);
         }
     });
@@ -678,6 +716,7 @@ impl HostControl {
 /// Start a host for a runtime and connect to it. `exe` is the binary the
 /// host runs from (its own copy).
 pub async fn launch(exe: &Path, spec: &HostSpec) -> Result<HostConn> {
+    previous_gone(&spec.registry).await;
     let secret = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),

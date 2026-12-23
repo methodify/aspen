@@ -186,3 +186,29 @@ async fn a_wrong_secret_gets_nothing() {
         assert!(gone(pid, 2_000).await, "its runtime stops with it");
     }
 }
+
+/// Stopping an agent and starting it again at once: the first host, on its
+/// way out, must leave the second one's file alone. Without that file the
+/// next node can't find the agent, and starts a second process on its
+/// conversation.
+#[tokio::test]
+async fn a_host_on_its_way_out_leaves_the_next_ones_file() {
+    let t = tempfile::tempdir().unwrap();
+    let _stop = StopHost(t.path().to_path_buf());
+    for _ in 0..3 {
+        let mut a = host::launch(&exe(), &spec(t.path())).await.unwrap();
+        let first = registry(t.path()).host_pid;
+        a.control.kill();
+        // The node has seen the exit, and starts the agent again.
+        let _ = tokio::time::timeout(Duration::from_secs(10), &mut a.exit_rx).await;
+        let b = host::launch(&exe(), &spec(t.path())).await.unwrap();
+        let second = registry(t.path()).host_pid;
+        assert_ne!(first, second);
+        assert!(gone(first, 8000).await, "the first host is still there");
+        let reg = registry(t.path());
+        assert_eq!(reg.host_pid, second);
+        assert!(reg.exited.is_none());
+        b.control.kill();
+        assert!(gone(second, 10_000).await);
+    }
+}
