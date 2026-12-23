@@ -43,6 +43,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: background counts that keep up during a turn
+
+- **The count on an agent's row during a turn** (w-b535, 2026-12-22). The marks on Now, boards, and other agent lists could be wrong until a long turn ended: a command that started didn't show, and one that ended still did. The node now looks again every minute at an agent that is mid-turn. The notice that work has ended still comes when the turn ends. ACTIVITY.md §2.
+
 ## Shipped — 2026-12-22: state files that can't be damaged by two saves; background work that counts right; % and ^ in messages (v0.76.1)
 
 - **A node that didn't start on its `mesh.json`** (found by aspen-grove on Azure). Two saves at once wrote over each other, and the file ended with leftover text. Aspen now writes the files it keeps its own state in (the mesh, identity, settings, people, trust, and TLS files) to a temporary file and renames it over the old one, so a reader finds the old file or the new one. On Windows, a read at the moment of a save can fail, and the save itself could fail when it met another one: it asked Windows where the file was, and got the place of the file being replaced. It no longer asks.

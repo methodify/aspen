@@ -105,10 +105,14 @@ pub struct ManagedSession {
     /// Activities running at the last turn end (`kind:id` → label), so the
     /// next turn end can raise `activity_settled` for what is gone.
     pub running_acts: Mutex<HashMap<String, String>>,
-    /// Activity counts (ACTIVITY.md) as of the last turn boundary — the
+    /// Activity counts (ACTIVITY.md) as last read — at a turn's end, and
+    /// each minute while the agent is busy or has a command running. The
     /// fleet views read this instead of re-deriving the ledger from the
     /// transcript on every poll.
     pub activity_counts: Mutex<serde_json::Value>,
+    /// Held while the counts are read and kept, so that a slow reading
+    /// can't replace a later one.
+    activity_reading: tokio::sync::Mutex<()>,
     /// When the counts were last derived (epoch), to throttle mid-turn refreshes.
     pub activity_refreshed_at: Mutex<f64>,
     /// The MCP picture as last learned (PROPOSALS-MCP.md §3.2): at init,
@@ -243,14 +247,38 @@ pub(crate) async fn derive_activity(
     .unwrap_or_default()
 }
 
-/// Work out a session's background work again, keep the counts, and raise
-/// a notice for each piece that has ended since the last look.
-pub(crate) async fn refresh_activity(inner: &Arc<NodeInner>, sess: &ManagedSession) {
+/// Work out a session's background work again and keep the counts; tell the
+/// peers when they changed. Returns what runs now, or `None` when it can't
+/// be read. The caller holds `activity_reading`.
+async fn keep_counts(
+    inner: &Arc<NodeInner>,
+    sess: &ManagedSession,
+) -> Option<HashMap<String, String>> {
     let (now_running, counts) = derive_activity(inner, sess).await;
     if counts.is_null() {
-        return;
+        return None;
     }
-    *sess.activity_counts.lock().unwrap() = counts;
+    let before = std::mem::replace(&mut *sess.activity_counts.lock().unwrap(), counts.clone());
+    if before != counts {
+        crate::federation::broadcast_roster(inner);
+    }
+    Some(now_running)
+}
+
+/// The counts again, during a turn. No notices: those compare one turn's
+/// end with the next (`refresh_activity`).
+async fn refresh_counts(inner: &Arc<NodeInner>, sess: &ManagedSession) {
+    let _reading = sess.activity_reading.lock().await;
+    keep_counts(inner, sess).await;
+}
+
+/// The counts again, and a notice for each piece of work that has ended
+/// since the last look between turns.
+pub(crate) async fn refresh_activity(inner: &Arc<NodeInner>, sess: &ManagedSession) {
+    let _reading = sess.activity_reading.lock().await;
+    let Some(now_running) = keep_counts(inner, sess).await else {
+        return;
+    };
     let link = format!("/session/{}", sess.name);
     let mut prev = sess.running_acts.lock().unwrap();
     for (key, label) in prev.iter() {
@@ -273,8 +301,9 @@ pub(crate) async fn refresh_activity(inner: &Arc<NodeInner>, sess: &ManagedSessi
     *prev = now_running;
 }
 
-/// A command can end while its agent is idle, with no turn to tell: look
-/// again every minute at the sessions that have one running.
+/// Work can start and end during a long turn, and a command can end while
+/// its agent is idle, with no turn to tell: look again every minute at the
+/// agents that are mid-turn or have a command running.
 pub fn spawn_activity_loop(inner: Arc<NodeInner>) {
     tokio::spawn(async move {
         loop {
@@ -282,19 +311,18 @@ pub fn spawn_activity_loop(inner: Arc<NodeInner>) {
             let live: Vec<Arc<ManagedSession>> =
                 inner.sessions.lock().unwrap().values().cloned().collect();
             for s in live {
+                if s.turn_state() == TurnState::Busy {
+                    refresh_counts(&inner, &s).await;
+                    continue;
+                }
                 let commands = s
                     .running_acts
                     .lock()
                     .unwrap()
                     .keys()
                     .any(|k| k.starts_with("task:"));
-                if !commands || s.turn_state() == TurnState::Busy {
-                    continue;
-                }
-                let before = s.activity_counts.lock().unwrap().clone();
-                refresh_activity(&inner, &s).await;
-                if *s.activity_counts.lock().unwrap() != before {
-                    crate::federation::broadcast_roster(&inner);
+                if commands {
+                    refresh_activity(&inner, &s).await;
                 }
             }
         }
@@ -2536,6 +2564,7 @@ impl Node {
             activity_counts: Mutex::new(
                 serde_json::json!({ "running": 0, "agents": 0, "tasks": 0, "workflows": 0, "monitors": 0 }),
             ),
+            activity_reading: Default::default(),
             activity_refreshed_at: Mutex::new(0.0),
             mcp: Mutex::new(Vec::new()),
             mcp_refreshed_at: Mutex::new(0.0),
@@ -2833,8 +2862,8 @@ impl Node {
             let inner = self.inner.clone();
             let sess = managed.clone();
             tokio::spawn(async move {
-                let (running, counts) = derive_activity(&inner, &sess).await;
-                *sess.activity_counts.lock().unwrap() = counts;
+                let _reading = sess.activity_reading.lock().await;
+                let running = keep_counts(&inner, &sess).await.unwrap_or_default();
                 *sess.running_acts.lock().unwrap() = running;
                 crate::federation::broadcast_roster(&inner);
             });
@@ -5522,10 +5551,7 @@ async fn pump(
                         let inner2 = inner.clone();
                         let sess2 = sess.clone();
                         tokio::spawn(async move {
-                            let (_, counts) = derive_activity(&inner2, &sess2).await;
-                            if !counts.is_null() {
-                                *sess2.activity_counts.lock().unwrap() = counts;
-                            }
+                            refresh_counts(&inner2, &sess2).await;
                         });
                     }
                 }

@@ -51,8 +51,10 @@ these that applies:
    shell matches the command that was launched within 10 seconds of its
    start.
 `node::background` applies both rules, and every list, count, notice, and
-"start idle agents again" uses it; the node looks again every minute while
-an idle agent has a command running. Counts (`running`, `agents`, `tasks`,
+"start idle agents again" uses it. The node looks again every minute at each
+agent that is mid-turn, and at each idle one with a command running, so a
+count can be up to about a minute behind. A look during a turn changes the
+counts only: the notice that work has ended waits for the turn's end. Counts (`running`, `agents`, `tasks`,
 `workflows`, `monitors`) ride the agent JSON and the roster as
 `activities`, for live sessions only.
 
