@@ -371,11 +371,8 @@ pub struct SealWriter<W: Write> {
 impl<W: Write> SealWriter<W> {
     pub fn new(mut inner: W, pass: &str) -> Result<Self> {
         use chacha20poly1305::KeyInit;
-        use rand_core::RngCore;
-        let mut salt = [0u8; 16];
-        let mut prefix = [0u8; 16];
-        rand_core::OsRng.fill_bytes(&mut salt);
-        rand_core::OsRng.fill_bytes(&mut prefix);
+        let salt: [u8; 16] = aspen_wire::random();
+        let prefix: [u8; 16] = aspen_wire::random();
         let (r, p) = (8u32, 1u32);
         let key = derive_key(pass, &salt, SCRYPT_LOG_N, r, p)?;
         inner.write_all(MAGIC)?;
@@ -1979,7 +1976,7 @@ fn default_name(repo: &Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "repo".into());
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M");
+    let stamp = crate::when::local_stamp();
     format!("{base}-{stamp}.{EXT}")
 }
 

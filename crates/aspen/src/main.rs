@@ -2459,8 +2459,7 @@ fn print_bundle_plan(p: &serde_json::Value) {
 }
 
 fn fmt_day(ts: Option<i64>) -> String {
-    ts.and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|d| d.format("%Y-%m-%d").to_string())
+    ts.and_then(aspen_node::when::day)
         .unwrap_or_else(|| "?".into())
 }
 

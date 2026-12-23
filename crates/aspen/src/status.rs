@@ -84,8 +84,7 @@ pub fn run(data_dir: &Path) -> Result<()> {
                                 {
                                     let until = l["not_after"]
                                         .as_i64()
-                                        .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-                                        .map(|d| d.format("%Y-%m-%d").to_string())
+                                        .and_then(aspen_node::when::day)
                                         .unwrap_or_default();
                                     println!("        https on port {port}{sep}: certificate from the mesh root, valid until {until} — `aspen tls status` for names; browsers trust it once the mesh CA is in their store (docs/TLS.md)");
                                 }

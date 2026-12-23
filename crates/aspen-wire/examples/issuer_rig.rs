@@ -52,7 +52,7 @@ fn main() -> Result<()> {
                 .map(|u| u.split(',').collect())
                 .unwrap_or_else(|| vec!["cert", "roles", "notice"]);
             let life: u64 = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(86400);
-            let key = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
+            let key = ed25519_dalek::SigningKey::from_bytes(&aspen_wire::random());
             let n = now();
             let st = IssuerStatement::ed25519(&key.verifying_key().to_bytes(), &uses, n - 60, n + life)?;
             let signed = root.vouch(&st)?;

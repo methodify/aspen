@@ -565,8 +565,7 @@ fn search_text(project: &str, query: &str, v: &Value) -> String {
         );
         let when = r["at"]
             .as_f64()
-            .and_then(|t| chrono::DateTime::from_timestamp(t as i64, 0))
-            .map(|d| d.format("%Y-%m-%d").to_string())
+            .and_then(|t| crate::when::day(t as i64))
             .unwrap_or_default();
         let who = r["agent"]
             .as_str()

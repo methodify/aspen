@@ -94,11 +94,7 @@ async fn ws_handler(State(relay): State<Relay>, ws: WebSocketUpgrade) -> impl In
 
 async fn handle(relay: Relay, mut socket: WebSocket) {
     // 1. Challenge.
-    let mut nonce = [0u8; 32];
-    {
-        use rand_core::RngCore;
-        rand_core::OsRng.fill_bytes(&mut nonce);
-    }
+    let nonce: [u8; 32] = aspen_wire::random();
     let challenge = serde_json::to_string(&Challenge {
         nonce: nonce.to_vec(),
     })

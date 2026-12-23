@@ -306,9 +306,7 @@ impl AzureLease {
         } else {
             &[]
         };
-        let date = chrono::Utc::now()
-            .format("%a, %d %b %Y %H:%M:%S GMT")
-            .to_string();
+        let date = aspen_node::when::http_date();
         let mut headers: Vec<(String, String)> = extra
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -687,7 +685,7 @@ async fn with_lease(
     if let Some(l) = lease {
         let writer = on_lease(l, |l| l.writer()).await?;
         if set.db.exists() && stale(writer.as_deref(), &disk) {
-            let to = dir.join(format!("set-aside-{}", chrono::Utc::now().timestamp()));
+            let to = dir.join(format!("set-aside-{}", aspen_node::mesh::now_secs()));
             move_db(&set.db, &to)?;
             say!("another container has written to the copy since this disk's database was used; moved it to {} to restore the copy", to.display());
             aside = Some(to);

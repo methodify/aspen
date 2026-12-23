@@ -2504,12 +2504,7 @@ pub async fn run_link(
         .ok_or_else(|| anyhow!("this node has not joined a mesh"))?;
 
     // 1. Hello out.
-    let my_nonce: Vec<u8> = {
-        use rand_core::RngCore;
-        let mut n = [0u8; 32];
-        rand_core::OsRng.fill_bytes(&mut n);
-        n.to_vec()
-    };
+    let my_nonce = aspen_wire::random::<32>().to_vec();
     let my_cert = mesh
         .my_cert()
         .ok_or_else(|| anyhow!("node identity has no certificate"))?;

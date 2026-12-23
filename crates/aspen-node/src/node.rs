@@ -666,8 +666,7 @@ impl NodeInner {
     /// Mint a direct-call token for `console` (TLS.md §8). Returns
     /// (token, expires_at).
     pub fn mint_console_token(&self, console: &str) -> (String, f64) {
-        let mut bytes = [0u8; 32];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut bytes);
+        let bytes: [u8; 32] = aspen_wire::random();
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let expires = crate::store::now_epoch() + CONSOLE_TOKEN_SECS;
         let cert = self.mesh().and_then(|m| m.peer_cert(console));

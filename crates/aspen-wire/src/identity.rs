@@ -86,7 +86,7 @@ fn p256_verify(public: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
     let key = p256_key(public)?;
     let sig =
         p256::ecdsa::Signature::from_slice(sig).map_err(|_| anyhow!("malformed p256 signature"))?;
-    if sig.normalize_s().is_some() {
+    if sig.normalize_s() != sig {
         bail!("a p256 signature with a high s");
     }
     let digest = sha2::Sha256::digest(msg);
@@ -117,10 +117,10 @@ pub fn issuer_id(public: &[u8]) -> String {
 
 /// A random id: certificate serials, person ids.
 pub fn random_id() -> String {
-    use rand_core::RngCore;
-    let mut b = [0u8; 16];
-    rand_core::OsRng.fill_bytes(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    crate::random::<16>()
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 fn now_secs() -> u64 {
@@ -384,7 +384,7 @@ impl<T> Draft<T> {
         let sig = if self.alg == "p256" {
             let s = p256::ecdsa::Signature::from_slice(sig)
                 .map_err(|_| anyhow!("malformed p256 signature: want 64 bytes r || s"))?;
-            s.normalize_s().unwrap_or(s).to_bytes().to_vec()
+            s.normalize_s().to_bytes().to_vec()
         } else {
             sig.to_vec()
         };
@@ -969,7 +969,7 @@ pub struct MeshRoot {
 
 impl MeshRoot {
     pub fn create(mesh: &str) -> Self {
-        let key = SigningKey::generate(&mut rand_core::OsRng);
+        let key = SigningKey::from_bytes(&crate::random());
         Self {
             mesh: mesh.to_owned(),
             root_public: key.verifying_key().to_bytes().to_vec(),
@@ -1161,8 +1161,8 @@ pub struct NodeIdentity {
 
 impl NodeIdentity {
     pub fn create(node: &str) -> Self {
-        let ed = SigningKey::generate(&mut rand_core::OsRng);
-        let x = x25519_dalek::StaticSecret::random_from_rng(rand_core::OsRng);
+        let ed = SigningKey::from_bytes(&crate::random());
+        let x = x25519_dalek::StaticSecret::from(crate::random::<32>());
         let x_pub = x25519_dalek::PublicKey::from(&x);
         Self {
             node: node.to_owned(),
@@ -1277,7 +1277,7 @@ impl NodeIdentity {
     /// Sign a relay's challenge nonce, proving key possession at register.
     pub fn sign_relay_challenge(&self, mesh: &str, nonce: &[u8]) -> Result<Vec<u8>> {
         let ctx = crate::relay::challenge_context(mesh, &self.node, nonce);
-        Ok(self.signing_key()?.sign(&ctx).to_vec())
+        Ok(self.signing_key()?.sign(&ctx).to_bytes().to_vec())
     }
 
     pub fn x_secret_key(&self) -> Result<x25519_dalek::StaticSecret> {
@@ -1735,7 +1735,7 @@ mod tests {
     /// A root, an issuer key it vouches for with `uses`, valid from
     /// `nb` to `na`, and the issuer that signs with it.
     fn issuer(root: &MeshRoot, uses: &[&str], nb: u64, na: u64) -> (Signed, Issuer) {
-        let key = SigningKey::generate(&mut rand_core::OsRng);
+        let key = SigningKey::from_bytes(&crate::random());
         let st = IssuerStatement::ed25519(&key.verifying_key().to_bytes(), uses, nb, na).unwrap();
         let signed = root.vouch(&st).unwrap();
         let iss = Issuer::new(&key.to_bytes(), &st.id, &root.mesh, &root.root_public)
@@ -1801,7 +1801,7 @@ mod tests {
     fn vault_sign(key: &p256::ecdsa::SigningKey, digest: &[u8; 32], high: bool) -> Vec<u8> {
         use p256::ecdsa::signature::hazmat::PrehashSigner;
         let sig: p256::ecdsa::Signature = key.sign_prehash(digest).unwrap();
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         if !high {
             return sig.to_bytes().to_vec();
         }
@@ -1817,7 +1817,7 @@ mod tests {
         let root = MeshRoot::create("acme");
         let now = now_secs();
         let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let point = key.verifying_key().to_encoded_point(true);
+        let point = key.verifying_key().to_sec1_point(true);
         let st = IssuerStatement::p256(
             point.as_bytes(),
             &["cert", "roles", "notice"],
@@ -1898,7 +1898,7 @@ mod tests {
     #[test]
     fn a_p256_key_has_one_form_and_an_unknown_algorithm_is_named() {
         let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let long = key.verifying_key().to_encoded_point(false);
+        let long = key.verifying_key().to_sec1_point(false);
         assert!(
             IssuerStatement::p256(long.as_bytes(), &["cert"], 0, u64::MAX)
                 .unwrap_err()
@@ -1909,7 +1909,7 @@ mod tests {
         // from that issuer is refused, and the refusal names it.
         let root = MeshRoot::create("acme");
         let now = now_secs();
-        let short = key.verifying_key().to_encoded_point(true);
+        let short = key.verifying_key().to_sec1_point(true);
         let mut st =
             IssuerStatement::p256(short.as_bytes(), &["notice"], now - 10, now + 3600).unwrap();
         st.alg = "p384".into();

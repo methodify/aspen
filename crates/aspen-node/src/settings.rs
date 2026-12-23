@@ -170,9 +170,7 @@ impl UpdateSettings {
         let Ok((from, to)) = parse_window(w) else {
             return true;
         };
-        let now = chrono::Local::now();
-        use chrono::Timelike as _;
-        let m = now.hour() * 60 + now.minute();
+        let m = crate::when::local_minute();
         if from <= to {
             m >= from && m < to
         } else {

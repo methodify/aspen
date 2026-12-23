@@ -638,9 +638,7 @@ pub async fn renew(inner: &Arc<NodeInner>) -> Result<String> {
         "certificate for {} name{} installed, valid until {}",
         info.names.len(),
         if info.names.len() == 1 { "" } else { "s" },
-        chrono::DateTime::from_timestamp(info.not_after, 0)
-            .map(|t| t.format("%Y-%m-%d").to_string())
-            .unwrap_or_default()
+        crate::when::day(info.not_after).unwrap_or_default()
     ))
 }
 

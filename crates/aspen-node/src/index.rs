@@ -433,10 +433,7 @@ pub fn item_text(it: &Value) -> String {
 }
 
 fn iso_epoch(v: Option<&Value>) -> Option<f64> {
-    let s = v?.as_str()?;
-    chrono::DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|d| d.timestamp_millis() as f64 / 1000.0)
+    crate::when::epoch(v?.as_str()?)
 }
 
 /// A transcript this node holds, to index.

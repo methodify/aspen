@@ -11,6 +11,13 @@
 //! XChaCha20-Poly1305 (payload encryption). Everything serializes as JSON
 //! with base64 fields — boring, greppable, versioned.
 
+/// Random bytes from the operating system, for keys, nonces, and tokens.
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).expect("the operating system gives random bytes");
+    b
+}
+
 pub mod envelope;
 pub mod identity;
 pub mod relay;

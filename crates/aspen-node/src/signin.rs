@@ -179,8 +179,7 @@ impl Runtime for Claude {
         let ends_at = v
             .get("loginExpiresAt")
             .and_then(|x| x.as_str())
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|t| t.timestamp_millis() as f64 / 1000.0);
+            .and_then(crate::when::epoch);
         Some(Reading {
             signed_in,
             method: text("authMethod"),
@@ -828,10 +827,7 @@ pub async fn start(inner: &Arc<NodeInner>, harness: &str, by: &str) -> anyhow::R
     let mut child = cmd
         .spawn()
         .map_err(|e| anyhow::anyhow!("couldn't start {}: {e}", rt.program()))?;
-    let id = format!(
-        "{:016x}",
-        rand_core::RngCore::next_u64(&mut rand_core::OsRng)
-    );
+    let id = format!("{:016x}", u64::from_ne_bytes(aspen_wire::random()));
     let stdin = child
         .stdin
         .take()

@@ -75,8 +75,8 @@ fn ended_notice(
     let recent = n
         .ended_at
         .as_deref()
-        .and_then(|e| chrono::DateTime::parse_from_rfc3339(e).ok())
-        .is_some_and(|e| t - (e.timestamp_millis() as f64 / 1000.0) < RECENT_SECS);
+        .and_then(crate::when::epoch)
+        .is_some_and(|e| t - e < RECENT_SECS);
     if !(seen_active || (recent && !was_over)) {
         return None;
     }

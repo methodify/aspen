@@ -51,9 +51,7 @@ impl SealedEnvelope {
     /// Seal `payload` from `me` to the node described by `their_cert`.
     pub fn seal(me: &NodeIdentity, their_cert: &NodeCert, payload: &[u8]) -> Result<Self> {
         let cipher = shared_cipher(&me.x_secret_key()?, &their_cert.x_key()?);
-        let mut nonce_bytes = [0u8; 24];
-        use rand_core::RngCore;
-        rand_core::OsRng.fill_bytes(&mut nonce_bytes);
+        let nonce_bytes: [u8; 24] = crate::random();
         let ciphertext = cipher
             .encrypt(XNonce::from_slice(&nonce_bytes), payload)
             .map_err(|_| anyhow!("encryption failed"))?;
@@ -65,7 +63,11 @@ impl SealedEnvelope {
             ciphertext,
             sig: Vec::new(),
         };
-        env.sig = me.signing_key()?.sign(&signing_bytes(&env)).to_vec();
+        env.sig = me
+            .signing_key()?
+            .sign(&signing_bytes(&env))
+            .to_bytes()
+            .to_vec();
         Ok(env)
     }
 

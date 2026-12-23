@@ -87,10 +87,7 @@ pub fn parse(v: &serde_json::Value) -> Result<ReleaseInfo> {
         .context("release has no tag_name")?
         .to_owned();
     let version = tag.trim_start_matches('v').to_owned();
-    let published_at = v["published_at"]
-        .as_str()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|d| d.timestamp() as f64);
+    let published_at = v["published_at"].as_str().and_then(crate::when::epoch);
     let notes = v["body"].as_str().map(|b| {
         let b = b.trim();
         if b.chars().count() > 4000 {

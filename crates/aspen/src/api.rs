@@ -70,11 +70,7 @@ pub async fn serve(
         None
     };
     let shutdown_notify = Arc::new(tokio::sync::Notify::new());
-    let gateway_secret = {
-        let mut b = [0u8; 16];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut b);
-        b.iter().map(|x| format!("{x:02x}")).collect::<String>()
-    };
+    let gateway_secret = aspen_wire::identity::random_id();
     let state = Arc::new(AppState {
         node,
         node_name: hostname(),
@@ -1577,9 +1573,7 @@ fn load_or_create_token(data_dir: &std::path::Path) -> Result<String> {
             return Ok(existing);
         }
     }
-    use rand_core::RngCore;
-    let mut bytes = [0u8; 32];
-    rand_core::OsRng.fill_bytes(&mut bytes);
+    let bytes: [u8; 32] = aspen_wire::random();
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::create_dir_all(data_dir).ok();
     std::fs::write(&path, &token)?;
@@ -9234,11 +9228,7 @@ fn roles_json(s: &AppState, project: Option<&str>) -> Value {
         .map(|d| d.people.into_iter().map(|p| (p.id, p.name)).collect())
         .unwrap_or_default();
     let now = aspen_node::mesh::now_secs();
-    let day = |t: u64| {
-        chrono::DateTime::from_timestamp(t as i64, 0)
-            .map(|d| d.format("%Y-%m-%d").to_string())
-            .unwrap_or_default()
-    };
+    let day = |t: u64| aspen_node::when::day(t as i64).unwrap_or_default();
     let lists: Vec<Value> = cfg
         .roles
         .keys()
@@ -9475,9 +9465,7 @@ async fn post_mesh_roles(State(s): S, Json(b): Json<RolesSetBody>) -> impl IntoR
             } else {
                 format!("{who} is {} on {}", b.role, board.name)
             };
-            let until = chrono::DateTime::from_timestamp(list.not_after as i64, 0)
-                .map(|d| d.format("%Y-%m-%d").to_string())
-                .unwrap_or_default();
+            let until = aspen_node::when::day(list.not_after as i64).unwrap_or_default();
             Json(json!({ "ok": true, "said": said, "project_name": board.name, "serial": list.serial, "until": until }))
                 .into_response()
         }

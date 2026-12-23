@@ -45,9 +45,10 @@ fn sender_key(inner: &Arc<NodeInner>, sub: &crate::store::PushSub) -> Result<Vap
 }
 
 fn new_vapid() -> Vapid {
-    let key = p256::ecdsa::SigningKey::random(&mut rand_core::OsRng);
+    use p256::elliptic_curve::Generate;
+    let key = p256::ecdsa::SigningKey::generate();
     // `applicationServerKey` takes the uncompressed point only.
-    let public = key.verifying_key().to_encoded_point(false);
+    let public = key.verifying_key().to_sec1_point(false);
     Vapid {
         private_key: b64url(&key.to_bytes()),
         public_key: b64url(public.as_bytes()),
@@ -230,12 +231,13 @@ fn deliver(
     let authorization = format!("vapid t={jwt}, k={}", vapid.public_key);
 
     // 2. Content encryption.
+    use p256::elliptic_curve::Generate;
     let ua_public = b64d(p256dh).map_err(|e| failed(format!("p256dh: {e}")))?;
     let auth_secret = b64d(auth).map_err(|e| failed(format!("auth: {e}")))?;
     let ua_key =
         p256::PublicKey::from_sec1_bytes(&ua_public).map_err(|e| failed(format!("p256dh: {e}")))?;
-    let as_secret = p256::ecdh::EphemeralSecret::random(&mut rand_core::OsRng);
-    let as_public = p256::EncodedPoint::from(as_secret.public_key())
+    let as_secret = p256::ecdh::EphemeralSecret::generate();
+    let as_public = p256::Sec1Point::from(as_secret.public_key())
         .as_bytes()
         .to_vec();
     let shared = as_secret.diffie_hellman(&ua_key);
@@ -246,8 +248,7 @@ fn deliver(
     hkdf::Hkdf::<sha2::Sha256>::new(Some(&auth_secret), shared.raw_secret_bytes())
         .expand(&key_info, &mut ikm)
         .map_err(|_| failed("hkdf ikm".into()))?;
-    let mut salt = [0u8; 16];
-    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut salt);
+    let salt: [u8; 16] = aspen_wire::random();
     let prk = hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), &ikm);
     let mut cek = [0u8; 16];
     prk.expand(b"Content-Encoding: aes128gcm\0", &mut cek)
@@ -327,21 +328,38 @@ mod tests {
         assert_eq!(claims["exp"], 1_000 + 12 * 3600);
     }
 
+    /// A browser keeps the key it subscribed with, so a key made by an
+    /// earlier release (p256 0.13) has to give the token it gave then.
+    #[test]
+    fn a_key_from_an_earlier_release_signs_the_same_token() {
+        let v = Vapid {
+            private_key: b64url(&[5u8; 32]),
+            public_key: "BAeBDql0zqV3PmO4l_N-O-mgnnpf6blxpE0QZawqOpMRY35HpPmUZKD9zkSojsfXA6kYPB0GVS2eLWt2BpSBxXc".into(),
+        };
+        let key = p256::ecdsa::SigningKey::from_slice(&[5u8; 32]).unwrap();
+        assert_eq!(
+            b64url(key.verifying_key().to_sec1_point(false).as_bytes()),
+            v.public_key
+        );
+        let t = vapid_token(&v, "https://push.example", 1_000).unwrap();
+        assert_eq!(t.rsplit('.').next().unwrap(), "OBA-eRv85rhvj9BiTUc_UhUsAM2o8wPRTVdgVWW8WpiWyE0ZLC77PxwIqqR1ghb-2CCnhMMit2fyVDCf9RCnvw");
+    }
+
     /// The encryption round-trips against a receiver written from the
     /// RFCs, so a push service will open it too.
     #[test]
     fn aes128gcm_round_trip() {
         use aes_gcm::aead::{Aead, KeyInit};
-        let ua_secret = p256::ecdh::EphemeralSecret::random(&mut rand_core::OsRng);
-        let ua_public = p256::EncodedPoint::from(ua_secret.public_key())
+        use p256::elliptic_curve::Generate;
+        let ua_secret = p256::ecdh::EphemeralSecret::generate();
+        let ua_public = p256::Sec1Point::from(ua_secret.public_key())
             .as_bytes()
             .to_vec();
-        let mut auth = [0u8; 16];
-        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut auth);
+        let auth: [u8; 16] = aspen_wire::random();
         let payload = r#"{"title":"hi"}"#;
         // Sender side, captured instead of posted.
-        let as_secret = p256::ecdh::EphemeralSecret::random(&mut rand_core::OsRng);
-        let as_public = p256::EncodedPoint::from(as_secret.public_key())
+        let as_secret = p256::ecdh::EphemeralSecret::generate();
+        let as_public = p256::Sec1Point::from(as_secret.public_key())
             .as_bytes()
             .to_vec();
         let shared =
