@@ -46,6 +46,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 ## Queued: background counts that keep up during a turn
 
 - **The count on an agent's row during a turn** (w-b535, 2026-12-22). The marks on Now, boards, and other agent lists could be wrong until a long turn ended: a command that started didn't show, and one that ended still did. The node now looks again every minute at an agent that is mid-turn. The notice that work has ended still comes when the turn ends. ACTIVITY.md §2.
+- **A time range on the activity panel** (2026-12-22). A long-lived agent's panel listed everything it ever ran, hundreds of rows. It now shows what runs and what ended in the last 8 hours; choose 24 hours, 7 days, or all in the panel's head. ACTIVITY.md §3.
 
 ## Shipped — 2026-12-22: state files that can't be damaged by two saves; background work that counts right; % and ^ in messages (v0.76.1)
 

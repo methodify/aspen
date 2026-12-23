@@ -76,7 +76,10 @@ counts only: the notice that work has ended waits for the turn's end. Counts (`r
   ledger newest first, running first, each with kind, label, elapsed or
   duration, status, and detail — a task's command and summary, an
   agent's type and prompt, a workflow's run id, a monitor's schedule.
-  Polled every 3 s while open.
+  Polled every 3 s while open. The panel's head has a time range (8 hours,
+  24 hours, 7 days, or all; 8 hours until you choose, and the browser
+  remembers it): what still runs always shows, the rest by when it ended,
+  and the last line says how many older items are left out.
 - **Subagent view**: an agent with a transcript opens at
   `/session/<name>/agent/<id>` — the session view in read-only mode over
   the subagent's file, same tool cards and markdown, re-fetched every 3 s

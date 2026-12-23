@@ -585,6 +585,9 @@
 .charter-toggle.activity-live { color: var(--live); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 .activity-menu .act-row { align-items: flex-start; }
+/* The time range stays in reach however far the list is scrolled. */
+.activity-menu .panel-head { position: sticky; top: 0; z-index: 1; background: var(--bg-panel); }
+.act-older { justify-content: space-between; }
 .act-kind { min-width: 52px; text-align: center; }
 .act-body { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
 .act-label { color: var(--text-hi); }

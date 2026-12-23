@@ -1,4 +1,5 @@
-import { backgroundLabel, KIND } from "../background";
+import { ACTIVITY_RANGES, backgroundLabel, inActivityRange, KIND, storeActivityRange, storedActivityRange, type ActivityRange } from "../background";
+import { Segmented } from "../pageHead";
 import { MoveRepoDialog } from "../moveRepo";
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { HomeBanner, useHomeless } from "../homeBanner";
@@ -697,6 +698,7 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
   const [detail, setDetail] = useState<string | null>(null);
   const [stopping, setStopping] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [range, setRange] = useState<ActivityRange>(storedActivityRange);
   const [at, setAt] = useState({ top: 0, left: 0 });
   const [, setTick] = useState(0);
   const btnRef = useRef<HTMLButtonElement | null>(null);
@@ -721,7 +723,17 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
   }, [open, agent]);
   const running = counts?.running ?? 0;
   const label = backgroundLabel(counts);
-  const sorted = (acts ?? []).slice().sort((x, y) => Number(y.status === "running") - Number(x.status === "running"));
+  const keyOf = (a: Activity) => `${a.kind}:${a.id}:${a.tool_use_id}`;
+  const now = Date.now();
+  // The row being read stays, though it grows older than the range.
+  const sorted = (acts ?? [])
+    .filter((a) => inActivityRange(a, range, now) || keyOf(a) === detail)
+    .sort((x, y) => Number(y.status === "running") - Number(x.status === "running"));
+  const older = (acts?.length ?? 0) - sorted.length;
+  const pickRange = (r: ActivityRange) => {
+    setRange(r);
+    storeActivityRange(r);
+  };
   // Child processes no ledger row explains: what hooks and plugins started.
   const orphans = procs.filter((p) => !p.activity);
   async function stop(what: { activity?: string; pid?: number }, key: string) {
@@ -752,14 +764,18 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
         activity{label ? `: ${label}` : ""} ▾
       </button>
       {open && (
-        <PanelFrame at={at} width={560} className="activity-menu" title="activity" onClose={() => setOpen(false)}>
+        <PanelFrame at={at} width={560} className="activity-menu" title="activity" onClose={() => setOpen(false)}
+          extra={<Segmented label="how far back" value={range} onChange={pickRange} items={ACTIVITY_RANGES.map((r) => ({ id: r.id, label: r.id, title: r.id === "all" ? "everything this session ran" : `what runs now, and what ended in ${r.words}` }))} />}
+        >
             {acts === null ? (
               <div className="row dim">loading…</div>
+            ) : sorted.length === 0 && older > 0 ? (
+              <div className="row dim">nothing ran in {ACTIVITY_RANGES.find((r) => r.id === range)?.words}</div>
             ) : sorted.length === 0 ? (
               <div className="row dim">no commands, subagents, workflows, or monitors in the background yet</div>
             ) : (
               sorted.map((a) => {
-                const key = `${a.kind}:${a.id}:${a.tool_use_id}`;
+                const key = keyOf(a);
                 const script = typeof a.detail["command"] === "string" ? String(a.detail["command"]) : null;
                 const output = typeof a.detail["output"] === "string" ? String(a.detail["output"]) : typeof a.detail["summary"] === "string" ? String(a.detail["summary"]) : null;
                 const isOpen = detail === key;
@@ -813,6 +829,12 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
                   </div>
                 );
               })
+            )}
+            {older > 0 && (
+              <div className="row act-older">
+                <span className="mono-meta">{older} older {older === 1 ? "item" : "items"} not shown</span>
+                <button type="button" className="btn ghost sm" onClick={() => pickRange("all")}>show all</button>
+              </div>
             )}
             {orphans.length > 0 && (
               <>
