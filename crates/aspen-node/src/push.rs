@@ -329,20 +329,22 @@ mod tests {
     }
 
     /// A browser keeps the key it subscribed with, so a key made by an
-    /// earlier release (p256 0.13) has to give the token it gave then.
+    /// earlier release (p256 0.13) has to sign as it did then. The text is
+    /// fixed: the order of a token's claims differs from build to build.
     #[test]
-    fn a_key_from_an_earlier_release_signs_the_same_token() {
-        let v = Vapid {
-            private_key: b64url(&[5u8; 32]),
-            public_key: "BAeBDql0zqV3PmO4l_N-O-mgnnpf6blxpE0QZawqOpMRY35HpPmUZKD9zkSojsfXA6kYPB0GVS2eLWt2BpSBxXc".into(),
-        };
+    fn a_key_from_an_earlier_release_signs_the_same() {
+        use p256::ecdsa::signature::Signer;
         let key = p256::ecdsa::SigningKey::from_slice(&[5u8; 32]).unwrap();
         assert_eq!(
             b64url(key.verifying_key().to_sec1_point(false).as_bytes()),
-            v.public_key
+            "BAeBDql0zqV3PmO4l_N-O-mgnnpf6blxpE0QZawqOpMRY35HpPmUZKD9zkSojsfXA6kYPB0GVS2eLWt2BpSBxXc"
         );
-        let t = vapid_token(&v, "https://push.example", 1_000).unwrap();
-        assert_eq!(t.rsplit('.').next().unwrap(), "OBA-eRv85rhvj9BiTUc_UhUsAM2o8wPRTVdgVWW8WpiWyE0ZLC77PxwIqqR1ghb-2CCnhMMit2fyVDCf9RCnvw");
+        let signed = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJodHRwczovL3B1c2guZXhhbXBsZSIsImV4cCI6NDQyMDAsImlhdCI6MTAwMCwic3ViIjoiaHR0cHM6Ly9naXRodWIuY29tL21ldGhvZGlmeS9hc3BlbiJ9";
+        let sig: p256::ecdsa::Signature = key.sign(signed.as_bytes());
+        assert_eq!(
+            b64url(&sig.to_bytes()),
+            "OBA-eRv85rhvj9BiTUc_UhUsAM2o8wPRTVdgVWW8WpiWyE0ZLC77PxwIqqR1ghb-2CCnhMMit2fyVDCf9RCnvw"
+        );
     }
 
     /// The encryption round-trips against a receiver written from the
