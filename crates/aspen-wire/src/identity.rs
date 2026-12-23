@@ -41,6 +41,7 @@ pub const CERT_V2_CTX: &[u8] = b"aspen-cert-v2\0";
 pub const NOTICE_CTX: &[u8] = b"aspen-revoke-v1\0";
 pub const DIRECTORY_CTX: &[u8] = b"aspen-directory-v1\0";
 pub const RENEW_CTX: &[u8] = b"aspen-renew-v1\0";
+pub const CALL_CTX: &[u8] = b"aspen-call-v1\0";
 pub const ROLES_CTX: &[u8] = b"aspen-roles-v1\0";
 /// An issuer statement: the root vouching for a key that signs for it.
 pub const ISSUER_CTX: &[u8] = b"aspen-issuer-v1\0";
@@ -905,6 +906,56 @@ impl RenewRequest {
     }
 }
 
+/// One call to an organization's controller, signed by the machine that
+/// makes it and bound to what it asks for (w-c092). A [`RenewRequest`]
+/// proves only who asks: captured, it can be sent to any other route. This
+/// one names the route, the controller, and every field of the call, so the
+/// controller can refuse it anywhere else, and a second time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Call {
+    pub v: u32,
+    /// The organization, and the machine's name and keys, as registered.
+    pub org: String,
+    pub name: String,
+    #[serde(with = "b64")]
+    pub ed_public: Vec<u8>,
+    #[serde(with = "b64")]
+    pub x_public: Vec<u8>,
+    /// The controller's API address, as its well-known document gives it.
+    pub to: String,
+    /// The route under it, for example `/cert/renew`.
+    pub route: String,
+    pub at: u64,
+    /// New for each call.
+    pub nonce: String,
+    /// The call's other fields.
+    pub fields: serde_json::Value,
+}
+
+impl Call {
+    /// Check a call that came to `route` of the controller at `to`: its
+    /// form, its signature with the key it names, and that it was made for
+    /// this place. Whether the key is a known machine's, the time is near,
+    /// and the nonce is new is the controller's to check.
+    pub fn open(signed: &Signed, to: &str, route: &str) -> Result<Self> {
+        let c: Self = serde_json::from_slice(&signed.payload).context("not a signed call")?;
+        if c.v != 1 {
+            bail!("a signed call of version {}; this one reads 1", c.v);
+        }
+        if signed.issuer != issuer_id(&c.ed_public) {
+            bail!("the call names another key than the one that signed it");
+        }
+        signed.check(CALL_CTX, &c.ed_public, "the calling machine")?;
+        if c.route != route {
+            bail!("the call was signed for {}, not {route}", c.route);
+        }
+        if c.to.trim_end_matches('/') != to.trim_end_matches('/') {
+            bail!("the call was signed for the controller at {}", c.to);
+        }
+        Ok(c)
+    }
+}
+
 /// The mesh root: the user-held keypair. Lives only where the user puts it;
 /// peers never need it — only its public half rides in certs and configs.
 #[derive(Serialize, Deserialize)]
@@ -1198,6 +1249,29 @@ impl NodeIdentity {
             v1,
             sig: sig.to_bytes().to_vec(),
         })
+    }
+
+    /// A call to the controller at `to`, bound to its route and fields.
+    pub fn sign_call(
+        &self,
+        org: &str,
+        to: &str,
+        route: &str,
+        fields: serde_json::Value,
+    ) -> Result<Signed> {
+        let call = Call {
+            v: 1,
+            org: org.to_owned(),
+            name: self.node.clone(),
+            ed_public: self.ed_public.clone(),
+            x_public: self.x_public.clone(),
+            to: to.trim_end_matches('/').to_owned(),
+            route: route.to_owned(),
+            at: now_secs(),
+            nonce: random_id(),
+            fields,
+        };
+        Signed::make(&self.signing_key()?, CALL_CTX, &call)
     }
 
     /// Sign a relay's challenge nonce, proving key possession at register.
@@ -1596,6 +1670,48 @@ mod tests {
 
     /// A request made by the console's tunnel.ts (`renewRequest`), so the
     /// two sides sign and check the same bytes.
+    #[test]
+    fn a_signed_call_opens_only_where_it_was_made_for() {
+        let id = NodeIdentity::create("n1");
+        let (to, route) = ("https://grove.example/api", "/workspace/report");
+        let s = id
+            .sign_call("acme", to, route, serde_json::json!({ "busy": true }))
+            .unwrap();
+        let c = Call::open(&s, "https://grove.example/api/", route).unwrap();
+        assert_eq!((c.org.as_str(), c.name.as_str()), ("acme", "n1"));
+        assert_eq!(c.fields["busy"], true);
+        assert!(Call::open(&s, to, "/cert/renew").is_err());
+        assert!(Call::open(&s, "https://other.example/api", route).is_err());
+        // Another call has another nonce, so a repeated one can be told.
+        let again = id.sign_call("acme", to, route, c.fields.clone()).unwrap();
+        assert_ne!(Call::open(&again, to, route).unwrap().nonce, c.nonce);
+
+        // A changed field, or another machine's key in place of the signer's.
+        let edit = |f: &dyn Fn(&mut Call)| {
+            let mut c = c.clone();
+            f(&mut c);
+            Signed {
+                payload: serde_json::to_vec(&c).unwrap(),
+                ..s.clone()
+            }
+        };
+        assert!(Call::open(&edit(&|_| ()), to, route).is_ok());
+        assert!(Call::open(&edit(&|c| c.fields["busy"] = false.into()), to, route).is_err());
+        assert!(Call::open(&edit(&|c| c.at += 1), to, route).is_err());
+        let other = NodeIdentity::create("n2");
+        let forged = edit(&|c| c.ed_public = other.ed_public.clone());
+        assert!(Call::open(&forged, to, route).is_err());
+    }
+
+    /// The call the console's `signedCall.test.ts` makes.
+    #[test]
+    fn a_signed_call_from_the_console_opens() {
+        let s: Signed = serde_json::from_str(r#"{"payload":"eyJ2IjoxLCJvcmciOiJhY21lIiwibmFtZSI6ImNvbnNvbGUtZngiLCJlZF9wdWJsaWMiOiI2a3BzWStLY1VncSs5VkI3RXk3RitaVkhkcTYrdm51U1FoN3FhUlJHMGl3PSIsInhfcHVibGljIjoiVjl0TE5aOGpybDRVYms0bEVnVm5CSElsQmpTTUZRd1VkVDBNa3owRTFDRT0iLCJ0byI6Imh0dHBzOi8vZ3JvdmUuZXhhbXBsZS9hcGkiLCJyb3V0ZSI6Ii9jZXJ0L2NvbnNvbGUiLCJhdCI6MTc5NzAwMDAwMCwibm9uY2UiOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmJjY2RkZWVmZiIsImZpZWxkcyI6e319","issuer":"root:fe812c12f3ab4ce6","sig":"0CsLKj75PvpTQYBx2i57ZOX2Vknns4Mlff3V/RGQr3zQRSgfeCjWU1iMCvszsPL/igprrf4dVUVlyPJR+dXOCA=="}"#).unwrap();
+        let c = Call::open(&s, "https://grove.example/api", "/cert/console").unwrap();
+        assert_eq!((c.name.as_str(), c.at), ("console-fx", 1797000000));
+        assert!(Call::open(&s, "https://grove.example/api", "/roles").is_err());
+    }
+
     #[test]
     fn renew_request_from_the_console_verifies() {
         let r: RenewRequest = serde_json::from_str(r#"{"mesh":"home","name":"console-fx","ed_public":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=","x_public":"V9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE=","at":1797000000,"sig":"HNQ+eGxf1YjNQU7BBaoglx2VfSQMuLrvmwaTfvq5/md7aE+DFlhi/up1C+Zre4WZaqzOHFiD35RBRMH/8eIXAg=="}"#).unwrap();

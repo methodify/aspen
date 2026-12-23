@@ -248,12 +248,12 @@ export interface ConsoleBundle {
   renew_every?: number;
 }
 
-export async function certConsole(api: string, csrf: string, request: unknown): Promise<ConsoleBundle> {
+export async function certConsole(api: string, csrf: string, request: unknown, call: Signed): Promise<ConsoleBundle> {
   const r = await fetch(`${api}/cert/console`, {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json", "x-csrf": csrf },
-    body: JSON.stringify({ request }),
+    body: JSON.stringify({ request, call }),
   });
   if (!r.ok) throw await refusal(r);
   return (await r.json()) as ConsoleBundle;

@@ -44,6 +44,37 @@ fn sender_key(inner: &Arc<NodeInner>, sub: &crate::store::PushSub) -> Result<Vap
     vapid(inner)
 }
 
+fn new_vapid() -> Vapid {
+    let key = p256::ecdsa::SigningKey::random(&mut rand_core::OsRng);
+    // `applicationServerKey` takes the uncompressed point only.
+    let public = key.verifying_key().to_encoded_point(false);
+    Vapid {
+        private_key: b64url(&key.to_bytes()),
+        public_key: b64url(public.as_bytes()),
+    }
+}
+
+/// The token that tells a push service who sends (RFC 8292): an ES256 JWT
+/// for the service at `aud`, good for 12 hours from `now`.
+fn vapid_token(vapid: &Vapid, aud: &str, now: u64) -> Result<String> {
+    use p256::ecdsa::signature::Signer;
+    let key = p256::ecdsa::SigningKey::from_slice(&b64d(&vapid.private_key)?)
+        .map_err(|e| anyhow!("{e}"))?;
+    let part = |v: Value| b64url(v.to_string().as_bytes());
+    let signed = format!(
+        "{}.{}",
+        part(json!({ "alg": "ES256", "typ": "JWT" })),
+        part(json!({
+            "aud": aud,
+            "iat": now,
+            "exp": now + 12 * 3600,
+            "sub": "https://github.com/methodify/aspen",
+        }))
+    );
+    let sig: p256::ecdsa::Signature = key.sign(signed.as_bytes());
+    Ok(format!("{signed}.{}", b64url(&sig.to_bytes())))
+}
+
 /// The node's VAPID key pair, made on first use.
 pub fn vapid(inner: &Arc<NodeInner>) -> Result<Vapid> {
     let dd = inner
@@ -56,22 +87,7 @@ pub fn vapid(inner: &Arc<NodeInner>) -> Result<Vapid> {
             return Ok(v);
         }
     }
-    let key = jwt_simple::algorithms::ES256KeyPair::generate();
-    // The uncompressed point is the tail of the SubjectPublicKeyInfo DER
-    // (the crate's `to_bytes` is the compressed form, which
-    // `applicationServerKey` does not accept).
-    let der = key
-        .public_key()
-        .to_der()
-        .map_err(|e| anyhow!("public key: {e}"))?;
-    if der.len() < 65 {
-        return Err(anyhow!("public key DER too short"));
-    }
-    let uncompressed = &der[der.len() - 65..];
-    let v = Vapid {
-        private_key: b64url(&key.to_bytes()),
-        public_key: b64url(uncompressed),
-    };
+    let v = new_vapid();
     aspen_core::wholefile::write_private(&path, serde_json::to_string_pretty(&v)?)
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(v)
@@ -209,21 +225,8 @@ fn deliver(
     let aud = format!("{}://{}", url.scheme(), url.host_str().unwrap_or(""));
 
     // 1. VAPID.
-    let jwt = {
-        use jwt_simple::prelude::*;
-        let key_bytes = b64d(&vapid.private_key).map_err(|e| failed(format!("vapid key: {e}")))?;
-        let key =
-            ES256KeyPair::from_bytes(&key_bytes).map_err(|e| failed(format!("vapid key: {e}")))?;
-        let mut custom = std::collections::BTreeMap::<String, serde_json::Value>::new();
-        custom.insert(
-            "sub".into(),
-            serde_json::Value::String("https://github.com/methodify/aspen".into()),
-        );
-        let claims =
-            Claims::with_custom_claims(custom, Duration::from_hours(12)).with_audience(aud);
-        key.sign(claims)
-            .map_err(|e| failed(format!("vapid sign: {e}")))?
-    };
+    let jwt = vapid_token(vapid, &aud, crate::mesh::now_secs())
+        .map_err(|e| failed(format!("vapid key: {e}")))?;
     let authorization = format!("vapid t={jwt}, k={}", vapid.public_key);
 
     // 2. Content encryption.
@@ -300,6 +303,29 @@ fn b64d(s: &str) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// The token verifies with the public key the browser was given, and
+    /// both are in the forms a push service takes.
+    #[test]
+    fn a_vapid_token_verifies_with_the_key_the_browser_has() {
+        use p256::ecdsa::signature::Verifier;
+        let v = new_vapid();
+        let public = b64d(&v.public_key).unwrap();
+        assert_eq!((public.len(), public[0]), (65, 4));
+        assert_eq!(b64d(&v.private_key).unwrap().len(), 32);
+        let t = vapid_token(&v, "https://push.example", 1_000).unwrap();
+        let (signed, sig) = t.rsplit_once('.').unwrap();
+        let sig = p256::ecdsa::Signature::from_slice(&b64d(sig).unwrap()).unwrap();
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(&public)
+            .unwrap()
+            .verify(signed.as_bytes(), &sig)
+            .unwrap();
+        let claims: Value =
+            serde_json::from_slice(&b64d(signed.split_once('.').unwrap().1).unwrap()).unwrap();
+        assert_eq!(claims["aud"], "https://push.example");
+        assert_eq!(claims["exp"], 1_000 + 12 * 3600);
+    }
 
     /// The encryption round-trips against a receiver written from the
     /// RFCs, so a push service will open it too.

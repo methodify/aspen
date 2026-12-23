@@ -18,7 +18,7 @@ import { ed25519, x25519 } from "@noble/curves/ed25519";
 import { xchacha20poly1305 } from "@noble/ciphers/chacha";
 import { scoped } from "./profiles";
 import { safeDecode } from "./util";
-import { verifyIssued, revoked, type OrgTrust, type Signed } from "./grove";
+import { rootId, verifyIssued, revoked, type OrgTrust, type Signed } from "./grove";
 
 export interface NodeCert {
   mesh: string;
@@ -238,6 +238,30 @@ export function renewRequest(id: ConsoleIdentity, nowSecs = Math.floor(Date.now(
     at: nowSecs,
     ...(id.cert && !id.cert.v2 ? { v1: id.cert } : {}),
     sig: b64e(ed25519.sign(bytes, b64d(id.ed_secret))),
+  };
+}
+
+/** A call to an organization's controller, signed for its route and its
+ *  address (aspen-wire `Call`, w-c092). It goes beside the renewal request,
+ *  which any route would take. */
+export function signedCall(id: ConsoleIdentity, org: string, to: string, route: string, fields: Record<string, unknown> = {}, nowSecs = Math.floor(Date.now() / 1000), nonce?: string): Signed {
+  const call = {
+    v: 1,
+    org,
+    name: id.node,
+    ed_public: id.ed_public,
+    x_public: id.x_public,
+    to: to.replace(/\/+$/, ""),
+    route,
+    at: nowSecs,
+    nonce: nonce ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""),
+    fields,
+  };
+  const payload = te.encode(JSON.stringify(call));
+  return {
+    payload: b64e(payload),
+    issuer: rootId(id.ed_public),
+    sig: b64e(ed25519.sign(cat(te.encode("aspen-call-v1\0"), payload), b64d(id.ed_secret))),
   };
 }
 

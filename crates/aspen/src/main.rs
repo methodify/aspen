@@ -14,6 +14,7 @@ use aspen_node::{Node, SpawnOpts};
 
 mod api;
 mod autostart;
+#[cfg(unix)]
 mod litestream;
 mod login;
 mod meshops;
@@ -875,6 +876,9 @@ async fn cli_main() -> Result<()> {
             Ok(())
         }
         Command::Restart => restart_daemon(&cli.data_dir),
+        #[cfg(not(unix))]
+        Command::Litestream { .. } => anyhow::bail!("aspen litestream runs on Linux and macOS"),
+        #[cfg(unix)]
         Command::Litestream { command } => match litestream::run(&cli.data_dir, command).await {
             Ok(code) => std::process::exit(code),
             Err(e) => {

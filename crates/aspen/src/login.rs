@@ -96,8 +96,7 @@ pub fn login(
         }
     };
 
-    let req = id.renew_request(&wk.org, None)?;
-    let ds = grove::device_start(&wk.api, &req, service).map_err(explain)?;
+    let ds = grove::device_start(&wk.api, &id, &wk.org, service).map_err(explain)?;
     let page = ds
         .verification_uri_complete
         .clone()

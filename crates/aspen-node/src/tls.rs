@@ -483,7 +483,11 @@ impl Resolver {
     }
 }
 
-fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+/// The cryptography every TLS connection here uses. `rustls` marks it
+/// deprecated because it has no post-quantum key exchange. The one that does,
+/// `aws-lc-rs`, is another native build on every platform a release covers.
+#[allow(deprecated)]
+pub fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     static P: std::sync::OnceLock<Arc<rustls::crypto::CryptoProvider>> = std::sync::OnceLock::new();
     P.get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
         .clone()

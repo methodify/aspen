@@ -89,8 +89,7 @@ fn enroll(files: &MeshFiles, env: &Env) -> Result<String> {
             id
         }
     };
-    let req = id.renew_request(&wk.org, None)?;
-    let bundle = grove::workspace_enroll(&wk.api, &req, &env.token)
+    let bundle = grove::workspace_enroll(&wk.api, &id, &wk.org, &env.token)
         .context("enrolling with the workspace's token")?;
     let cert = grove::check_bundle(&id.join_request(), &wk.org, &wk.root.public, &bundle)?;
     if cert.kind() != "workspace" {
@@ -215,11 +214,12 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
         return;
     }
     let Some(mesh) = inner.mesh() else { return };
-    let req = mesh.identity.renew_request(&org, None);
-    let api = ctl.api.clone();
-    let got = tokio::task::spawn_blocking(move || grove::workspace_report(&api, &req?, busy, wake))
-        .await
-        .unwrap_or_else(|e| Err(anyhow!("report task failed: {e}")));
+    let (api, org2) = (ctl.api.clone(), org.clone());
+    let got = tokio::task::spawn_blocking(move || {
+        grove::workspace_report(&api, &mesh.identity, &org2, busy, wake)
+    })
+    .await
+    .unwrap_or_else(|e| Err(anyhow!("report task failed: {e}")));
     match got {
         Ok(idle) => {
             *last().lock().unwrap() = Some(Last {

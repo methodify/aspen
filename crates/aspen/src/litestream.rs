@@ -143,12 +143,10 @@ fn http() -> Result<ureq::Agent> {
             let _ = roots.add(c);
         }
     }
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let tls = rustls::ClientConfig::builder_with_provider(aspen_node::tls::provider())
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     Ok(ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(8))
         .tls_config(Arc::new(tls))
@@ -545,12 +543,10 @@ fn litestream(args: &[&str]) -> Command {
         .kill_on_drop(true);
     // A signal to this program's whole group doesn't reach it: a second one
     // makes it leave without its last copy.
-    #[cfg(unix)]
     c.process_group(0);
     c
 }
 
-#[cfg(unix)]
 fn signal(child: &Child, sig: i32) {
     if let Some(pid) = child.id() {
         unsafe {
@@ -560,7 +556,6 @@ fn signal(child: &Child, sig: i32) {
 }
 
 /// Ask a child to end, and end it when it doesn't in time.
-#[cfg(unix)]
 async fn end(child: &mut Child, name: &str, secs: u64) -> Option<ExitStatus> {
     signal(child, libc::SIGTERM);
     match tokio::time::timeout(Duration::from_secs(secs), child.wait()).await {
@@ -582,12 +577,6 @@ async fn up(flag: &mut watch::Receiver<bool>) {
 
 // ---------------------------------------------------------------- the run
 
-#[cfg(not(unix))]
-pub async fn run(_data_dir: &Path, _command: Vec<String>) -> Result<i32> {
-    bail!("aspen litestream runs on Linux and macOS")
-}
-
-#[cfg(unix)]
 pub async fn run(data_dir: &Path, command: Vec<String>) -> Result<i32> {
     use tokio::signal::unix::{signal, SignalKind};
     let set = Setup::from_env(data_dir)?;
@@ -681,7 +670,6 @@ async fn take(
 }
 
 /// Everything done while the lease is held: restore, run, send the rest.
-#[cfg(unix)]
 async fn with_lease(
     set: &Setup,
     command: &[String],

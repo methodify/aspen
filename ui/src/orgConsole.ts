@@ -5,7 +5,7 @@
 
 import { certConsole, discover, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type WellKnown } from "./grove";
 import { setProfileMesh } from "./profiles";
-import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, saveConfig, saveIdentity, tunnel, wantsRenewal, type ConsoleIdentity, type NodeCert } from "./tunnel";
+import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, wantsRenewal, type ConsoleIdentity, type NodeCert } from "./tunnel";
 
 /** The controller serving this page, once `start` found one. */
 export let controller: WellKnown | null = null;
@@ -27,7 +27,7 @@ export async function renewAtController(w: WellKnown): Promise<ConsoleIdentity> 
   if (!id || (id.org && id.org.id !== w.org) || (!id.org && id.cert)) id = createIdentity();
   for (let attempt = 0; ; attempt++) {
     try {
-      const b = await certConsole(w.api, s.csrf, renewRequest(id, undefined, w.org));
+      const b = await certConsole(w.api, s.csrf, renewRequest(id, undefined, w.org), signedCall(id, w.org, w.api, "/cert/console"));
       const c = b.cert as NodeCert;
       if (b.org.id !== w.org || c.mesh !== w.org) throw new Error(`the controller sent a certificate for ${c.mesh}, not ${w.org}`);
       if (c.node !== id.node || c.ed_public !== id.ed_public || c.x_public !== id.x_public) throw new Error("the controller sent a certificate for other keys");

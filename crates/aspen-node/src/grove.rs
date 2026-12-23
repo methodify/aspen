@@ -13,7 +13,7 @@
 
 use crate::mesh::{MeshConfig, MeshFiles};
 use anyhow::{anyhow, bail, Context, Result};
-use aspen_wire::identity::{JoinRequest, NodeCert, RenewRequest, Signed};
+use aspen_wire::identity::{JoinRequest, NodeCert, NodeIdentity, Signed};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -253,14 +253,47 @@ pub fn well_known(url: &str) -> Result<WellKnown> {
     Ok(wk)
 }
 
+/// A call to the controller that this machine proves with its key. `fields`
+/// are the call's own. The body has them, the renewal `request` every
+/// controller reads, and `call`: the same fields signed for this route and
+/// this controller, which a newer controller reads instead (w-c092).
+fn ask(
+    api: &str,
+    route: &str,
+    id: &NodeIdentity,
+    org: &str,
+    fields: serde_json::Map<String, Value>,
+) -> Result<Value> {
+    post(&api_url(api, route), &body(api, route, id, org, fields)?)
+}
+
+fn body(
+    api: &str,
+    route: &str,
+    id: &NodeIdentity,
+    org: &str,
+    fields: serde_json::Map<String, Value>,
+) -> Result<Value> {
+    let call = id.sign_call(org, api, route, Value::Object(fields.clone()))?;
+    let mut b = fields;
+    b.insert("request".into(), json!(id.renew_request(org, None)?));
+    b.insert("call".into(), json!(call));
+    Ok(Value::Object(b))
+}
+
 /// `POST <api>/device/start`. `service` asks to join as a machine of the
 /// organization's (`project-home`), approved only by an administrator.
-pub fn device_start(api: &str, req: &RenewRequest, service: Option<&str>) -> Result<DeviceStart> {
-    let mut body = json!({ "request": req });
+pub fn device_start(
+    api: &str,
+    id: &NodeIdentity,
+    org: &str,
+    service: Option<&str>,
+) -> Result<DeviceStart> {
+    let mut fields = serde_json::Map::new();
     if let Some(s) = service {
-        body["service"] = json!(s);
+        fields.insert("service".into(), json!(s));
     }
-    let v = post(&api_url(api, "/device/start"), &body)?;
+    let v = ask(api, "/device/start", id, org, fields)?;
     Ok(serde_json::from_value(v)?)
 }
 
@@ -287,8 +320,8 @@ pub fn device_poll(api: &str, device_code: &str) -> Result<Poll> {
 }
 
 /// `POST <api>/cert/renew`.
-pub fn cert_renew(api: &str, req: &RenewRequest) -> Result<Bundle> {
-    let v = post(&api_url(api, "/cert/renew"), &json!({ "request": req }))?;
+pub fn cert_renew(api: &str, id: &NodeIdentity, org: &str) -> Result<Bundle> {
+    let v = ask(api, "/cert/renew", id, org, Default::default())?;
     Ok(serde_json::from_value(v)?)
 }
 
@@ -303,11 +336,9 @@ pub fn revocations(api: &str) -> Result<Option<Signed>> {
 /// `POST <api>/workspace/enroll`: a workspace's node enrolls with the
 /// one-time token its container was started with. The answer is the bundle
 /// an approved machine gets, with a `workspace` certificate.
-pub fn workspace_enroll(api: &str, req: &RenewRequest, token: &str) -> Result<Bundle> {
-    let v = post(
-        &api_url(api, "/workspace/enroll"),
-        &json!({ "request": req, "token": token }),
-    )?;
+pub fn workspace_enroll(api: &str, id: &NodeIdentity, org: &str, token: &str) -> Result<Bundle> {
+    let fields = [("token".to_owned(), json!(token))].into_iter().collect();
+    let v = ask(api, "/workspace/enroll", id, org, fields)?;
     Ok(serde_json::from_value(v)?)
 }
 
@@ -317,22 +348,27 @@ pub fn workspace_enroll(api: &str, req: &RenewRequest, token: &str) -> Result<Bu
 /// before the controller stops it.
 pub fn workspace_report(
     api: &str,
-    req: &RenewRequest,
+    id: &NodeIdentity,
+    org: &str,
     busy: Option<&str>,
     wake_at: Option<f64>,
 ) -> Result<Option<u64>> {
-    let v = post(
-        &api_url(api, "/workspace/report"),
-        &json!({ "request": req, "busy": busy.is_some(), "why": busy, "wake_at": wake_at.map(|t| t as u64) }),
-    )?;
+    let fields = [
+        ("busy".to_owned(), json!(busy.is_some())),
+        ("why".to_owned(), json!(busy)),
+        ("wake_at".to_owned(), json!(wake_at.map(|t| t as u64))),
+    ]
+    .into_iter()
+    .collect();
+    let v = ask(api, "/workspace/report", id, org, fields)?;
     Ok(v["stops_after_idle"].as_u64())
 }
 
 /// `POST <api>/roles`: the role lists of the projects this machine's
 /// person is on (or was removed from in the last 7 days). The proof is the
 /// same as renewal's.
-pub fn roles(api: &str, req: &RenewRequest) -> Result<Vec<Signed>> {
-    let v = post(&api_url(api, "/roles"), &json!({ "request": req }))?;
+pub fn roles(api: &str, id: &NodeIdentity, org: &str) -> Result<Vec<Signed>> {
+    let v = ask(api, "/roles", id, org, Default::default())?;
     Ok(serde_json::from_value(v["roles"].clone()).unwrap_or_default())
 }
 
@@ -461,9 +497,8 @@ pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
             f.insert(cfg.mesh.clone(), now);
         }
         let api = ctl.api.clone();
-        let req = mesh.identity.renew_request(&cfg.mesh, None);
-        let api2 = api.clone();
-        let lists = tokio::task::spawn_blocking(move || roles(&api2, &req?))
+        let (api2, mesh2, org) = (api.clone(), mesh.clone(), cfg.mesh.clone());
+        let lists = tokio::task::spawn_blocking(move || roles(&api2, &mesh2.identity, &org))
             .await
             .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
         match lists {
@@ -655,12 +690,12 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
             continue;
         }
         let me = mesh.identity.join_request();
-        let req = mesh.identity.renew_request(&cfg.mesh, None);
+        let mesh2 = mesh.clone();
         let org = cfg.mesh.clone();
         let root = cfg.root_public.clone();
         let api = ctl.api.clone();
         let got = tokio::task::spawn_blocking(move || -> Result<(NodeCert, Bundle)> {
-            let b = cert_renew(&api, &req?)?;
+            let b = cert_renew(&api, &mesh2.identity, &org)?;
             let c = check_bundle(&me, &org, &root, &b)?;
             Ok((c, b))
         })
@@ -1010,6 +1045,28 @@ mod tests {
         let id = files.load_identity().unwrap().unwrap();
         assert!(id.cert_for("rig").is_some());
         assert!(id.cert_for("home").is_some());
+    }
+
+    #[test]
+    fn a_call_carries_its_fields_signed_and_as_before() {
+        let id = NodeIdentity::create("n1");
+        let api = "https://grove.example/api";
+        let fields: serde_json::Map<_, _> = [
+            ("busy".to_owned(), json!(true)),
+            ("why".to_owned(), json!("turn")),
+        ]
+        .into_iter()
+        .collect();
+        let b = body(api, "/workspace/report", &id, "acme", fields).unwrap();
+        // What a controller from before signed calls reads.
+        assert_eq!((&b["busy"], &b["why"]), (&json!(true), &json!("turn")));
+        let r: aspen_wire::identity::RenewRequest =
+            serde_json::from_value(b["request"].clone()).unwrap();
+        r.verify().unwrap();
+        let s: Signed = serde_json::from_value(b["call"].clone()).unwrap();
+        let c = aspen_wire::identity::Call::open(&s, api, "/workspace/report").unwrap();
+        assert_eq!(c.fields, json!({ "busy": true, "why": "turn" }));
+        assert_eq!(c.org, "acme");
     }
 
     #[test]
