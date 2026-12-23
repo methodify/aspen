@@ -92,6 +92,9 @@ export function b64d(s: string): Uint8Array {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+/** How long an organization's console waits for its node to come back to the
+ *  relay before it links to another. A restart takes less. */
+const AWAY_FOR = 20_000;
 const te = new TextEncoder();
 const td = new TextDecoder();
 function cat(...parts: Uint8Array[]): Uint8Array {
@@ -414,6 +417,8 @@ export class Tunnel {
   /** Picking a node: the ones tried, the first that isn't the person's
    *  own (used when none is), and whether the pick is made. */
   private pick: { tried: string[]; fallback: string | null; settled: boolean; timer: number } | null = null;
+  /** Its node left the relay: the timer that ends the wait for it, or 0. */
+  private away = 0;
   private frags = new Map<string, { n: number; pieces: (string | null)[]; at: number }>();
   /** Put a fragmented frame back together; null until every piece is in. */
   private reassemble(data: string): string | null {
@@ -818,6 +823,8 @@ export class Tunnel {
     this.stoppedForOrg = false;
     if (this.pick) window.clearTimeout(this.pick.timer);
     this.pick = null;
+    window.clearTimeout(this.away);
+    this.away = 0;
     this.stopProbing();
     if (this.role === "leader") this.post({ t: "leader_gone" });
     else if (this.role === "follower") this.post({ t: "bye", from: this.tabId });
@@ -939,7 +946,11 @@ export class Tunnel {
           const node = String(f["node"]);
           if (f["online"]) {
             if (!this.present.includes(node)) this.present.push(node);
-            if (this.config.auto && phase === "hello" && !this.target && !this.pick) this.startPick();
+            if (this.config.auto && phase === "hello" && !this.target && !this.pick) {
+              // Its own node left a moment ago: wait for that one, and take
+              // another only when it stays away (the timer below).
+              if (!this.away || node === this.config.node) this.startPick();
+            }
             else if (node === this.config.node && phase === "hello" && !this.target && !this.pick) this.sendHello();
           } else {
             this.present = this.present.filter((p) => p !== node);
@@ -951,6 +962,17 @@ export class Tunnel {
               this.set("down", `${node} left the relay`);
               this.dropLink();
               phase = "hello";
+              // The pick is over with the link. Kept, it stopped the next
+              // "online" from linking again (w-3bf4).
+              if (this.pick) window.clearTimeout(this.pick.timer);
+              this.pick = null;
+              if (this.config.auto) {
+                window.clearTimeout(this.away);
+                this.away = window.setTimeout(() => {
+                  this.away = 0;
+                  if (this.ws === ws && phase === "hello" && !this.target && !this.pick) this.startPick();
+                }, AWAY_FOR);
+              }
             }
           }
           this.emit();
@@ -1115,6 +1137,8 @@ export class Tunnel {
   /** Pick a node (an organization's console): the last one first, then
    *  each present node in turn until one is the person's own. */
   private startPick() {
+    window.clearTimeout(this.away);
+    this.away = 0;
     if (this.pick) window.clearTimeout(this.pick.timer);
     this.pick = { tried: [], fallback: null, settled: false, timer: 0 };
     this.nextPick();

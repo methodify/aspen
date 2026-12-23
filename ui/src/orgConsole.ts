@@ -16,6 +16,22 @@ function toSignIn(w: WellKnown): Promise<never> {
   return new Promise<never>(() => {});
 }
 
+/** Ask the controller for the signed-in person: `f` gets its address and
+ *  the token a change needs. Sends the browser to sign in when they are
+ *  signed out. */
+export async function asPerson<T>(f: (api: string, csrf: string) => Promise<T>): Promise<T> {
+  const w = controller;
+  if (!w) throw new Error("no controller serves this console");
+  const s = await session(w.api);
+  if (!s) return toSignIn(w);
+  try {
+    return await f(w.api, s.csrf);
+  } catch (e) {
+    if (e instanceof Refusal && e.code === "signed_out") return toSignIn(w);
+    throw e;
+  }
+}
+
 /** A certificate from the controller for this browser's console identity
  *  (a new identity when it has none for this organization, or when the
  *  controller says the name is taken). Sends the browser to sign in when

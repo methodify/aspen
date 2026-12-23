@@ -7,6 +7,7 @@ import { RuntimeOptions } from "./runtimeOptions";
 import { useEffect, useMemo, useState } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
 import { useAppData } from "./App";
+import { controller } from "./orgConsole";
 import { isHomeFolder, repoHandle, suggestHome } from "./boardOps";
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/;
@@ -117,6 +118,9 @@ export function StartDialog({
           if (cur) return cur;
           if (sug) return sug.id;
           if (named) return named.id;
+          // An organization's projects are made at its controller, which
+          // gives the roles on them: a node refuses one made here.
+          if (controller) return open.length === 1 ? open[0]!.id : "";
           if (isHomeFolder(repo.path)) return "";
           setNewProject((n) => n || repoHandle(repo.path));
           return NEW;
@@ -240,7 +244,7 @@ export function StartDialog({
           <span className="label">project</span>
           <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="project" title="An agent belongs to one project: its desk, work, and notes.">
             <option value="" disabled>choose a project…</option>
-            <option value={NEW}>a new project…</option>
+            {!controller && <option value={NEW}>a new project…</option>}
             {projects.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -249,6 +253,11 @@ export function StartDialog({
             ))}
           </select>
         </label>
+        )}
+        {!fixedProject && controller && (
+          <a className="mono-meta" href={`${controller.api}/projects`} target="_blank" rel="noreferrer" title="An organization's projects are made on its own page">
+            {projects.length ? "make a project" : "no project yet: make one"}
+          </a>
         )}
         {!fixedProject && project === NEW && (
           <input className="new-project-name" value={newProject} onChange={(e) => setNewProject(e.target.value)} placeholder="the new project's name" aria-label="new project name" autoFocus />
@@ -339,7 +348,7 @@ export function StartDialog({
         </label>
       )}
       <div className="mono-meta">
-        in {repo.handle ? `#${repo.handle}` : repo.path} on {self ? `${node} (this node)` : node}
+        in {repo.handle ? `#${repo.handle}` : repo.path} on {node}
       </div>
       {err && <div className="error-text mono-meta">{err}</div>}
     </form>

@@ -9,6 +9,8 @@ import { api } from "../api";
 import { usePoll } from "../hooks";
 import { PageHeader, Tabs } from "../pageHead";
 import MeshMap from "./MeshMap";
+import { AddMachine } from "../addMachine";
+import { controller } from "../orgConsole";
 import MeshMachines from "./MeshMachines";
 import MeshPeople from "./MeshPeople";
 import MeshList, { MeshSetup, type MeshDialog } from "./Library";
@@ -25,6 +27,7 @@ export default function Mesh() {
   const view: View = raw === "map" ? "map" : raw === "machines" ? "machines" : raw === "people" ? "people" : raw === "setup" || location.hash === "#nodes" ? "setup" : "list";
   const setView = (v: View) => setParams(v === "list" ? {} : { view: v });
   const [dialog, setDialog] = useState<MeshDialog>(null);
+  const [adding, setAdding] = useState(false);
 
   // The list's data, and the head's counts on every tab (polled slowly
   // off the list).
@@ -87,6 +90,11 @@ export default function Mesh() {
         actions={
           <>
             {counts}
+            {controller && (view === "machines" || view === "list") && (
+              <button type="button" className={`btn sm${view === "machines" ? " primary" : ""}`} onClick={() => setAdding(true)} title="Approve a machine that ran aspen login">
+                Add a machine
+              </button>
+            )}
             {view === "list" && (
               <>
                 <button type="button" className="btn sm" onClick={() => setDialog("import")} title="Import a repository and its sessions from an .aspen-repo file, as a new repository or into an existing one">
@@ -100,6 +108,7 @@ export default function Mesh() {
           </>
         }
       />
+      {adding && <AddMachine onClose={() => setAdding(false)} />}
       {view === "map" ? (
         <MeshMap />
       ) : view === "machines" ? (

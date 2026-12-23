@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type MeshRepoNode } from "./api";
 import { PathPicker } from "./pathPicker";
+import { useWorkspace, workspaceLine } from "./workspace";
 
 export interface StartPlace {
   node: string;
@@ -15,6 +16,8 @@ export interface StartPlace {
 }
 
 const OTHER = "\u0000other";
+/** The person's workspace, while the mesh doesn't list its node. */
+const WORKSPACE = "\u0000workspace";
 
 /** A folder name from a project's name: lower case, words joined by `-`. */
 export function folderSlug(name: string): string {
@@ -81,16 +84,52 @@ export function StartWhere({
   const load = () =>
     api
       .meshRepos()
-      .then((r) => setNodes(r.nodes.filter((n) => n.self || n.reachable)))
+      .then((r) => {
+        setNodes(r.nodes.filter((n) => n.self || n.reachable));
+        setErr(null);
+      })
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   useEffect(() => {
     void load();
   }, []);
+  // The person's workspace (an organization's console): offered while the
+  // mesh doesn't list it, so while it is stopped or not made yet too.
+  const ws = useWorkspace();
+  const wsNode = ws?.workspace?.name;
+  const wsListed = !!wsNode && !!nodes?.some((n) => n.node === wsNode);
+  const offerWs = !!ws && !wsListed;
+  const onWs = node === WORKSPACE;
   useEffect(() => {
-    if (!nodes) return;
-    const self = nodes.find((n) => n.self)?.node ?? nodes[0]?.node ?? "";
-    setNode((cur) => cur || self);
-  }, [nodes]);
+    if (nodes?.length) {
+      const self = nodes.find((n) => n.self)?.node ?? nodes[0]?.node ?? "";
+      setNode((cur) => cur || self);
+    } else if (offerWs) {
+      // No machine is connected, so nothing answers: the workspace is it.
+      setNode((cur) => cur || WORKSPACE);
+    }
+  }, [nodes, offerWs]);
+  // Chosen and running: its node joins in a moment. Then it is a node like
+  // any other.
+  const wsUp = onWs && ws?.workspace?.state === "running";
+  useEffect(() => {
+    if (onWs && wsListed) setNode(wsNode!);
+  }, [onWs, wsListed, wsNode]);
+  useEffect(() => {
+    if (!wsUp || wsListed) return;
+    let live = true;
+    let t = 0;
+    const again = () => {
+      void load().finally(() => {
+        if (live) t = window.setTimeout(again, 2000);
+      });
+    };
+    again();
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsUp, wsListed]);
   const here = nodes?.find((n) => n.node === node);
   useEffect(() => {
     if (!here || repo || !pickTemplateRepo) return;
@@ -103,7 +142,26 @@ export function StartWhere({
     onChange(here && chosen ? { node: here.node, self: here.self, path: chosen.path, handle: chosen.handle } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [here?.node, chosen?.path]);
-  const suggestion = here && newFolderName ? suggestFolder(here.repos, newFolderName) : "";
+  // A node with no repos (a new workspace) starts with a folder in its home.
+  const [home, setHome] = useState<{ node: string; path: string; sep: string } | null>(null);
+  const bare = !!here && here.repos.length === 0;
+  useEffect(() => {
+    if (!here || !bare) return;
+    setRepo((cur) => cur || OTHER);
+    const at = here.node;
+    api
+      .fsList(here.self ? undefined : at)
+      .then((l) => {
+        const h = l.starts.find((s) => s.label === "home");
+        if (h) setHome({ node: at, path: h.path, sep: l.sep ?? (h.path.includes("\\") ? "\\" : "/") });
+      })
+      .catch(() => {});
+  }, [here?.node, bare]);
+  const homeFolder = bare && home?.node === here?.node && home ? `${home.path}${home.sep}${folderSlug(newFolderName ?? "") || "work"}` : "";
+  const suggestion = homeFolder || (here && newFolderName ? suggestFolder(here.repos, newFolderName) : "");
+  useEffect(() => {
+    if (repo === OTHER && homeFolder) setFolder((cur) => cur || homeFolder);
+  }, [repo, homeFolder]);
   const addFolder = async () => {
     const p = folder.trim();
     if (!p || !here) return;
@@ -130,16 +188,25 @@ export function StartWhere({
             onChange={(e) => {
               setNode(e.target.value);
               setRepo("");
+              setFolder("");
+              if (e.target.value === WORKSPACE && ws?.workspace?.state !== "running") ws?.start();
             }}
             aria-label="node"
           >
             {(nodes ?? []).map((n) => (
               <option key={n.node} value={n.node}>
                 {n.node}
+                {n.node === wsNode ? " · your workspace" : ""}
               </option>
             ))}
+            {offerWs && (
+              <option value={WORKSPACE}>
+                your workspace · {ws.workspace?.state ?? "not made yet"}
+              </option>
+            )}
           </select>
         </label>
+        {!onWs && (
         <label className="start-inline new-session-repo">
           <span className="label">in</span>
           <select
@@ -159,7 +226,17 @@ export function StartWhere({
             <option value={OTHER}>a new or other folder…</option>
           </select>
         </label>
+        )}
       </div>
+      {onWs && ws && (
+        <div className="start-row" role="status">
+          <span className="mono-meta">{wsUp ? `${wsNode} is running. Waiting for it to connect…` : workspaceLine(ws)}</span>
+          {!wsUp && !ws.starting && ws.workspace?.state !== "starting" && (
+            <button type="button" className="btn primary sm" onClick={ws.start}>Start workspace</button>
+          )}
+        </div>
+      )}
+      {onWs && ws?.error && <div className="error-text mono-meta">{ws.error}</div>}
       {repo === OTHER && here && (
         <form
           className="start-row"
@@ -178,8 +255,8 @@ export function StartWhere({
         </form>
       )}
       {busy && <div className="mono-meta">{busy}</div>}
-      {err && <div className="error-text mono-meta">{err}</div>}
-      {!nodes && !err && <div className="dim">loading…</div>}
+      {err && !onWs && <div className="error-text mono-meta">{err}</div>}
+      {!nodes && !err && !onWs && <div className="dim">loading…</div>}
       {browse && here && (
         <PathPicker
           node={here.self ? undefined : here.node}

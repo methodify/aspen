@@ -1032,6 +1032,12 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .signin-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .signin-running { display: flex; align-items: center; gap: 8px; }
 
+/* Add a machine (addMachine.tsx). */
+.add-machine { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; }
+.add-machine dt { color: var(--text-mid); }
+.add-machine dd { margin: 0; min-width: 0; }
+.add-machine-key { overflow-wrap: anywhere; }
+
 /* Move to another repo (moveRepo.tsx; PROPOSALS-2026-12-I §I4). */
 .move-repo { min-width: min(560px, 80vw); padding: 4px 16px 16px; }
 .move-repo-memory { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }

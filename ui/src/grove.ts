@@ -288,6 +288,65 @@ export async function certConsole(api: string, csrf: string, request: unknown, c
   return (await r.json()) as ConsoleBundle;
 }
 
+/** The person's workspace: a node the controller hosts for them. */
+export interface Workspace {
+  /** Its node's name on the relay. */
+  name: string;
+  state: "starting" | "running" | "stopping" | "stopped";
+  /** Why it is in that state, for a person. */
+  why?: string | null;
+}
+
+/** Whether the organization hosts workspaces, and the person's, if any. */
+export interface Hosting {
+  hosted: boolean;
+  workspace: Workspace | null;
+}
+
+/** A machine that waits for approval, by the code its terminal shows. */
+export interface WaitingMachine {
+  code: string;
+  name: string;
+  kind: "node" | "service";
+  service?: string | null;
+  /** Its key, as its terminal prints it. */
+  fingerprint: string;
+  /** False when only an administrator may approve it. */
+  may_approve: boolean;
+}
+
+export type Decided = { decided: "added" | "added_service" | "signed_in" | "denied"; name: string };
+
+async function read<T>(url: string): Promise<T> {
+  const r = await ask(url, { credentials: "include", cache: "no-store" });
+  if (!r.ok) throw await refusal(r);
+  return (await r.json()) as T;
+}
+
+async function send<T>(url: string, csrf: string, body: unknown = {}): Promise<T> {
+  const r = await ask(url, {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json", "x-csrf": csrf },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw await refusal(r);
+  return (await r.json()) as T;
+}
+
+export const hosting = (api: string) => read<Hosting>(`${api}/workspace`);
+export const startWorkspace = (api: string, csrf: string) => send<Hosting>(`${api}/workspace/start`, csrf);
+export const waitingMachine = (api: string, code: string) => read<WaitingMachine>(`${api}/device/pending?code=${encodeURIComponent(code)}`);
+export const decideMachine = (api: string, csrf: string, code: string, decision: "approve" | "deny") =>
+  send<Decided>(`${api}/device/decide`, csrf, { code, decision });
+
+/** A code as the terminal prints it (`HBKQ-TZRM`), from however it was
+ *  typed; "" until all 8 letters are there. */
+export function machineCode(typed: string): string {
+  const c = typed.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : "";
+}
+
 /** Where to sign in: the controller's page, sent back to this one after. */
 export function signInUrl(w: { api: string; sign_in?: string }): string {
   const here = location.pathname + location.search + location.hash;
