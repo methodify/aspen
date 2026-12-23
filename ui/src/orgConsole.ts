@@ -3,9 +3,9 @@
 // up through the organization's relay. See grove.ts for the controller's
 // calls and the checks on what it sends.
 
-import { certConsole, discover, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type WellKnown } from "./grove";
+import { certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type WellKnown } from "./grove";
 import { setProfileMesh } from "./profiles";
-import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, wantsRenewal, type ConsoleIdentity, type NodeCert } from "./tunnel";
+import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, type ConsoleIdentity, type NodeCert } from "./tunnel";
 
 /** The controller serving this page, once `start` found one. */
 export let controller: WellKnown | null = null;
@@ -64,6 +64,42 @@ function expired(c: NodeCert | null | undefined): boolean {
   return !b || Date.now() / 1000 > b.not_after;
 }
 
+/** Whether to replace a certificate now: half its life or more is gone. */
+function due(c: NodeCert): boolean {
+  const b = certBody(c);
+  return !b || Date.now() / 1000 >= halfLife(b);
+}
+
+/** Keep an open console's certificate current. A certificate ends with the
+ *  person's session when that is sooner than its usual life, so it can be
+ *  short: look when it is half gone, not at a fixed interval. */
+function keepRenewed(w: WellKnown): void {
+  // The end of a certificate that a renewal didn't make longer.
+  let ends = 0;
+  const look = async () => {
+    const cur = loadIdentity()?.cert;
+    const b = certBody(cur);
+    const now = Date.now() / 1000;
+    if (cur && b && due(cur) && (b.not_after !== ends || now >= ends)) {
+      try {
+        const next = certBody((await renewAtController(w)).cert);
+        // Link again only for a certificate that lasts longer.
+        if (next && next.not_after > b.not_after) void tunnel.start();
+        else ends = next?.not_after ?? 0;
+      } catch {
+        // asked again at the next look
+      }
+    }
+    again();
+  };
+  const again = () => {
+    const b = certBody(loadIdentity()?.cert);
+    const wait = b ? lookAgainIn(b, Date.now() / 1000, b.not_after === ends) : 30;
+    window.setTimeout(() => void look(), wait * 1000);
+  };
+  again();
+}
+
 /** Find the controller; when there is one, make sure this console holds a
  *  current certificate from it, point the tunnel at its relay, and keep
  *  the certificate renewed. False when no controller serves the page. */
@@ -73,19 +109,12 @@ export async function start(): Promise<boolean> {
   controller = w;
   setProfileMesh(w.org);
   let id = loadIdentity();
-  if (!id?.org || id.org.id !== w.org || !id.cert || expired(id.cert) || wantsRenewal(id.cert)) id = await renewAtController(w);
+  if (!id?.org || id.org.id !== w.org || !id.cert || expired(id.cert) || due(id.cert)) id = await renewAtController(w);
   const relay = id.org?.relays[0];
   if (!relay) throw new Error(`${w.name || w.org}'s controller names no relay`);
   const cfg = loadConfig();
   saveConfig({ enabled: true, relay: relayFor(relay), node: cfg.node || "", auto: cfg.auto ?? true });
   tunnel.orgRenew = () => renewAtController(w);
-  // Past half its life, renew and link again with the new certificate.
-  window.setInterval(() => {
-    const cur = loadIdentity();
-    if (!cur?.cert || !wantsRenewal(cur.cert)) return;
-    void renewAtController(w)
-      .then(() => tunnel.start())
-      .catch(() => {});
-  }, 10 * 60_000);
+  keepRenewed(w);
   return true;
 }

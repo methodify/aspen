@@ -150,6 +150,45 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
+/// Seconds to wait when the controller asks a caller to slow down (429
+/// `slow_down`: too many calls came from this address), or `None` for any
+/// other error.
+fn slow_down(e: &anyhow::Error) -> Option<u64> {
+    let r = refusal(e).filter(|r| r.code == "slow_down")?;
+    Some(r.retry_after.unwrap_or(5).clamp(1, 60))
+}
+
+/// Make a call that a person or a starting workspace waits for, and make it
+/// again for up to 2 minutes while the controller asks to slow down.
+/// Blocks.
+pub fn patiently<T>(mut call: impl FnMut() -> Result<T>) -> Result<T> {
+    let until = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let e = match call() {
+            Ok(v) => return Ok(v),
+            Err(e) => e,
+        };
+        let Some(wait) = slow_down(&e).map(Duration::from_secs) else {
+            return Err(e);
+        };
+        if std::time::Instant::now() + wait > until {
+            return Err(e);
+        }
+        std::thread::sleep(wait);
+    }
+}
+
+/// How long to wait before asking `/device/poll` again after an error, or
+/// `None` when the error ends the login. A network failure, a controller
+/// that is restarting (5xx), and `slow_down` all pass.
+pub fn poll_again_in(e: &anyhow::Error) -> Option<u64> {
+    match refusal(e) {
+        None => Some(0),
+        Some(r) if r.status >= 500 => Some(r.retry_after.unwrap_or(0).min(60)),
+        Some(_) => slow_down(e),
+    }
+}
+
 /// The controller's refusal behind an error, if that's what it was.
 pub fn refusal(e: &anyhow::Error) -> Option<&Refusal> {
     e.downcast_ref::<Refusal>()
@@ -704,7 +743,15 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
         let files = MeshFiles::new(&dir);
         match got {
             Ok((cert, b)) => {
-                retry_at().lock().unwrap().remove(&cfg.mesh);
+                // Within half the period the controller answers with the
+                // certificate this node holds. One that is due all the same
+                // (a short one, or this clock is wrong) waits it out, and
+                // isn't asked for on every tick.
+                let floor = (b.renew_every / 2).clamp(30, 300);
+                retry_at()
+                    .lock()
+                    .unwrap()
+                    .insert(cfg.mesh.clone(), now + floor);
                 let mut ctl = ctl.clone();
                 ctl.renewed_at = now;
                 ctl.renew_every = b.renew_every;
@@ -896,6 +943,50 @@ mod tests {
         assert_eq!(f.split('-').count(), 8);
         assert!(f.split('-').all(|g| g.len() == 4));
         assert_ne!(f, fingerprint(&[2u8; 32]));
+    }
+
+    fn refused(status: u16, code: &str, retry_after: Option<u64>) -> anyhow::Error {
+        Refusal {
+            status,
+            code: code.into(),
+            message: String::new(),
+            retry_after,
+        }
+        .into()
+    }
+
+    /// A login that someone is about to approve goes on through a limit or
+    /// a restart, and ends for a refusal that is about it.
+    #[test]
+    fn a_login_waits_through_what_passes() {
+        assert_eq!(poll_again_in(&anyhow!("no network")), Some(0));
+        assert_eq!(poll_again_in(&refused(429, "slow_down", Some(9))), Some(9));
+        assert_eq!(poll_again_in(&refused(429, "slow_down", None)), Some(5));
+        assert_eq!(poll_again_in(&refused(502, "refused", None)), Some(0));
+        assert_eq!(poll_again_in(&refused(404, "unknown_code", None)), None);
+        assert_eq!(
+            poll_again_in(&refused(429, "too_many_waiting", Some(600))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_call_is_made_again_only_when_asked_to_slow_down() {
+        let mut n = 0;
+        let got = patiently(|| {
+            n += 1;
+            if n == 1 {
+                return Err(refused(429, "slow_down", Some(1)));
+            }
+            Ok(n)
+        });
+        assert_eq!(got.unwrap(), 2);
+        let mut n = 0;
+        let got: Result<()> = patiently(|| {
+            n += 1;
+            Err(refused(429, "too_many_waiting", Some(1)))
+        });
+        assert!(got.is_err() && n == 1);
     }
 
     #[test]

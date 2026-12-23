@@ -68,7 +68,7 @@ fn membership(files: &MeshFiles, org: &str) -> Result<Option<Controller>> {
 
 fn enroll(files: &MeshFiles, env: &Env) -> Result<String> {
     let url = env.controller.trim_end_matches('/');
-    let wk = grove::well_known(url)?;
+    let wk = grove::patiently(|| grove::well_known(url))?;
     if wk.org != env.org {
         bail!(
             "the controller at {url} is the organization {:?}, not {:?}",
@@ -89,7 +89,7 @@ fn enroll(files: &MeshFiles, env: &Env) -> Result<String> {
             id
         }
     };
-    let bundle = grove::workspace_enroll(&wk.api, &id, &wk.org, &env.token)
+    let bundle = grove::patiently(|| grove::workspace_enroll(&wk.api, &id, &wk.org, &env.token))
         .context("enrolling with the workspace's token")?;
     let cert = grove::check_bundle(&id.join_request(), &wk.org, &wk.root.public, &bundle)?;
     if cert.kind() != "workspace" {

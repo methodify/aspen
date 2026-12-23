@@ -38,6 +38,7 @@ fn explain(e: anyhow::Error) -> anyhow::Error {
         "stale" => " Check this machine's clock: it's more than 5 minutes from the controller's.",
         "name_taken" => " Another machine has this name. To use another, run aspen login with --node <name> (only before the machine joins its first mesh).",
         "busy" => " Too many machines are waiting for approval. Try again later.",
+        "too_many_waiting" => " Approve the machines that wait, or run aspen login again in 10 minutes.",
         "unknown_code" => " Run aspen login again.",
         "no_issuer" => " The controller can't sign certificates right now. Try again later.",
         "bad_service" => " This controller doesn't take that kind of machine; it takes --service project-home.",
@@ -55,7 +56,7 @@ pub fn login(
     service: Option<&str>,
 ) -> Result<String> {
     let url = url.trim_end_matches('/');
-    let wk = grove::well_known(url)?;
+    let wk = grove::patiently(|| grove::well_known(url))?;
     let org_name = if wk.name.is_empty() {
         wk.org.clone()
     } else {
@@ -96,7 +97,8 @@ pub fn login(
         }
     };
 
-    let ds = grove::device_start(&wk.api, &id, &wk.org, service).map_err(explain)?;
+    let ds = grove::patiently(|| grove::device_start(&wk.api, &id, &wk.org, service))
+        .map_err(explain)?;
     let page = ds
         .verification_uri_complete
         .clone()
@@ -128,12 +130,14 @@ pub fn login(
             Ok(Poll::Denied) => bail!("the request was denied"),
             Ok(Poll::Expired) => bail!("the code expired; run aspen login again"),
             Ok(Poll::Approved(b)) => break *b,
-            Err(e) if grove::refusal(&e).is_none() => {
-                // A network hiccup: keep polling until the code expires.
-                eprintln!("{e:#}; still waiting");
-                continue;
-            }
-            Err(e) => return Err(explain(e)),
+            Err(e) => match grove::poll_again_in(&e) {
+                // It passes: keep polling until the code expires.
+                Some(wait) => {
+                    eprintln!("{e:#}; still waiting");
+                    std::thread::sleep(std::time::Duration::from_secs(wait));
+                }
+                None => return Err(explain(e)),
+            },
         }
     };
 

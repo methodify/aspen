@@ -230,9 +230,38 @@ async function refusal(r: Response): Promise<Refusal> {
   return new Refusal(r.status, code, message);
 }
 
+/** Fetch from the controller; when it asks this address to slow down
+ *  (429 `slow_down`), wait as long as it says and ask again, twice. */
+async function ask(url: string, init: RequestInit): Promise<Response> {
+  for (let tries = 0; ; tries++) {
+    const r = await fetch(url, init);
+    if (r.status !== 429 || tries === 2) return r;
+    const v = (await r.clone().json().catch(() => ({}))) as { error?: string; retry_after?: number };
+    if (v.error !== "slow_down") return r;
+    await new Promise((ok) => setTimeout(ok, Math.min(Math.max(v.retry_after ?? 5, 1), 30) * 1000));
+  }
+}
+
+/** When a certificate from the controller is half gone. Its life leaves out
+ *  the slack `not_before` is set back by, which is longer than the whole
+ *  life of a short one. */
+export function halfLife(b: { not_before: number; not_after: number }): number {
+  const from = Math.min(b.not_before + CLOCK_SLACK, b.not_after);
+  return from + (b.not_after - from) / 2;
+}
+
+/** Seconds until an open console looks at its certificate again: at half its
+ *  life, at least 30 seconds and at most 10 minutes from now. One that ends
+ *  with the person's session (`ends`) can't be made longer, so the console
+ *  waits for its end. */
+export function lookAgainIn(b: { not_before: number; not_after: number }, now: number, ends = false): number {
+  if (ends) return Math.min(Math.max(b.not_after - now, 5), 600);
+  return Math.min(Math.max(halfLife(b) - now, 30), 600);
+}
+
 /** The person signed in at the controller, or null when signed out. */
 export async function session(api: string): Promise<Session | null> {
-  const r = await fetch(`${api}/session`, { credentials: "include", cache: "no-store" });
+  const r = await ask(`${api}/session`, { credentials: "include", cache: "no-store" });
   if (r.status === 401) return null;
   if (!r.ok) throw await refusal(r);
   return (await r.json()) as Session;
@@ -249,7 +278,7 @@ export interface ConsoleBundle {
 }
 
 export async function certConsole(api: string, csrf: string, request: unknown, call: Signed): Promise<ConsoleBundle> {
-  const r = await fetch(`${api}/cert/console`, {
+  const r = await ask(`${api}/cert/console`, {
     method: "POST",
     credentials: "include",
     headers: { "content-type": "application/json", "x-csrf": csrf },
