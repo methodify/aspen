@@ -596,6 +596,7 @@ function InboxView() {
                 <div className="need-reply">
                   <ClassSelect value={cls} onChange={setCls} />
                   <MentionField
+                    agent={m.sender}
                     as="input"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
@@ -675,6 +676,7 @@ function DmThread({ a, b }: { a: string; b: string }) {
           <div className="flow-compose-row">
             <ClassSelect value={cls} onChange={setCls} />
             <MentionField
+              agent={other}
               rows={2}
               placeholder={`message @${other} directly`}
               value={body}

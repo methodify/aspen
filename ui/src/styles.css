@@ -1038,7 +1038,7 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .move-repo-plan { display: flex; flex-direction: column; gap: 4px; }
 .move-repo-plan .warn-text { color: var(--sig-notice); }
 
-/* ── @ and # completion in any composer (mentions.tsx) ─────────────── */
+/* ── @, #, % and ^ completion in any composer (mentions.tsx) ─────────────── */
 .mention-pop {
   position: fixed;
   z-index: 200;
@@ -1048,6 +1048,10 @@ a.wcol-sec:hover { color: var(--text-hi); }
   overscroll-behavior: contain;
   box-shadow: var(--shadow-sheet);
 }
+.mention-pop.wide { width: min(620px, calc(100vw - 16px)); }
+.mention-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mention-kind.on { color: var(--live); }
+.wide .mention-name { flex: none; max-width: 60%; }
 .mention-item {
   display: flex;
   align-items: center;

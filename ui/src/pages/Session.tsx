@@ -2464,6 +2464,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     { key: "Enter", description: "send (Shift+Enter for a newline)" },
     { key: "/", description: "slash-command autocomplete in the composer" },
     { key: "@", description: "pick an agent, a person or (with #) a channel to address" },
+    { key: "%", description: "pick one of the project's work items to refer to" },
+    { key: "^", description: "pick a file in the agent's repo to refer to" },
   ]);
 
   async function stopSession() {
@@ -4019,6 +4021,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         <QueuePanel name={name} items={queue} setItems={setQueue} paused={!!agent?.summary?.limit} />
         <div className="composer-box">
         <MentionField
+          agent={name}
           ref={composerRef as React.Ref<HTMLTextAreaElement | HTMLInputElement>}
           value={draft}
           onChange={(e) => onDraftChange(e.target.value)}
@@ -4035,7 +4038,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
                   : "working… Enter sends now, Alt+Enter queues for after this turn"
                 : window.matchMedia("(max-width: 720px)").matches
                   ? `message @${bareName} — / for commands`
-                  : `message @${name} — Enter sends, Shift+Enter for a newline, / for commands`
+                  : `message @${name} — Enter sends, Shift+Enter for a newline, / for commands, % for work, ^ for files`
           }
           disabled={composerDisabled}
           rows={2}

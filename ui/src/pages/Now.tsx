@@ -492,6 +492,7 @@ export default function Now() {
                 <div className="need-reply">
                   <ClassSelect value={replyClass} onChange={setReplyClass} />
                   <MentionField
+                    agent={m.sender}
                     as="input"
                     value={replyText}
                     onChange={(e) => setReplyText(e.target.value)}

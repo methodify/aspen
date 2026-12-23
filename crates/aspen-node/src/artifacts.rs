@@ -750,15 +750,14 @@ fn git_ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String
         .unwrap_or_default()
 }
 
-/// The newest-modified files in the repo (R-1 "recent"): what an agent made
-/// however it wrote it. Skips `.git`, dependency and build trees; walks at
-/// most 50,000 entries.
 /// Files under `root` whose path matches `q` (PROPOSALS-2026-12-E §E-3):
 /// every word of `q` in the path, any case. In a git work tree the
 /// candidates are `git ls-files` (tracked, and untracked but not
 /// ignored); elsewhere a walk that skips dotfolders and build output.
 /// Best first: the whole query in the name, then a name starting with it,
-/// then shorter paths. Paths are relative, `/`-separated.
+/// then shorter paths. When those don't fill the list, paths with the
+/// query's characters in order follow (`sopafi` finds `some/path/file.md`),
+/// best match first. Paths are relative, `/`-separated.
 pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
     let root = canon(root);
     let words: Vec<String> = q
@@ -770,8 +769,8 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
     }
     let all = git_files(&root).unwrap_or_else(|| walk_files(&root));
     let whole = words.join(" ");
-    let mut hits: Vec<(u8, usize, String)> = all
-        .into_iter()
+    let mut hits: Vec<(u8, i32, usize, String)> = all
+        .iter()
         .filter_map(|rel| {
             let low = rel.to_lowercase();
             if !words.iter().all(|w| low.contains(w.as_str())) {
@@ -787,13 +786,23 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
             } else {
                 3
             };
-            Some((rank, rel.len(), rel))
+            Some((rank, 0, rel.len(), rel.clone()))
         })
         .collect();
+    if hits.len() < limit {
+        let typed: Vec<char> = words.concat().chars().collect();
+        let plain: std::collections::HashSet<&str> = hits.iter().map(|h| h.3.as_str()).collect();
+        let loose: Vec<_> = all
+            .iter()
+            .filter(|rel| !plain.contains(rel.as_str()))
+            .filter_map(|rel| Some((4, -in_order(&typed, rel)?, rel.len(), rel.clone())))
+            .collect();
+        hits.extend(loose);
+    }
     hits.sort();
     hits.into_iter()
         .take(limit)
-        .map(|(_, _, rel)| {
+        .map(|(_, _, _, rel)| {
             let full = root.join(&rel);
             let st = std::fs::metadata(&full).ok();
             serde_json::json!({
@@ -807,6 +816,45 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// How well `typed` (lowercase) matches `text` as characters in order with
+/// anything between them; `None` when it doesn't. A character counts for
+/// more at the start of a word or right after the one before it, so the
+/// words the person had in mind win over letters scattered around. The
+/// console's `inOrder` (ui/src/fuzzy.ts) scores the same way.
+fn in_order(typed: &[char], text: &str) -> Option<i32> {
+    let chars: Vec<char> = text.chars().collect();
+    let low: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let mut at = low.iter();
+    if typed.is_empty() || !typed.iter().all(|t| at.any(|c| c == t)) {
+        return None;
+    }
+    // best[j]: the best score with the last typed character on low[j].
+    let mut best: Vec<Option<i32>> = Vec::new();
+    for (i, t) in typed.iter().enumerate() {
+        let mut next = vec![None; low.len()];
+        let mut before: Option<i32> = (i == 0).then_some(0);
+        for j in 0..low.len() {
+            let beside = (i > 0 && j > 0).then(|| best[j - 1]).flatten();
+            if low[j] == *t {
+                let starts = j == 0
+                    || !chars[j - 1].is_alphanumeric()
+                    || (chars[j].is_uppercase() && chars[j - 1].is_lowercase());
+                next[j] = before
+                    .max(beside.map(|b| b + 9))
+                    .map(|b| b + 1 + if starts { 8 } else { 0 });
+            }
+            if i > 0 {
+                before = before.max(beside);
+            }
+        }
+        best = next;
+    }
+    best.into_iter().flatten().max()
 }
 
 const FIND_CAP: usize = 200_000;
@@ -873,6 +921,9 @@ fn walk_files(root: &Path) -> Vec<String> {
     out
 }
 
+/// The newest-modified files in the repo (R-1 "recent"): what an agent made
+/// however it wrote it. Skips `.git`, dependency and build trees; walks at
+/// most 50,000 entries.
 pub fn recent_files(repo: &Path, limit: usize) -> Vec<Value> {
     const SKIP: [&str; 6] = [
         ".git",
@@ -1377,6 +1428,18 @@ mod find_tests {
         let hits = find_files(&d, "docs api", 10);
         assert_eq!(hits.len(), 1);
         assert!(find_files(&d, "  ", 10).is_empty());
+        // Characters in order, whole words' starts first.
+        let rels = |q: &str| -> Vec<String> {
+            let hits = find_files(&d, q, 10);
+            let rel = |h: &Value| h["rel"].as_str().unwrap().to_owned();
+            hits.iter().map(rel).collect()
+        };
+        assert_eq!(
+            rels("doba"),
+            ["docs/BACKLOG.md", "docs/old/backlog-2025.md"]
+        );
+        assert_eq!(rels("oldba25"), ["docs/old/backlog-2025.md"]);
+        assert!(rels("abdoc").is_empty(), "the order counts");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

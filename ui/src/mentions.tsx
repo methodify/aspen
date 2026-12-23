@@ -1,7 +1,8 @@
-// Typing `@` in a composer opens a list of everyone you can address, and
-// `#` a list of channels. The list sits beside the cursor and filters as
-// you type; Enter or Tab inserts the address as the bus expects it, and
-// Esc closes it with the text left as typed. It only inserts text: where
+// Typing `@` in a composer opens a list of everyone you can address, `#` a
+// list of channels, `%` the project's work items, and `^` the files in the
+// folder of the agent you're writing to. The list sits beside the cursor and filters as
+// you type; Enter or Tab inserts the address as the bus expects it, the
+// work item's id, or the file's path, and Esc closes it with the text left as typed. It only inserts text: where
 // the message goes is up to the composer it's in.
 
 import {
@@ -19,9 +20,20 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAppData } from "./App";
-import { api, type Board } from "./api";
+import { api, type Board, type WorkItem } from "./api";
 import { useProjectId } from "./agentRoutes";
-import { filterMentions, mentionAt, mentionCandidates, type MentionCandidate, type MentionToken } from "./mentionsLib";
+import { projectsOf } from "./boardOps";
+import {
+  fileMention,
+  filterMentions,
+  mentionAt,
+  mentionCandidates,
+  relativeTo,
+  stillMatching,
+  workMentions,
+  type MentionCandidate,
+  type MentionToken,
+} from "./mentionsLib";
 import { peopleSoon, type Person } from "./people";
 
 // ------------------------------------------------------------ boards, once
@@ -33,6 +45,67 @@ function boardsSoon(): Promise<Board[]> {
     boardsCache = { at: now, p: api.boards().catch(() => [] as Board[]) };
   }
   return boardsCache.p;
+}
+
+// ------------------------------------------------------------ work and files
+
+const workCache = new Map<string, { at: number; p: Promise<WorkItem[]> }>();
+function workSoon(project: string): Promise<WorkItem[]> {
+  const now = Date.now();
+  let c = workCache.get(project);
+  if (!c || now - c.at > 15000) {
+    c = { at: now, p: api.projectWork(project).then((r) => r.items).catch(() => [] as WorkItem[]) };
+    workCache.set(project, c);
+  }
+  return c.p;
+}
+
+/** The work items `%` lists: those of the page's project, then those of the
+ *  other projects the agent is on. */
+function useWork(on: boolean, boards: Board[], project: string | null, agent: string | null): WorkItem[] {
+  const ids = useMemo(
+    () => [...new Set([...(project ? [project] : []), ...(agent ? projectsOf(boards, agent).map((b) => b.id) : [])])].join("\n"),
+    [boards, project, agent],
+  );
+  const [items, setItems] = useState<{ ids: string; items: WorkItem[] }>({ ids: "", items: [] });
+  useEffect(() => {
+    if (!on || !ids) return;
+    let live = true;
+    void Promise.all(ids.split("\n").map(workSoon)).then((l) => live && setItems({ ids, items: l.flat() }));
+    return () => {
+      live = false;
+    };
+  }, [on, ids]);
+  return items.ids === ids ? items.items : [];
+}
+
+/** The files `^` lists in `agent`'s folder: the newest until you type, then
+ *  what the node finds. While it looks, the last answer stays, cut to what
+ *  still matches. */
+function useFiles(agent: string | null, query: string | null): string[] {
+  const [found, setFound] = useState<{ agent: string; q: string; files: string[] } | null>(null);
+  useEffect(() => {
+    if (!agent || query === null) return;
+    let live = true;
+    const take = (files: string[]) => live && setFound({ agent, q: query, files });
+    const t = window.setTimeout(
+      () => {
+        const looking = query
+          ? api.filesFind(agent, query, undefined, 40).then((r) => r.files.map((f) => f.rel))
+          : api.filesRecent(agent, 40).then((r) => r.files.flatMap((f) => relativeTo(r.repo, f.path) ?? []));
+        void looking.then(take).catch(() => take([]));
+      },
+      query ? 120 : 0,
+    );
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [agent, query]);
+  return useMemo(() => {
+    if (query === null || found?.agent !== agent) return [];
+    return found.q === query ? found.files : stillMatching(found.files, query);
+  }, [found, agent, query]);
 }
 
 // ------------------------------------------------------------ the caret
@@ -85,15 +158,19 @@ function setFieldValue(el: HTMLTextAreaElement | HTMLInputElement, v: string) {
 type Common = {
   /** The project whose members come first; defaults to the page's. */
   project?: string | null;
+  /** The agent the text goes to: `^` lists the files in its folder, and `%`
+   *  the work of its projects too. */
+  agent?: string | null;
 };
 type TextareaProps = Common & TextareaHTMLAttributes<HTMLTextAreaElement> & { as?: "textarea" };
 type InputProps = Common & InputHTMLAttributes<HTMLInputElement> & { as: "input" };
 
-/** A textarea (or, with `as="input"`, an input) that completes `@` and `#`.
+/** A textarea (or, with `as="input"`, an input) that completes `@`, `#`,
+ *  `%` and `^`.
  *  A drop-in: the owner's value, onChange and onKeyDown work as before;
  *  onKeyDown sees a key only when the list didn't use it. */
 export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, TextareaProps | InputProps>(function MentionField(props, ref) {
-  const { project, as, onKeyDown, onBlur, onSelect, ...rest } = props as Omit<TextareaProps, "as"> & { as?: "textarea" | "input" };
+  const { project, agent = null, as, onKeyDown, onBlur, onSelect, ...rest } = props as Omit<TextareaProps, "as"> & { as?: "textarea" | "input" };
   const inner = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
   useImperativeHandle(ref, () => inner.current as HTMLTextAreaElement);
   const routeProject = useProjectId();
@@ -113,8 +190,10 @@ export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, T
     const caret = el.selectionStart ?? el.value.length;
     const t = el.selectionStart === el.selectionEnd ? mentionAt(el.value, caret) : null;
     setTok((old) => (old?.start === t?.start && old?.query === t?.query && old?.sigil === t?.sigil ? old : t));
-    if (!t || t.start !== dismissed) setDismissed(null);
-  }, [dismissed]);
+    // From the state as it is now: the key that closed the list can bring a
+    // selection event with it, which must not open the list again.
+    setDismissed((d) => (t && t.start === d ? d : null));
+  }, []);
 
   // Value changes from typing or from the owner.
   const value = (rest as { value?: unknown }).value;
@@ -131,13 +210,21 @@ export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, T
   }, [tok !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const all = useMemo(() => mentionCandidates(agents, boards, projectId ?? null, people), [agents, boards, projectId, people]);
+  const shown = tok && tok.start !== dismissed ? tok : null;
+  const work = useWork(shown?.sigil === "%", boards, projectId ?? null, agent);
+  const files = useFiles(agent, shown?.sigil === "^" ? shown.query : null);
   const matches = useMemo(
-    () => (tok && tok.start !== dismissed ? filterMentions(all, tok) : []),
-    [all, tok, dismissed],
+    () => {
+      if (!shown) return [];
+      if (shown.sigil === "%") return workMentions(work, shown.query);
+      if (shown.sigil === "^") return files.map(fileMention);
+      return filterMentions(all, shown);
+    },
+    [all, work, files, shown],
   );
   const open = matches.length > 0;
 
-  useEffect(() => setIdx(0), [tok?.start, tok?.query]);
+  useEffect(() => setIdx(0), [tok?.start, tok?.query, files]);
 
   useLayoutEffect(() => {
     const el = inner.current;
@@ -153,7 +240,7 @@ export const MentionField = forwardRef<HTMLTextAreaElement | HTMLInputElement, T
     if (!c || !el || !tok) return;
     const caret = el.selectionStart ?? el.value.length;
     const after = el.value.slice(caret);
-    const ins = `${c.sigil}${c.address}${after.startsWith(" ") ? "" : " "}`;
+    const ins = `${c.insert ?? c.sigil + c.address}${after.startsWith(" ") ? "" : " "}`;
     const next = el.value.slice(0, tok.start) + ins + after;
     setFieldValue(el, next);
     const at = tok.start + ins.length + (after.startsWith(" ") ? 1 : 0);
@@ -248,7 +335,7 @@ function MentionList({
     setPlace({ left, top });
   }, [pos, matches.length]);
   return (
-    <div ref={box} className="mention-pop" role="listbox" aria-label="addresses" style={{ left: place.left, top: place.top }}>
+    <div ref={box} className={matches[0]?.kind === "work" || matches[0]?.kind === "file" ? "mention-pop wide" : "mention-pop"} role="listbox" aria-label={matches[0]?.kind === "work" ? "work items" : matches[0]?.kind === "file" ? "files" : "addresses"} style={{ left: place.left, top: place.top }}>
       {matches.map((c, i) => (
         <div
           key={`${c.sigil}${c.address}`}
@@ -264,17 +351,27 @@ function MentionList({
           }}
           onMouseEnter={() => setIdx(i)}
         >
-          {c.kind === "agent" ? (
-            <span className={c.live ? "mention-dot on" : "mention-dot"} title={c.live ? "running" : "stopped"} aria-label={c.live ? "running" : "stopped"} />
+          {c.kind === "work" || c.kind === "file" ? (
+            <>
+              <span className="mono mention-name" title={c.address}>{c.kind === "file" ? c.address.slice(c.address.lastIndexOf("/") + 1) : c.address}</span>
+              <span className={c.kind === "file" ? "mention-text mono-meta" : "mention-text"} title={c.where}>{c.where}</span>
+              {c.state && <span className={c.live ? "mention-kind mono-meta on" : "mention-kind mono-meta"}>{c.state}</span>}
+            </>
           ) : (
-            <span className="mention-dot none" aria-hidden />
+            <>
+              {c.kind === "agent" ? (
+                <span className={c.live ? "mention-dot on" : "mention-dot"} title={c.live ? "running" : "stopped"} aria-label={c.live ? "running" : "stopped"} />
+              ) : (
+                <span className="mention-dot none" aria-hidden />
+              )}
+              <span className="mono mention-name">
+                {c.sigil}
+                {c.address}
+              </span>
+              <span className="mention-kind mono-meta">{c.kind}</span>
+              <span className="mention-where">{c.where}</span>
+            </>
           )}
-          <span className="mono mention-name">
-            {c.sigil}
-            {c.address}
-          </span>
-          <span className="mention-kind mono-meta">{c.kind}</span>
-          <span className="mention-where">{c.where}</span>
         </div>
       ))}
       <div className="mention-foot mono-meta">↑↓ move · Enter or Tab insert · Esc close</div>
