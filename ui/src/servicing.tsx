@@ -18,6 +18,7 @@ import {
   type UpdateStatus,
 } from "./api";
 import { usePoll } from "./hooks";
+import { checkSummary, currentSummary, newerSummary } from "./updateSummary";
 import { useAppData } from "./App";
 import { ErrorBar, relTime } from "./components";
 import { AutostartChip } from "./meshPanel";
@@ -484,7 +485,7 @@ export function ServicingPanel() {
   const [err, setErr] = useState<string | null>(null);
   const [showPolicy, setShowPolicy] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
-  const [checkNote, setCheckNote] = useState<string | null>(null);
+  const [checked, setChecked] = useState<{ count: number; failed: [string, string | undefined][] } | null>(null);
   const [checking, setChecking] = useState(false);
   async function act(label: string, f: () => Promise<unknown>) {
     setErr(null);
@@ -497,15 +498,12 @@ export function ServicingPanel() {
   }
   async function checkAll() {
     setChecking(true);
-    setCheckNote(null);
+    setChecked(null);
     try {
       const r = await api.checkUpdatesAll();
       await fs.refresh();
-      const bad = Object.entries(r.results).filter(([, v]) => !v.ok);
-      const n = Object.keys(r.results).length;
-      setCheckNote(
-        `${r.behind > 0 ? `${r.behind} of ${n} behind` : `all ${n} up to date`}${bad.length ? ` · could not check ${bad.map(([k, v]) => `${k} (${v.error})`).join(", ")}` : ""}`,
-      );
+      const all = Object.entries(r.results);
+      setChecked({ count: all.length, failed: all.filter(([, v]) => !v.ok).map(([k, v]) => [k, v.error ?? undefined]) });
     } catch (e) {
       setErr(`check: ${e instanceof Error ? e.message : "failed"}`);
     } finally {
@@ -516,21 +514,22 @@ export function ServicingPanel() {
   const meshed = (fs.mesh?.peers ?? []).length > 0;
   const summary = self
     ? self.available && !self.skipped
-      ? `v${self.available.version} available · ${fs.behind.length} of ${fs.rows.length} node${fs.rows.length === 1 ? "" : "s"} behind`
+      ? newerSummary(self.available.version, fs.behind.length, fs.rows.length)
       : self.withdrawn
         ? `running v${self.current}, newer than the latest published v${self.latest}; that release may have been withdrawn`
         : self.last_check?.ok === false
           ? `last check failed: ${self.last_check.error}`
           : self.last_check
-            ? `up to date (v${self.current}) · checked ${relTime(self.last_check.at)} ago`
+            ? `${currentSummary(self.current, fs.behind.length, fs.rows.length)} · checked ${relTime(self.last_check.at)} ago`
             : `v${self.current} · not checked yet`
     : "…";
+  const checkNote = checked && checkSummary(fs.behind.length, checked.count, checked.failed);
   return (
     <div className="strip mesh-panel" id="nodes">
       <div className="mesh-head">
         <span className="label">Nodes</span>
         <span className="mono">{summary}</span>
-        {checkNote && <span className="mono-meta" style={{ color: "var(--live)" }}>{checkNote}</span>}
+        {checkNote && <span className="mono-meta" style={{ color: checked?.failed.length ? "var(--text-mid)" : "var(--live)" }}>{checkNote}</span>}
         <span style={{ flex: 1 }} />
         <button className="btn ghost sm" disabled={checking} onClick={() => void checkAll()} title="ask every node to check the release channel now">
           {checking ? "checking…" : "check for updates"}
