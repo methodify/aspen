@@ -18,6 +18,7 @@ mod autostart;
 mod litestream;
 mod login;
 mod meshops;
+mod onenode;
 mod relayhost;
 mod status;
 mod terms;
@@ -793,6 +794,9 @@ async fn cli_main() -> Result<()> {
                     headless,
                 );
             }
+            // Before anything in the folder is touched: another node may run
+            // on it, with its agents.
+            let one_node = onenode::hold(&cli.data_dir)?;
             // In an organization's workspace, the container's environment
             // carries a one-time token: enroll with it before the node opens
             // (w-354a). A node that already belongs leaves it unused.
@@ -894,6 +898,9 @@ async fn cli_main() -> Result<()> {
             if ours {
                 remove_daemon_state(&cli.data_dir);
             }
+            // The next node may start, even if this process takes a moment
+            // more to end.
+            drop(one_node);
             result
         }
         Command::Down { stop_agents } => {
@@ -2143,7 +2150,8 @@ fn spawn_detached(
 ) -> Result<()> {
     use std::process::{Command, Stdio};
 
-    std::fs::create_dir_all(data_dir).ok();
+    // Say it here, before a child has to fail and say it in the log.
+    drop(onenode::hold(data_dir)?);
     let log_path = data_dir.join("aspen.log");
     let log = std::fs::OpenOptions::new()
         .create(true)

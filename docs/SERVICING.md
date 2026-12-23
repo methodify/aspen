@@ -157,6 +157,15 @@ them like any other event; a remote node's failure is readable from here.
 
 `aspen up` no longer deletes `aspen.exe.old` at start — it is the slot.
 
+A data folder has one node at a time. `aspen up` locks `node.lock` in the
+folder before it touches anything else, and holds it until the node has
+stopped. If a node already runs there, `aspen up` names it and ends. If
+one is starting or stopping, `aspen up` waits up to 10 seconds. The system
+releases the lock when the process ends, also after a crash. Agent hosts
+don't hold it. A node from before v0.78 doesn't take the lock, so a newer
+one can't notice it. A workspace takes no lock: its folder can be a
+network share, and its controller runs one container at a time.
+
 ## 6. The mesh: hints, not authority
 
 When a node learns of a newer release it sends `{ t: "update_hint",
