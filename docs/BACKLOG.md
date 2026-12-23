@@ -52,6 +52,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - **Speed.** A node reads only what was added to a transcript, and keeps its place over a restart. The page shows the nodes that answered and names the late ones, where one slow node held it for 30 seconds. Rig: with a stopped peer, 3.8 seconds from opening the page to its rows; a node's own answer 0.03 seconds.
 - A person who isn't the node's owner no longer gets other nodes' direct-message list through this node (the shared mesh request skipped the check that a node forwards only its owner's requests).
 - USAGE.md §1 and §2 describe all of it.
+- **Start idle agents again** could stop an agent's background shell command when the command had several lines: it wasn't recognized among the machine's processes. The restart now reads each agent's background work fresh and leaves the agent alone when anything is listed as running, or when that can't be read. Workflows were already recognized (checked on the rig with one running).
 
 ## Shipped — 2026-12-22: runtime versions and updates from the console (v0.75.0)
 

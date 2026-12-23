@@ -877,7 +877,7 @@ pub fn updating(inner: &NodeInner) -> Vec<&'static str> {
 // ------------------------------------------------------ start agents again
 
 /// Why an agent isn't idle, when it isn't.
-fn occupied(inner: &Arc<NodeInner>, s: &ManagedSession) -> Option<String> {
+fn occupied(s: &ManagedSession) -> Option<String> {
     if s.turn_state() == TurnState::Busy {
         return Some("it is working".into());
     }
@@ -893,11 +893,20 @@ fn occupied(inner: &Arc<NodeInner>, s: &ManagedSession) -> Option<String> {
     if s.summary.lock().unwrap().limit.is_some() {
         return Some("it is paused, and its pause would be lost".into());
     }
-    let (tasks, agents) = crate::servicing::running_work(inner, s);
-    if tasks + agents > 0 {
-        return Some("it has work running in the background".into());
-    }
     None
+}
+
+/// Whether an agent has background work, read from its transcript now: the
+/// counts kept at the last turn's end can be moments behind. A restart
+/// stops that work, so whatever is listed as running counts, a shell
+/// command included, and so does a reading that failed.
+async fn working_behind(inner: &Arc<NodeInner>, s: &ManagedSession) -> bool {
+    let (_, counts) = crate::node::derive_activity(inner, s).await;
+    has_work(&counts)
+}
+
+fn has_work(counts: &serde_json::Value) -> bool {
+    counts["running"].as_u64() != Some(0)
 }
 
 /// Start the idle agents that run another version than the installed one
@@ -975,7 +984,10 @@ async fn again(inner: &Arc<NodeInner>, s: &Arc<ManagedSession>) -> Result<()> {
     let name = &s.name;
     // Looked at again right before the stop: an agent earlier in the list
     // took seconds, and this one may have started a turn since.
-    if let Some(why) = occupied(inner, s) {
+    if working_behind(inner, s).await {
+        return Err(anyhow!("it has work running in the background"));
+    }
+    if let Some(why) = occupied(s) {
         return Err(anyhow!("{why}"));
     }
     let _ = tokio::time::timeout(Duration::from_secs(10), node.shutdown_for_restart(name)).await;
@@ -1252,6 +1264,15 @@ mod tests {
         assert_eq!(v(Some("1.0.0"), None, &Ended::Ok), Failed);
         // A broken one that the update repaired.
         assert_eq!(v(None, Some("1.0.0"), &Ended::Ok), Updated);
+    }
+
+    #[test]
+    fn an_agent_is_idle_only_when_nothing_is_listed_as_running() {
+        let c = |n: u64| serde_json::json!({ "running": n });
+        assert!(!has_work(&c(0)));
+        assert!(has_work(&c(1)));
+        // The transcript couldn't be read: not known to be idle.
+        assert!(has_work(&serde_json::Value::Null));
     }
 
     #[test]

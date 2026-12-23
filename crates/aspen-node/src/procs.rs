@@ -189,17 +189,37 @@ pub fn terminate(pid: u32) -> std::io::Result<()> {
 }
 
 /// A loose match between a ledger row's script and a process's command
-/// line: the script's first meaningful token and a long enough shared
-/// substring. Shell wrappers (`bash -c '…'`) carry the script verbatim.
+/// line: the script whole, or its first 60 characters. The ledger keeps a
+/// script on one line, and a shell wrapper (`bash -c '…'`) quotes it, so
+/// both are compared without line breaks, quotes, or escapes.
 pub fn matches_script(cmdline: &str, script: &str) -> bool {
-    let s = script.trim();
+    let plain = |s: &str| {
+        s.replace(['\'', '"', '\\'], "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (cmdline, s) = (plain(cmdline), plain(script));
     if s.is_empty() {
         return false;
     }
-    if cmdline.contains(s) {
+    if cmdline.contains(&s) {
         return true;
     }
     // The first 60 chars, if distinctive.
     let head: String = s.chars().take(60).collect();
     head.len() >= 12 && cmdline.contains(head.trim())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_script_of_several_lines_matches_its_process() {
+        let run = "/bin/bash -c eval 'cd /tmp\necho '\\''long job'\\''\nsleep 170' < /dev/null";
+        assert!(matches_script(run, "cd /tmp echo 'long job' sleep 170"));
+        assert!(!matches_script(run, "cd /tmp echo 'other' sleep 170"));
+        assert!(!matches_script(run, ""));
+    }
 }

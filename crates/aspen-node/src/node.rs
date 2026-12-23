@@ -164,7 +164,7 @@ pub fn stop_agents_flag(data_dir: &std::path::Path) -> std::path::PathBuf {
 /// The session's background work as its transcript says now: what is
 /// running (`kind:id` → label) and the counts the fleet views read.
 /// Reads the whole transcript, so off the runtime workers.
-async fn derive_activity(
+pub(crate) async fn derive_activity(
     inner: &Arc<NodeInner>,
     sess: &ManagedSession,
 ) -> (HashMap<String, String>, serde_json::Value) {
