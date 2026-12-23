@@ -29,7 +29,7 @@ use crate::store::now_epoch;
 
 /// How often a node reads its versions again.
 const CHECK_SECS: u64 = 60 * 60;
-/// How often it asks npm for the newest.
+/// How often it asks npm and agy's release server for the newest.
 const NEWEST_SECS: f64 = 24.0 * 3600.0;
 /// An update still running after this is stopped.
 const UPDATE_SECS: u64 = 10 * 60;
@@ -168,7 +168,7 @@ struct Started {
     version: String,
 }
 
-/// The newest version npm has.
+/// The newest version a runtime's publisher has.
 #[derive(Debug, Clone, Serialize)]
 pub struct Newest {
     pub version: String,
@@ -199,7 +199,7 @@ pub struct RuntimeBook {
     again: Mutex<HashMap<String, Again>>,
     peers: Mutex<HashMap<String, Vec<RuntimeStatus>>>,
     newest: Mutex<HashMap<String, Newest>>,
-    /// Why npm's versions couldn't be read, the last time.
+    /// Why published versions couldn't be read, the last time.
     newest_error: Mutex<Option<String>>,
     asked_at: Mutex<f64>,
     all: Mutex<Option<UpdateAll>>,
@@ -478,7 +478,13 @@ pub fn status_json(inner: &NodeInner) -> Value {
 
 // ------------------------------------------------------------- the newest
 
-/// The npm package a runtime is published as. agy has no public source.
+/// Where agy's installer reads the current release: one manifest for each
+/// platform, `<base>/<os>_<arch>.json` (https://antigravity.google/cli/install.sh).
+/// Every platform gets the same version, so one of them is enough.
+const AGY_MANIFESTS: &str =
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests";
+
+/// The npm package a runtime is published as. agy isn't on npm.
 fn package(harness: &str) -> Option<&'static str> {
     match harness {
         "claude" => Some("@anthropic-ai/claude-code"),
@@ -487,40 +493,79 @@ fn package(harness: &str) -> Option<&'static str> {
     }
 }
 
-fn fetch_newest(harness: &str) -> Result<Option<String>> {
-    let Some(pkg) = package(harness) else {
-        return Ok(None);
-    };
-    let base = std::env::var("ASPEN_NPM_REGISTRY")
+/// `var`'s value, or `default` when it's unset or empty; no slash at the end.
+fn base_url(var: &str, default: &str) -> String {
+    std::env::var(var)
         .ok()
         .filter(|b| !b.trim().is_empty())
-        .unwrap_or_else(|| "https://registry.npmjs.org".into());
-    let url = format!(
-        "{}/{}/latest",
-        base.trim_end_matches('/'),
-        pkg.replace('/', "%2f")
-    );
+        .unwrap_or_else(|| default.into())
+        .trim()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// Who says what a runtime's newest version is, and the address to ask.
+fn source(harness: &str) -> (String, String) {
+    match package(harness) {
+        Some(pkg) => (
+            format!("npm didn't answer for {pkg}"),
+            format!(
+                "{}/{}/latest",
+                base_url("ASPEN_NPM_REGISTRY", "https://registry.npmjs.org"),
+                pkg.replace('/', "%2f")
+            ),
+        ),
+        None => (
+            "agy's release server didn't answer".into(),
+            format!(
+                "{}/linux_amd64.json",
+                base_url("ASPEN_AGY_MANIFESTS", AGY_MANIFESTS)
+            ),
+        ),
+    }
+}
+
+/// The version in npm's answer or in agy's manifest: both call it `version`.
+fn version_in(v: &Value) -> Option<String> {
+    v.get("version")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| v.len() <= 64 && v.starts_with(|c: char| c.is_ascii_digit()))
+        .map(str::to_owned)
+}
+
+fn fetch_newest(harness: &str) -> Result<String> {
+    let (silent, url) = source(harness);
     let v: Value = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
         .build()
         .get(&url)
         .set("User-Agent", "aspen")
         .call()
-        .map_err(|e| anyhow!("npm didn't answer for {pkg}: {e}"))?
-        .into_json()?;
-    Ok(v.get("version").and_then(|v| v.as_str()).map(str::to_owned))
+        .map_err(|e| anyhow!("{silent}: {e}"))?
+        .into_json()
+        .map_err(|e| anyhow!("{silent} with JSON: {e}"))?;
+    version_in(&v).ok_or_else(|| anyhow!("{silent} with a version"))
 }
 
-/// Ask npm for the newest versions. The request says nothing of the mesh.
+/// Whether something beyond the mesh says what a runtime's newest version
+/// is. agy's address is its installer's own and could move: until it has
+/// answered, nothing is known, and agy's updater is asked instead.
+fn published(inner: &NodeInner, harness: &str) -> bool {
+    package(harness).is_some() || inner.runtimes.newest.lock().unwrap().contains_key(harness)
+}
+
+/// Ask npm and agy's release server for the newest versions. The requests
+/// say nothing of the mesh.
 pub async fn check_newest(inner: &Arc<NodeInner>) {
     *inner.runtimes.asked_at.lock().unwrap() = now_epoch();
     let got =
         tokio::task::spawn_blocking(|| ALL.map(|h| (h.as_str(), fetch_newest(h.as_str())))).await;
     let Ok(got) = got else { return };
-    let mut error = None;
+    let mut errors = Vec::new();
     for (h, r) in got {
         match r {
-            Ok(Some(version)) => {
+            Ok(version) => {
                 inner.runtimes.newest.lock().unwrap().insert(
                     h.to_owned(),
                     Newest {
@@ -529,16 +574,16 @@ pub async fn check_newest(inner: &Arc<NodeInner>) {
                     },
                 );
             }
-            Ok(None) => {}
-            Err(e) => error = Some(format!("{e:#}")),
+            Err(e) => errors.push(format!("{e:#}")),
         }
     }
-    *inner.runtimes.newest_error.lock().unwrap() = error;
+    *inner.runtimes.newest_error.lock().unwrap() = (!errors.is_empty()).then(|| errors.join("\n"));
 }
 
-/// The newest version known: npm's, or a newer one seen on any machine.
+/// The newest version known: the publisher's, or a newer one seen on any
+/// machine.
 pub fn newest(inner: &NodeInner, harness: &str) -> Option<String> {
-    let npm = inner
+    let theirs = inner
         .runtimes
         .newest
         .lock()
@@ -550,7 +595,7 @@ pub fn newest(inner: &NodeInner, harness: &str) -> Option<String> {
         .flatten()
         .filter(|r| r.harness == harness)
         .filter_map(|r| r.version);
-    npm.into_iter().chain(seen).reduce(|a, b| {
+    theirs.into_iter().chain(seen).reduce(|a, b| {
         if crate::release::is_newer(&b, &a) {
             b
         } else {
@@ -565,8 +610,14 @@ pub fn overview(inner: &NodeInner) -> Value {
         .iter()
         .map(|h| (h.as_str(), newest(inner, h.as_str())))
         .collect();
+    let known: Vec<&str> = ALL
+        .iter()
+        .map(|h| h.as_str())
+        .filter(|h| published(inner, h))
+        .collect();
     json!({
         "newest": newest,
+        "published": known,
         "asked_at": *inner.runtimes.asked_at.lock().unwrap(),
         "newest_error": *inner.runtimes.newest_error.lock().unwrap(),
         "update_all": *inner.runtimes.all.lock().unwrap(),
@@ -1018,10 +1069,12 @@ async fn again(inner: &Arc<NodeInner>, s: &Arc<ManagedSession>) -> Result<()> {
 
 /// The machines "update all" would take: this owner's, linked, with the
 /// runtime installed and behind the newest known. With no newest known
-/// beyond the mesh (agy), every machine that has it.
+/// beyond the mesh (agy, until its release server answers), every machine
+/// that has it.
 fn targets(inner: &NodeInner, harness: &str) -> Vec<String> {
     let me = inner.node_name();
     let newest = newest(inner, harness);
+    let published = published(inner, harness);
     let mesh = inner.mesh();
     let mut v: Vec<String> = all(inner)
         .into_iter()
@@ -1034,7 +1087,7 @@ fn targets(inner: &NodeInner, harness: &str) -> Vec<String> {
         .filter(|(_, list)| {
             list.iter()
                 .find(|r| r.harness == harness)
-                .is_some_and(|r| wants(r, newest.as_deref(), package(harness).is_some()))
+                .is_some_and(|r| wants(r, newest.as_deref(), published))
         })
         .map(|(n, _)| n)
         .collect();
@@ -1311,12 +1364,28 @@ mod tests {
     }
 
     #[test]
+    fn a_published_version_is_read_from_npm_and_from_agys_manifest() {
+        let npm = json!({ "name": "@openai/codex", "version": "0.179.0" });
+        assert_eq!(version_in(&npm).as_deref(), Some("0.179.0"));
+        let agy = json!({ "version": "1.6.3", "url": "https://x/cli.tar.gz", "sha512": "f5" });
+        assert_eq!(version_in(&agy).as_deref(), Some("1.6.3"));
+        // Not a version: better none than a wrong one.
+        assert_eq!(version_in(&json!({ "version": "latest" })), None);
+        assert_eq!(version_in(&json!({ "error": "gone" })), None);
+        assert!(source("agy").1.ends_with("/linux_amd64.json"));
+        assert!(source("claude")
+            .1
+            .ends_with("/@anthropic-ai%2fclaude-code/latest"));
+    }
+
+    #[test]
     fn update_all_takes_machines_that_are_behind() {
         assert!(wants(&at(Some("2.1.355")), Some("2.1.356"), true));
         assert!(!wants(&at(Some("2.1.356")), Some("2.1.356"), true));
         // Installed and broken: an update may repair it.
         assert!(wants(&at(None), Some("2.1.356"), true));
-        // agy: nothing says what is newest, so its updater is asked.
+        // Nothing says what is newest (agy's server never answered), so its
+        // updater is asked.
         assert!(wants(&at(Some("1.6.1")), Some("1.6.1"), false));
         let mut r = at(Some("2.1.355"));
         r.from_image = true;

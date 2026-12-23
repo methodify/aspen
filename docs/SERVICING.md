@@ -299,10 +299,12 @@ each machine, and a way to update them. The node side is `runtimes.rs`.
 - **The roster** carries it as `runtimes`: version, running versions, the update running or the last
   one. A node before v0.75.0 sends none, and its cells say so. A workspace's runtimes come with its
   image, so they have no **update** button, and the node refuses one.
-- **The newest version** is the newest seen on any machine, or npm's for Claude and Codex. The node
-  asks npm once a day and on **check now** (`ASPEN_NPM_REGISTRY` names another registry). It doesn't
-  ask daily when Aspen's own release checks are off. agy has no public list, so its **update**
-  button is always there.
+- **The newest version** is the newest seen on any machine, or the publisher's: npm's for Claude and
+  Codex, and for agy the manifest its installer reads (`linux_amd64.json`; every platform gets the
+  same version). The node asks once a day and on **check now**. It doesn't ask daily when Aspen's own
+  release checks are off. `ASPEN_NPM_REGISTRY` names another registry, and `ASPEN_AGY_MANIFESTS`
+  another place for agy's manifests. Until agy's server has answered, its **update** button is
+  always there, and its own updater says whether there is something newer.
 - **An update** runs the runtime's own command (`claude update`, `codex update`, or `agy update`)
   with fixed arguments, no shell, and the node's own rights. The node answers at once and carries
   on. One update runs per runtime on a node, and a quiet restart of Aspen waits for it.

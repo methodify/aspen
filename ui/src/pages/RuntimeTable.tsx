@@ -13,10 +13,10 @@ function secs(from: number): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-function CellView({ n, harness, newest, onChange }: { n: MeshHostNode; harness: string; newest: string | null; onChange: () => Promise<unknown> | void }) {
+function CellView({ n, harness, newest, known, onChange }: { n: MeshHostNode; harness: string; newest: string | null; known: boolean; onChange: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const c = cellOf(n, harness, newest);
+  const c = cellOf(n, harness, newest, known);
   const st = n.runtimes?.find((r) => r.harness === harness);
   const now = Date.now() / 1000;
   const ending = c.updating ? null : endingOf(st, now);
@@ -102,7 +102,7 @@ function UpdateAll({ nodes, o, onChange }: { nodes: MeshHostNode[]; o: RuntimeOv
     }
   };
   const running = a && !a.finished_at;
-  const offers = RUNTIMES.map((h) => ({ h, on: behindOn(nodes, h, o.newest[h] ?? null) })).filter((x) => x.on.length > 1);
+  const offers = RUNTIMES.map((h) => ({ h, on: behindOn(nodes, h, o.newest[h] ?? null, published(o, h)) })).filter((x) => x.on.length > 1);
   if (!a && offers.length === 0) return null;
   return (
     <div className="rt-all">
@@ -177,9 +177,9 @@ export function RuntimeTable({ nodes, o, onChange }: { nodes: MeshHostNode[]; o:
         </thead>
         <tbody>
           <tr className="rt-newest">
-            <th scope="row" title={o.newest_error ?? undefined}>Newest{o.newest_error ? " (npm didn't answer)" : ""}</th>
+            <th scope="row" title={o.newest_error ?? undefined}>Newest{o.newest_error ? " (couldn't check them all)" : ""}</th>
             {RUNTIMES.map((h) => (
-              <td key={h} data-runtime={runtimeName(h)} title={published(h) ? "The newest on npm, or on one of your machines" : `The newest on your machines. ${runtimeName(h)} has no public list of versions.`}>
+              <td key={h} data-runtime={runtimeName(h)} title={!published(o, h) ? `The newest on your machines. The newest published ${runtimeName(h)} isn't known.` : h === "agy" ? "The newest on agy's release server, or on one of your machines" : "The newest on npm, or on one of your machines"}>
                 <span className="mono">{o.newest[h] ?? "–"}</span>
               </td>
             ))}
@@ -192,7 +192,7 @@ export function RuntimeTable({ nodes, o, onChange }: { nodes: MeshHostNode[]; o:
               </th>
               {RUNTIMES.map((h) => (
                 <td key={h} data-runtime={runtimeName(h)}>
-                  <CellView n={n} harness={h} newest={o.newest[h] ?? null} onChange={onChange} />
+                  <CellView n={n} harness={h} newest={o.newest[h] ?? null} known={published(o, h)} onChange={onChange} />
                 </td>
               ))}
             </tr>

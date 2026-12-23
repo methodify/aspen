@@ -877,9 +877,11 @@ export interface RuntimeUpdateAll {
   finished_at: number | null;
 }
 export interface RuntimeOverview {
-  /** The newest version known, by runtime: npm's, or one seen on a machine. */
+  /** The newest version known, by runtime: its publisher's, or one seen on a machine. */
   newest: Record<string, string | null>;
-  /** When npm was last asked; 0: not since the node started. */
+  /** The runtimes whose publisher said what the newest is (after 0.77.0). */
+  published?: string[];
+  /** When the publishers were last asked; 0: not since the node started. */
   asked_at: number;
   newest_error: string | null;
   update_all: RuntimeUpdateAll | null;

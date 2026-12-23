@@ -9,9 +9,11 @@ export const RUNTIMES = ["claude", "codex", "agy"] as const;
 /** The first Aspen version that reports runtimes. */
 export const FIRST = "0.75.0";
 
-/** agy has no public list of versions, so nothing says it's the newest. */
-export function published(harness: string): boolean {
-  return harness !== "agy";
+/** Whether the runtime's publisher says what its newest version is. When it
+ *  doesn't, the runtime's updater is the only one to ask. A node up to
+ *  0.77.0 doesn't say, and never knows agy's. */
+export function published(o: Pick<RuntimeOverview, "published">, harness: string): boolean {
+  return o.published ? o.published.includes(harness) : harness !== "agy";
 }
 
 export function newer(a: string, b: string): boolean {
@@ -57,7 +59,7 @@ export function staleLine(st: RuntimeStatus): { text: string; title: string; kno
   return { text, title: `A running agent keeps its version until it starts again.\n${title}`, known: n };
 }
 
-export function cellOf(n: MeshHostNode, harness: string, newest: string | null): Cell {
+export function cellOf(n: MeshHostNode, harness: string, newest: string | null, known: boolean): Cell {
   if (n.serves && !n.serves.includes("agents")) return cell({ note: "runs no agents" });
   if (!n.runtimes) {
     if (n.version && newer(FIRST, n.version)) return cell({ note: `needs Aspen ${FIRST}` });
@@ -75,7 +77,7 @@ export function cellOf(n: MeshHostNode, harness: string, newest: string | null):
   const canStartAgain = linked && !updating && !!st.version && !!s && s.known > 0 && !(st.again && !st.again.finished_at);
   if (!st.version) return cell({ ...base, level: "broken", note: "installed, but it doesn't answer", canUpdate: linked && !updating });
   const behind = !!newest && newer(newest, st.version);
-  const level = behind ? "behind" : published(harness) && newest ? "current" : "plain";
+  const level = behind ? "behind" : known && newest ? "current" : "plain";
   return cell({ ...base, level, canUpdate: linked && !updating && level !== "current", canStartAgain });
 }
 
@@ -109,8 +111,8 @@ export function againLine(st: RuntimeStatus | undefined, now: number): { text: s
 
 /** The machines "update all" would take. The node decides; this is for the
  *  button. */
-export function behindOn(nodes: MeshHostNode[], harness: string, newest: string | null): string[] {
-  return nodes.filter((n) => cellOf(n, harness, newest).canUpdate).map((n) => n.node);
+export function behindOn(nodes: MeshHostNode[], harness: string, newest: string | null, known: boolean): string[] {
+  return nodes.filter((n) => cellOf(n, harness, newest, known).canUpdate).map((n) => n.node);
 }
 
 /** Something is under way that the page should follow closely. */
