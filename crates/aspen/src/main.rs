@@ -226,6 +226,17 @@ enum Command {
         #[command(subcommand)]
         command: Option<TermsCommand>,
     },
+    /// Write a report of how Aspen behaved on this machine, to read and
+    /// attach to an issue. Nothing is sent.
+    Report {
+        /// How many weeks, this one included.
+        #[arg(long, default_value_t = 4)]
+        weeks: usize,
+        /// Where to write it; `-` prints it. Default: a new file in this
+        /// folder.
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
+    },
     /// Mesh membership: identity, certification, peers.
     Mesh {
         #[command(subcommand)]
@@ -1196,6 +1207,7 @@ async fn cli_main() -> Result<()> {
                 Some(TermsCommand::Accept { org, serial }) => terms::accept(&files, &org, serial),
             }
         }
+        Command::Report { weeks, out } => report_command(&cli.data_dir, weeks, out),
         Command::Mesh { command } => mesh_command(&cli.data_dir, command),
         Command::People { command } => people_command(&cli.data_dir, command),
         Command::Roles { command } => roles_command(&cli.data_dir, command),
@@ -1301,6 +1313,34 @@ async fn cli_main() -> Result<()> {
             }
         },
     }
+}
+
+/// `aspen report`: from the files the node saves, so it works while the node
+/// is stopped too.
+fn report_command(data_dir: &std::path::Path, weeks: usize, out: Option<PathBuf>) -> Result<()> {
+    use aspen_node::measure;
+    let kept =
+        measure::Recorder::new(env!("CARGO_PKG_VERSION").into(), Some(data_dir)).weeks(weeks);
+    if kept.is_empty() {
+        anyhow::bail!(
+            "there are no measurements in {}. A node saves them every 5 minutes, unless measuring is off (`aspen config measure`)",
+            data_dir.join("measurements").display()
+        );
+    }
+    let text = measure::report(&[kept]);
+    if out.as_deref() == Some(std::path::Path::new("-")) {
+        print!("{text}");
+        return Ok(());
+    }
+    let path = out.unwrap_or_else(|| measure::report_name().into());
+    // Never over a file that is there.
+    std::fs::File::create_new(&path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()))
+        .map_err(|e| anyhow::anyhow!("couldn't write {}: {e}", path.display()))?;
+    println!("Wrote {}. Nothing was sent.", path.display());
+    println!("Read it, then attach it to an issue if you want to: https://github.com/methodify/aspen/issues/new");
+    println!("Issues there are public.");
+    Ok(())
 }
 
 fn pidfile(data_dir: &std::path::Path) -> PathBuf {

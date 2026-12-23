@@ -15,17 +15,9 @@ import { GoToFile } from "../goToFile";
 import { viewHref } from "../pathLinks";
 import { FilesView } from "./projectViews";
 import { fmtBytes } from "./sessionExtras";
+import { saveBlob } from "../util";
 import { baseName, joinPath, normPath, relOf, resolveRel } from "../repoPaths";
 import "./files.css";
-
-function downloadBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 function who(by: string): string {
   return by === "operator" || !by ? "you" : `@${by.split("@")[0]}`;
@@ -671,7 +663,7 @@ function FileOpen({
           open in viewer
         </Link>
         {blob && (
-          <button type="button" className="btn ghost sm" onClick={() => downloadBlob(blob, baseName(path))}>
+          <button type="button" className="btn ghost sm" onClick={() => saveBlob(blob, baseName(path))}>
             download
           </button>
         )}

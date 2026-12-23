@@ -309,6 +309,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/repos/rename", NW),
     ("GET", "/mesh/hosts", MR),
     ("GET", "/mesh/measurements", NR),
+    ("GET", "/mesh/report", NR),
     ("GET", "/signin", NR),
     ("POST", "/signin/check", NW),
     ("POST", "/signin/start", TRUST),

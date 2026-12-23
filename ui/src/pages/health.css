@@ -2,6 +2,7 @@
 .health { display: flex; flex-direction: column; gap: var(--sp-4); }
 .health .page-lede { margin: 0; }
 .health-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.health-ctl .spacer { flex: 1; }
 .health-ctl select { width: auto; max-width: 100%; }
 .health-label { font: 500 12px/1 var(--font-body); color: var(--text-dim); }
 .health-missing { margin: 0; padding-left: 18px; color: var(--text-mid); font: 13px/1.5 var(--font-body); }

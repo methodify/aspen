@@ -1994,6 +1994,12 @@ export interface MeasuredNode extends MeshAnswer {
   on: boolean | null;
   weeks: MeasuredWeek[];
 }
+/** `GET /api/mesh/report`: Markdown, and the name to save it under. */
+export interface MeasuredReport {
+  name: string;
+  text: string;
+  machines: number;
+}
 /** `GET /api/mesh/measurements`. */
 export interface MeshMeasurements {
   this_week: string;
@@ -2771,6 +2777,7 @@ export const api = {
   /** Each node's machine: CPU, load, memory and busiest programs, the
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
+  meshReport: (weeks: number, node?: string) => request<MeasuredReport>(`/api/mesh/report?weeks=${weeks}${node ? `&node=${enc(node)}` : ""}`),
   meshMeasurements: (weeks: number) => request<MeshMeasurements>(`/api/mesh/measurements?weeks=${weeks}`),
   meshPeople: () => request<MeshPeople>("/api/mesh/people"),
   /** Each project's signed role list (PROPOSALS-2026-12-I Part 2 §5.3). */

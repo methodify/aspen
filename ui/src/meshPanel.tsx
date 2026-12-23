@@ -33,7 +33,7 @@ function stageOf(m: MeshInfo | null): Stage | null {
   return m.identity ? "enrolled" : "solo";
 }
 
-function Copy({ text, label = "copy", primary = false }: { text: string; label?: string; primary?: boolean }) {
+export function Copy({ text, label = "copy", primary = false }: { text: string; label?: string; primary?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <button

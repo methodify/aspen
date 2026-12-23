@@ -26,6 +26,7 @@ import History from "./pages/History";
 import Preview from "./pages/Preview";
 import Search from "./pages/Search";
 import Palette from "./Palette";
+import { Feedback, openFeedback } from "./feedback";
 import { NewSessionHost, openNewSession } from "./sessionStart";
 import { setOwnerName, setSelfNode } from "./agentAddr";
 import { NoticesBell, NoticesProvider } from "./notices";
@@ -126,6 +127,7 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
         ) : (
           <MenuRow label={`Console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
         )}
+        <MenuRow label="Send feedback" hint="an issue on GitHub, and a report of how Aspen behaved to go with it" onClick={() => { onClose(); openFeedback(); }} />
         <MenuRow label={`Theme: ${theme}`} hint="cycle system, light and dark" onClick={() => toggleTheme()} />
       </MenuGroup>
     </SessionMenu>
@@ -865,6 +867,7 @@ export default function App() {
         <NoticesProvider>
         <GlobalHotkeys />
         <Palette />
+        <Feedback />
         <NewSessionHost />
         <Shell>
             <Routes>

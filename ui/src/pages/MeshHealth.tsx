@@ -7,6 +7,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { api, type Figure, type MeasureEntry, type MeshMeasurements } from "../api";
 import { ErrorBar } from "../components";
 import { changes, changeText, ENOUGH, fmtP95, fmtSpan, fmtValue, groupBy, linked, mean, p95, pairs, sumSpans, total, type Compare, type Pair, type Span } from "../health";
+import { openFeedback } from "../feedback";
 import { usePoll } from "../hooks";
 import { Segmented, Tabs } from "../pageHead";
 import { listed } from "../usageGroups";
@@ -58,6 +59,8 @@ export default function MeshHealth() {
           <option value={ALL}>All machines</option>
           {data.nodes.map((n) => <option key={n.node}>{n.node}</option>)}
         </select>
+        <span className="spacer" />
+        <button type="button" className="btn sm" onClick={() => openFeedback(machine || undefined)} title="These figures as a report to read, copy, or save, and a link to open an issue">Report or send feedback</button>
       </div>
       <Missing d={data} by={by} have={every} />
       {ps.length > 0 && (

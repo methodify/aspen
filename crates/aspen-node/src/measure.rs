@@ -138,6 +138,21 @@ pub struct Measure {
     asks: &'static str,
 }
 
+impl Measure {
+    /// A figure's label values, each checked again.
+    fn labels_of(&self, key: &str) -> String {
+        let values: Vec<&str> = key.split('|').collect();
+        if self.labels.len() != values.len() {
+            return if self.labels.is_empty() { "" } else { OTHER }.to_owned();
+        }
+        let all = self.labels.iter().zip(values);
+        all.map(|(l, v)| if l.allows(v) { v } else { OTHER })
+            .map(|v| format!("`{v}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 const MS: &[u64] = &[10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000];
 const SECS: &[u64] = &[1, 5, 30, 60, 300, 900, 3_600, 21_600, 86_400];
 const BYTES: &[u64] = &[1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000];
@@ -719,6 +734,125 @@ fn tick(inner: &Arc<NodeInner>, minute: u64) {
     }
 }
 
+/// A value for a person: `300 ms`, `1.5 MB`.
+fn say(unit: Unit, v: f64) -> String {
+    let (n, u) = match unit {
+        Unit::Milliseconds if v < 1e3 => (v, " ms"),
+        Unit::Milliseconds => (v / 1e3, " s"),
+        Unit::Seconds if v < 60.0 => (v, " s"),
+        Unit::Seconds if v < 3_600.0 => (v / 60.0, " min"),
+        Unit::Seconds => (v / 3_600.0, " h"),
+        Unit::Bytes if v < 1e3 => (v, " bytes"),
+        Unit::Bytes if v < 1e6 => (v / 1e3, " KB"),
+        Unit::Bytes if v < 1e9 => (v / 1e6, " MB"),
+        Unit::Bytes => (v / 1e9, " GB"),
+        Unit::Times | Unit::Agents => (v, ""),
+    };
+    let n = format!("{n:.1}");
+    format!("{}{u}", n.strip_suffix(".0").unwrap_or(&n))
+}
+
+/// The range that 95% of the values stay in.
+fn most(m: &Measure, f: &Figure) -> String {
+    let all: u64 = f.ranges.iter().sum();
+    let mut seen = 0;
+    let at = f.ranges.iter().position(|n| {
+        seen += n;
+        seen as f64 >= all as f64 * 0.95
+    });
+    match (at.and_then(|i| m.ranges.get(i)), m.ranges.last()) {
+        (Some(top), _) => format!("up to {}", say(m.unit, *top as f64)),
+        (None, Some(top)) => format!("over {}", say(m.unit, *top as f64)),
+        (None, None) => String::new(),
+    }
+}
+
+/// The figures of one or more machines as Markdown, for a person to read and
+/// attach to an issue. It's written again from the list: a name or a label
+/// that isn't on it, for example from a file someone edited, is left out or
+/// shown as `other`.
+pub fn report(machines: &[Vec<Week>]) -> String {
+    // A version or a system's name, and nothing else.
+    let plain = |s: &str| {
+        let ok = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
+        if !s.is_empty() && s.len() <= 40 && s.chars().all(ok) {
+            s.to_owned()
+        } else {
+            "unknown".to_owned()
+        }
+    };
+    let day = |at: f64| crate::when::day(at as i64).unwrap_or_default();
+    let mut out = String::from(
+        "# How Aspen behaved\n\n\
+         This report comes from the measurements that Aspen keeps on each machine. It holds no \
+         names of people, agents, machines, or projects, and no paths, addresses, or message text. \
+         Read it before you share it.\n\n\
+         For what each measurement means, see \
+         <https://github.com/methodify/aspen/blob/main/docs/MEASUREMENTS.md>.\n",
+    );
+    for (i, weeks) in machines.iter().filter(|w| !w.is_empty()).enumerate() {
+        out += &format!(
+            "\n## Machine {}: {} {}\n",
+            i + 1,
+            plain(&weeks[0].os),
+            plain(&weeks[0].arch)
+        );
+        let mut parts: BTreeMap<&str, Part> = BTreeMap::new();
+        for (v, p) in weeks.iter().flat_map(|w| &w.by_version) {
+            let into = parts.entry(v).or_insert_with(|| Part {
+                since: p.since,
+                ..Default::default()
+            });
+            into.since = into.since.min(p.since);
+            into.until = into.until.max(p.until);
+            for (name, by) in &p.figures {
+                let to = into.figures.entry(name.clone()).or_default();
+                for (k, f) in by {
+                    to.entry(k.clone()).or_default().merge(f);
+                }
+            }
+        }
+        let mut parts: Vec<_> = parts.into_iter().collect();
+        parts.sort_by(|a, b| b.1.until.total_cmp(&a.1.until));
+        for (version, part) in parts {
+            out += &format!(
+                "\n### Aspen {}, {} to {}\n\n\
+                 | Measurement | Of | Times | Average | 95% |\n|---|---|---|---|---|\n",
+                plain(version),
+                day(part.since),
+                day(part.until)
+            );
+            for m in LIST {
+                let mut by: BTreeMap<String, Figure> = BTreeMap::new();
+                for (k, f) in part.figures.get(m.name).into_iter().flatten() {
+                    by.entry(m.labels_of(k)).or_default().merge(f);
+                }
+                let mut by: Vec<_> = by.into_iter().collect();
+                by.sort_by_key(|x| std::cmp::Reverse(x.1.n));
+                for (of, f) in by {
+                    let average = if m.ranges.is_empty() || f.n == 0 {
+                        String::new()
+                    } else {
+                        say(m.unit, f.sum as f64 / f.n as f64)
+                    };
+                    out += &format!(
+                        "| `{}` | {of} | {} | {average} | {} |\n",
+                        m.name,
+                        f.n,
+                        most(m, &f)
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The file name for a report made now.
+pub fn report_name() -> String {
+    format!("aspen-report-{}.md", crate::when::local_stamp())
+}
+
 /// The part of docs/MEASUREMENTS.md that is made from the list.
 #[cfg(test)]
 fn page() -> String {
@@ -731,7 +865,7 @@ fn page() -> String {
             let top = m
                 .ranges
                 .iter()
-                .map(|r| range(m.unit, *r))
+                .map(|r| say(m.unit, *r as f64))
                 .collect::<Vec<_>>()
                 .join(", ");
             out += &format!(
@@ -744,22 +878,6 @@ fn page() -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-fn range(unit: Unit, v: u64) -> String {
-    let (n, u) = match unit {
-        Unit::Milliseconds if v < 1_000 => (v, "ms"),
-        Unit::Milliseconds => (v / 1_000, "s"),
-        Unit::Seconds if v < 60 => (v, "s"),
-        Unit::Seconds if v < 3_600 => (v / 60, "min"),
-        Unit::Seconds => (v / 3_600, "h"),
-        Unit::Bytes if v < 1_000_000 => (v / 1_000, "KB"),
-        Unit::Bytes if v < 1_000_000_000 => (v / 1_000_000, "MB"),
-        Unit::Bytes => return format!("{} GB", v as f64 / 1e9),
-        Unit::Times | Unit::Agents => return v.to_string(),
-    };
-    format!("{n} {u}")
 }
 
 #[cfg(test)]
@@ -916,6 +1034,34 @@ mod tests {
         assert_eq!(week_no(monday), week_no(monday + 7.0 * 86_400.0 - 1.0));
         assert_eq!(week_name(monday - 1.0), "2026-W51");
         assert_eq!(week_name(monday), "2026-W52");
+    }
+
+    #[test]
+    fn a_report_holds_only_what_is_on_the_list() {
+        let r = Recorder::new("1.0.0".into(), None);
+        for ms in [5, 5, 5_000] {
+            r.time(&API_TIME, &["GET /agents"], Duration::from_millis(ms));
+        }
+        r.count(&LINK_DOWN, &["relay", "silent"]);
+        r.add(&NODE_MEMORY, &[], 150_000_000);
+        let mut weeks = r.weeks(9);
+        // As if someone, or something, had written into the file.
+        let mut odd = weeks[0].by_version["1.0.0"].clone();
+        let figure = || BTreeMap::from([("ana@secret".to_owned(), Figure::default())]);
+        odd.figures.insert("api.time".into(), figure());
+        odd.figures.insert("secret.name".into(), figure());
+        weeks[0].by_version.insert("/home/ana".into(), odd);
+        weeks[0].os = "| ana |".into();
+        let text = report(&[vec![], weeks]);
+        assert!(!text.contains("ana") && !text.contains("secret"), "{text}");
+        assert!(text.contains("## Machine 1: unknown "), "{text}");
+        for line in [
+            "| `api.time` | `GET /agents` | 3 | 1.7 s | up to 10 s |",
+            "| `link.down` | `relay`, `silent` | 1 |  |  |",
+            "| `node.memory` |  | 1 | 150 MB | up to 200 MB |",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
     }
 
     #[test]

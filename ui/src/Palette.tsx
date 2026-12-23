@@ -17,6 +17,7 @@ import { openNewSession } from "./sessionStart";
 import type { Channel, Repo, Template } from "./api";
 import { useAppData } from "./App";
 import { useBoards } from "./boardStatus";
+import { openFeedback } from "./feedback";
 import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
 import { presenceOf, useTheme } from "./components";
@@ -504,6 +505,30 @@ export default function Palette() {
               </>
             ),
             run: () => toggleTheme(),
+          },
+        });
+      }
+    }
+
+    {
+      const s = Math.max(score(t, "send feedback"), score(t, "report a problem"));
+      if (s >= 0) {
+        ranked.push({
+          s,
+          order: order++,
+          item: {
+            key: "act:feedback",
+            section: "Actions",
+            node: (
+              <>
+                <span>Send feedback</span>
+                <span className="pal-sub">an issue on GitHub, with a report of how Aspen behaved</span>
+              </>
+            ),
+            run: () => {
+              setOpen(false);
+              openFeedback();
+            },
           },
         });
       }

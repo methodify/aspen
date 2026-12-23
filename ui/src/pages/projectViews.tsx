@@ -1,5 +1,6 @@
 // A project's views beside its desk (PROPOSALS-2026-11-A §A-6; 2026-12-D
 // W4): the Brief (charter, decisions, team, notes), Files, and Search.
+import { saveBlob } from "../util";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
@@ -415,15 +416,6 @@ export function BriefView({
 }
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
-
-function download(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 /** A path inside the project, from a reference in `from` (a file there). */
 function projectPath(from: string, rel: string): string {
@@ -915,7 +907,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
               </span>
               <span className="mono-meta" title={new Date(f.at * 1000).toLocaleString()}>{relTime(f.at)}</span>
               <span style={{ flex: 1 }} />
-              <button type="button" className="btn ghost sm" onClick={() => void api.projectFileBlob(board.id, f.path).then((b) => download(b, f.path.split("/").pop() ?? "file")).catch((e) => setErr(String(e)))}>download</button>
+              <button type="button" className="btn ghost sm" onClick={() => void api.projectFileBlob(board.id, f.path).then((b) => saveBlob(b, f.path.split("/").pop() ?? "file")).catch((e) => setErr(String(e)))}>download</button>
               {f.history.length > 0 && (
                 <button type="button" className="btn ghost sm" onClick={() => setOpen({ path: f.path, version: null, history: !(isOpen && open?.history) })}>
                   history · {f.history.length}

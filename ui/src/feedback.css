@@ -1,0 +1,8 @@
+/* Send feedback (feedback.tsx). */
+.feedback { display: flex; flex-direction: column; gap: 12px; }
+.feedback p { margin: 0; max-width: 72ch; color: var(--text-mid); font: 13.5px/1.55 var(--font-body); }
+.feedback strong { color: var(--text-hi); font-weight: 600; }
+.feedback-report { width: 100%; height: min(42vh, 420px); resize: vertical; font: 12px/1.5 var(--font-mono); white-space: pre-wrap; overflow: auto; }
+.feedback-acts a.btn { text-decoration: none; }
+.feedback-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feedback-acts .spacer { flex: 1; }

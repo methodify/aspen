@@ -289,6 +289,7 @@ pub async fn serve(
         .route("/settings", get(get_settings).put(put_settings))
         .route("/measurements", get(get_measurements))
         .route("/mesh/measurements", get(get_mesh_measurements))
+        .route("/mesh/report", get(get_mesh_report))
         .route(
             "/update",
             get(get_update).post(post_update).delete(delete_update),
@@ -1579,6 +1580,8 @@ async fn put_settings(State(s): S, Json(body): Json<Value>) -> impl IntoResponse
 #[derive(Deserialize)]
 struct WeeksQuery {
     weeks: Option<usize>,
+    /// Only this machine (the report).
+    node: Option<String>,
 }
 
 /// What this node measured, by week, newest first (docs/MEASUREMENTS.md).
@@ -1593,36 +1596,61 @@ async fn get_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl Into
     }
 }
 
-/// The same from this node and every linked one, for Mesh → Health. A node
+/// Each machine's measurements: this node's, and every linked one's. A node
 /// that is slow to answer is named, and its answer is there the next time.
-async fn get_mesh_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
-    let weeks = q.weeks.unwrap_or(4);
+async fn measured(s: &AppState, weeks: usize) -> Vec<Value> {
     let m = s.node.inner.measure.clone();
     let (here, parts) = tokio::join!(
         tokio::task::spawn_blocking(move || m.answer(weeks)),
         fanout(
-            &s,
+            s,
             "measurements",
             json!({ "weeks": weeks }),
             std::time::Duration::from_secs(30),
             std::time::Duration::from_millis(1500),
         )
     );
-    let mut nodes = nodes_status(&s, &parts);
+    let mut nodes = match nodes_status(s, &parts) {
+        Value::Array(v) => v,
+        _ => Vec::new(),
+    };
     let answers = std::iter::once(here.ok()).chain(parts.iter().map(|p| p.answer.clone()));
-    for (n, a) in nodes.as_array_mut().into_iter().flatten().zip(answers) {
+    for (n, a) in nodes.iter_mut().zip(answers) {
         n["on"] = a.as_ref().map(|a| a["on"].clone()).unwrap_or_default();
         n["weeks"] = a.map(|a| a["weeks"].clone()).unwrap_or_else(|| json!([]));
         if let (Some(mesh), Some(name)) = (s.node.inner.mesh(), n["node"].as_str()) {
             n["older"] = json!(mesh.is_older_than(name, "measurements"));
         }
     }
+    nodes
+}
+
+/// For Mesh → Health.
+async fn get_mesh_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
+    let nodes = measured(&s, q.weeks.unwrap_or(4)).await;
     let (this_week, last_week) = aspen_node::measure::this_and_last_week();
     Json(json!({
         "this_week": this_week,
         "last_week": last_week,
         "list": aspen_node::measure::list(),
         "nodes": nodes,
+    }))
+    .into_response()
+}
+
+/// The same as a report to read and share (`aspen report`), for every
+/// machine or the one named. The report numbers them, and names none.
+async fn get_mesh_report(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
+    let machines: Vec<Vec<aspen_node::measure::Week>> = measured(&s, q.weeks.unwrap_or(4))
+        .await
+        .into_iter()
+        .filter(|n| q.node.as_deref().is_none_or(|one| n["node"] == one))
+        .map(|mut n| serde_json::from_value(n["weeks"].take()).unwrap_or_default())
+        .collect();
+    Json(json!({
+        "name": aspen_node::measure::report_name(),
+        "text": aspen_node::measure::report(&machines),
+        "machines": machines.iter().filter(|w| !w.is_empty()).count(),
     }))
     .into_response()
 }

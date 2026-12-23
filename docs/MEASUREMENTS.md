@@ -31,6 +31,19 @@ least a third, with at least 20 calls on both sides. It lists a count, such as d
 happened at least twice as often, or half as often, for each day, and at least 5 times more or fewer
 than the earlier rate gives. A count needs a day of figures on both sides.
 
+## Share a report
+
+A report shows the figures as Markdown that a person can read. It numbers your machines and names
+none. Nothing sends it: you read it, and attach it to an issue if you want to.
+
+- **In the console,** go to **Mesh → Health** and click **Report or send feedback**. You can copy the
+  report or save it, and open an issue on GitHub. **Send feedback** in the command palette, or under
+  **More** on a phone, opens the same.
+- **In a shell,** run `aspen report`. It writes a file in the current folder, for this machine only. To
+  print it instead, add `--out -`. It works while the node is stopped, too.
+
+Anyone can read an issue on GitHub, and a file attached to it.
+
 ## Where the figures are
 
 In the node's data folder, `measurements/` holds one file for each week, such as `2026-W52.json`. A
