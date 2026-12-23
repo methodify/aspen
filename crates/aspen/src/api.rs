@@ -288,6 +288,7 @@ pub async fn serve(
         .route("/shutdown", post(post_shutdown))
         .route("/settings", get(get_settings).put(put_settings))
         .route("/measurements", get(get_measurements))
+        .route("/mesh/measurements", get(get_mesh_measurements))
         .route(
             "/update",
             get(get_update).post(post_update).delete(delete_update),
@@ -1583,15 +1584,47 @@ struct WeeksQuery {
 /// What this node measured, by week, newest first (docs/MEASUREMENTS.md).
 async fn get_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
     let m = s.node.inner.measure.clone();
-    let max = q.weeks.unwrap_or(4).clamp(1, 53);
-    match tokio::task::spawn_blocking(
-        move || json!({ "on": m.on(), "list": aspen_node::measure::list(), "weeks": m.weeks(max) }),
-    )
-    .await
-    {
-        Ok(v) => Json(v).into_response(),
+    match tokio::task::spawn_blocking(move || m.answer(q.weeks.unwrap_or(4))).await {
+        Ok(mut v) => {
+            v["list"] = aspen_node::measure::list();
+            Json(v).into_response()
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
+}
+
+/// The same from this node and every linked one, for Mesh → Health. A node
+/// that is slow to answer is named, and its answer is there the next time.
+async fn get_mesh_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
+    let weeks = q.weeks.unwrap_or(4);
+    let m = s.node.inner.measure.clone();
+    let (here, parts) = tokio::join!(
+        tokio::task::spawn_blocking(move || m.answer(weeks)),
+        fanout(
+            &s,
+            "measurements",
+            json!({ "weeks": weeks }),
+            std::time::Duration::from_secs(30),
+            std::time::Duration::from_millis(1500),
+        )
+    );
+    let mut nodes = nodes_status(&s, &parts);
+    let answers = std::iter::once(here.ok()).chain(parts.iter().map(|p| p.answer.clone()));
+    for (n, a) in nodes.as_array_mut().into_iter().flatten().zip(answers) {
+        n["on"] = a.as_ref().map(|a| a["on"].clone()).unwrap_or_default();
+        n["weeks"] = a.map(|a| a["weeks"].clone()).unwrap_or_else(|| json!([]));
+        if let (Some(mesh), Some(name)) = (s.node.inner.mesh(), n["node"].as_str()) {
+            n["older"] = json!(mesh.is_older_than(name, "measurements"));
+        }
+    }
+    let (this_week, last_week) = aspen_node::measure::this_and_last_week();
+    Json(json!({
+        "this_week": this_week,
+        "last_week": last_week,
+        "list": aspen_node::measure::list(),
+        "nodes": nodes,
+    }))
+    .into_response()
 }
 
 fn load_or_create_token(data_dir: &std::path::Path) -> Result<String> {

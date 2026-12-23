@@ -308,6 +308,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/repos/discover", NW),
     ("POST", "/repos/rename", NW),
     ("GET", "/mesh/hosts", MR),
+    ("GET", "/mesh/measurements", NR),
     ("GET", "/signin", NR),
     ("POST", "/signin/check", NW),
     ("POST", "/signin/start", TRUST),
@@ -486,6 +487,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "memory_files"
         | "memory_conflicts"
         | "usage"
+        | "measurements"
         | "plugin_registry"
         | "plugins_status"
         | "plugins_registry_view"

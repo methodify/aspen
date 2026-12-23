@@ -35,6 +35,7 @@ const NAV_TARGETS: { label: string; to: string }[] = [
   { label: "Flow", to: "/flow" },
   { label: "Mesh", to: "/mesh" },
   { label: "Mesh · map", to: "/mesh?view=map" },
+  { label: "Mesh · health", to: "/mesh?view=health" },
   { label: "History", to: "/history" },
   { label: "Search", to: "/search" },
   { label: "Projects", to: "/projects" },

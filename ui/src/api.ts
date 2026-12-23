@@ -1969,6 +1969,38 @@ export interface MeshAnswer {
   /** Linked now; when not, its mail is its last known. */
   linked?: boolean;
 }
+/** One measured figure (docs/MEASUREMENTS.md): how often, how much in all,
+ *  and how many in each of the entry's ranges, then above them. */
+export interface Figure {
+  n: number;
+  sum?: number;
+  ranges?: number[];
+}
+export interface MeasureEntry {
+  name: string;
+  unit: string;
+  ranges: number[];
+  labels: string[];
+  asks: string;
+}
+export interface MeasuredWeek {
+  week: string;
+  by_version: Record<string, { since: number; until: number; figures: Record<string, Record<string, Figure>> }>;
+}
+export interface MeasuredNode extends MeshAnswer {
+  /** Its version doesn't measure. */
+  older?: boolean;
+  /** Null when it hasn't answered. */
+  on: boolean | null;
+  weeks: MeasuredWeek[];
+}
+/** `GET /api/mesh/measurements`. */
+export interface MeshMeasurements {
+  this_week: string;
+  last_week: string;
+  list: MeasureEntry[];
+  nodes: MeasuredNode[];
+}
 /** Where a library skill applies (PROPOSALS-2026-11-F). */
 export interface SkillScope {
   kind: "everywhere" | "node" | "repo" | "project" | "agent";
@@ -2739,6 +2771,7 @@ export const api = {
   /** Each node's machine: CPU, load, memory and busiest programs, the
    *  last 15 minutes (`GET /api/mesh/hosts`). */
   meshHosts: () => request<MeshHosts>("/api/mesh/hosts"),
+  meshMeasurements: (weeks: number) => request<MeshMeasurements>(`/api/mesh/measurements?weeks=${weeks}`),
   meshPeople: () => request<MeshPeople>("/api/mesh/people"),
   /** Each project's signed role list (PROPOSALS-2026-12-I Part 2 §5.3). */
   meshRoles: () => request<MeshRoles>("/api/mesh/roles"),

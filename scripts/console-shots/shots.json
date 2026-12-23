@@ -112,6 +112,22 @@
   "h": 900
  },
  {
+  "name": "d-mesh-health",
+  "path": "/mesh?view=health",
+  "dark": true,
+  "wait": 8000,
+  "w": 1440,
+  "h": 1500
+ },
+ {
+  "name": "l-mesh-health",
+  "path": "/mesh?view=health",
+  "dark": false,
+  "wait": 8000,
+  "w": 1440,
+  "h": 1500
+ },
+ {
   "name": "d-mesh-add",
   "path": "/mesh",
   "dark": true,
@@ -443,7 +459,7 @@
   "wait": 9000,
   "w": 1440,
   "h": 900,
-  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='\u22ef')?.click();"
+  "js": "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='⋯')?.click();"
  },
  {
   "name": "d-palette",
@@ -502,6 +518,15 @@
  {
   "name": "p-mesh-machines",
   "path": "/mesh?view=machines",
+  "dark": true,
+  "wait": 8000,
+  "w": 390,
+  "h": 844,
+  "mobile": true
+ },
+ {
+  "name": "p-mesh-health",
+  "path": "/mesh?view=health",
   "dark": true,
   "wait": 8000,
   "w": 390,

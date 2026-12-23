@@ -1,7 +1,8 @@
 // Mesh — the structure of the fleet: nodes → repos → agents, plus the
-// channels and links between them, editable in place. Three tabs under one
+// channels and links between them, editable in place. The tabs under one
 // head: List (repositories by node, dense, for big fleets), Map (the same
-// data, drawn), and Setup (membership, nodes, updates, runtime defaults).
+// data, drawn), Machines, Health, People, and Setup (membership, nodes,
+// updates, runtime defaults).
 
 import { useEffect, useState } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -11,12 +12,13 @@ import { PageHeader, Tabs } from "../pageHead";
 import MeshMap from "./MeshMap";
 import { AddMachine } from "../addMachine";
 import { controller } from "../orgConsole";
+import MeshHealth from "./MeshHealth";
 import MeshMachines from "./MeshMachines";
 import MeshPeople from "./MeshPeople";
 import MeshList, { MeshSetup, type MeshDialog } from "./Library";
 import "./mesh.css";
 
-type View = "list" | "map" | "machines" | "people" | "setup";
+type View = "list" | "map" | "machines" | "health" | "people" | "setup";
 
 export default function Mesh() {
   const [params, setParams] = useSearchParams();
@@ -24,7 +26,7 @@ export default function Mesh() {
   // The list is where the work happens; the map is the picture. List first.
   // The nodes moved to Setup, so an old `?view=list#nodes` link lands there.
   const raw = params.get("view");
-  const view: View = raw === "map" ? "map" : raw === "machines" ? "machines" : raw === "people" ? "people" : raw === "setup" || location.hash === "#nodes" ? "setup" : "list";
+  const view: View = raw === "map" ? "map" : raw === "machines" ? "machines" : raw === "health" ? "health" : raw === "people" ? "people" : raw === "setup" || location.hash === "#nodes" ? "setup" : "list";
   const setView = (v: View) => setParams(v === "list" ? {} : { view: v });
   const [dialog, setDialog] = useState<MeshDialog>(null);
   const [adding, setAdding] = useState(false);
@@ -81,6 +83,7 @@ export default function Mesh() {
               { id: "list", label: "List", title: "Repositories by node" },
               { id: "map", label: "Map", title: "Nodes, repositories, agents, and the links between them, drawn" },
               { id: "machines", label: "Machines", title: "What the machine under each node is doing: CPU, load, memory, and the busiest programs" },
+              { id: "health", label: "Health", title: "How Aspen itself behaved on each machine: what changed, what is slow, and what the network carried" },
               { id: "people", label: "People", title: "Who is on this mesh, their roles on each project, and the consoles certified for them" },
               { id: "setup", label: "Setup", title: "Membership, nodes and updates, runtime defaults, and links" },
             ]}
@@ -113,6 +116,8 @@ export default function Mesh() {
         <MeshMap />
       ) : view === "machines" ? (
         <MeshMachines />
+      ) : view === "health" ? (
+        <MeshHealth />
       ) : view === "people" ? (
         <MeshPeople />
       ) : view === "setup" ? (

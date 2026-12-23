@@ -20,6 +20,17 @@ This isn't the **Usage** page, which is about tokens and cost.
 Measuring is on by default. To turn it off, run `aspen config measure off` on the machine. A running
 node stops within a minute. What it recorded before stays until you delete it.
 
+## See them in the console
+
+**Mesh → Health** shows the figures of your linked machines together. It compares this week with last
+week, or the version each machine runs with the one it ran before, over the last 5 weeks. It starts no
+notices.
+
+**What changed** lists a time when the 95% figure moved to another range and the average moved by at
+least a third, with at least 20 calls on both sides. It lists a count, such as dropped links, when it
+happened at least twice as often, or half as often, for each day, and at least 5 times more or fewer
+than the earlier rate gives. A count needs a day of figures on both sides.
+
 ## Where the figures are
 
 In the node's data folder, `measurements/` holds one file for each week, such as `2026-W52.json`. A
@@ -35,7 +46,8 @@ update. For each measurement, and each value of its labels, it has:
 
 When a measurement has two labels, their values are joined: `transcript|relay`.
 
-To read the figures with the list, call `GET /api/measurements` ([API.md](API.md)).
+To read the figures with the list, call `GET /api/measurements`, or `GET /api/mesh/measurements` for
+every linked machine ([API.md](API.md)).
 
 ## What a node measures
 

@@ -258,6 +258,12 @@ pub const GROUPS: &[&str] = &[
     "trust", "runtimes",
 ];
 
+/// A peer's answer to a call its version doesn't have: from the dispatcher
+/// before v0.68, from its authorization table since.
+fn is_unknown_op(error: &str) -> bool {
+    error.starts_with("unknown remote op") || error.starts_with("forbidden: unknown op")
+}
+
 /// The group a call between nodes belongs to. Every call the dispatcher
 /// serves has one (a test checks), so no call can be added without one.
 pub fn group_of(op: &str) -> Option<&'static str> {
@@ -385,7 +391,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "plugins_sync"
         | "plugins_registry_view"
         | "plugins_effective" => "plugins",
-        "usage" | "node_update" | "node_update_cancel" | "node_update_check"
+        "usage" | "measurements" | "node_update" | "node_update_cancel" | "node_update_check"
         | "node_update_status" | "node_update_policy" | "node_autostart" | "node_autostart_set"
         | "node_logs" | "node_evacuate" => "host",
         "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
@@ -711,14 +717,15 @@ impl MeshState {
                         .get("error")
                         .and_then(|e| e.as_str())
                         .unwrap_or("remote error");
-                    failed(if e.starts_with("unknown remote op") {
+                    let older = is_unknown_op(e);
+                    failed(if older {
                         "older_version"
                     } else if e.starts_with("forbidden") {
                         "forbidden"
                     } else {
                         "error"
                     });
-                    if e.starts_with("unknown remote op") {
+                    if older {
                         self.refused
                             .lock()
                             .unwrap()
@@ -770,6 +777,12 @@ impl MeshState {
             Some(list) => list.iter().any(|g| g == group),
             None => true,
         }
+    }
+
+    /// Whether `peer` said that it doesn't know `op`: its version is older.
+    pub fn is_older_than(&self, peer: &str, op: &str) -> bool {
+        let r = self.refused.lock().unwrap();
+        r.get(peer).is_some_and(|ops| ops.contains(op))
     }
 
     /// The peers to ask in a fan-out for `group`: every known peer that
@@ -4111,6 +4124,11 @@ async fn serve_api_req(
             })
             .await?
         }
+        "measurements" => {
+            let max = body.get("weeks").and_then(|v| v.as_u64()).unwrap_or(4);
+            let m = inner.measure.clone();
+            Ok(tokio::task::spawn_blocking(move || m.answer(max as usize)).await?)
+        }
         "usage" => {
             let from = body.get("from").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let to = body.get("to").and_then(|v| v.as_f64()).unwrap_or(f64::MAX);
@@ -6967,6 +6985,16 @@ fn start_relay_link(
 #[cfg(test)]
 mod capability_tests {
     use super::*;
+
+    /// Both wordings are what nodes in use answer, so neither can change.
+    #[test]
+    fn an_older_peer_is_known_by_its_answer() {
+        assert!(super::is_unknown_op("unknown remote op \"measurements\""));
+        assert!(super::is_unknown_op("forbidden: unknown op 'measurements'"));
+        assert!(!super::is_unknown_op(
+            "forbidden: only this node's owner may do that"
+        ));
+    }
 
     /// Every op `serve_api_req` serves has an entry in the authorization
     /// table (authz.rs), so none is refused as unknown, and none is served

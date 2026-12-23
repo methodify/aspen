@@ -125,7 +125,9 @@ impl Label {
     }
 }
 
-/// One thing a node measures. Its fields are private to this file, so every
+/// One thing a node measures. To change an entry's ranges or labels, give it
+/// a new name: readers add up figures from nodes with different versions.
+/// Its fields are private to this file, so every
 /// entry is on the list.
 pub struct Measure {
     name: &'static str,
@@ -536,6 +538,11 @@ impl Recorder {
         self.save(now_epoch());
     }
 
+    /// This node's answer to a reader: whether it measures, and its weeks.
+    pub fn answer(&self, max: usize) -> Value {
+        json!({ "on": self.on(), "weeks": self.weeks(max.clamp(1, KEEP_WEEKS as usize)) })
+    }
+
     /// The newest weeks, newest first, with what isn't saved yet.
     pub fn weeks(&self, max: usize) -> Vec<Week> {
         let held = self.state.lock().unwrap().weeks.clone();
@@ -556,6 +563,12 @@ impl Recorder {
 /// Weeks since the Monday before 1970, which began on a Thursday.
 fn week_no(now: f64) -> i64 {
     (now as i64 + 3 * 86_400).div_euclid(WEEK_SECS)
+}
+
+/// The names of this week and the one before.
+pub fn this_and_last_week() -> (String, String) {
+    let now = now_epoch();
+    (week_name(now), week_name(now - WEEK_SECS as f64))
 }
 
 fn week_name(now: f64) -> String {
