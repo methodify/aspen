@@ -214,6 +214,13 @@ pub enum JobState {
     Cancelled,
 }
 
+impl JobState {
+    /// The program is still running.
+    pub fn open(self) -> bool {
+        matches!(self, Self::Starting | Self::Waiting | Self::Checking)
+    }
+}
+
 /// A sign-in in progress, as the console sees it.
 #[derive(Debug, Clone, Serialize)]
 pub struct JobView {
@@ -736,10 +743,7 @@ pub async fn start(inner: &Arc<NodeInner>, harness: &str, by: &str) -> anyhow::R
     {
         let job = inner.signin.job.lock().unwrap();
         if let Some(j) = job.as_ref() {
-            if matches!(
-                j.view.state,
-                JobState::Starting | JobState::Waiting | JobState::Checking
-            ) {
+            if j.view.state.open() {
                 anyhow::bail!(
                     "a sign-in started by {} is already running on this node; finish or cancel it first",
                     j.view.by

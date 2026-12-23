@@ -311,18 +311,19 @@ pub fn workspace_enroll(api: &str, req: &RenewRequest, token: &str) -> Result<Bu
     Ok(serde_json::from_value(v)?)
 }
 
-/// `POST <api>/workspace/report`: whether an agent is at work, and when to
+/// `POST <api>/workspace/report`: whether the workspace is busy and `why`
+/// (`turn`, `sign_in`, `background`, or null), and when to
 /// start the workspace again. Answers how long the workspace may sit idle
 /// before the controller stops it.
 pub fn workspace_report(
     api: &str,
     req: &RenewRequest,
-    busy: bool,
+    busy: Option<&str>,
     wake_at: Option<f64>,
 ) -> Result<Option<u64>> {
     let v = post(
         &api_url(api, "/workspace/report"),
-        &json!({ "request": req, "busy": busy, "wake_at": wake_at.map(|t| t as u64) }),
+        &json!({ "request": req, "busy": busy.is_some(), "why": busy, "wake_at": wake_at.map(|t| t as u64) }),
     )?;
     Ok(v["stops_after_idle"].as_u64())
 }
@@ -344,6 +345,97 @@ fn fetched_at() -> &'static std::sync::Mutex<std::collections::HashMap<String, u
     static F: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u64>>> =
         std::sync::OnceLock::new();
     F.get_or_init(Default::default)
+}
+
+/// How often a node reads an organization's well-known document again for
+/// an issuer it doesn't know (w-52eb). Each read brings every statement the
+/// controller publishes, so one limit for the organization is enough, and
+/// a relay that sends bad documents can't cause more.
+const STATEMENTS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+type LastRead = std::sync::Arc<tokio::sync::Mutex<Option<std::time::Instant>>>;
+
+/// When each organization's statements were last read. Held during a read,
+/// so documents that arrive meanwhile wait for it and use what it brings.
+fn statements_read(org: &str) -> LastRead {
+    static R: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, LastRead>>> =
+        std::sync::OnceLock::new();
+    let mut m = R.get_or_init(Default::default).lock().unwrap();
+    m.entry(org.to_owned()).or_default().clone()
+}
+
+/// Whether any of `docs` for `org` waits on an issuer statement this node
+/// doesn't hold.
+pub fn wants_statement<'a>(
+    inner: &crate::node::NodeInner,
+    org: &str,
+    docs: impl IntoIterator<Item = &'a Signed>,
+) -> bool {
+    let Some(cfg) = inner
+        .mesh()
+        .and_then(|m| m.configs().into_iter().find(|c| c.mesh == org))
+    else {
+        return false;
+    };
+    let now = crate::mesh::now_secs();
+    docs.into_iter()
+        .any(|d| d.wants_statement(&cfg.root_public, &cfg.issuers, now))
+}
+
+/// The statements an organization's controller publishes, when it is still
+/// that organization with the pinned root.
+fn published_statements(ctl: &Controller, org: &str, root: &[u8]) -> Result<Vec<Signed>> {
+    let wk = well_known(&ctl.url)?;
+    if wk.org != org || wk.root.public != root {
+        bail!("the controller names another organization or root key than the one pinned at login");
+    }
+    Ok(wk.issuers)
+}
+
+/// Before taking `docs` (from `org`'s controller or its relay): when an
+/// issuer this node doesn't know signed one of them, read the controller's
+/// statements again and keep each that the pinned root signed. A
+/// controller that changes its key can then send a removal at once, not at
+/// this node's next renewal.
+pub async fn learn_issuers(
+    inner: &std::sync::Arc<crate::node::NodeInner>,
+    org: &str,
+    docs: &[&Signed],
+) {
+    if !wants_statement(inner, org, docs.iter().copied()) {
+        return;
+    }
+    let last = statements_read(org);
+    let mut last = last.lock().await;
+    // Another document's read may have brought it while this one waited.
+    if !wants_statement(inner, org, docs.iter().copied())
+        || last.is_some_and(|t| t.elapsed() < STATEMENTS_EVERY)
+    {
+        return;
+    }
+    let Some(cfg) = inner
+        .mesh()
+        .and_then(|m| m.configs().into_iter().find(|c| c.mesh == org))
+    else {
+        return;
+    };
+    let Some(ctl) = cfg.controller.clone().filter(|c| c.stopped.is_none()) else {
+        return;
+    };
+    *last = Some(std::time::Instant::now());
+    let (org2, root) = (org.to_owned(), cfg.root_public.clone());
+    let got = tokio::task::spawn_blocking(move || published_statements(&ctl, &org2, &root))
+        .await
+        .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
+    match got {
+        Ok(list) => {
+            let took = crate::federation::take_issuers_in(inner, org, &list);
+            tracing::info!(mesh = %org, took, "read the controller's issuer statements again: a document names an issuer this node doesn't know");
+        }
+        Err(e) => {
+            tracing::warn!(mesh = %org, error = %format!("{e:#}"), "couldn't read the controller's issuer statements")
+        }
+    }
 }
 
 /// Ask each organization's controller for its newest revocation notice
@@ -376,6 +468,7 @@ pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
             .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
         match lists {
             Ok(l) => {
+                learn_issuers(inner, &cfg.mesh, &l.iter().collect::<Vec<_>>()).await;
                 crate::federation::take_roles_in(inner, &cfg.mesh, &l);
             }
             Err(e) => match refusal(&e).map(|r| r.code.clone()) {
@@ -390,6 +483,7 @@ pub async fn fetch_notices(inner: &std::sync::Arc<crate::node::NodeInner>) {
             .unwrap_or_else(|e| Err(anyhow!("fetch task failed: {e}")));
         match got {
             Ok(Some(n)) => {
+                learn_issuers(inner, &cfg.mesh, &[&n]).await;
                 if let Err(e) = crate::federation::take_notice_in(inner, &cfg.mesh, &n) {
                     tracing::warn!(mesh = %cfg.mesh, error = %e, "ignoring the controller's revocation notice: it doesn't verify");
                 }

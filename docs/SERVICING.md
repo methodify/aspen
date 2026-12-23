@@ -468,8 +468,11 @@ Code's sign-in and transcripts, are on the person's volume at `ASPEN_DATA`.
   before the node opens, unless it already belongs to the organization. If
   enrolling fails, `aspen up` exits.
 - **Reporting.** Every 60 seconds, and when it changes, the node tells the
-  controller whether an agent is in a turn and when to start the workspace
-  again (`POST /workspace/report`, `aspen-node/src/workspace.rs`).
+  controller whether the workspace is busy and when to start it again
+  (`POST /workspace/report`, `aspen-node/src/workspace.rs`). `busy` comes
+  with `why`: `turn`, `sign_in` (a model sign-in waits for its person), or
+  `background` (a command, subagent, or workflow that outlives its turn).
+  A monitor may never end, so it doesn't count.
 - **Stopping.** SIGTERM stops the node and its agents, which resume at the
   next start. On other nodes, agents keep running under their hosts.
 - `ASPEN_LISTEN` sets the address the node listens on inside the container

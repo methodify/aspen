@@ -134,14 +134,30 @@ pub fn is_workspace(inner: &NodeInner) -> bool {
     workspace_mesh(inner).is_some()
 }
 
-/// What a report says: an agent is in the middle of a turn, and the
-/// soonest time to start the workspace again — a paused agent set to
-/// continue at the reset, or deferred work coming due for an agent that
-/// takes work.
-pub fn state(inner: &Arc<NodeInner>) -> (bool, Option<f64>) {
+/// What a report says: what keeps the workspace busy, if anything (`turn`,
+/// a model `sign_in` waiting for its person, or `background` work that
+/// outlives a turn), and the soonest time to start the workspace again — a
+/// paused agent set to continue at the reset, or deferred work coming due
+/// for an agent that takes work.
+pub fn state(inner: &Arc<NodeInner>) -> (Option<&'static str>, Option<f64>) {
     let now = crate::store::now_epoch();
     let sessions: Vec<_> = inner.sessions.lock().unwrap().values().cloned().collect();
-    let busy = sessions.iter().any(|s| s.turn_state() == TurnState::Busy);
+    let running = |s: &crate::node::ManagedSession| {
+        let c = s.activity_counts.lock().unwrap();
+        let n = |k: &str| c[k].as_u64().unwrap_or(0);
+        // A monitor may never end, so it doesn't keep a workspace up.
+        n("agents") + n("tasks") + n("workflows") > 0
+    };
+    let busy = if sessions.iter().any(|s| s.turn_state() == TurnState::Busy) {
+        Some("turn")
+    } else if inner.signin.job().is_some_and(|j| j.state.open()) {
+        // Ends by itself after 15 minutes.
+        Some("sign_in")
+    } else if sessions.iter().any(|s| running(s)) {
+        Some("background")
+    } else {
+        None
+    };
     let mut wake: Option<f64> = None;
     let mut sooner = |t: f64| {
         if t > now && wake.is_none_or(|w| t < w) {
@@ -177,7 +193,7 @@ const REPORT_EVERY: u64 = 60;
 
 struct Last {
     at: u64,
-    busy: bool,
+    busy: Option<&'static str>,
     wake: Option<f64>,
 }
 
@@ -214,7 +230,7 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
                 busy,
                 wake,
             });
-            tracing::debug!(busy, wake_at = ?wake, stops_after_idle = ?idle, "reported to the workspace's controller");
+            tracing::debug!(?busy, wake_at = ?wake, stops_after_idle = ?idle, "reported to the workspace's controller");
         }
         Err(e) => {
             // Tried again on the next tick; a report missed for 5 minutes

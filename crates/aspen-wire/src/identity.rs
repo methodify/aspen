@@ -246,6 +246,15 @@ impl Signed {
         Ok(serde_json::from_slice(&self.payload)?)
     }
 
+    /// Whether checking this document waits on an issuer statement: an
+    /// issuer key signed it, and `issuers` holds no statement for that key
+    /// that stands at `now`.
+    pub fn wants_statement(&self, root_public: &[u8], issuers: &[Signed], now: u64) -> bool {
+        self.issuer != issuer_id(root_public)
+            && IssuerStatement::find(issuers, &self.issuer, root_public)
+                .is_none_or(|st| st.stands(now).is_err())
+    }
+
     /// Parse without verifying: only for a document already verified
     /// when it was taken in.
     pub fn peek<T: for<'de> Deserialize<'de>>(&self) -> Option<T> {
@@ -1617,6 +1626,32 @@ mod tests {
             .unwrap()
             .with_statement(signed.clone());
         (signed, iss)
+    }
+
+    #[test]
+    fn a_document_wants_a_statement_only_for_an_issuer_not_held() {
+        let root = MeshRoot::create("org");
+        let (old, a) = issuer(&root, &["roles"], 100, 1000);
+        let (new, b) = issuer(&root, &["roles"], 100, 1000);
+        let wants =
+            |s: &Signed, held: &[Signed], now| s.wants_statement(&root.root_public, held, now);
+        let by_a = a.sign_roles(&roles_for("org")).unwrap();
+        let by_b = b.sign_roles(&roles_for("org")).unwrap();
+        let held = [old.clone()];
+        assert!(!wants(&by_a, &held, 500));
+        assert!(wants(&by_b, &held, 500));
+        assert!(!wants(&by_b, &[old.clone(), new], 500));
+        // The root's own documents need none.
+        assert!(!wants(
+            &root.sign_roles(&roles_for("org")).unwrap(),
+            &[],
+            500
+        ));
+        // A statement past its end may have been renewed.
+        assert!(wants(&by_a, &held, 2000));
+        // Another root's statement for the same id doesn't count.
+        let other = MeshRoot::create("org");
+        assert!(by_a.wants_statement(&other.root_public, &held, 500));
     }
 
     fn roles_for(org: &str) -> RoleList {

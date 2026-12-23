@@ -368,6 +368,14 @@ is half gone or has expired, checked on its 15-second certificate tick. The
 proof is the node's key, never its current certificate, so an expired
 certificate renews the same way. After a failed renewal it waits as long as the controller says (`retry_after`), or 10 minutes.
 
+**When the controller changes its issuer key** (w-52eb), a role list or a
+revocation notice may come from the controller or its relay signed by a key
+the node doesn't know. The node then reads `/.well-known/aspen-grove` again,
+keeps each statement in `issuers` that the pinned root signed, and checks the
+document again. It does this at most once a minute for each organization, so
+bad documents can't cause more. A document that arrives in between and still
+doesn't verify comes again with the 5-minute fetch.
+
 **When the controller asks for a sign-in** (`needs_sign_in` or
 `unknown_machine`), the node marks the membership **needs sign-in**: the
 **Mesh** page and **Needs you** say to run `aspen login <url>` on that node

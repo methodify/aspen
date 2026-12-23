@@ -2229,6 +2229,60 @@ pub fn take_notice_in(
     Ok(true)
 }
 
+/// Keep the issuer statements among `list` that `org`'s root signed (the
+/// primary mesh or one more membership), in memory and in its file, and
+/// spread them in the next rosters. Returns how many were new.
+pub fn take_issuers_in(
+    inner: &Arc<NodeInner>,
+    org: &str,
+    list: &[aspen_wire::identity::Signed],
+) -> usize {
+    let Some(mesh) = inner.mesh() else {
+        return 0;
+    };
+    let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
+    let take = |c: &mut crate::mesh::MeshConfig| {
+        list.iter()
+            .filter(|s| match c.take_issuer(s) {
+                Ok(new) => new,
+                Err(e) => {
+                    tracing::warn!(mesh = %org, error = %e, "ignoring an issuer statement that doesn't verify");
+                    false
+                }
+            })
+            .count()
+    };
+    let primary = mesh.mesh_name() == org;
+    let (took, kept) = if primary {
+        let mut c = mesh.config.write().unwrap();
+        (take(&mut c), c.clone())
+    } else {
+        let mut extra = mesh.extra.write().unwrap();
+        let Some(c) = extra.iter_mut().find(|c| c.mesh == org) else {
+            return 0;
+        };
+        (take(c), c.clone())
+    };
+    if took == 0 {
+        return 0;
+    }
+    if let Some(f) = &files {
+        let saved = if primary {
+            f.load_mesh().ok().flatten().map(|mut disk| {
+                disk.issuers = kept.issuers.clone();
+                f.save_mesh(&disk)
+            })
+        } else {
+            Some(f.save_extra_mesh(&kept))
+        };
+        if let Some(Err(e)) = saved {
+            tracing::warn!(mesh = %org, error = %e, "could not keep the issuer statements");
+        }
+    }
+    broadcast_roster(inner);
+    took
+}
+
 /// Keep the newer of `lists` for `org` (the primary mesh or one more
 /// membership), each verified against that mesh's root and issuers,
 /// written to its file. Then make records for projects that now name this
@@ -6447,12 +6501,20 @@ async fn relay_read_loop(
                 return Err(RelayRejected { reason, code }.into());
             }
             RelayFrame::Documents { roles, revocations } => {
-                take_documents(
-                    inner,
-                    &mesh.relay_mesh(relay_url),
-                    &roles,
-                    revocations.as_ref(),
-                );
+                let org = mesh.relay_mesh(relay_url);
+                let docs: Vec<_> = roles.iter().chain(revocations.as_ref()).collect();
+                if crate::grove::wants_statement(inner, &org, docs) {
+                    // Reading the controller's statements can take seconds;
+                    // the relay's other frames don't wait for it.
+                    let inner = inner.clone();
+                    tokio::spawn(async move {
+                        let docs: Vec<_> = roles.iter().chain(revocations.as_ref()).collect();
+                        crate::grove::learn_issuers(&inner, &org, &docs).await;
+                        take_documents(&inner, &org, &roles, revocations.as_ref());
+                    });
+                } else {
+                    take_documents(inner, &org, &roles, revocations.as_ref());
+                }
             }
             RelayFrame::Mail { from, id, data } => {
                 receive_mail(inner, mesh, &from, &id, &data);
