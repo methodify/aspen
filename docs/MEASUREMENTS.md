@@ -1,0 +1,198 @@
+# Measurements
+
+A node counts and times how Aspen itself behaves: how long its answers take, whether its links hold,
+what the network carries, how updates end, and whether agents come back after a restart. The people
+who work on Aspen use these figures to find what is slow or broken before someone complains.
+
+This isn't the **Usage** page, which is about tokens and cost.
+
+## What stays on the machine
+
+- **Everything.** A node doesn't send its measurements anywhere.
+- **No names, paths, or addresses.** A measurement can carry a label only from a fixed set, such as
+  `direct` or `relay`, or a route's pattern: `GET /agents/{name}/transcript`, never the agent's name. A value
+  outside the set is recorded as `other`. The text of an error or a message is never kept.
+- **Only what is on this page.** The list below is made from the list in the code, and a test fails
+  when the two differ. The code can't record a name that isn't on the list.
+
+## Turn it off
+
+Measuring is on by default. To turn it off, run `aspen config measure off` on the machine. A running
+node stops within a minute. What it recorded before stays until you delete it.
+
+## Where the figures are
+
+In the node's data folder, `measurements/` holds one file for each week, such as `2026-W52.json`. A
+week begins on Monday, in UTC. A node keeps a file for a year. It saves every 5 minutes and when it
+stops, so after a crash up to 5 minutes are missing.
+
+A file keeps the figures of each version of Aspen apart, so you can compare before and after an
+update. For each measurement, and each value of its labels, it has:
+
+- `n`: how many times it happened.
+- `sum`: the total, in the measurement's unit.
+- `ranges`: how many were in each range. The last number counts what is above the highest range.
+
+When a measurement has two labels, their values are joined: `transcript|relay`.
+
+To read the figures with the list, call `GET /api/measurements` ([API.md](API.md)).
+
+## What a node measures
+
+<!-- Made from the list in crates/aspen-node/src/measure.rs. -->
+
+### `api.time`
+
+How long does this node take to answer the console? Which page is the slowest in real use?
+
+- **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+
+### `api.size`
+
+How big are the answers? Which one grows with the size of a project or transcript?
+
+- **Keeps:** how many, the total in bytes, and how many were in each range: up to 1 KB, 10 KB, 100 KB, 1 MB, 10 MB, 100 MB, and above.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+
+### `api.error`
+
+Which actions end in an error?
+
+- **Keeps:** how many times.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+- **By** `status`: `400`, `401`, `403`, `404`, `409`, `410`, `413`, `422`, `429`, `500`, `502`, `503`, `504`.
+
+### `api.left`
+
+Which calls did the caller give up on before the answer?
+
+- **Keeps:** how many times.
+- **By** `route`: a pattern such as `GET /agents/{name}/transcript`.
+
+### `link.sent`
+
+What does the network carry between nodes and to consoles, and how much of it goes through a relay? Counts what this node sends, after it's sealed.
+
+- **Keeps:** how many, the total in bytes, and how many were in each range: up to 1 KB, 10 KB, 100 KB, 1 MB, 10 MB, 100 MB, and above.
+- **By** `message`: an operation such as `transcript`, or a kind such as `roster`.
+- **By** `via`: `direct`, `relay`.
+
+### `link.up`
+
+How often does a link to another node start?
+
+- **Keeps:** how many times.
+- **By** `via`: `direct`, `relay`.
+
+### `link.down`
+
+How often do links drop, and why? `restarted` means that the other node started again.
+
+- **Keeps:** how many times.
+- **By** `via`: `direct`, `relay`.
+- **By** `why`: `closed`, `silent`, `restarted`, `removed`, `untrusted`.
+
+### `link.apart`
+
+After a link drops, how long until the two nodes are linked again?
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+
+### `link.minutes`
+
+What share of the time is each other node linked? Adds one a minute for each node in the mesh, so a computer that is asleep counts as `none`.
+
+- **Keeps:** how many times.
+- **By** `state`: `direct`, `relay`, `none`.
+
+### `call.time`
+
+How long do other nodes take to answer this one?
+
+- **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
+- **By** `message`: an operation such as `transcript`, or a kind such as `roster`.
+- **By** `via`: `direct`, `relay`.
+
+### `call.failed`
+
+Which calls to other nodes fail, and how?
+
+- **Keeps:** how many times.
+- **By** `message`: an operation such as `transcript`, or a kind such as `roster`.
+- **By** `why`: `timeout`, `dropped`, `not_linked`, `forbidden`, `older_version`, `error`.
+
+### `tool.time`
+
+Which of Aspen's tools do agents use, and how long does each take?
+
+- **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
+- **By** `tool`: such as `bus_send`.
+
+### `tool.refused`
+
+Which tool descriptions mislead an agent into a call that is refused?
+
+- **Keeps:** how many times.
+- **By** `tool`: such as `bus_send`.
+- **By** `why`: `bad_argument`, `forbidden`, `not_found`, `wrong_state`, `unknown_tool`.
+
+### `bus.delivered`
+
+How long does a message wait before its agent gets it? A message that is still waiting isn't counted yet.
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+- **By** `urgency`: `gating`, `normal`, `notice`, `ambient`.
+
+### `update.ended`
+
+Do updates work?
+
+- **Keeps:** how many times.
+- **By** `what`: `aspen`, `claude`, `codex`, `agy`.
+- **By** `how`: `updated`, `already_newest`, `failed`, `timed_out`, `interrupted`, `rolled_back`.
+
+### `update.waited`
+
+How long does an update of Aspen wait for a quiet moment?
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+
+### `node.start`
+
+How often does the node start, and after what? `unclean` means that it didn't stop normally: a crash, a lost connection to its session, or a power cut.
+
+- **Keeps:** how many times.
+- **By** `after`: `first`, `stop`, `update`, `unclean`.
+
+### `node.away`
+
+How long was there no node? After an unclean stop, this can be up to 5 minutes too long.
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+- **By** `after`: `first`, `stop`, `update`, `unclean`.
+
+### `agents.back`
+
+After the node starts, do its agents come back?
+
+- **Keeps:** how many times.
+- **By** `how`: `kept_running`, `started_again`, `ended_meanwhile`, `unreachable`, `failed`.
+
+### `agents.running`
+
+How many agents run at once on this node? Read every 10 minutes.
+
+- **Keeps:** how many, the total in agents, and how many were in each range: up to 0, 1, 2, 5, 10, 20, 50, and above.
+
+### `node.memory`
+
+Does the node's own memory grow over days? Read every 10 minutes.
+
+- **Keeps:** how many, the total in bytes, and how many were in each range: up to 50 MB, 100 MB, 200 MB, 400 MB, 800 MB, 1.6 GB, 5 GB, and above.
+
+### `store.size`
+
+How big is the node's database? Read every 10 minutes.
+
+- **Keeps:** how many, the total in bytes, and how many were in each range: up to 50 MB, 100 MB, 200 MB, 400 MB, 800 MB, 1.6 GB, 5 GB, and above.

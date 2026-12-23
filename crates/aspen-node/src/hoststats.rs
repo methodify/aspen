@@ -197,6 +197,13 @@ impl HostStats {
         })
     }
 
+    /// This process's resident memory, as of the last sample.
+    pub fn own_memory(&self) -> Option<u64> {
+        let me = sysinfo::Pid::from_u32(std::process::id());
+        let guard = self.sys.lock().unwrap();
+        guard.as_ref()?.process(me).map(|p| p.memory())
+    }
+
     /// Keep a sample under a node's name (dropping a repeat and the
     /// oldest past the window).
     pub fn record(&self, node: &str, s: HostSample) {

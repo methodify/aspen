@@ -9,6 +9,12 @@ pub fn day(secs: i64) -> Option<String> {
     Some(t.strftime("%Y-%m-%d").to_string())
 }
 
+/// `2026-W52`, the ISO week, in UTC.
+pub fn week(secs: i64) -> Option<String> {
+    let t = Timestamp::from_second(secs).ok()?;
+    Some(t.strftime("%G-W%V").to_string())
+}
+
 /// The seconds, to the millisecond, of a time like `2026-12-23T01:02:03.5Z`
 /// or one with an offset.
 pub fn epoch(rfc3339: &str) -> Option<f64> {
@@ -44,6 +50,9 @@ mod tests {
     fn times_read_and_write_as_expected() {
         assert_eq!(day(1_798_000_000).as_deref(), Some("2026-12-23"));
         assert_eq!(day(i64::MAX), None);
+        assert_eq!(week(1_798_000_000).as_deref(), Some("2026-W52"));
+        // 2027-01-01 is in the last week of 2026.
+        assert_eq!(week(1_798_800_000).as_deref(), Some("2026-W53"));
         assert_eq!(epoch("1970-01-01T00:00:01.2345Z"), Some(1.234));
         assert_eq!(epoch("1970-01-01T01:00:00+01:00"), Some(0.0));
         assert_eq!(

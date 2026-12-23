@@ -120,6 +120,7 @@ async fn attempt(
     }
     let ids: Vec<i64> = pending.iter().map(|m| m.id).collect();
     inner.store.mark_delivered(&ids, via, Some(&ingest_uuid))?;
+    measure(inner, &pending);
     let _ = inner
         .store
         .record_input(&sess.name, &ingest_uuid, "bus", &text, busy, None);
@@ -324,6 +325,15 @@ pub fn label(
             None => Standing::NoProject,
         });
     Some((label_text(&who, &standing), standing, projects))
+}
+
+/// How long each message waited for its agent.
+pub fn measure(inner: &Arc<NodeInner>, delivered: &[StoredMessage]) {
+    for m in delivered {
+        inner
+            .measure
+            .since(&crate::measure::BUS_DELIVERED, &[&m.urgency], m.created_at);
+    }
 }
 
 /// Label what is pending for `agent`, and take out the messages whose

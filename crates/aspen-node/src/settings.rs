@@ -60,6 +60,10 @@ pub struct Settings {
     /// Memory convergence, opt-in (docs/MEMORY.md).
     #[serde(default)]
     pub memory: crate::memory::MemorySettings,
+    /// Count and time how this node behaves, on this node
+    /// (docs/MEASUREMENTS.md). None → true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<bool>,
 }
 
 /// Where notices go beyond the console: a webhook URL that receives each
@@ -94,6 +98,10 @@ impl NotifySettings {
 }
 
 impl Settings {
+    pub fn measures(&self) -> bool {
+        self.measure.unwrap_or(true)
+    }
+
     pub fn tls_names(&self) -> Vec<String> {
         self.tls_names
             .as_deref()

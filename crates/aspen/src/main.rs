@@ -802,6 +802,9 @@ async fn cli_main() -> Result<()> {
             if let Some(d) = &ui {
                 eprintln!("[aspen] serving console from {}", d.display());
             }
+            // Measurements, before the agents that come back are counted.
+            aspen_node::measure::on_start(&node.inner);
+            aspen_node::measure::spawn_loop(node.inner.clone());
             // The versions running agents started with, before they are
             // taken back (runtimes.rs).
             aspen_node::runtimes::load_kept(&node.inner);
@@ -1383,10 +1386,19 @@ fn auto_revive(data_dir: &std::path::Path, node: Node) {
             if node.inner.live(&name).is_some() {
                 continue; // taken back from its host
             }
-            match node.revive_agent(&name, true, None).await {
-                Ok(_) => eprintln!("[aspen] revived @{name}"),
-                Err(e) => eprintln!("[aspen] could not revive @{name}: {e:#}"),
-            }
+            let how = match node.revive_agent(&name, true, None).await {
+                Ok(_) => {
+                    eprintln!("[aspen] revived @{name}");
+                    "started_again"
+                }
+                Err(e) => {
+                    eprintln!("[aspen] could not revive @{name}: {e:#}");
+                    "failed"
+                }
+            };
+            node.inner
+                .measure
+                .count(&aspen_node::measure::AGENTS_BACK, &[how]);
         }
     });
 }
@@ -1569,6 +1581,10 @@ fn config_command(
             if s.memory.on() { "on" } else { "off" }
         );
         println!(
+            "measure     {}   (count and time how the node behaves, on this machine only; docs/MEASUREMENTS.md)",
+            if s.measures() { "on" } else { "off" }
+        );
+        println!(
             "replicate   {}   (peer that receives this node's transcripts; off = none)",
             s.replication.to.clone().unwrap_or_else(|| "off".into())
         );
@@ -1662,6 +1678,14 @@ fn config_command(
             let v = value.trim().to_ascii_lowercase();
             s.memory.sync = Some(matches!(v.as_str(), "on" | "true" | "1" | "yes"));
         }
+        "measure" => {
+            s.measure = match value.trim() {
+                "-" => None,
+                "on" => Some(true),
+                "off" => Some(false),
+                v => anyhow::bail!("measure takes on or off, not {v:?}"),
+            };
+        }
         "replicate" => {
             // `aspen config replicate <node>` | `off`
             let v = value.trim();
@@ -1714,7 +1738,7 @@ fn config_command(
         }
         other => {
             anyhow::bail!(
-                "unknown setting '{other}' (headless | listen | tls-listen | tls-names | topology | claude-args | advertise | console-origins | owner-name | replicate | memory-sync | update | update-window | update-soak | update-skip | update-check)"
+                "unknown setting '{other}' (headless | listen | tls-listen | tls-names | topology | claude-args | advertise | console-origins | owner-name | replicate | memory-sync | measure | update | update-window | update-soak | update-skip | update-check)"
             )
         }
     }

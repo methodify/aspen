@@ -27,6 +27,7 @@ pub mod hoststats;
 pub mod index;
 pub mod limits;
 pub mod mcc;
+pub mod measure;
 pub mod memory;
 pub mod mesh;
 pub mod migrate;

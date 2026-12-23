@@ -886,6 +886,17 @@ fn finish(inner: &Arc<NodeInner>, mut run: Run, caller: Value) {
             "by": run.by, "said": said, "caller": caller,
         }),
     );
+    let how = match run.state {
+        RunState::Running => "running",
+        RunState::Updated => "updated",
+        RunState::AlreadyNewest => "already_newest",
+        RunState::Failed => "failed",
+        RunState::TimedOut => "timed_out",
+        RunState::Interrupted => "interrupted",
+    };
+    inner
+        .measure
+        .count(&crate::measure::UPDATE_ENDED, &[&run.harness, how]);
     inner.runtimes.set_run(inner, run.clone());
     if run.state.bad() {
         crate::notify::raise(

@@ -823,6 +823,9 @@ fn drain_tick(inner: &Arc<NodeInner>) {
         ));
     }
     if waiting.is_empty() {
+        inner
+            .measure
+            .since(&crate::measure::UPDATE_WAITED, &[], since);
         launch_updater(inner, &by, &target);
         return;
     }
@@ -1027,6 +1030,16 @@ pub fn consume_outcome(inner: &Arc<NodeInner>) {
         } else {
             "update_failed"
         };
+        let how = if o.rolled_back {
+            "rolled_back"
+        } else if o.ok {
+            "updated"
+        } else {
+            "failed"
+        };
+        inner
+            .measure
+            .count(&crate::measure::UPDATE_ENDED, &["aspen", how]);
         let _ = inner.store.record_event(
             NODE_AGENT,
             kind,

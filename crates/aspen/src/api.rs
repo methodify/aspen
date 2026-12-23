@@ -287,6 +287,7 @@ pub async fn serve(
         .route("/links/{id}", delete(delete_link))
         .route("/shutdown", post(post_shutdown))
         .route("/settings", get(get_settings).put(put_settings))
+        .route("/measurements", get(get_measurements))
         .route(
             "/update",
             get(get_update).post(post_update).delete(delete_update),
@@ -421,6 +422,11 @@ pub async fn serve(
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             authz_middleware,
+        ))
+        // Around it, so a refused call counts as an error too.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            measure_middleware,
         ))
         .with_state(state.clone());
 
@@ -748,6 +754,7 @@ pub async fn serve(
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             eprintln!("[aspen] {kept} agent(s) keep running under their hosts");
         }
+        shutdown_node.inner.measure.stop();
         eprintln!("[aspen] bye");
         let _ = done_tx.send(());
     });
@@ -1560,8 +1567,30 @@ async fn put_settings(State(s): S, Json(body): Json<Value>) -> impl IntoResponse
         return err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response();
     }
     match aspen_node::settings::save(dir, &settings) {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            s.node.inner.measure.set_on(settings.measures());
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WeeksQuery {
+    weeks: Option<usize>,
+}
+
+/// What this node measured, by week, newest first (docs/MEASUREMENTS.md).
+async fn get_measurements(State(s): S, Query(q): Query<WeeksQuery>) -> impl IntoResponse {
+    let m = s.node.inner.measure.clone();
+    let max = q.weeks.unwrap_or(4).clamp(1, 53);
+    match tokio::task::spawn_blocking(
+        move || json!({ "on": m.on(), "list": aspen_node::measure::list(), "weeks": m.weeks(max) }),
+    )
+    .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
 
@@ -1837,6 +1866,57 @@ async fn auth_middleware(
         )
         .into_response()
     }
+}
+
+/// How long each route takes, how big its answer is, and which end in an
+/// error (docs/MEASUREMENTS.md). Only the route's pattern is recorded.
+async fn measure_middleware(
+    State(s): S,
+    matched: Option<axum::extract::MatchedPath>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use aspen_node::measure::{Recorder, API_ERROR, API_LEFT, API_SIZE, API_TIME};
+    use axum::body::HttpBody;
+    /// Dropped before the answer: the caller closed the connection.
+    struct Waiting {
+        m: Arc<Recorder>,
+        route: String,
+        answered: bool,
+    }
+    impl Drop for Waiting {
+        fn drop(&mut self) {
+            if !self.answered {
+                self.m.count(&API_LEFT, &[&self.route]);
+            }
+        }
+    }
+    let path = matched.as_ref().map(|p| p.as_str()).unwrap_or_default();
+    let mut w = Waiting {
+        m: s.node.inner.measure.clone(),
+        route: format!(
+            "{} {}",
+            req.method(),
+            path.strip_prefix("/api").unwrap_or(path)
+        ),
+        answered: false,
+    };
+    let started = std::time::Instant::now();
+    let res = next.run(req).await;
+    w.answered = true;
+    let status = res.status();
+    // A WebSocket isn't an answer.
+    if status != StatusCode::SWITCHING_PROTOCOLS {
+        w.m.time(&API_TIME, &[&w.route], started.elapsed());
+        // A stream has no size yet.
+        if let Some(n) = res.body().size_hint().exact() {
+            w.m.add(&API_SIZE, &[&w.route], n);
+        }
+    }
+    if status.is_client_error() || status.is_server_error() {
+        w.m.count(&API_ERROR, &[&w.route, status.as_str()]);
+    }
+    res
 }
 
 /// The authorization table on the matched route (aspen_node::authz;

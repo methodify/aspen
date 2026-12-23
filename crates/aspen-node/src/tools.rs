@@ -405,6 +405,20 @@ impl aspen_core::ToolProvider for BusTools {
         ]
     }
     fn call(&self, name: &str, args: Value) -> std::result::Result<String, String> {
+        use crate::measure::{refusal, TOOL_REFUSED, TOOL_TIME};
+        let started = std::time::Instant::now();
+        let r = self.run(name, args);
+        let m = &self.inner.measure;
+        m.time(&TOOL_TIME, &[name], started.elapsed());
+        if let Err(e) = &r {
+            m.count(&TOOL_REFUSED, &[name, refusal(e)]);
+        }
+        r
+    }
+}
+
+impl BusTools {
+    fn run(&self, name: &str, args: Value) -> std::result::Result<String, String> {
         // Checked as the agent's owner, who is the owner of its node, by
         // the same table as routes and ops (authz.rs; Part 2 §5.3, G9).
         let need = crate::authz::tool_need(name).ok_or_else(|| format!("unknown tool '{name}'"))?;
@@ -1719,6 +1733,7 @@ fn bus_inbox(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
         .store
         .mark_delivered(&ids, "inbox", None)
         .map_err(|e| e.to_string())?;
+    crate::delivery::measure(inner, &pending);
     Ok(text)
 }
 

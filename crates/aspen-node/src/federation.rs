@@ -118,6 +118,8 @@ pub struct MeshState {
     pub discovered_relays: Mutex<HashMap<String, String>>,
     /// node → how its live link was made: "direct" or "relay:<url>".
     pub link_kind: Mutex<HashMap<String, String>>,
+    /// The node's measurements; set once the node has them (measure.rs).
+    pub measure: std::sync::OnceLock<Arc<crate::measure::Recorder>>,
     /// node → how many times a link to it has come up. A call whose reply
     /// was lost because its link was replaced (a direct link superseding
     /// the relay one) shows as a change here.
@@ -633,6 +635,7 @@ impl MeshState {
             relay_sessions: Mutex::new(HashMap::new()),
             discovered_relays: Mutex::new(HashMap::new()),
             link_kind: Mutex::new(HashMap::new()),
+            measure: std::sync::OnceLock::new(),
             link_gen: Mutex::new(HashMap::new()),
             no_node: Mutex::new(HashMap::new()),
             leaving_kept: Mutex::new(Vec::new()),
@@ -677,6 +680,13 @@ impl MeshState {
                 "unknown remote op {op:?} (asked before; {node} runs an older version)"
             ));
         }
+        let started = std::time::Instant::now();
+        let via = self.via(node);
+        let failed = |why: &str| {
+            if let Some(m) = self.measure.get() {
+                m.count(&crate::measure::CALL_FAILED, &[op, why]);
+            }
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.pending_api.lock().unwrap().insert(id.clone(), tx);
@@ -686,10 +696,14 @@ impl MeshState {
         );
         if let Err(e) = sent {
             self.pending_api.lock().unwrap().remove(&id);
+            failed("not_linked");
             return Err(e);
         }
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(v)) => {
+                if let Some(m) = self.measure.get() {
+                    m.time(&crate::measure::CALL_TIME, &[op, via], started.elapsed());
+                }
                 if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
                     Ok(v.get("body").cloned().unwrap_or(Value::Null))
                 } else {
@@ -697,6 +711,13 @@ impl MeshState {
                         .get("error")
                         .and_then(|e| e.as_str())
                         .unwrap_or("remote error");
+                    failed(if e.starts_with("unknown remote op") {
+                        "older_version"
+                    } else if e.starts_with("forbidden") {
+                        "forbidden"
+                    } else {
+                        "error"
+                    });
                     if e.starts_with("unknown remote op") {
                         self.refused
                             .lock()
@@ -708,8 +729,12 @@ impl MeshState {
                     Err(anyhow!("{e}"))
                 }
             }
-            Ok(Err(_)) => Err(anyhow!("link to {node:?} dropped mid-call")),
+            Ok(Err(_)) => {
+                failed("dropped");
+                Err(anyhow!("link to {node:?} dropped mid-call"))
+            }
             Err(_) => {
+                failed("timeout");
                 self.pending_api.lock().unwrap().remove(&id);
                 Err(anyhow!("remote call to {node:?} timed out"))
             }
@@ -1139,13 +1164,30 @@ impl MeshState {
             .map(|p| p.cert)
     }
 
+    /// How a peer is linked, for a measurement.
+    fn via(&self, node: &str) -> &'static str {
+        crate::measure::via(self.link_kind.lock().unwrap().get(node).map(String::as_str))
+    }
+
     /// Seal and queue a payload for a peer. Err if no live link.
     pub fn send_to(&self, node: &str, payload: &Value) -> Result<()> {
+        let of = |k| payload.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        match of("t") {
+            "api_req" => self.send_as(node, of("op"), payload),
+            t => self.send_as(node, t, payload),
+        }
+    }
+
+    /// `send_to`, for an answer: `what` is the operation it answers, which
+    /// the measurements need and the payload doesn't say.
+    fn send_as(&self, node: &str, what: &str, payload: &Value) -> Result<()> {
         let cert = self
             .peer_cert(node)
             .ok_or_else(|| anyhow!("no cert on file for node {node:?}"))?;
         let env = SealedEnvelope::seal(&self.identity, &cert, payload.to_string().as_bytes())?;
         let frame = serde_json::to_string(&env)?;
+        // Its own lock, taken and released before `links`.
+        let via = self.via(node);
         let links = self.links.lock().unwrap();
         let tx = links
             .get(node)
@@ -1156,6 +1198,10 @@ impl MeshState {
         for piece in fragment(&frame) {
             tx.send(piece)
                 .map_err(|_| anyhow!("link to {node:?} closed"))?;
+        }
+        drop(links);
+        if let Some(m) = self.measure.get() {
+            m.add(&crate::measure::LINK_SENT, &[what, via], frame.len() as u64);
         }
         Ok(())
     }
@@ -2784,6 +2830,27 @@ pub async fn run_link(
     tracing::info!(peer = %peer, kind = %kind, "federation link up");
     // A peer that refused a call may answer it now (it may have updated).
     mesh.refused.lock().unwrap().remove(&peer);
+    // A console links and leaves as its page opens and closes, so only
+    // other nodes are measured.
+    let is_node = !mesh.is_console(&peer);
+    if is_node {
+        let m = &inner.measure;
+        m.count(
+            &crate::measure::LINK_UP,
+            &[crate::measure::via(Some(&kind))],
+        );
+        // Down since: unset while a link another one replaced still counts.
+        let down = mesh
+            .health
+            .lock()
+            .unwrap()
+            .get(&peer)
+            .filter(|h| h.last_down > h.last_up)
+            .and_then(|h| h.last_down);
+        if let Some(at) = down {
+            m.since(&crate::measure::LINK_APART, &[], at);
+        }
+    }
     mesh.note(&peer, |h| {
         h.last_up = Some(crate::store::now_epoch());
         h.last_error = None;
@@ -2805,7 +2872,8 @@ pub async fn run_link(
     }
 
     // 5. Steady state.
-    let result = link_loop(&inner, &mesh, &peer, &peer_cert, &mut in_rx).await;
+    let mut why = "closed";
+    let result = link_loop(&inner, &mesh, &peer, &peer_cert, &mut in_rx, &mut why).await;
 
     // 6. Teardown (only if the registered link is still ours).
     let ours = {
@@ -2870,6 +2938,12 @@ pub async fn run_link(
         .unwrap()
         .retain(|_, (served_by, _)| served_by != &peer);
     tracing::info!(peer = %peer, "federation link down");
+    if is_node {
+        inner.measure.count(
+            &crate::measure::LINK_DOWN,
+            &[crate::measure::via(Some(&kind)), why],
+        );
+    }
     mesh.note(&peer, |h| h.last_down = Some(crate::store::now_epoch()));
     // Pending mail for agents homed there takes the mailbox from now on —
     // don't wait for the periodic tick.
@@ -2887,6 +2961,8 @@ async fn link_loop(
     peer: &str,
     peer_cert: &NodeCert,
     in_rx: &mut mpsc::UnboundedReceiver<String>,
+    // Why it ended, for the measurements: `closed` unless set here.
+    ended: &mut &'static str,
 ) -> Result<()> {
     let mut reasm = Reassembler::default();
     loop {
@@ -2899,15 +2975,18 @@ async fn link_loop(
         let since = std::time::Instant::now();
         let frame = loop {
             if let Some(why) = mesh.untrusted.lock().unwrap().get(peer).cloned() {
+                *ended = "untrusted";
                 bail!("{why}; closing the link");
             }
             // Taken off the map (`peers remove`, leaving the mesh): stop.
             if !mesh.link_up(peer) {
+                *ended = "removed";
                 bail!("link removed here; closing it");
             }
             match tokio::time::timeout(std::time::Duration::from_secs(5), in_rx.recv()).await {
                 Ok(f) => break f,
                 Err(_) if since.elapsed().as_secs() >= LINK_SILENCE_SECS => {
+                    *ended = "silent";
                     bail!("link silent for {LINK_SILENCE_SECS}s; closing so it is redialed")
                 }
                 Err(_) => {}
@@ -2922,6 +3001,7 @@ async fn link_loop(
         // restarted) and is asking for a fresh handshake. Take this link
         // down; presence or the dial loop brings a new one up.
         if serde_json::from_str::<Hello>(&frame).is_ok() {
+            *ended = "restarted";
             bail!("peer sent a new hello on a live link; closing so it is redialed");
         }
         let env: SealedEnvelope = match serde_json::from_str(&frame) {
@@ -3354,7 +3434,7 @@ async fn link_loop(
                 };
                 if let Err(e) = verdict {
                     let reply = json!({ "t": "api_res", "id": id, "ok": false, "error": e });
-                    let _ = mesh.send_to(&peer, &reply);
+                    let _ = mesh.send_as(&peer, &op, &reply);
                     continue;
                 }
                 let need = need.expect("checked above");
@@ -3392,7 +3472,7 @@ async fn link_loop(
                             json!({ "t": "api_res", "id": id, "ok": false, "error": e.to_string() })
                         }
                     };
-                    let _ = mesh.send_to(&peer, &reply);
+                    let _ = mesh.send_as(&peer, &op, &reply);
                 });
             }
             "api_res" => {

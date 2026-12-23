@@ -438,6 +438,8 @@ pub struct NodeInner {
     pub shutting_down: std::sync::atomic::AtomicBool,
     /// Self-update state, inventory, rollout (servicing.rs).
     pub servicing: crate::servicing::Servicing,
+    /// Counts and times of how this node behaves (measure.rs).
+    pub measure: Arc<crate::measure::Recorder>,
     /// This machine's and peers' CPU, load and memory (hoststats.rs).
     pub host: crate::hoststats::HostStats,
     /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
@@ -1959,6 +1961,7 @@ impl Node {
             let peers = config.peers.len();
             let state = crate::federation::MeshState::new(identity, config);
             *state.extra.write().unwrap() = files.load_extra_meshes()?;
+            let _ = state.measure.set(self.inner.measure.clone());
             *self.inner.mesh.write().unwrap() = Some(Arc::new(state));
             summary = format!("joined mesh '{name}' live: {peers} peer(s)");
         }
@@ -2009,7 +2012,19 @@ impl Node {
         if agy.available() {
             adapters.insert(Harness::Agy, Arc::new(agy));
         }
+        let version = crate::federation::VERSION
+            .get()
+            .map(|(v, _)| v.clone())
+            .unwrap_or_else(|| "0.0.0".into());
+        let measure = Arc::new(crate::measure::Recorder::new(
+            version.clone(),
+            data_dir.as_deref(),
+        ));
+        if let Some(m) = &mesh {
+            let _ = m.measure.set(measure.clone());
+        }
         let inner = Arc::new(NodeInner {
+            measure,
             store,
             adapters,
             sessions: Mutex::new(HashMap::new()),
@@ -2029,13 +2044,7 @@ impl Node {
             signin: Default::default(),
             runtimes: Default::default(),
             usage: Default::default(),
-            servicing: crate::servicing::Servicing::new(
-                crate::federation::VERSION
-                    .get()
-                    .map(|(v, _)| v.clone())
-                    .unwrap_or_else(|| "0.0.0".into()),
-                std::env::current_exe().ok(),
-            ),
+            servicing: crate::servicing::Servicing::new(version, std::env::current_exe().ok()),
         });
         {
             // The delivery engine is one task for every agent; a panic
@@ -2654,6 +2663,11 @@ impl Node {
         };
         let dir = dd.join("hosts");
         let mut back = Vec::new();
+        let came = |how| {
+            self.inner
+                .measure
+                .count(&crate::measure::AGENTS_BACK, &[how])
+        };
         for (path, reg) in aspen_core::host::registries(&dir) {
             let name = reg.agent.clone();
             if self.inner.live(&name).is_some() {
@@ -2673,12 +2687,17 @@ impl Node {
             }
             match conn {
                 Ok(conn) => match self.attach_one(&name, conn, &reg).await {
-                    Ok(()) => back.push(name),
+                    Ok(()) => {
+                        came("kept_running");
+                        back.push(name)
+                    }
                     Err(e) => {
+                        came("failed");
                         tracing::warn!(agent = %name, err = %e, "could not take the agent back from its host")
                     }
                 },
                 Err(e) if running => {
+                    came("unreachable");
                     // The host runs its agent, but this node cannot reach
                     // it (a host protocol it does not speak). Leave the
                     // agent running and do not start a second process on
@@ -2703,6 +2722,7 @@ impl Node {
                     // was connected, the file says how; then it stays
                     // stopped, as an exit seen live would leave it.
                     if let Some(x) = &reg.exited {
+                        came("ended_meanwhile");
                         let _ = self.inner.store.set_agent_live(&name, false);
                         let _ = self.inner.store.set_agent_exit(&name, x.code);
                         let _ = self.inner.store.record_event(
