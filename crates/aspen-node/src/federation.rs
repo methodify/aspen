@@ -253,7 +253,7 @@ pub struct PeerHealth {
 /// group. The list routes; it grants nothing.
 pub const GROUPS: &[&str] = &[
     "sessions", "agents", "mail", "repos", "projects", "blobs", "search", "plugins", "host",
-    "trust",
+    "trust", "runtimes",
 ];
 
 /// The group a call between nodes belongs to. Every call the dispatcher
@@ -388,6 +388,9 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "node_logs" | "node_evacuate" => "host",
         "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
         | "trust_seen" => "trust",
+        // Runtime versions and updates (runtimes.rs, v0.75.0).
+        "runtime_status" | "runtime_check" | "runtime_update" | "runtime_again"
+        | "runtime_dismiss" => "runtimes",
         _ => return None,
     })
 }
@@ -404,7 +407,7 @@ pub fn my_serves(inner: &NodeInner) -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|g| match *g {
-            "agents" | "mail" | "repos" | "plugins" => !service,
+            "agents" | "mail" | "repos" | "plugins" | "runtimes" => !service,
             "search" => search,
             _ => true,
         })
@@ -1857,6 +1860,8 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         "host": inner.host.latest(&inner.node_name()),
         // Model sign-ins on this node (signin.rs; PROPOSALS-2026-12-I §I2).
         "signin": inner.signin.mine(),
+        // Its runtimes: versions, and an update (runtimes.rs).
+        "runtimes": crate::runtimes::mine(inner),
         "servicing": inner.servicing.roster_json(mode),
         "has_root": has_root,
         "advertised": advertised(inner),
@@ -2980,6 +2985,11 @@ async fn link_loop(
                 }) {
                     inner.signin.record(peer, list);
                 }
+                if let Some(list) = payload.get("runtimes").and_then(|v| {
+                    serde_json::from_value::<Vec<crate::runtimes::RuntimeStatus>>(v.clone()).ok()
+                }) {
+                    inner.runtimes.record(peer, list);
+                }
                 {
                     let v = payload
                         .get("version")
@@ -3535,6 +3545,11 @@ fn exposure_precheck(
                 | "signin_start"
                 | "signin_code"
                 | "signin_cancel"
+                | "runtime_status"
+                | "runtime_check"
+                | "runtime_update"
+                | "runtime_again"
+                | "runtime_dismiss"
         )
     {
         return Err(anyhow!(
@@ -4942,6 +4957,30 @@ async fn serve_api_req(
                 body.get("as").and_then(|a| a.as_str()),
             )
             .await
+        }
+        "runtime_status" => Ok(crate::runtimes::status_json(inner)),
+        "runtime_check" => {
+            crate::runtimes::refresh(inner).await;
+            Ok(crate::runtimes::status_json(inner))
+        }
+        "runtime_update" | "runtime_again" | "runtime_dismiss" => {
+            let harness = body
+                .get("harness")
+                .and_then(|h| h.as_str())
+                .unwrap_or_default();
+            match op {
+                "runtime_update" => {
+                    let by = body.get("by").and_then(|b| b.as_str()).unwrap_or(peer);
+                    Ok(json!({ "run": crate::runtimes::update(inner, harness, by).await? }))
+                }
+                "runtime_again" => {
+                    Ok(json!({ "again": crate::runtimes::start_idle_again(inner, harness).await? }))
+                }
+                _ => {
+                    crate::runtimes::dismiss(inner, harness);
+                    Ok(json!({ "ok": true }))
+                }
+            }
         }
         "signin_check" => {
             crate::signin::refresh(inner).await;

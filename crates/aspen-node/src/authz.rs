@@ -314,6 +314,13 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/signin/code", TRUST),
     ("POST", "/signin/cancel", TRUST),
     ("POST", "/signin/confirm", TRUST),
+    ("GET", "/runtimes", NR),
+    ("POST", "/runtimes/check", NW),
+    ("POST", "/runtimes/update", NW),
+    ("POST", "/runtimes/update-all", NW),
+    ("DELETE", "/runtimes/update-all", NW),
+    ("POST", "/runtimes/again", NW),
+    ("POST", "/runtimes/dismiss", NW),
     ("GET", "/mesh/repos", NR),
     ("POST", "/mesh/reload", NW),
     ("GET", "/mesh/people", MR),
@@ -493,6 +500,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_preflight_target"
         | "node_update_status"
         | "signin_status"
+        | "runtime_status"
         | "node_autostart"
         | "adoptions"
         | "node_logs" => NR,
@@ -501,7 +509,8 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "node_update"
         | "node_update_cancel" | "node_update_check" | "move_repo_plan" | "signin_check"
-        | "node_autostart_set" | "node_update_policy" | "trust_seen" => NW,
+        | "node_autostart_set" | "node_update_policy" | "trust_seen" | "runtime_check"
+        | "runtime_update" | "runtime_again" | "runtime_dismiss" => NW,
         "spawn" | "template_spawn" => SPAWN,
         "project_link_add"
         | "served_root"
@@ -1730,6 +1739,7 @@ mod tests {
             "node_autostart",
             "node_logs",
             "signin_status",
+            "runtime_status",
             "adoptions",
             "usage",
             "fleet_activities",

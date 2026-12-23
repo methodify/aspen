@@ -293,7 +293,6 @@ export interface UpdateOutcome {
 export interface Inventory {
   os: string;
   arch: string;
-  claude_version: string | null;
   started_at: number;
   pid: number;
 }
@@ -835,6 +834,55 @@ export interface MeshHostNode {
   /** The groups of calls the node answers (Proposal 2026-12-L); null: it
    *  doesn't say (older than v0.70, or no roster yet). */
   serves?: string[] | null;
+  /** The node's runtimes; null from a node before v0.75. */
+  runtimes?: RuntimeStatus[] | null;
+}
+/** One update of a runtime on one node (PROPOSALS-2026-12-M). */
+export interface RuntimeRun {
+  id: string;
+  harness: string;
+  state: "running" | "updated" | "already_newest" | "failed" | "timed_out" | "interrupted";
+  from: string | null;
+  to: string | null;
+  output: string[];
+  started_at: number;
+  finished_at: number | null;
+  by: string;
+  seen: boolean;
+}
+/** One runtime on one node. */
+export interface RuntimeStatus {
+  harness: string;
+  installed: boolean;
+  /** Null with `installed`: it doesn't answer. */
+  version: string | null;
+  /** Installed after the node started, which looks for runtimes only then. */
+  needs_restart: boolean;
+  /** Comes with a workspace's image. */
+  from_image: boolean;
+  checked_at: number;
+  /** Running agents by the version they started with; null: not known. */
+  running: { version: string | null; agents: number }[];
+  run: RuntimeRun | null;
+  again: { started_at: number; finished_at: number | null; done: string[]; left: { agent: string; why: string }[] } | null;
+}
+export interface RuntimeUpdateAll {
+  harness: string;
+  order: string[];
+  done: string[];
+  current: string | null;
+  failed: [string, string] | null;
+  stopped: boolean;
+  started_at: number;
+  finished_at: number | null;
+}
+export interface RuntimeOverview {
+  /** The newest version known, by runtime: npm's, or one seen on a machine. */
+  newest: Record<string, string | null>;
+  /** When npm was last asked; 0: not since the node started. */
+  asked_at: number;
+  newest_error: string | null;
+  update_all: RuntimeUpdateAll | null;
 }
 /** One runtime's sign-in on one node (PROPOSALS-2026-12-I §I2). */
 export interface SignInStatus {
@@ -872,6 +920,8 @@ export interface MeshHosts {
   node: string;
   every_secs: number;
   nodes: MeshHostNode[];
+  /** Missing from a node before v0.75. */
+  runtimes?: RuntimeOverview;
 }
 export interface BoardPane {
   kind: "session" | "view" | "empty";
@@ -1883,6 +1933,8 @@ export interface Needs {
   memory?: MemoryConflict[];
   /** Sign-ins that ended, end soon, or wait for you to confirm the account. */
   signin?: (SignInStatus & { node: string; self: boolean })[];
+  /** Runtime updates that ended badly, until dismissed. `said`: the ending in words. */
+  runtimes?: (RuntimeRun & { node: string; said: string })[];
   /** Organizations whose controller asks a node for a sign-in (`aspen login` again). */
   /** Organizations that ask this node for a sign-in, or say it is out of them (`stopped`: `removed`, `unknown_machine`, or `person_inactive`). */
   org_sign_in?: { node: string; mesh: string; name: string; url: string; message: string; stopped?: string | null }[];
@@ -2638,6 +2690,12 @@ export const api = {
   moveRepo: (name: string, b: { repo: string; name?: string; memory: boolean }) =>
     post<{ name: string; revived: boolean; revive_note: string | null; warnings: string[] }>(`/api/agents/${enc(name)}/move-repo`, b),
   /** Model sign-in on a node (PROPOSALS-2026-12-I §I2). */
+  runtimesCheck: () => post<{ ok: boolean }>("/api/runtimes/check", {}),
+  runtimeUpdate: (node: string, harness: string) => post<{ run: RuntimeRun }>("/api/runtimes/update", { node, harness }),
+  runtimeAgain: (node: string, harness: string) => post<{ again: RuntimeStatus["again"] }>("/api/runtimes/again", { node, harness }),
+  runtimeDismiss: (node: string, harness: string) => post<{ ok: boolean }>("/api/runtimes/dismiss", { node, harness }),
+  runtimeUpdateAll: (harness: string) => post<{ update_all: RuntimeUpdateAll }>("/api/runtimes/update-all", { harness }),
+  runtimeUpdateAllStop: () => request<{ ok: boolean }>("/api/runtimes/update-all", { method: "DELETE" }),
   signin: (node?: string) => request<SignInNode>(`/api/signin${node ? `?node=${enc(node)}` : ""}`),
   signinCheck: (node?: string) => post<SignInNode>("/api/signin/check", { node }),
   signinStart: (node: string | undefined, harness: string) =>

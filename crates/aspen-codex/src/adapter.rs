@@ -118,8 +118,8 @@ pub struct CodexAdapter {
     /// environment the npm launcher would have set.
     launch: Launch,
     store: Arc<CodexStore>,
-    /// `codex --version`, probed once per daemon (no window on Windows).
-    version: std::sync::Arc<std::sync::OnceLock<Option<String>>>,
+    /// `codex --version` as last read (no window on Windows).
+    version: std::sync::Arc<std::sync::RwLock<Option<String>>>,
 }
 
 impl CodexAdapter {
@@ -149,26 +149,29 @@ impl CodexAdapter {
         let cell = self.version.clone();
         let launch = self.launch.clone();
         std::thread::spawn(move || {
-            let v = aspen_core::quiet_command(&launch.path)
-                .envs(launch.env.iter().map(|(k, v)| (k, v)))
-                .arg("--version")
-                .output()
-                .ok()
-                .and_then(|out| {
-                    let s = String::from_utf8_lossy(&out.stdout);
-                    // "codex-cli 0.153.4"
-                    s.split_whitespace()
-                        .last()
-                        .map(str::to_owned)
-                        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                });
-            let _ = cell.set(v);
+            let v = probe(&launch);
+            *cell.write().unwrap() = v;
         });
     }
     /// Is the binary on PATH?
     pub fn available(&self) -> bool {
         resolve(&self.bin).is_some()
     }
+}
+
+fn probe(launch: &Launch) -> Option<String> {
+    let out = aspen_core::quiet_command(&launch.path)
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    // "codex-cli 0.153.4"
+    s.split_whitespace()
+        .last()
+        .map(str::to_owned)
+        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
 }
 
 impl Default for CodexAdapter {
@@ -376,7 +379,18 @@ impl AgentAdapter for CodexAdapter {
         self.store.clone()
     }
     fn version(&self) -> Option<String> {
-        self.version.get().cloned().flatten()
+        self.version.read().unwrap().clone()
+    }
+    fn read_version(&self) -> Option<String> {
+        let v = probe(&self.launch);
+        *self.version.write().unwrap() = v.clone();
+        v
+    }
+    fn update_command(&self) -> Option<std::process::Command> {
+        let mut c = aspen_core::quiet_command(&self.launch.path);
+        c.envs(self.launch.env.iter().map(|(k, v)| (k, v)))
+            .arg("update");
+        Some(c)
     }
     fn binary(&self) -> &'static str {
         "codex"

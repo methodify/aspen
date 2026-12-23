@@ -115,6 +115,18 @@ pub trait AgentAdapter: Send + Sync {
     fn store(&self) -> Arc<dyn SessionStore>;
     /// The installed binary's version, if it can be found.
     fn version(&self) -> Option<String>;
+    /// Run the binary for its version now, and keep it for [`version`].
+    /// Blocking: a second or more on Windows.
+    ///
+    /// [`version`]: AgentAdapter::version
+    fn read_version(&self) -> Option<String> {
+        self.version()
+    }
+    /// The runtime's own command that updates it in place: a fixed
+    /// program and arguments, no shell. `None`: it has none.
+    fn update_command(&self) -> Option<std::process::Command> {
+        None
+    }
     /// The binary name, for inventory.
     fn binary(&self) -> &'static str;
     /// Why this node can't run sessions on it, when it can't (installed

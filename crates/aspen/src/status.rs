@@ -290,8 +290,19 @@ pub fn run(data_dir: &Path) -> Result<()> {
                         .unwrap_or_default()
                 );
             }
-            if let Some(cv) = u["inventory"]["claude_version"].as_str() {
-                println!("harness: {cv}");
+            if let Ok(r) = query(base, "/api/runtimes", data_dir, listen) {
+                let have: Vec<String> = r["runtimes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| {
+                        let name = aspen_node::runtimes::name_of(x["harness"].as_str()?);
+                        Some(format!("{name} {}", x["version"].as_str()?))
+                    })
+                    .collect();
+                if !have.is_empty() {
+                    println!("runtimes: {}", have.join(", "));
+                }
             }
             println!();
         }

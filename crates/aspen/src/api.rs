@@ -267,6 +267,15 @@ pub async fn serve(
         .route("/signin/code", post(post_signin_code))
         .route("/signin/cancel", post(post_signin_cancel))
         .route("/signin/confirm", post(post_signin_confirm))
+        .route("/runtimes", get(get_runtimes))
+        .route("/runtimes/check", post(post_runtimes_check))
+        .route("/runtimes/update", post(post_runtimes_update))
+        .route(
+            "/runtimes/update-all",
+            post(post_runtimes_update_all).delete(delete_runtimes_update_all),
+        )
+        .route("/runtimes/again", post(post_runtimes_again))
+        .route("/runtimes/dismiss", post(post_runtimes_dismiss))
         .route("/mesh/repos", get(get_mesh_repos))
         .route("/mesh/reload", post(post_mesh_reload))
         .route("/mesh/people", get(get_mesh_people).post(post_mesh_people))
@@ -2406,6 +2415,128 @@ async fn post_signin_cancel(State(s): S, Json(b): Json<SignInBody>) -> impl Into
         Ok(job) => Json(json!({ "job": job })).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
+}
+
+// ---------------------------------------------- runtimes (PROPOSALS-2026-12-M)
+
+#[derive(Deserialize, Default)]
+struct RuntimeBody {
+    node: Option<String>,
+    harness: Option<String>,
+}
+
+/// A runtime op on another node, when the request names one.
+async fn runtime_elsewhere(
+    s: &AppState,
+    b: &RuntimeBody,
+    op: &str,
+    body: Value,
+) -> Option<axum::response::Response> {
+    let node = b.node.as_deref().filter(|n| !is_self_node(s, n))?;
+    Some(signin_proxy(s, node, op, body).await)
+}
+
+/// GET /api/runtimes?node=: a node's runtimes and their updates.
+async fn get_runtimes(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    if let Some(node) = q.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return signin_proxy(&s, node, "runtime_status", json!({})).await;
+    }
+    Json(aspen_node::runtimes::status_json(&s.node.inner)).into_response()
+}
+
+/// POST /api/runtimes/check: every linked node reads its versions again,
+/// and this one asks npm for the newest.
+async fn post_runtimes_check(State(s): S) -> impl IntoResponse {
+    let inner = &s.node.inner;
+    let mesh = inner.mesh();
+    let peers: Vec<String> = mesh
+        .as_ref()
+        .map(|m| {
+            m.peers_serving("runtimes")
+                .into_iter()
+                .map(|p| p.cert.node)
+                .filter(|n| m.link_up(n))
+                .collect()
+        })
+        .unwrap_or_default();
+    // A peer that doesn't answer keeps the time of its last reading.
+    let asks = peers.iter().map(|p| {
+        let mesh = mesh.clone();
+        async move {
+            if let Some(m) = mesh {
+                let _ = m
+                    .api_call(p, "runtime_check", "", json!({}), REMOTE_TIMEOUT)
+                    .await;
+            }
+        }
+    });
+    tokio::join!(
+        futures_util::future::join_all(asks),
+        aspen_node::runtimes::refresh(inner),
+        aspen_node::runtimes::check_newest(inner),
+    );
+    Json(json!({ "ok": true })).into_response()
+}
+
+/// POST /api/runtimes/update {node?, harness}: start the runtime's own
+/// update command there; answers with the run, which goes on.
+async fn post_runtimes_update(State(s): S, Json(b): Json<RuntimeBody>) -> impl IntoResponse {
+    let harness = b.harness.clone().unwrap_or_default();
+    let by = format!("operator@{}", s.node_name);
+    if let Some(r) = runtime_elsewhere(
+        &s,
+        &b,
+        "runtime_update",
+        json!({ "harness": harness, "by": by }),
+    )
+    .await
+    {
+        return r;
+    }
+    match aspen_node::runtimes::update(&s.node.inner, &harness, &by).await {
+        Ok(run) => Json(json!({ "run": run })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/runtimes/update-all {harness}: every machine that is behind,
+/// one at a time, stopping at the first failure.
+async fn post_runtimes_update_all(State(s): S, Json(b): Json<RuntimeBody>) -> impl IntoResponse {
+    match aspen_node::runtimes::update_all(&s.node.inner, &b.harness.unwrap_or_default()) {
+        Ok(a) => Json(json!({ "update_all": a })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// DELETE: stop after the machine it is on.
+async fn delete_runtimes_update_all(State(s): S) -> impl IntoResponse {
+    Json(json!({ "ok": true, "stopping": aspen_node::runtimes::stop_all(&s.node.inner) }))
+}
+
+/// POST /api/runtimes/again {node?, harness}: start the idle agents that
+/// run another version than the installed one again.
+async fn post_runtimes_again(State(s): S, Json(b): Json<RuntimeBody>) -> impl IntoResponse {
+    let harness = b.harness.clone().unwrap_or_default();
+    if let Some(r) = runtime_elsewhere(&s, &b, "runtime_again", json!({ "harness": harness })).await
+    {
+        return r;
+    }
+    match aspen_node::runtimes::start_idle_again(&s.node.inner, &harness).await {
+        Ok(a) => Json(json!({ "again": a })).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// POST /api/runtimes/dismiss {node?, harness}: a bad ending has been seen.
+async fn post_runtimes_dismiss(State(s): S, Json(b): Json<RuntimeBody>) -> impl IntoResponse {
+    let harness = b.harness.clone().unwrap_or_default();
+    if let Some(r) =
+        runtime_elsewhere(&s, &b, "runtime_dismiss", json!({ "harness": harness })).await
+    {
+        return r;
+    }
+    aspen_node::runtimes::dismiss(&s.node.inner, &harness);
+    Json(json!({ "ok": true })).into_response()
 }
 
 #[derive(Deserialize, Default)]
@@ -6864,6 +6995,24 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
+    // Runtime updates that ended badly, until someone dismisses them or
+    // a later one goes well (PROPOSALS-2026-12-M).
+    let mut runtimes: Vec<Value> = Vec::new();
+    for (node, list) in aspen_node::runtimes::all(&s.node.inner) {
+        if !viewer.owns_node(&s.node.inner, &node) {
+            continue;
+        }
+        for run in list.into_iter().filter_map(|r| r.run) {
+            if run.state.bad() && !run.seen {
+                let said = aspen_node::runtimes::words(&run, &node);
+                let mut v = serde_json::to_value(&run).unwrap_or_default();
+                v["node"] = json!(node);
+                v["said"] = json!(said);
+                runtimes.push(v);
+            }
+        }
+    }
+    runtimes.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
     // Organizations whose controller asks this node for a sign-in
     // (proposals 2026-12-K): `aspen login` again, on this node.
     let mut org_sign_in: Vec<Value> = Vec::new();
@@ -6889,7 +7038,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     // Work assigned to the viewer, and requests to their projects.
     let work = attention::assigned_work(&s.node.inner, &viewer);
     let requests = attention::open_requests(&s.node.inner, &viewer);
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "org_sign_in": org_sign_in, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "runtimes": runtimes, "org_sign_in": org_sign_in, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }
 
@@ -7391,7 +7540,10 @@ async fn get_move_preflight(
             .and_then(|sp| aspen_node::migrate::find_counterpart(&s.node.inner.store, sp));
         json!({
             "counterpart": counterpart.map(|p| p.to_string_lossy().into_owned()),
-            "harness": s.node.inner.servicing.inventory.json()["claude_version"],
+            "harness": sp
+                .as_ref()
+                .and_then(|sp| s.node.inner.adapters.get(&sp.harness))
+                .and_then(|a| a.version()),
             "state": s.node.inner.servicing.state().name(),
             "accepting": s.node.inner.servicing.accepting_spawns(),
         })
@@ -8232,6 +8384,7 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
     let mut all = inner.host.all();
     // Model sign-ins, from the roster (PROPOSALS-2026-12-I §I2).
     let mut signins = inner.signin.all(&me);
+    let mut runtimes = aspen_node::runtimes::all(inner);
     let mut nodes: Vec<Value> = Vec::new();
     let mut push = |name: String,
                     own: bool,
@@ -8244,7 +8397,9 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
     >| {
         let samples = all.remove(&name).unwrap_or_default();
         let signin = signins.remove(&name).unwrap_or_default();
-        nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "serves": serves, "samples": samples, "signin": signin }));
+        // Missing for a node that doesn't report them (before v0.75.0).
+        let runtimes = runtimes.remove(&name);
+        nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "serves": serves, "samples": samples, "signin": signin, "runtimes": runtimes }));
     };
     let (version, _) = aspen_node::federation::VERSION
         .get()
@@ -8290,7 +8445,9 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
             push(p, false, Some(l), v, sv, &mut all);
         }
     }
-    Json(json!({ "node": me, "every_secs": aspen_node::hoststats::SAMPLE_SECS, "nodes": nodes }))
+    Json(
+        json!({ "node": me, "every_secs": aspen_node::hoststats::SAMPLE_SECS, "nodes": nodes, "runtimes": aspen_node::runtimes::overview(inner) }),
+    )
 }
 
 async fn get_channels(State(s): S) -> impl IntoResponse {

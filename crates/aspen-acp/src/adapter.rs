@@ -22,8 +22,8 @@ pub struct AgyAdapter {
     flavor: Arc<dyn Flavor>,
     bin: Option<PathBuf>,
     store: Arc<AcpStore>,
-    /// `agy --version`, probed once per daemon on its own thread.
-    version: Arc<std::sync::OnceLock<Option<String>>>,
+    /// `agy --version` as last read.
+    version: Arc<std::sync::RwLock<Option<String>>>,
 }
 
 /// The first `name` (or `name.exe`) in these folders.
@@ -85,22 +85,11 @@ impl AgyAdapter {
     fn probe_version(&self) {
         let cell = self.version.clone();
         let Some(bin) = self.bin.clone() else {
-            let _ = cell.set(None);
             return;
         };
         std::thread::spawn(move || {
-            let v = aspen_core::quiet_command(&bin)
-                .arg("--version")
-                .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-                .output()
-                .ok()
-                .and_then(|o| {
-                    String::from_utf8_lossy(&o.stdout)
-                        .split_whitespace()
-                        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
-                        .map(str::to_owned)
-                });
-            let _ = cell.set(v);
+            let v = probe(&bin);
+            *cell.write().unwrap() = v;
         });
     }
 
@@ -114,7 +103,7 @@ impl AgyAdapter {
         if self.bin.is_none() {
             return Some("agy is not installed on this node".into());
         }
-        match self.version.get().cloned().flatten() {
+        match self.version.read().unwrap().clone() {
             Some(v) if !version_at_least(&v, self.flavor.min_version()) => Some(format!(
                 "agy {} or later is required; this node has {v}. Run `agy update`.",
                 self.flavor.min_version()
@@ -122,6 +111,19 @@ impl AgyAdapter {
             _ => None,
         }
     }
+}
+
+fn probe(bin: &std::path::Path) -> Option<String> {
+    let o = aspen_core::quiet_command(bin)
+        .arg("--version")
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(str::to_owned)
 }
 
 #[async_trait]
@@ -220,7 +222,17 @@ impl AgentAdapter for AgyAdapter {
         self.store.clone()
     }
     fn version(&self) -> Option<String> {
-        self.version.get().cloned().flatten()
+        self.version.read().unwrap().clone()
+    }
+    fn read_version(&self) -> Option<String> {
+        let v = self.bin.as_deref().and_then(probe);
+        *self.version.write().unwrap() = v.clone();
+        v
+    }
+    fn update_command(&self) -> Option<std::process::Command> {
+        let mut c = aspen_core::quiet_command(self.bin.as_ref()?);
+        c.arg("update");
+        Some(c)
     }
     fn binary(&self) -> &'static str {
         "agy"

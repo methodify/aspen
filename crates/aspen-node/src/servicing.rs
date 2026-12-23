@@ -163,7 +163,6 @@ pub fn write_outcome(data_dir: &Path, o: &Outcome) -> Result<()> {
 pub struct Inventory {
     pub os: &'static str,
     pub arch: &'static str,
-    pub claude_version: Mutex<Option<String>>,
     pub started_at: f64,
     pub pid: u32,
 }
@@ -173,7 +172,6 @@ impl Inventory {
         json!({
             "os": self.os,
             "arch": self.arch,
-            "claude_version": *self.claude_version.lock().unwrap(),
             "started_at": self.started_at,
             "pid": self.pid,
         })
@@ -230,7 +228,6 @@ impl Servicing {
             inventory: Inventory {
                 os: std::env::consts::OS,
                 arch: std::env::consts::ARCH,
-                claude_version: Mutex::new(None),
                 started_at: now_epoch(),
                 pid: std::process::id(),
             },
@@ -348,7 +345,10 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
     if force {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut out: Vec<String> = crate::runtimes::updating(inner)
+        .into_iter()
+        .map(|r| format!("{r}'s update"))
+        .collect();
     let sessions: Vec<Arc<crate::node::ManagedSession>> =
         inner.sessions.lock().unwrap().values().cloned().collect();
     for s in &sessions {
@@ -399,7 +399,10 @@ pub fn quiet_gate(inner: &Arc<NodeInner>, force: bool) -> Vec<String> {
 /// the session still runs its command (procs.rs), the same test the
 /// session's processes panel uses. Subagents run inside the harness
 /// process and have nothing to corroborate; the ledger is trusted.
-fn running_work(inner: &Arc<NodeInner>, s: &crate::node::ManagedSession) -> (usize, usize) {
+pub(crate) fn running_work(
+    inner: &Arc<NodeInner>,
+    s: &crate::node::ManagedSession,
+) -> (usize, usize) {
     let running: Vec<String> = s.running_acts.lock().unwrap().keys().cloned().collect();
     if running.is_empty() {
         return (0, 0);
@@ -1058,21 +1061,9 @@ pub fn consume_outcome(inner: &Arc<NodeInner>) {
     }
 }
 
-/// At daemon start: report what the previous updater did (once), and find
-/// out what harness is installed.
+/// At daemon start: report what the previous updater did (once).
 pub fn on_start(inner: &Arc<NodeInner>) {
     consume_outcome(inner);
-    let inner2 = inner.clone();
-    tokio::task::spawn_blocking(move || {
-        let v = crate::gitstate::quiet_command("claude")
-            .arg("--version")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .filter(|s| !s.is_empty());
-        *inner2.servicing.inventory.claude_version.lock().unwrap() = v;
-    });
 }
 
 /// The two loops: periodic/hinted release checks, and the drain ticker.
@@ -1214,7 +1205,7 @@ pub fn tail_log(data_dir: &Path, lines: usize) -> Vec<String> {
 /// `token=<value>` shown as `token=…`: logs written before v0.49.5
 /// printed the console URL with the node token, and these lines are
 /// served to peers (the 2026-10 quality pass).
-fn redact_tokens(s: &str) -> String {
+pub(crate) fn redact_tokens(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find("token=") {
@@ -1234,7 +1225,7 @@ fn redact_tokens(s: &str) -> String {
 
 /// Logs written before color was turned off for detached daemons carry
 /// escape codes; the console wants plain text.
-fn strip_ansi(s: &str) -> String {
+pub(crate) fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

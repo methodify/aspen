@@ -127,9 +127,10 @@ pub fn decisions_for(kind: PromptKind, suggestions: &Value) -> Vec<DecisionOptio
 pub struct ClaudeAdapter {
     pub bin: String,
     store: Arc<ClaudeStore>,
-    /// `claude --version`, probed once per daemon: the API asks on every
-    /// console poll, and a spawn per poll flashed a console on Windows.
-    version: std::sync::Arc<std::sync::OnceLock<Option<String>>>,
+    /// `claude --version` as last read: the API asks on every console
+    /// poll, and a spawn per poll flashed a console on Windows. Read at
+    /// start, then whenever the node checks its runtimes (runtimes.rs).
+    version: std::sync::Arc<std::sync::RwLock<Option<String>>>,
 }
 
 impl ClaudeAdapter {
@@ -151,17 +152,22 @@ impl ClaudeAdapter {
         let cell = self.version.clone();
         let bin = self.bin.clone();
         std::thread::spawn(move || {
-            let v = aspen_core::quiet_command(&bin)
-                .arg("--version")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty());
-            let _ = cell.set(v);
+            let v = probe(&bin);
+            *cell.write().unwrap() = v;
         });
     }
+}
+
+fn probe(bin: &str) -> Option<String> {
+    aspen_core::quiet_command(bin)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
 }
 
 impl Default for ClaudeAdapter {
@@ -386,7 +392,17 @@ impl AgentAdapter for ClaudeAdapter {
     }
     fn version(&self) -> Option<String> {
         // Whatever the probe has found so far; None until it has.
-        self.version.get().cloned().flatten()
+        self.version.read().unwrap().clone()
+    }
+    fn read_version(&self) -> Option<String> {
+        let v = probe(&self.bin);
+        *self.version.write().unwrap() = v.clone();
+        v
+    }
+    fn update_command(&self) -> Option<std::process::Command> {
+        let mut c = aspen_core::quiet_command(&self.bin);
+        c.arg("update");
+        Some(c)
     }
     fn binary(&self) -> &'static str {
         "claude"

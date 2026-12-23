@@ -770,6 +770,9 @@ async fn cli_main() -> Result<()> {
             if let Some(d) = &ui {
                 eprintln!("[aspen] serving console from {}", d.display());
             }
+            // The versions running agents started with, before they are
+            // taken back (runtimes.rs).
+            aspen_node::runtimes::load_kept(&node.inner);
             // Agents that kept running under their hosts while no node
             // was here: take them back before resuming anything
             // (PROPOSALS-2026-12-A §H-2).
@@ -781,8 +784,8 @@ async fn cli_main() -> Result<()> {
                 aspen_node::plugins::spawn_sync_timer(node.inner.clone());
                 aspen_node::replicate::spawn_replicator(node.inner.clone());
             }
-            // Servicing: report the last updater's outcome, learn the
-            // harness version, start the release check + drain loops.
+            // Servicing: report the last updater's outcome, start the
+            // release check + drain loops.
             aspen_node::servicing::on_start(&node.inner);
             aspen_node::servicing::spawn_loops(node.inner.clone());
             // Keep aspen.log from growing without end.
@@ -792,6 +795,9 @@ async fn cli_main() -> Result<()> {
             aspen_node::hoststats::spawn_sampler(node.inner.clone());
             // Model sign-ins, checked on a timer (PROPOSALS-2026-12-I §I2).
             aspen_node::signin::spawn_loop(node.inner.clone());
+            // Runtime versions, and an update a restart cut off
+            // (PROPOSALS-2026-12-M).
+            aspen_node::runtimes::spawn_loop(node.inner.clone());
             // Adoption: notice forks/resumes of our agents' sessions made
             // outside Aspen (docs/SERVICING.md-adjacent; see adoption.rs).
             aspen_node::adoption::spawn_scanner(node.inner.clone(), 15);

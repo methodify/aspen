@@ -45,6 +45,7 @@ pub mod release;
 pub mod replicate;
 pub mod repobundle;
 pub mod repomove;
+pub mod runtimes;
 pub mod search;
 pub mod servicing;
 pub mod settings;

@@ -208,14 +208,12 @@ Servicing needs to know what is on each machine. Every node reports, in
 its roster and `/api/update`:
 
 ```
-inventory { os, arch, claude_version, started_at, pid }
+inventory { os, arch, started_at, pid }
 ```
 
-`claude_version` is `claude --version` run once at daemon start (quietly,
-in the background) — the harness is the thing agents actually depend on,
-and skew *there* changes behavior across the fleet silently. Uptime is
-`started_at`. The console's node rows show version, harness version, state,
-uptime; skew in either version is flagged.
+Uptime is `started_at`. The console's node rows show Aspen's version,
+state, and uptime, and flag a version that differs. The runtimes' versions
+are in section 8d.
 
 ## 8b. Machine stats (v0.63.0)
 
@@ -275,6 +273,43 @@ there fails. Each node now checks its sign-in and lets you renew it from the con
 - **Other runtimes.** `signin.rs` puts the status check, the sign-in exchange, and the pause behind
   one `Runtime` interface. Codex (device sign-in, no code typed back) needs only another
   implementation.
+
+## 8d. Runtime versions and updates (Proposal 2026-12-M)
+
+Mesh → **Machines** has a table under the cards: the version of Claude, Codex, and agy installed on
+each machine, and a way to update them. The node side is `runtimes.rs`.
+
+- **What a node reads.** It runs each runtime's `--version` at start, every hour, when an agent
+  starts, and after an update. For each running agent it also keeps the version the agent started
+  with (`runtime-agents.json`), because a running agent keeps its version until it starts again. On
+  Linux the running program's own path is asked first, so agents from before this feature count
+  too. Elsewhere those read as "an unknown version" until they start again.
+- **The roster** carries it as `runtimes`: version, running versions, the update running or the last
+  one. A node before v0.75.0 sends none, and its cells say so. A workspace's runtimes come with its
+  image, so they have no **update** button, and the node refuses one.
+- **The newest version** is the newest seen on any machine, or npm's for Claude and Codex. The node
+  asks npm once a day and on **check now** (`ASPEN_NPM_REGISTRY` names another registry). It doesn't
+  ask daily when Aspen's own release checks are off. agy has no public list, so its **update**
+  button is always there.
+- **An update** runs the runtime's own command (`claude update`, `codex update`, or `agy update`)
+  with fixed arguments, no shell, and the node's own rights. The node answers at once and carries
+  on. One update runs per runtime on a node, and a quiet restart of Aspen waits for it.
+- **The ending** comes from reading the version again, not from the exit code: `updated`,
+  `already_newest`, `failed`, `timed_out` (after 10 minutes, with everything it started), or
+  `interrupted` when the node stopped in the middle. The run is in `runtime-updates.json`, so the
+  next start can settle it. Every ending is a `runtime_update` event in History. The last three
+  are also a notice, and a card in **Needs you** until you dismiss it or a later update goes well.
+- **Start idle agents again** takes the agents that run another version than the installed one, one
+  at a time, with their conversations. It leaves an agent that is working, waiting for an answer,
+  paused, or running something in the background, and says why.
+- **Update all** (from two machines that are behind) goes one machine at a time and stops at the
+  first failure. It runs on the node your console talks to, takes only your own linked machines, and
+  does that node last. If that node restarts, the rest are left; each machine still keeps its own
+  ending.
+- **Who may.** The same people who may update Aspen on that node.
+- **Not done:** installing a runtime that isn't there, automatic updates, and going back to an
+  earlier version. A runtime installed while the node runs shows as such, and the node uses it
+  after it starts again.
 
 ## 9. Version skew and compatibility
 

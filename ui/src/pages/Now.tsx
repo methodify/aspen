@@ -40,6 +40,7 @@ import { useLiveGate, useTrustedStart } from "../trust";
 import { openNewSession } from "../sessionStart";
 import { AdoptionCard, MemoryConflictCard, NodeChip, PermCard, QuestionCard } from "../needs";
 import { SignInCard, TrustCard } from "../signIn";
+import { RuntimeUpdateCard } from "./RuntimeTable";
 import { UpdateCard } from "../servicing";
 import {
   ClassSelect,
@@ -361,13 +362,14 @@ export default function Now() {
       : 0;
   const memoryConflicts = needsPoll.data?.memory?.length ?? 0;
   const signins = needsPoll.data?.signin ?? [];
+  const badUpdates = needsPoll.data?.runtimes ?? [];
   const orgSignIns = needsPoll.data?.org_sign_in ?? [];
   const trustOps = needsPoll.data?.trust ?? [];
   const myWork = needsPoll.data?.work ?? [];
   const people = usePeople();
   const requests = needsPoll.data?.requests ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + orgSignIns.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + badUpdates.length + orgSignIns.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -459,6 +461,9 @@ export default function Now() {
           )}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
+          ))}
+          {badUpdates.map((r) => (
+            <RuntimeUpdateCard key={`runtime:${r.node}:${r.harness}`} run={r} onDone={() => void needsPoll.refresh()} />
           ))}
           {adoptions.map((a) => (
             <AdoptionCard key={`ad:${a.node ?? ""}:${a.id}`} a={a} onDone={() => void Promise.all([needsPoll.refresh(), refreshAgents()])} />

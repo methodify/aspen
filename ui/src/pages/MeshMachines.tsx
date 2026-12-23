@@ -10,6 +10,8 @@ import { useSearchParams } from "react-router-dom";
 import { SignInDialog, SignInRows, signInLevel } from "../signIn";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
+import { RuntimeTable } from "./RuntimeTable";
+import { moving } from "../runtimeCell";
 import { fmtBytes } from "./sessionExtras";
 
 /** The release that first sends machine stats. */
@@ -226,8 +228,12 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
 }
 
 export default function MeshMachines() {
-  const poll = usePoll(api.meshHosts, 10000);
+  // While an update runs somewhere, its cell follows it.
+  const [fast, setFast] = useState(false);
+  const poll = usePoll(api.meshHosts, fast ? 2000 : 10000);
   const data = poll.data;
+  const busy = data ? moving(data) : false;
+  useEffect(() => setFast(busy), [busy]);
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<{ node: string; self: boolean; harness: string } | null>(null);
   // A notice's link (`?signin=<node>`) opens the sign-in for that node.
@@ -255,6 +261,7 @@ export default function MeshMachines() {
           <Machine key={n.node} n={n} every={data.every_secs} onSignIn={(harness) => setDialog({ node: n.node, self: n.self, harness })} />
         ))}
       </div>
+      {data.runtimes && <RuntimeTable nodes={nodes} o={data.runtimes} onChange={poll.refresh} />}
       {dialog && <SignInDialog node={dialog.node} self={dialog.self} harness={dialog.harness} onClose={() => { setDialog(null); void poll.refresh(); }} />}
     </div>
   );

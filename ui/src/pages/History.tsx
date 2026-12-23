@@ -15,7 +15,7 @@ import { HeadFilter, PageHeader, Segmented } from "../pageHead";
 import "./history.css";
 
 type Span = { agent: string; start: number; end: number | null; ask: string; reply?: string; cost?: number | null; node: string };
-type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch" | "reattach" | "trust_op"; label: string; node: string };
+type Tick = { agent: string; ts: number; kind: "tool" | "prompt" | "exit" | "spawn" | "revive" | "branch" | "reattach" | "trust_op" | "runtime_update"; label: string; node: string };
 type Dot = { agent: string; ts: number; label: string; urgency: string; node: string };
 
 const H_LANE = 26;
@@ -96,6 +96,9 @@ function fold(events: FleetEvent[]): { spans: Span[]; ticks: Tick[] } {
         if (typeof d["did"] === "string")
           ticks.push({ agent: e.agent, ts: e.ts, kind: "trust_op", label: `${d["did"]}${d["detail"] ? `: ${String(d["detail"])}` : ""}`, node: e.node });
         break;
+      case "runtime_update":
+        if (typeof d["said"] === "string") ticks.push({ agent: e.agent, ts: e.ts, kind: "runtime_update", label: d["said"], node: e.node });
+        break;
       default:
         break;
     }
@@ -114,6 +117,12 @@ const RANGES: { id: RangeId; label: string; secs: number; title: string }[] = [
 
 /** How a lifecycle tick reads to you (the kind stays the node's word). */
 const TICK_LABEL: Record<string, string> = { spawn: "started", revive: "started again", branch: "branched", reattach: "kept running while the node restarted" };
+
+/** A node's own events carry `node`, or `node@<name>` from a peer: the name
+ *  to show, or null for an agent. */
+function nodeOf(agent: string): string | null {
+  return agent === "node" ? agent : agent.startsWith("node@") ? agent.slice(5) : null;
+}
 
 export default function History() {
   const nav = useNavigate();
@@ -298,8 +307,8 @@ export default function History() {
               {isToday && now >= w0 && now <= w1 && <line x1={x(now)} x2={x(now)} y1={18} y2={svgH - 8} stroke="var(--sig-gate)" strokeWidth={1} strokeDasharray="3 3" />}
               {agents.map((a, i) => (
                 <g key={a} transform={`translate(0 ${laneY(i)})`}>
-                  <text x={W_LABEL} y={H_LANE / 2 + 4} textAnchor="end" fill="var(--text-hi)" style={{ font: "500 11px/1 var(--font-mono)", cursor: a === "node" ? undefined : "pointer" }} onClick={() => a !== "node" && nav(`/session/${encodeURIComponent(a)}`)}>
-                    {a === "node" ? a : `@${a}`}
+                  <text x={W_LABEL} y={H_LANE / 2 + 4} textAnchor="end" fill="var(--text-hi)" style={{ font: "500 11px/1 var(--font-mono)", cursor: nodeOf(a) ? undefined : "pointer" }} onClick={() => !nodeOf(a) && nav(`/session/${encodeURIComponent(a)}`)}>
+                    {nodeOf(a) ?? `@${a}`}
                   </text>
                   <line x1={W_LABEL + GUTTER} x2={W_LABEL + GUTTER + plotW} y1={H_LANE / 2} y2={H_LANE / 2} stroke="var(--line)" strokeWidth={1} />
                   {spans.filter((s) => s.agent === a && (s.end ?? now) >= w0 && s.start <= w1).map((s, j) => {
@@ -354,8 +363,8 @@ export default function History() {
                 log.map((it) => (
                   <div key={it.key} className={`hist-row${hover === it.key ? " hot" : ""}`} onMouseEnter={() => setHover(it.key)} onMouseLeave={() => setHover(null)} onClick={() => setHover((h) => (h === it.key ? null : it.key))}>
                     <span className="mono-meta" style={{ width: 44, flex: "none" }}>{fmtClock(it.ts)}</span>
-                    <span className={`chip mono kind-${it.kind}`}>{it.kind === "trust_op" ? "console" : it.kind.replace("bus-", "")}</span>
-                    <span className="mono" style={{ color: "var(--text-hi)", cursor: it.agent === "node" ? undefined : "pointer" }} onClick={() => it.agent !== "node" && nav(`/session/${encodeURIComponent(it.agent)}`)}>{it.agent === "node" ? "node" : `@${it.agent}`}</span>
+                    <span className={`chip mono kind-${it.kind}`}>{it.kind === "trust_op" ? "console" : it.kind === "runtime_update" ? "runtime" : it.kind.replace("bus-", "")}</span>
+                    <span className="mono" style={{ color: "var(--text-hi)", cursor: nodeOf(it.agent) ? undefined : "pointer" }} onClick={() => !nodeOf(it.agent) && nav(`/session/${encodeURIComponent(it.agent)}`)}>{nodeOf(it.agent) ?? `@${it.agent}`}</span>
                     <span className="hist-text">{it.text}</span>
                     <span className="mono-meta">{relTime(it.ts)} ago</span>
                   </div>

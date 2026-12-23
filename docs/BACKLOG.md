@@ -43,6 +43,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued for the next release
+
+- **Runtime versions and updates (w-bcbb, Proposal 2026-12-M):** Mesh → Machines has a table under the cards with the version of Claude, Codex, and agy on every machine, the newest known, and how many running agents are still on another version. **Update** runs the runtime's own updater on that machine and follows it to an ending: updated, already the newest, failed with its output, stopped after 10 minutes, or cut off by a restart. A bad ending is a card in **Needs you**, and every ending is in History. **Start idle agents again** moves idle agents to the installed version and never touches a busy one. **Update all** goes one machine at a time and stops at the first failure. Checked on Linux with a real update of each runtime. Not yet checked with a real update on macOS or Windows.
+- **History:** a peer's own events carry that node's name.
+
 ## Shipped — 2026-12-22: console actions say what they changed; databases on their own disk (v0.74.0)
 
 - **Console actions (w-f61e):** a card in **Needs you** names the repo, worktree, folder, or agent that a console changed, with the full path and a link to the repo. The push notification and History say the same. The card gives the command that removes the console, `aspen consoles remove <name>`; the one it gave before doesn't exist. A repo transfer names the node it goes to.

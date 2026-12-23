@@ -289,6 +289,8 @@ pub struct NodeInner {
     pub host: crate::hoststats::HostStats,
     /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
     pub signin: crate::signin::SignInBook,
+    /// Runtime versions here and on peers, and updates (runtimes.rs).
+    pub runtimes: crate::runtimes::RuntimeBook,
     /// What the replication target has acknowledged (replicate.rs).
     pub replication: Mutex<crate::replicate::SourceState>,
     /// Dispatch an HTTP request into this node's own router — the `http`
@@ -1885,6 +1887,7 @@ impl Node {
             console_tokens: Mutex::new(HashMap::new()),
             host: Default::default(),
             signin: Default::default(),
+            runtimes: Default::default(),
             servicing: crate::servicing::Servicing::new(
                 crate::federation::VERSION
                     .get()
@@ -2479,6 +2482,7 @@ impl Node {
         // So does what the operator queued for it.
         crate::queue::recount(&self.inner, &managed);
         crate::queue::after_turn(self.inner.clone(), managed.clone());
+        crate::runtimes::on_up(&self.inner, &managed);
         crate::federation::broadcast_roster(&self.inner);
         Ok(managed)
     }
