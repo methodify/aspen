@@ -381,6 +381,12 @@ struct ProjectWatch {
     run_since: Option<f64>,
 }
 
+/// Whether a project's member is at work: in a turn, or with work of its
+/// own running in the background.
+fn at_work(m: &Value) -> bool {
+    m["state"] == "running" || m["background"] == true
+}
+
 /// Whether a project that went quiet is worth a notice: always with two
 /// or more members; with one, only after a long run (w-286d).
 fn quiet_worth_telling(members: usize, run_secs: f64) -> bool {
@@ -392,7 +398,7 @@ fn projects_state() -> &'static Mutex<HashMap<String, ProjectWatch>> {
     S.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// B-5: an active project whose last running member stopped running. The
+/// B-5: an active project whose last member at work stopped. The
 /// node whose member ran last tells it, once.
 fn look_projects(inner: &Arc<NodeInner>, t: f64) {
     let boards = inner.store.boards(false).unwrap_or_default();
@@ -411,12 +417,11 @@ fn look_projects(inner: &Arc<NodeInner>, t: f64) {
             .mesh()
             .map(|m| m.identity.node.clone())
             .unwrap_or_else(|| "this node".into());
-        let running = |m: &&Value| m["state"].as_str() == Some("running");
         let local_running = team
             .iter()
             .filter(|m| m["node"].as_str() == Some(me_node.as_str()))
-            .any(|m| running(&m));
-        let any_running = team.iter().any(|m| running(&m));
+            .any(at_work);
+        let any_running = team.iter().any(at_work);
         let pw = state.entry(b.id.clone()).or_default();
         if any_running {
             pw.local_ran = local_running;
@@ -594,6 +599,22 @@ async fn claude_glance(inner: &Arc<NodeInner>, sess: &ManagedSession) -> anyhow:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_work_keeps_a_project_from_being_quiet() {
+        let m = |state: &str, counts: Value| {
+            at_work(&json!({ "state": state, "background": crate::node::works_behind(&counts) }))
+        };
+        let none = json!({ "running": 0, "tasks": 0, "agents": 0, "workflows": 0, "monitors": 0 });
+        assert!(m("running", none.clone()));
+        assert!(!m("idle", none));
+        assert!(m("idle", json!({ "running": 1, "tasks": 1 })));
+        assert!(m("idle", json!({ "running": 1, "agents": 1 })));
+        assert!(m("idle", json!({ "running": 1, "workflows": 1 })));
+        // A monitor may never end; counts that can't be read say nothing.
+        assert!(!m("idle", json!({ "running": 1, "monitors": 1 })));
+        assert!(!m("idle", Value::Null));
+    }
 
     #[test]
     fn quiet_one_member_needs_a_long_run() {

@@ -143,10 +143,7 @@ pub fn state(inner: &Arc<NodeInner>) -> (Option<&'static str>, Option<f64>) {
     let now = crate::store::now_epoch();
     let sessions: Vec<_> = inner.sessions.lock().unwrap().values().cloned().collect();
     let running = |s: &crate::node::ManagedSession| {
-        let c = s.activity_counts.lock().unwrap();
-        let n = |k: &str| c[k].as_u64().unwrap_or(0);
-        // A monitor may never end, so it doesn't keep a workspace up.
-        n("agents") + n("tasks") + n("workflows") > 0
+        crate::node::works_behind(&s.activity_counts.lock().unwrap())
     };
     let busy = if sessions.iter().any(|s| s.turn_state() == TurnState::Busy) {
         Some("turn")

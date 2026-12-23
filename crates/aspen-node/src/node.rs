@@ -217,6 +217,14 @@ fn counts_of(acts: &[serde_json::Value]) -> serde_json::Value {
     })
 }
 
+/// Whether counts show work that is still to end: commands, subagents, or
+/// workflows. A monitor may never end, so it doesn't count.
+pub(crate) fn works_behind(counts: &serde_json::Value) -> bool {
+    ["tasks", "agents", "workflows"]
+        .iter()
+        .any(|k| counts[*k].as_u64().unwrap_or(0) > 0)
+}
+
 /// What a session runs in the background now (`kind:id` → label), and the
 /// counts; null counts when it can't be read.
 pub(crate) async fn derive_activity(

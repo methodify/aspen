@@ -103,7 +103,11 @@ pub fn team(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
                 x == &m || x.strip_suffix(&format!("@{me_node}")) == Some(m.as_str())
             });
             if let Some(a) = local.iter().find(|a| a.name == m) {
-                let state = match inner.live(&a.name) {
+                let live = inner.live(&a.name);
+                let background = live
+                    .as_ref()
+                    .is_some_and(|s| crate::node::works_behind(&s.activity_counts.lock().unwrap()));
+                let state = match live {
                     None => "stopped",
                     Some(s) => match s.turn_state() {
                         TurnState::Busy => "running",
@@ -116,7 +120,7 @@ pub fn team(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
                     .map(role_line)
                     .filter(|r| !r.is_empty())
                     .or_else(|| a.title.clone());
-                return json!({ "agent": m, "role": role, "node": me_node, "state": state, "benched": is_benched });
+                return json!({ "agent": m, "role": role, "node": me_node, "state": state, "background": background, "benched": is_benched });
             }
             let (node, key) = match m.rfind('@') {
                 Some(i) if m[..i].contains('@') => (m[i + 1..].to_owned(), m[..i].to_owned()),
@@ -137,6 +141,9 @@ pub fn team(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
                 "role": ra.and_then(|a| a.role.clone().or_else(|| a.title.clone())),
                 "node": node,
                 "state": state,
+                "background": ra.is_some_and(|a| {
+                    a.live && a.activities.as_ref().is_some_and(crate::node::works_behind)
+                }),
                 "benched": is_benched,
             })
         })
