@@ -1713,6 +1713,14 @@ fn blob_allowed(
 fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
     let gate = crate::authz::MergeGate::for_peer(inner, peer);
     let who = crate::holders::peer(inner, peer);
+    // Which account this node is signed in to is for its own person and
+    // the mesh's owner (signin.rs).
+    let accounts = inner
+        .mesh()
+        .is_some_and(|m| m.same_owner(peer) || m.mesh_owner_peer(peer));
+    if !accounts {
+        payload["signin"] = json!(crate::signin::view(inner.signin.mine(), false));
+    }
     // A mesh before people: every node holds everything, as before.
     if who.person.is_none() && !who.service {
         return;
@@ -4678,7 +4686,12 @@ async fn serve_api_req(
             let from = g("from").unwrap_or(to - 86400.0);
             let n = body.get("n").and_then(|v| v.as_i64()).unwrap_or(2000);
             let agent = body.get("agent").and_then(|a| a.as_str());
-            let events = node.inner.store.events(from, to, agent, n)?;
+            let mut events = node.inner.store.events(from, to, agent, n)?;
+            if !crate::signin::may_see_account(&node.inner, &node.inner.node_name()) {
+                for e in &mut events {
+                    crate::signin::event_without_account(&e.kind, &mut e.detail);
+                }
+            }
             let messages: Vec<Value> = node
                 .inner
                 .store

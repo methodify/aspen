@@ -1013,6 +1013,10 @@ a.wcol-sec:hover { color: var(--text-hi); }
 /* Model sign-in (signIn.tsx; PROPOSALS-2026-12-I §I2). */
 .signin-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .signin-row .spacer { flex: 1; }
+.signin-text { display: flex; flex-direction: column; min-width: 0; }
+.signin-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.signin-finishing::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; vertical-align: -1px; border-radius: 50%; border: 2px solid var(--line, currentColor); border-top-color: var(--sig-normal); animation: signin-turn 0.9s linear infinite; }
+@keyframes signin-turn { to { transform: rotate(360deg); } }
 .signin-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sig-idle); flex: none; }
 .signin-out .signin-dot,
 .signin-held .signin-dot { background: var(--sig-error); }

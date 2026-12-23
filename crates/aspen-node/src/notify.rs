@@ -65,7 +65,9 @@ pub fn raise_for(
         if let Some(mesh) = inner.mesh() {
             let frame = serde_json::json!({ "t": "notice", "notice": n });
             for p in mesh.up_peers() {
-                if p.starts_with("console-") {
+                // It's for this node's owner, so it goes to their other
+                // nodes and no one else's.
+                if p.starts_with("console-") || !mesh.same_owner(&p) {
                     continue;
                 }
                 let _ = mesh.send_to(&p, &frame);

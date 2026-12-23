@@ -44,8 +44,17 @@ export function signInWords(st: SignInStatus): string {
   return `signed in · ends ${inTime(st.ends_at)}`;
 }
 
+/** "ana@acme.test · Acme", or what of it the node says. Claude names a
+ *  personal account's organization after its address: that says nothing
+ *  more, so it's left out. */
+export function accountWords(st: SignInStatus): string {
+  if (!st.signed_in) return "";
+  const org = st.org_name && !st.org_name.includes("@") ? st.org_name : null;
+  return [st.account, org].filter(Boolean).join(" · ");
+}
+
 function signInTitle(st: SignInStatus): string {
-  const how = [st.account, st.method, st.plan].filter(Boolean).join(", ");
+  const how = [accountWords(st), st.method, st.plan].filter(Boolean).join(", ");
   const when = st.ends_at ? `\nEnds ${new Date(st.ends_at * 1000).toLocaleString()}.` : "";
   return `${runtimeName(st.harness)}${how ? ` (${how})` : ""}${when}\nChecked ${new Date(st.checked_at * 1000).toLocaleTimeString()}.`;
 }
@@ -62,7 +71,10 @@ export function SignInRows({ node, list, self, onSignIn }: { node: string; list:
           <div key={st.harness} className={`signin-row signin-${lv}`} title={signInTitle(st)}>
             <span className="signin-dot" aria-hidden />
             <span>{runtimeName(st.harness)}</span>
-            <span className="mono-meta">{signInWords(st)}</span>
+            <span className="signin-text">
+              <span className="mono-meta">{signInWords(st)}</span>
+              {accountWords(st) && <span className="mono-meta signin-who">{accountWords(st)}</span>}
+            </span>
             <span className="spacer" />
             {lv === "held" && <ConfirmAccount node={node} self={self} st={st} />}
             <button
@@ -140,7 +152,14 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
       void api
         .signin(target)
         .then((r) => {
-          if (r.job && r.job.id === job.id && r.job.state !== "checking") setJob({ ...r.job, address: null });
+          if (r.job?.id !== job.id) {
+            // The node restarted, or someone started another sign-in there.
+            setJob({ ...job, state: "failed", address: null, error: "The node no longer has this sign-in. Start again." });
+          } else if (r.job.state !== "checking") {
+            // Still waiting: the code never went in, so the address stays.
+            setJob({ ...r.job, address: r.job.state === "waiting" ? job.address : null });
+            if (r.job.state === "done") setErr(null);
+          }
         })
         .catch(() => {});
     }, 2000);
@@ -165,8 +184,12 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
   const send = () => {
     if (!job || !code.trim()) return;
     const c = code;
+    const id = job.id;
     setCode("");
-    void run(() => api.signinCode(target, job.id, c));
+    // The node answers when the program finishes, which can take most of a
+    // minute: say so at once.
+    setJob({ ...job, state: "checking" });
+    void run(() => api.signinCode(target, id, c));
   };
   const cancel = async (id: string) => {
     setBusy(true);
@@ -247,7 +270,16 @@ export function SignInDialog({ node, self, harness, onClose }: { node: string; s
             </div>
           </>
         )}
-        {job?.state === "checking" && <p className="mono-meta">The node is finishing the sign-in…</p>}
+        {job?.state === "checking" && (
+          <>
+            <p className="signin-finishing" role="status">
+              Finishing the sign-in on {where}. This can take a minute, and you don't need a new code.
+            </p>
+            <div className="signin-actions">
+              <button className="btn ghost sm" onClick={() => void cancel(job.id)}>cancel</button>
+            </div>
+          </>
+        )}
         {job?.state === "done" && (
           <>
             <p>

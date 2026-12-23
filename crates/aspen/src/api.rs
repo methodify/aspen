@@ -8450,7 +8450,10 @@ async fn get_mesh_hosts(State(s): S) -> impl IntoResponse {
         Vec<aspen_node::hoststats::HostSample>,
     >| {
         let samples = all.remove(&name).unwrap_or_default();
-        let signin = signins.remove(&name).unwrap_or_default();
+        let signin = aspen_node::signin::view(
+            signins.remove(&name).unwrap_or_default(),
+            aspen_node::signin::may_see_account(inner, &name),
+        );
         // Missing for a node that doesn't report them (before v0.75.0).
         let runtimes = runtimes.remove(&name);
         nodes.push(json!({ "node": name, "self": own, "link_up": link_up, "version": version, "serves": serves, "samples": samples, "signin": signin, "runtimes": runtimes }));
@@ -8868,6 +8871,7 @@ async fn get_history(State(s): S, Query(q): Query<HistoryQuery>) -> impl IntoRes
     let from = q.from.unwrap_or(to - 86400.0);
     let n = q.n.unwrap_or(2000).clamp(1, 20000);
     let me = self_node_name(&s);
+    let accounts = aspen_node::signin::may_see_account(&s.node.inner, &me);
     let mut events: Vec<Value> = s
         .node
         .inner
@@ -8875,7 +8879,12 @@ async fn get_history(State(s): S, Query(q): Query<HistoryQuery>) -> impl IntoRes
         .events(from, to, q.agent.as_deref(), n)
         .unwrap_or_default()
         .into_iter()
-        .map(|e| json!({ "id": e.id, "ts": e.ts, "agent": e.agent, "kind": e.kind, "detail": e.detail, "node": me }))
+        .map(|mut e| {
+            if !accounts {
+                aspen_node::signin::event_without_account(&e.kind, &mut e.detail);
+            }
+            json!({ "id": e.id, "ts": e.ts, "agent": e.agent, "kind": e.kind, "detail": e.detail, "node": me })
+        })
         .collect();
     let mut messages: Vec<Value> = s
         .node

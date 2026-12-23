@@ -898,6 +898,10 @@ export interface SignInStatus {
   /** A console's sign-in changed the account from this one: agents start
    * no turn until the owner confirms (PROPOSALS-2026-12-I Part 2 §5.3). */
   held_from?: string | null;
+  /** The provider's organization. The account, its id, and the plan come
+   * only to the node's own person and the mesh's owner. */
+  org_name?: string | null;
+  org_id?: string | null;
 }
 /** A sign-in running on a node. `address` is there only while it waits. */
 export interface SignInJob {

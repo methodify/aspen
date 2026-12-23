@@ -70,6 +70,55 @@ pub struct SignInStatus {
     /// (PROPOSALS-2026-12-I Part 2 §5.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_from: Option<String>,
+    /// The provider's organization the account signed in to, when the
+    /// runtime says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<String>,
+}
+
+impl SignInStatus {
+    /// What someone who may not see the account gets (w-e24b): whether the
+    /// node is signed in, until when, and the organization's name. Claude
+    /// names a personal account's organization after its email address, so
+    /// a name with an address in it goes too.
+    pub fn without_account(mut self) -> Self {
+        self.account = None;
+        self.held_from = None;
+        self.plan = None;
+        self.org_id = None;
+        self.org_name = self.org_name.filter(|n| !n.contains('@'));
+        self
+    }
+}
+
+/// `list`, a node's sign-ins, for someone who may see the accounts (the
+/// node's own person and the mesh's owner) or may not.
+pub fn view(list: Vec<SignInStatus>, accounts: bool) -> Vec<SignInStatus> {
+    if accounts {
+        return list;
+    }
+    list.into_iter()
+        .map(SignInStatus::without_account)
+        .collect()
+}
+
+/// Whether the caller of this request may see which account `node` is
+/// signed in to.
+pub fn may_see_account(inner: &NodeInner, node: &str) -> bool {
+    let v = crate::attention::Viewer::current(inner);
+    v.mesh_owner || v.owns_node(inner, node)
+}
+
+/// An event's detail without the accounts it names.
+pub fn event_without_account(kind: &str, detail: &mut serde_json::Value) {
+    if kind.starts_with("sign_in_") {
+        if let Some(o) = detail.as_object_mut() {
+            o.remove("was");
+            o.remove("now");
+        }
+    }
 }
 
 /// What a runtime reports about its sign-in, before the node stamps it.
@@ -80,6 +129,8 @@ pub struct Reading {
     pub plan: Option<String>,
     pub ends_at: Option<f64>,
     pub account: Option<String>,
+    pub org_name: Option<String>,
+    pub org_id: Option<String>,
 }
 
 /// One runtime's sign-in commands. Codex (device sign-in) and others need
@@ -136,6 +187,8 @@ impl Runtime for Claude {
             plan: text("subscriptionType"),
             ends_at,
             account: text("email"),
+            org_name: text("orgName"),
+            org_id: text("orgId"),
         })
     }
     fn login_args(&self) -> Vec<&'static str> {
@@ -241,6 +294,9 @@ struct Job {
     was: Option<String>,
     stdin: Option<Arc<tokio::sync::Mutex<tokio::process::ChildStdin>>>,
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
+    /// The code the person pasted, while the program runs: what it prints
+    /// is searched for it before anything is shown or logged.
+    code: Option<String>,
 }
 
 /// This node's sign-ins and its peers', and the one sign-in running here.
@@ -305,6 +361,13 @@ impl SignInBook {
     }
     pub fn job(&self) -> Option<JobView> {
         self.job.lock().unwrap().as_ref().map(|j| j.view.clone())
+    }
+    /// The code the person pasted into sign-in `id`.
+    fn code(&self, id: &str) -> Option<String> {
+        let job = self.job.lock().unwrap();
+        job.as_ref()
+            .filter(|j| j.view.id == id)
+            .and_then(|j| j.code.clone())
     }
     fn set_job(&self, id: &str, f: impl FnOnce(&mut Job)) {
         if let Some(j) = self.job.lock().unwrap().as_mut() {
@@ -490,6 +553,8 @@ async fn read_status(rt: &Arc<dyn Runtime>) -> Option<SignInStatus> {
         ends_at: r.ends_at,
         checked_at: crate::store::now_epoch(),
         account: r.account,
+        org_name: r.org_name,
+        org_id: r.org_id,
         held_from: None,
     })
 }
@@ -795,6 +860,7 @@ pub async fn start(inner: &Arc<NodeInner>, harness: &str, by: &str) -> anyhow::R
         was,
         stdin,
         cancel: Some(cancel_tx),
+        code: None,
     });
     // Recorded like any trust action; the address and code never are.
     let _ = inner.store.record_event(
@@ -827,17 +893,20 @@ pub async fn submit_code(inner: &Arc<NodeInner>, id: &str, code: &str) -> anyhow
         anyhow::bail!("paste the code from the sign-in page");
     }
     let stdin = {
-        let job = inner.signin.job.lock().unwrap();
+        let mut job = inner.signin.job.lock().unwrap();
         let j = job
-            .as_ref()
+            .as_mut()
             .filter(|j| j.view.id == id)
             .ok_or_else(|| anyhow::anyhow!("that sign-in is over; start again"))?;
         if j.view.state != JobState::Waiting {
             anyhow::bail!("the sign-in isn't waiting for a code");
         }
-        j.stdin
+        let stdin = j
+            .stdin
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("this sign-in doesn't take a code"))?
+            .ok_or_else(|| anyhow::anyhow!("this sign-in doesn't take a code"))?;
+        j.code = Some(code.to_owned());
+        stdin
     };
     {
         let mut w = stdin.lock().await;
@@ -889,13 +958,13 @@ async fn drive(
     mut child: tokio::process::Child,
     mut cancel_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
     if let Some(out) = child.stdout.take() {
         let tx = tx.clone();
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(out).lines();
             while let Ok(Some(l)) = lines.next_line().await {
-                let _ = tx.send(l);
+                let _ = tx.send((false, l));
             }
         });
     }
@@ -904,32 +973,28 @@ async fn drive(
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(err).lines();
             while let Ok(Some(l)) = lines.next_line().await {
-                let _ = tx.send(l);
+                let _ = tx.send((true, l));
             }
         });
     }
     drop(tx);
     let deadline = tokio::time::sleep(Duration::from_secs(JOB_SECS));
     tokio::pin!(deadline);
-    let mut last: Option<String> = None;
+    let mut said = Said::default();
     let mut ended: Option<(JobState, Option<String>)> = None;
     let mut status: Option<std::process::ExitStatus> = None;
     let mut lines_open = true;
     while status.is_none() && ended.is_none() {
         tokio::select! {
             l = rx.recv(), if lines_open => match l {
-                Some(l) => {
+                Some((err, l)) => {
                     let have = inner.signin.job().is_some_and(|v| v.address.is_some());
                     match rt.address_in(&l).filter(|_| !have) {
                         Some(a) => inner.signin.set_job(&id, |j| {
                             j.view.address = Some(a);
                             j.view.state = JobState::Waiting;
                         }),
-                        None => {
-                            if let Some(t) = speakable(&l) {
-                                last = Some(t);
-                            }
-                        }
+                        None => said.hear(err, &l, inner.signin.code(&id).as_deref()),
                     }
                 }
                 None => lines_open = false,
@@ -947,12 +1012,22 @@ async fn drive(
             }
         }
     }
-    // The address and the program's input are gone from here on.
+    // What it printed last, often the reason, can still be on its way when
+    // the program is gone. A program it left behind can hold the pipe open,
+    // so this doesn't wait for long.
+    let code = inner.signin.code(&id);
+    let more = tokio::time::Instant::now() + Duration::from_secs(1);
+    while let Ok(Some((err, l))) = tokio::time::timeout_at(more, rx.recv()).await {
+        said.hear(err, &l, code.as_deref());
+    }
+    // The address, the code, and the program's input are gone from here on.
     inner.signin.set_job(&id, |j| {
+        j.code = None;
         j.view.address = None;
         j.stdin = None;
         j.cancel = None;
     });
+    let exit = status.map(|s| s.to_string());
     let (state, error) = match (ended, status) {
         (Some(e), _) => e,
         (None, Some(s)) if s.success() => {
@@ -985,7 +1060,7 @@ async fn drive(
         }
         (None, s) => (
             JobState::Failed,
-            Some(match last {
+            Some(match said.reason(code.is_some()) {
                 Some(t) => format!("The sign-in didn't finish: {t}"),
                 None => format!(
                     "The sign-in program stopped{}.",
@@ -1006,31 +1081,96 @@ async fn drive(
         "sign_in_ended",
         serde_json::json!({ "harness": rt.harness().as_str(), "by": by, "state": state }),
     );
-    tracing::info!(harness = %rt.harness().as_str(), ?state, "sign-in ended");
+    let exit = exit.unwrap_or_else(|| "stopped by the node".into());
+    if state == JobState::Failed {
+        let lines = said.lines.iter().map(|l| l.text.as_str());
+        let output = lines.collect::<Vec<_>>().join(" | ");
+        tracing::warn!(harness = %rt.harness().as_str(), ?state, %exit, %output, "sign-in ended");
+    } else {
+        tracing::info!(harness = %rt.harness().as_str(), ?state, %exit, "sign-in ended");
+    }
 }
 
-/// A line of the program's output that is safe to show as an error: no
-/// address, no long token (a code the program echoed, a state value).
-fn speakable(line: &str) -> Option<String> {
-    let t = strip_ansi(line);
+/// A line the program printed, safe to show and log.
+struct Line {
+    text: String,
+    /// It came on the program's error output.
+    err: bool,
+    /// It came after the code went in.
+    coded: bool,
+}
+
+/// The last lines the program printed.
+#[derive(Default)]
+struct Said {
+    lines: std::collections::VecDeque<Line>,
+}
+
+impl Said {
+    fn hear(&mut self, err: bool, line: &str, code: Option<&str>) {
+        if let Some(text) = speakable(line, code) {
+            let coded = code.is_some();
+            self.lines.push_back(Line { text, err, coded });
+            if self.lines.len() > 20 {
+                self.lines.pop_front();
+            }
+        }
+    }
+
+    /// The line that most likely says why the sign-in failed: the last one
+    /// on the error output, else the last one. When a code went in, a line
+    /// from before it isn't the reason. Neither is a line that introduces
+    /// something ("If the browser didn't open, visit:") or tells what the
+    /// program is about to do.
+    fn reason(&self, coded: bool) -> Option<&str> {
+        let can = |l: &&Line| {
+            (l.coded || !coded) && !l.text.ends_with(':') && !l.text.starts_with("Opening browser")
+        };
+        let mut last = self.lines.iter().rev().filter(can);
+        let any = last.clone().next();
+        last.find(|l| l.err).or(any).map(|l| l.text.as_str())
+    }
+}
+
+/// A line of the program's output, safe to show and log: `(address)` for an
+/// address, `(removed)` for the code and anything else that looks like a
+/// secret (a long run of letters and digits). Paths stay.
+fn speakable(line: &str, code: Option<&str>) -> Option<String> {
+    let mut t = strip_ansi(line);
+    if let Some(code) = code {
+        // Claude's code has two parts, `code#state`.
+        for part in std::iter::once(code).chain(code.split('#')) {
+            if part.len() >= 4 {
+                t = t.replace(part, "(removed)");
+            }
+        }
+    }
     let t = t
         .trim()
         .trim_start_matches("Paste code here if prompted >")
         .trim();
-    if t.is_empty() || t.len() > 200 || t.contains("://") {
-        return None;
-    }
-    let long_token = t
-        .split(|c: char| c.is_whitespace())
-        .any(|w| w.chars().filter(|c| c.is_ascii_alphanumeric()).count() >= 20);
-    (!long_token).then(|| t.to_owned())
+    let letters = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).count();
+    let words = t.split_whitespace().map(|w| {
+        if w.contains("://") {
+            "(address)"
+        } else if w.split(['/', '\\', '.']).any(|p| letters(p) >= 20)
+            || (w.contains(['+', '=', '#', '%']) && letters(w) >= 20)
+        {
+            "(removed)"
+        } else {
+            w
+        }
+    });
+    let t = words.collect::<Vec<_>>().join(" ");
+    let t: String = t.chars().take(300).collect();
+    (!t.is_empty()).then_some(t)
 }
 
 /// This node's sign-ins and the sign-in running here, for the console.
 pub fn status_json(inner: &NodeInner) -> serde_json::Value {
     serde_json::json!({
         "node": inner.node_name(),
-        "signin": inner.signin.mine(),
+        "signin": view(inner.signin.mine(), may_see_account(inner, &inner.node_name())),
         "runtimes": runtimes(inner).iter().map(|r| r.harness().as_str()).collect::<Vec<_>>(),
         // Without the address: anyone who may watch this node may read
         // this, and only the console that started the sign-in gets it.
@@ -1063,13 +1203,15 @@ mod tests {
             program: "claude".into(),
         };
         let r = c
-            .parse_status(r#"{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2027-01-05T12:31:41.147Z","subscriptionType":"max","email":"x"}"#)
+            .parse_status(r#"{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2027-01-05T12:31:41.147Z","subscriptionType":"max","email":"x","orgName":"Acme","orgId":"o-1"}"#)
             .unwrap();
         assert!(r.signed_in);
         assert_eq!(r.method.as_deref(), Some("claude.ai"));
         assert_eq!(r.plan.as_deref(), Some("max"));
         assert_eq!(r.ends_at.map(|t| t as i64), Some(1_799_152_301));
         assert_eq!(r.account.as_deref(), Some("x"));
+        assert_eq!(r.org_name.as_deref(), Some("Acme"));
+        assert_eq!(r.org_id.as_deref(), Some("o-1"));
         let out = c
             .parse_status(r#"{"loggedIn":false,"authMethod":"none","loginExpiresAt":null}"#)
             .unwrap();
@@ -1077,6 +1219,34 @@ mod tests {
         assert_eq!(out.method, None);
         assert_eq!(out.ends_at, None);
         assert!(c.parse_status("not json").is_none());
+    }
+
+    #[test]
+    fn others_get_no_email_by_any_field() {
+        let st = |org: &str| SignInStatus {
+            harness: "claude".into(),
+            signed_in: true,
+            method: Some("claude.ai".into()),
+            plan: Some("max".into()),
+            ends_at: Some(9.0),
+            checked_at: 1.0,
+            account: Some("ana@x.test".into()),
+            held_from: Some("ben@x.test".into()),
+            org_name: Some(org.into()),
+            org_id: Some("o-1".into()),
+        };
+        // A personal account's organization is named after its address.
+        let list = vec![st("Acme"), st("ana@x.test's Organization")];
+        assert_eq!(view(list.clone(), true), list);
+        let cut = view(list, false);
+        let text = serde_json::to_string(&cut).unwrap();
+        assert!(!text.contains('@') && !text.contains("o-1"), "{text}");
+        assert_eq!(cut[0].org_name.as_deref(), Some("Acme"));
+        assert_eq!(cut[0].ends_at, Some(9.0));
+        let mut d =
+            serde_json::json!({ "harness": "claude", "was": "ben@x.test", "now": "ana@x.test" });
+        event_without_account("sign_in_account_changed", &mut d);
+        assert_eq!(d, serde_json::json!({ "harness": "claude" }));
     }
 
     #[test]
@@ -1093,14 +1263,41 @@ mod tests {
 
     #[test]
     fn errors_never_carry_codes_or_addresses() {
+        let say = |l: &str| speakable(l, Some("short7#st8te")).unwrap();
         assert_eq!(
-            speakable("Paste code here if prompted > OAuth error: invalid code"),
-            Some("OAuth error: invalid code".to_owned())
+            say("Paste code here if prompted > OAuth error: invalid code"),
+            "OAuth error: invalid code"
         );
-        assert_eq!(speakable("visit https://claude.ai/x"), None);
         assert_eq!(
-            speakable("bad code abcdefghijklmnopqrstuvwxyz0123#state"),
-            None
+            say("visit https://claude.ai/x?c=1 now"),
+            "visit (address) now"
         );
+        assert_eq!(
+            say("bad code abcdefghijklmnopqrstuvwxyz0123#state"),
+            "bad code (removed)"
+        );
+        assert_eq!(
+            say("code=short7 state=st8te"),
+            "code=(removed) state=(removed)"
+        );
+        // The path in an error is what tells you where it went wrong.
+        let e = "EACCES: permission denied, open '/data/home/.claude/.credentials.json'";
+        assert_eq!(say(e), e);
+        assert_eq!(speakable("  ", None), None);
+    }
+
+    #[test]
+    fn a_failure_shows_the_error_and_not_a_prompt() {
+        let mut s = Said::default();
+        s.hear(false, "Opening browser to sign in…", None);
+        s.hear(false, "If the browser didn't open, visit:", None);
+        assert_eq!(s.reason(false), None);
+        s.hear(false, "No network.", None);
+        assert_eq!(s.reason(false), Some("No network."));
+        // From before the code, so not why the code's sign-in failed.
+        assert_eq!(s.reason(true), None);
+        s.hear(true, "Login failed: EACCES", Some("abcd"));
+        s.hear(false, "Press Enter to leave.", Some("abcd"));
+        assert_eq!(s.reason(true), Some("Login failed: EACCES"));
     }
 }

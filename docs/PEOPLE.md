@@ -97,7 +97,10 @@ on that project doesn't allow work.write".
   are owner or builder.
 - **Mail:** read state is kept for each person, so marking mail read
   doesn't change it for anyone else.
-- **Notices:** a notice for a person goes to their consoles only.
+- **Notices:** a notice for a person goes to their consoles only. A node sends its owner's notices
+  to that owner's other nodes and to no one else's.
+- **Model sign-in:** the account a node is signed in to is for the node's person and the mesh's
+  owner. SERVICING.md §8c says what everyone else sees.
 - **Work:** an item can be assigned to `person:<handle>`.
 
 ## Remove a person or a console

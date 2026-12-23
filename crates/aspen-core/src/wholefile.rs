@@ -4,7 +4,7 @@
 //! `mesh.json`.
 
 use std::io::{Error, ErrorKind, Result, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Replace `path` with `bytes`: a reader, or the next start after the node
@@ -21,8 +21,7 @@ pub fn write_private(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
 
 fn replace(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     static N: AtomicU64 = AtomicU64::new(0);
-    // A linked file stays a link: replace what it points to.
-    let path = &std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let path = &behind_links(path);
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(Error::new(ErrorKind::InvalidInput, "not a file path"));
     };
@@ -39,6 +38,21 @@ fn replace(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     done
+}
+
+/// A linked file stays a link: the save replaces what it points to. This
+/// reads the links and never opens the file (`canonicalize` does): on
+/// Windows, a file replaced while it's open resolves to a path among the
+/// deleted files, and the save would go there.
+fn behind_links(path: &Path) -> PathBuf {
+    let mut path = path.to_owned();
+    for _ in 0..16 {
+        let Ok(to) = std::fs::read_link(&path) else {
+            break;
+        };
+        path = path.parent().unwrap_or(Path::new("")).join(to);
+    }
+    path
 }
 
 fn fill(tmp: &Path, bytes: &[u8], private: bool) -> Result<()> {
@@ -67,15 +81,16 @@ fn fill(tmp: &Path, bytes: &[u8], private: bool) -> Result<()> {
     Ok(())
 }
 
-/// Windows and network shares refuse a rename for a moment while someone
-/// else has the target open.
+/// Windows and network shares refuse a rename while someone else has the
+/// target open, or is replacing it, so one that is refused is tried again for
+/// up to a second.
 fn rename(from: &Path, to: &Path) -> Result<()> {
     let mut tries = 0;
     loop {
         match std::fs::rename(from, to) {
-            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 10 => {
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 100 => {
                 tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
             r => return r,
         }
@@ -85,6 +100,10 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn busy(e: &Error) -> bool {
+        matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound)
+    }
 
     #[test]
     fn saves_at_once_never_leave_a_mixed_file() {
@@ -98,7 +117,12 @@ mod tests {
             }
             s.spawn(|| {
                 for _ in 0..200 {
-                    let t = std::fs::read_to_string(&p).unwrap();
+                    let t = match std::fs::read_to_string(&p) {
+                        // At the moment of a rename, Windows can refuse a read
+                        // or not find the file. It never gives a mixed one.
+                        Err(e) if cfg!(windows) && busy(&e) => continue,
+                        t => t.unwrap(),
+                    };
                     assert!(matches!(t.len(), 1 | 7 | 40_000 | 90_000), "{}", t.len());
                     assert!(t.bytes().all(|b| b == t.as_bytes()[0]));
                 }

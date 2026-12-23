@@ -249,8 +249,15 @@ there fails. Each node now checks its sign-in and lets you renew it from the con
 
 - **Status.** Every 30 minutes, and after a turn fails on the sign-in, each node runs
   `claude auth status --json`. The roster carries the result (`signin`: harness, `signed_in`,
-  method, plan, `ends_at`). Mesh → **Machines** shows a line per runtime under each node's name.
+  method, plan, `ends_at`, `account`, `org_name`, `org_id`). Mesh → **Machines** shows a line per
+  runtime under each node's name, with the account and its organization below the state.
   An installed runtime that can't be read reports nothing.
+- **Who sees the account.** The node's own person and the mesh's owner. Everyone else gets the
+  state, the end, the method, and the organization's name, from the roster, the API, and History
+  alike. Claude names a personal account's organization after its email address, so a name with an
+  address in it is left out for them. A node doesn't know who administers an organization, so an
+  administrator is treated as everyone else. A node before this change still sends its account to
+  every node it links to, until it's updated.
 - **Notices.** Three days before a sign-in ends, and when a node isn't signed in, the node raises a
   `sign_in` notice. **Needs you** on the Now page shows a **sign in** card while either holds.
 - **Remote sign-in.** To renew a node's sign-in, select **sign in** on its line. The node runs
@@ -259,7 +266,12 @@ there fails. Each node now checks its sign-in and lets you renew it from the con
   and paste the code into the console, and the node writes it to the program. Only the console
   that started the sign-in gets the address. The node keeps the address and its handle on the
   program only while the program runs, never stores the code, and logs neither. One sign-in runs
-  per node at a time. Without a code, it stops after 15 minutes.
+  per node at a time. Without a code, it stops after 15 minutes. After the code goes in, the
+  dialog says that the node is finishing the sign-in, which can take a minute.
+- **When it fails,** the dialog shows the last line the program printed on its error output after
+  the code went in, else its last line, else its exit status. The node logs `sign-in ended` with
+  the exit status and the last 20 lines. The address, the code, and anything else that looks like
+  a secret are taken out of both.
 - **The credential.** Aspen never reads, copies, or moves the credential file. The provider's
   program writes it where it always does.
 - **Pause.** A turn that ends on Claude's `authentication_failed` pauses the agent with the

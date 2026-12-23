@@ -45,9 +45,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued for the next release: state files that can't be damaged by two saves
 
-- **A node that didn't start on its `mesh.json`** (found by aspen-grove on Azure). Two saves at once wrote over each other, and the file ended with leftover text. Aspen now writes the files it keeps its own state in (the mesh, identity, settings, people, trust, and TLS files) to a temporary file and renames it over the old one, so a reader finds the old file or the new one.
+- **A node that didn't start on its `mesh.json`** (found by aspen-grove on Azure). Two saves at once wrote over each other, and the file ended with leftover text. Aspen now writes the files it keeps its own state in (the mesh, identity, settings, people, trust, and TLS files) to a temporary file and renames it over the old one, so a reader finds the old file or the new one. On Windows, a read at the moment of a save can fail, and the save itself could fail when it met another one: it asked Windows where the file was, and got the place of the file being replaced. It no longer asks.
 - **Changes at once are all kept.** One lock covers reading, changing, and saving the mesh files. Before, a role list and a removal notice saved together could drop one of them from the file. It covers the node's own process, not an `aspen` command run beside it.
 - **A file already damaged this way** starts with a complete copy, and the node uses that and logs it. For any other damage, the error says what to do.
+- **The account a node is signed in to (w-e24b)** is on its Machines card: the email address and the organization. The node's own person and the mesh's owner see it. Before, every linked node received the address, so another person's console could read it. Everyone else now gets the organization's name only, and none when that name contains the address. The same goes for History, and for the owner's notices, which a node sent to every linked node. Not done: the organization's id in a workspace's report to its controller.
+- **Signing in from the console** says "Finishing the sign-in on <node>" as soon as the code goes in. When it fails, the dialog shows the program's error, where it could show a prompt from before the code, and the node logs the exit status and the last lines with the address and the code removed (asked by aspen-grove).
 
 ## Shipped — 2026-12-22: usage that adds up, and by project; background work counted by one rule (v0.76.0)
 
