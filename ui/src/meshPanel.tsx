@@ -218,7 +218,7 @@ const reportsActivity = (r: unknown) => typeof r === "object" && r !== null && "
 /** Organizations this node joined with `aspen login` (proposals 2026-12-K):
  * when its certificate there ends, and whether the controller asks for a
  * sign-in. */
-function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
+function OrgRows({ mesh, node, onDone }: { mesh: MeshInfo; node: string; onDone: () => unknown }) {
   const orgs = (mesh.meshes ?? []).filter((m) => m.controller);
   if (orgs.length === 0) return null;
   const day = (ts: number | null | undefined) => (ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "?");
@@ -263,7 +263,7 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
             {(m.fleet || c.behind_refused) && !c.stopped && (
               <>
                 <span className="chip mono" style={c.behind_refused || m.fleet?.urgent ? gate : undefined}>newer versions asked for</span>
-                <FleetNotice org={c.name || m.mesh} node={node} notice={m.fleet ?? null} refused={c.behind_refused} onDone={() => {}} />
+                <FleetNotice org={c.name || m.mesh} node={node} notice={m.fleet ?? null} refused={c.behind_refused} onDone={onDone} />
               </>
             )}
             {m.terms?.accepted && (
@@ -896,7 +896,7 @@ export function MeshPanel() {
                 {mesh.root_public && <Copy text={mesh.root_public} label="copy root public key" />}
               </div>
               <CertificateRow />
-              <OrgRows mesh={mesh} node={me.node} />
+              <OrgRows mesh={mesh} node={me.node} onDone={poll.refresh} />
               {(mesh.meshes ?? []).length > 1
                 ? (mesh.meshes ?? []).map((m) => (
                     <div key={m.mesh} className="mesh-group">

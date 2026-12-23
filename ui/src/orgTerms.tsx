@@ -52,9 +52,8 @@ const programName = (what: string) => (what === "aspen" ? "Aspen" : runtimeName(
 
 /** The newer versions an organization asks for. Under its `managed` terms
  *  the node updates by itself, so there's nothing to click. */
-export function FleetNotice({ org, node, notice, refused, onDone }: { org: string; node: string; notice: OrgFleet | null; refused?: string | null; onDone: () => void }) {
+export function FleetNotice({ org, node, notice, refused, onDone }: { org: string; node: string; notice: OrgFleet | null; refused?: string | null; onDone: () => unknown }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [asked, setAsked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const update = async (what: string) => {
     setBusy(what);
@@ -65,8 +64,7 @@ export function FleetNotice({ org, node, notice, refused, onDone }: { org: strin
         await api.checkUpdate();
         await api.requestUpdate("quiet");
       } else await api.runtimeUpdate(node, what);
-      setAsked((a) => [...a, what]);
-      onDone();
+      await onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -81,16 +79,24 @@ export function FleetNotice({ org, node, notice, refused, onDone }: { org: strin
           <span>
             {programName(i.what)} {i.installed}: {org} asks for {i.wants} or later.
           </span>
-          {byHand &&
-            (asked.includes(i.what) ? (
-              <span className="mono-meta">{i.what === "aspen" ? "updates when the node is quiet" : "updating"}</span>
-            ) : (
+          {i.state ? (
+            <span className="mono-meta">{i.state === "waiting" ? `updates when ${node} is quiet` : "updating"}</span>
+          ) : (
+            byHand && (
               <button className="btn sm" disabled={busy !== null} onClick={() => void update(i.what)} aria-label={`Update ${programName(i.what)} on ${node}`}>
                 {busy === i.what ? "Starting…" : "Update"}
               </button>
-            ))}
+            )
+          )}
         </p>
       ))}
+      {notice?.items.map((i) =>
+        i.failed && !i.state ? (
+          <p key={`${i.what} failed`} role="status">
+            {i.failed.rolled_back ? `Aspen ${i.failed.to} didn't start, so ${node} went back to ${i.installed}.` : `The last update to Aspen ${i.failed.to} failed${i.failed.error ? `: ${i.failed.error}` : "."}`}
+          </p>
+        ) : null,
+      )}
       {notice?.note && <p>{org}'s administrators add: “{notice.note}”</p>}
       {notice?.from_image ? (
         <p>{node} runs from an image, so a new image brings the update.</p>

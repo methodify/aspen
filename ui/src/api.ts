@@ -2144,7 +2144,17 @@ export interface OrgFleet {
   /** The node runs from a container image, so a new image brings updates. */
   from_image: boolean;
   /** `what` is `aspen` or a runtime. */
-  items: { what: string; installed: string; wants: string }[];
+  items: OrgFleetItem[];
+}
+
+export interface OrgFleetItem {
+  what: string;
+  installed: string;
+  wants: string;
+  /** An update on its way: it waits for a quiet moment, or it runs. */
+  state?: "waiting" | "updating" | null;
+  /** How Aspen's last update ended, when it didn't work. A runtime's shows on its own. */
+  failed?: { to: string; rolled_back: boolean; error: string | null } | null;
 }
 
 /** What an organization asks of a node, in the node's own words. Accepted only in a shell on the node. */

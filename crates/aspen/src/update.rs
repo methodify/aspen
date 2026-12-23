@@ -41,7 +41,33 @@ pub struct Opts<'a> {
     pub check: bool,
 }
 
+/// Update, and leave the outcome for the node that asked, however it ended.
 pub fn run(data_dir: &Path, o: Opts<'_>) -> Result<()> {
+    let from = env!("CARGO_PKG_VERSION").to_owned();
+    let to = o.version.map(|v| v.trim_start_matches('v').to_owned());
+    let (asked, trigger) = (o.unattended && !o.rollback, o.trigger.to_owned());
+    let started_at = aspen_node::store::now_epoch();
+    let r = run_it(data_dir, o);
+    if let (Err(e), true, Some(to)) = (&r, asked, to) {
+        aspen_node::servicing::failed_unless_told(
+            data_dir,
+            Outcome {
+                from,
+                to,
+                ok: false,
+                rolled_back: false,
+                error: Some(format!("{e:#}")),
+                trigger,
+                started_at,
+                finished_at: aspen_node::store::now_epoch(),
+                recorded: false,
+            },
+        );
+    }
+    r
+}
+
+fn run_it(data_dir: &Path, o: Opts<'_>) -> Result<()> {
     let current = env!("CARGO_PKG_VERSION");
     // Resolved before any replacement: once the binary is renamed over,
     // /proc/self/exe reads as "… (deleted)" on Linux and can't be re-run.

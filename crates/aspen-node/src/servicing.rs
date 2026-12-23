@@ -159,6 +159,18 @@ pub fn write_outcome(data_dir: &Path, o: &Outcome) -> Result<()> {
     Ok(())
 }
 
+/// Write a failure, unless the updater already said how this try ended: it
+/// can fail before it gets that far, for example when the release can't be
+/// read, and an older try's outcome must not pass for this one's.
+pub fn failed_unless_told(data_dir: &Path, o: Outcome) {
+    if read_outcome(data_dir).is_some_and(|r| r.finished_at >= o.started_at) {
+        return;
+    }
+    if let Err(e) = write_outcome(data_dir, &o) {
+        tracing::warn!(error = %format!("{e:#}"), "couldn't keep how the update ended");
+    }
+}
+
 /// What is on this machine, for the roster and the console's node rows.
 #[derive(Debug, Serialize)]
 pub struct Inventory {
@@ -769,24 +781,25 @@ fn drain_tick(inner: &Arc<NodeInner>) {
             if let Ok(Some(status)) = c.try_wait() {
                 *child = None;
                 drop(child);
-                let outcome = inner.data_dir.as_deref().and_then(read_outcome);
-                let msg = outcome
-                    .as_ref()
-                    .and_then(|o| o.error.clone())
-                    .unwrap_or_else(|| format!("updater exited with {status}"));
-                if let Some(o) = outcome {
-                    *s.last_outcome.lock().unwrap() = Some(o);
-                }
                 let mut st = s.state.lock().unwrap();
-                if let NodeState::Updating { target, .. } = &*st {
-                    let target = target.clone();
+                if let NodeState::Updating { target, by, since } = &*st {
+                    let o = Outcome {
+                        from: s.current.clone(),
+                        to: target.clone(),
+                        ok: false,
+                        rolled_back: false,
+                        error: Some(format!("the updater ended early ({status})")),
+                        trigger: by.clone(),
+                        started_at: *since,
+                        finished_at: now_epoch(),
+                        recorded: false,
+                    };
                     *st = NodeState::Ready;
                     drop(st);
-                    let _ = inner.store.record_event(
-                        NODE_AGENT,
-                        "update_failed",
-                        json!({ "to": target, "error": msg }),
-                    );
+                    if let Some(d) = inner.data_dir.as_deref() {
+                        failed_unless_told(d, o);
+                    }
+                    consume_outcome(inner);
                 }
             }
         }
@@ -1523,5 +1536,31 @@ mod redact_tests {
             "[aspen] node up: http://0.0.0.0:7420/?token=… and more"
         );
         assert_eq!(super::redact_tokens("no secrets here"), "no secrets here");
+    }
+
+    #[test]
+    fn a_failure_never_leaves_an_older_outcome_in_its_place() {
+        let d = tempfile::tempdir().unwrap();
+        let o = |to: &str, ok, started_at, finished_at| super::Outcome {
+            from: "0.77.0".into(),
+            to: to.into(),
+            ok,
+            rolled_back: false,
+            error: None,
+            trigger: "operator".into(),
+            started_at,
+            finished_at,
+            recorded: false,
+        };
+        let kept = || super::read_outcome(d.path()).unwrap().to;
+        super::failed_unless_told(d.path(), o("0.77.1", false, 10.0, 11.0));
+        assert_eq!(kept(), "0.77.1");
+        // A later try that ended without a word.
+        super::failed_unless_told(d.path(), o("0.77.2", false, 20.0, 21.0));
+        assert_eq!(kept(), "0.77.2");
+        // The updater said how this one ended.
+        super::write_outcome(d.path(), &o("0.77.3", true, 30.0, 32.0)).unwrap();
+        super::failed_unless_told(d.path(), o("0.77.4", false, 30.0, 33.0));
+        assert_eq!(kept(), "0.77.3");
     }
 }

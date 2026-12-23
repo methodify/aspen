@@ -414,7 +414,19 @@ pub fn json_for(inner: &NodeInner, org: &str) -> Value {
     let mut items = Vec::new();
     let current = inner.servicing.current.as_str();
     if a.notice.behind("aspen", current) {
-        items.push(json!({ "what": "aspen", "installed": current, "wants": a.notice.aspen }));
+        let state = match inner.servicing.state() {
+            NodeState::Draining { .. } => Some("waiting"),
+            NodeState::Updating { .. } => Some("updating"),
+            _ => None,
+        };
+        let last = inner.servicing.last_outcome.lock().unwrap().clone();
+        let failed = last
+            .filter(|o| !o.ok && crate::release::is_newer(&o.to, current))
+            .map(|o| json!({ "to": o.to, "rolled_back": o.rolled_back, "error": o.error }));
+        items.push(json!({
+            "what": "aspen", "installed": current, "wants": a.notice.aspen,
+            "state": state, "failed": failed,
+        }));
     }
     for r in crate::runtimes::mine(inner) {
         let Some(v) = r.version.as_deref().filter(|_| r.installed) else {
@@ -423,6 +435,9 @@ pub fn json_for(inner: &NodeInner, org: &str) -> Value {
         if a.notice.behind(&r.harness, v) {
             items.push(json!({
                 "what": r.harness, "installed": v, "wants": a.notice.runtimes.get(&r.harness),
+                "state": r.run.as_ref()
+                    .filter(|x| x.state == crate::runtimes::RunState::Running)
+                    .map(|_| "updating"),
             }));
         }
     }

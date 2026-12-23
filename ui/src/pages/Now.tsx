@@ -478,7 +478,7 @@ export default function Now() {
               <div className="mesh-row" style={{ flexWrap: "wrap" }}>
                 <span className="mono" style={{ color: "var(--text-hi)" }}>{o.name} asks for newer versions on {o.node}</span>
                 {o.notice?.urgent && <span className="chip mono" style={{ color: "var(--sig-gate)", borderColor: "var(--sig-gate)" }}>urgent</span>}
-                <FleetNotice org={o.name} node={o.node} notice={o.notice} refused={o.refused} onDone={() => void needsPoll.refresh()} />
+                <FleetNotice org={o.name} node={o.node} notice={o.notice} refused={o.refused} onDone={needsPoll.refresh} />
               </div>
             </div>
           ))}
