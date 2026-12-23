@@ -182,11 +182,13 @@ dependencies = [
  "aspen-node",
  "aspen-wire",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "dunce",
  "futures-util",
  "hex",
+ "hmac 0.12.1",
  "libc",
  "mime_guess",
  "rand_core 0.6.4",
@@ -206,6 +208,7 @@ dependencies = [
  "ureq",
  "urlencoding",
  "uuid",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

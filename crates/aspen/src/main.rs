@@ -14,6 +14,7 @@ use aspen_node::{Node, SpawnOpts};
 
 mod api;
 mod autostart;
+mod litestream;
 mod login;
 mod meshops;
 mod relayhost;
@@ -85,6 +86,13 @@ enum Command {
         /// Force the console on, overriding a headless default from config.
         #[arg(long, conflicts_with = "headless")]
         no_headless: bool,
+    },
+    /// Run a command (the node) with its database restored from Litestream's
+    /// copy first and copied away while it runs, as the copy's only writer
+    /// (docs/SERVICING.md). For containers.
+    Litestream {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
     },
     /// Stop a detached node started with `up -d`. Agents under an agent
     /// host keep running, and the next `up` takes them back.
@@ -867,6 +875,13 @@ async fn cli_main() -> Result<()> {
             Ok(())
         }
         Command::Restart => restart_daemon(&cli.data_dir),
+        Command::Litestream { command } => match litestream::run(&cli.data_dir, command).await {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                eprintln!("aspen-litestream: {e:#}");
+                std::process::exit(1);
+            }
+        },
         Command::Config { key, value } => config_command(&cli.data_dir, key, value),
         Command::Status => status::run(&cli.data_dir),
         Command::Autostart { command } => {

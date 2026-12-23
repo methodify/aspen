@@ -502,12 +502,28 @@ To build it, run
 - **Where the copy goes.** Set `ASPEN_LITESTREAM_URL`, for example
   `abs://<account>@<container>` for Azure Blob Storage or `s3://<bucket>`.
   Each workspace's copy is in a folder of its own there,
-  `<ASPEN_ORG>/<ASPEN_NODE>`, so one address serves every workspace. Never
-  run two containers for one workspace at once: both would write to the
-  same copy, and it might not restore.
+  `<ASPEN_ORG>/<ASPEN_NODE>`, so one address serves every workspace.
+- **One container writes at a time (w-451d).** Two that write to one copy can
+  spoil it, and a platform may start the new container before it stops the
+  old one. On Azure Blob Storage, the container takes a lease on the blob
+  `writer.lock` beside the copy before it restores, and renews it while it
+  runs.
+  - While another container holds the lease, a new one waits, for 5 minutes
+    at most, and then ends with exit code 1. To change that time, set
+    `ASPEN_LITESTREAM_WAIT` in seconds. `/healthz` doesn't answer meanwhile,
+    so don't use a probe that must pass before the old container is stopped.
+  - A container that was stopped releases the lease. After one that was
+    killed, the lease runs out within 30 seconds.
+  - A container that loses the lease, or can't renew it for about 20 seconds,
+    stops at once and sends nothing more. When it starts again on the same
+    disk and another container has written since, it moves its database to
+    `set-aside-<time>` beside it and restores the copy.
+  - On other storage, such as S3, there is no lease, and the log says so.
+    Never run two containers for one workspace at once there.
 - **Access to the storage.** Use the platform's managed identity where there
   is one. Otherwise pass Litestream's own variables, such as
-  `LITESTREAM_AZURE_ACCOUNT_KEY`, as secrets. The node and its agents don't
+  `LITESTREAM_AZURE_ACCOUNT_KEY`, as secrets. The lease uses the same
+  access. The node and its agents don't
   get storage keys in their environment, but they run as the same user as
   Litestream, so an agent that looks for a key can find it. Give the key or
   the identity rights to this storage only.
@@ -517,8 +533,15 @@ To build it, run
   at the address. To start that one with an empty database, set
   `ASPEN_START_EMPTY=1` for one start.
 - **On a stop,** the node ends first, then Litestream sends the last
-  changes. Allow 30 seconds. If the container is killed instead, about the
-  last second of changes is lost.
+  changes, and then once more: a Litestream that gets two signals leaves
+  without its last copy, and some platforms send two. It usually takes a
+  second or two. Allow 60 seconds, because the node may take 20 and
+  Litestream 10 before that last pass. If the container is killed instead,
+  about the last second of changes is lost.
+- **In an image of your own,** start the node with
+  `aspen litestream -- aspen up --headless …`. It needs `litestream` on the
+  path, and `ASPEN_LITESTREAM_URL`, `ASPEN_LITESTREAM=1`, `ASPEN_ORG`,
+  `ASPEN_NODE`, `ASPEN_DB_DIR`, and `ASPEN_DATA`.
 
 ## Local development cycle (2026-09-06)
 

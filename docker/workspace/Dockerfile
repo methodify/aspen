@@ -58,8 +58,8 @@ ENTRYPOINT ["tini", "--", "/usr/local/bin/aspen-workspace"]
 
 FROM workspace AS litestream
 COPY --from=litestream-bin /usr/local/bin/litestream /usr/local/bin/litestream
-COPY docker/workspace/litestream.sh /usr/local/bin/aspen-litestream
-ENV ASPEN_DB_DIR=/local ASPEN_LITESTREAM=1 ASPEN_WRAPPER=/usr/local/bin/aspen-litestream
+# `aspen litestream` starts the node, with Litestream beside it.
+ENV ASPEN_DB_DIR=/local ASPEN_LITESTREAM=1 ASPEN_WRAPPER="aspen litestream --"
 
 # The default: the plain image.
 FROM workspace

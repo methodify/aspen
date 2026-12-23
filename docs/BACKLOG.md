@@ -43,11 +43,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: background work, during a turn and over time
+## Queued: background work, during a turn and over time; one writer for a workspace's copy
 
 - **The count on an agent's row during a turn** (w-b535, 2026-12-22). The marks on Now, boards, and other agent lists could be wrong until a long turn ended: a command that started didn't show, and one that ended still did. The node now looks again every minute at an agent that is mid-turn. The notice that work has ended still comes when the turn ends. ACTIVITY.md §2.
 - **A time range on the activity panel** (2026-12-22). A long-lived agent's panel listed everything it ever ran, hundreds of rows. It now shows what runs and what ended in the last 8 hours; choose 24 hours, 7 days, or all in the panel's head. ACTIVITY.md §3.
 - **No quiet notice while work runs** (2026-12-22). "The project went quiet" came while an idle member still had a command running. It now waits until no member is in a turn or has a command, subagent, or workflow running, on any node. NOTIFICATIONS.md.
+- **One writer for a workspace's copy (w-451d, asked by aspen-grove, 2026-12-23).** `aspen litestream` replaces the image's start script. It holds a lease beside the copy on Azure Blob Storage, so two containers never write to it at once, and sends the last changes once more at a stop, because two stop signals made Litestream leave without them. Tested with real Litestream against Azure's storage emulator, not yet on Azure; S3 has no lease. SERVICING.md.
 
 ## Shipped — 2026-12-22: state files that can't be damaged by two saves; background work that counts right; % and ^ in messages (v0.76.1)
 
