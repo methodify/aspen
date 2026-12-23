@@ -137,13 +137,8 @@ fn save_certs(dir: &Path, c: &[CertRec]) -> Result<()> {
 }
 
 fn write_private(path: &Path, body: &str) -> Result<()> {
-    std::fs::write(path, body).with_context(|| format!("writing {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    aspen_core::wholefile::write_private(path, body)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 /// Issue a version 2 certificate. `ASPEN_CERT_LIFETIME_SECS` shortens the
@@ -241,6 +236,7 @@ impl Register {
 /// Sign the register's notice and directory and keep them in mesh.json,
 /// from where the daemon puts them in the roster.
 fn publish(files: &MeshFiles, root: &MeshRoot, reg: &mut Register) -> Result<()> {
+    let _one = crate::mesh::files_lock();
     let mut mesh = files
         .load_mesh()?
         .ok_or_else(|| anyhow!("this node is not in a mesh"))?;
@@ -629,6 +625,7 @@ fn sign_roles(
     reg: &mut Register,
     project: &str,
 ) -> Result<RoleList> {
+    let _one = crate::mesh::files_lock();
     let mut mesh = files
         .load_mesh()?
         .ok_or_else(|| anyhow!("this node is not in a mesh"))?;

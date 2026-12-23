@@ -318,7 +318,7 @@ impl SignInBook {
 fn save_accounts(inner: &NodeInner, a: &Accounts) {
     if let Some(d) = inner.data_dir.as_deref() {
         if let Ok(text) = serde_json::to_string_pretty(a) {
-            let _ = std::fs::write(d.join(ACCOUNTS_FILE), text);
+            let _ = aspen_core::wholefile::write(&d.join(ACCOUNTS_FILE), text);
         }
     }
 }

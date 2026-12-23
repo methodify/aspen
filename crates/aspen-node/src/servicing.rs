@@ -154,7 +154,7 @@ pub fn read_outcome(data_dir: &Path) -> Option<Outcome> {
 
 pub fn write_outcome(data_dir: &Path, o: &Outcome) -> Result<()> {
     std::fs::create_dir_all(data_dir)?;
-    std::fs::write(outcome_path(data_dir), serde_json::to_string_pretty(o)?)?;
+    aspen_core::wholefile::write(&outcome_path(data_dir), serde_json::to_string_pretty(o)?)?;
     Ok(())
 }
 

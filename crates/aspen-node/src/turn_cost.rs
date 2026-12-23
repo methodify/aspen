@@ -261,8 +261,7 @@ fn refresh(inner: &Arc<NodeInner>) {
     let (Some(path), Some(bytes)) = (cache_file(inner), bytes) else {
         return;
     };
-    let tmp = path.with_extension("json.tmp");
-    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &path)) {
+    if let Err(e) = aspen_core::wholefile::write(&path, bytes) {
         tracing::warn!(err = %e, "usage not kept on disk");
     }
 }

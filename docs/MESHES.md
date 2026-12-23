@@ -368,6 +368,11 @@ is half gone or has expired, checked on its 15-second certificate tick. The
 proof is the node's key, never its current certificate, so an expired
 certificate renews the same way. After a failed renewal it waits as long as the controller says (`retry_after`), or 10 minutes.
 
+**The files on disk.** `mesh.json`, `meshes/*.json`, and `identity.json` are
+replaced whole (`aspen_core::wholefile`), and `mesh::files_lock` is held from
+the read to the save. Take that lock before any lock on the live mesh state,
+never after.
+
 **When the controller changes its issuer key** (w-52eb), a role list or a
 revocation notice may come from the controller or its relay signed by a key
 the node doesn't know. The node then reads `/.well-known/aspen-grove` again,

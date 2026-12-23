@@ -72,7 +72,7 @@ pub fn vapid(inner: &Arc<NodeInner>) -> Result<Vapid> {
         private_key: b64url(&key.to_bytes()),
         public_key: b64url(uncompressed),
     };
-    std::fs::write(&path, serde_json::to_string_pretty(&v)?)
+    aspen_core::wholefile::write_private(&path, serde_json::to_string_pretty(&v)?)
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(v)
 }

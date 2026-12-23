@@ -1290,7 +1290,7 @@ pub(crate) fn write_daemon_state(
             .map(|d| d.as_secs())
             .unwrap_or(0),
     });
-    let _ = std::fs::write(state_path(data_dir), state.to_string());
+    let _ = aspen_core::wholefile::write(&state_path(data_dir), state.to_string());
     let _ = std::fs::write(pidfile(data_dir), std::process::id().to_string());
 }
 

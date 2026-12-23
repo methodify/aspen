@@ -222,11 +222,9 @@ fn save<T: Serialize>(inner: &NodeInner, file: &str, v: &T) {
     let Some(d) = inner.data_dir.as_deref() else {
         return;
     };
-    let tmp = d.join(format!("{file}.tmp"));
     let ok = serde_json::to_vec_pretty(v)
         .map_err(std::io::Error::other)
-        .and_then(|t| std::fs::write(&tmp, t))
-        .and_then(|()| std::fs::rename(&tmp, d.join(file)));
+        .and_then(|t| aspen_core::wholefile::write(&d.join(file), t));
     if let Err(e) = ok {
         tracing::warn!(%e, file, "couldn't write a runtime file");
     }

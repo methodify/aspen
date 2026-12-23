@@ -43,6 +43,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued for the next release: state files that can't be damaged by two saves
+
+- **A node that didn't start on its `mesh.json`** (found by aspen-grove on Azure). Two saves at once wrote over each other, and the file ended with leftover text. Aspen now writes the files it keeps its own state in (the mesh, identity, settings, people, trust, and TLS files) to a temporary file and renames it over the old one, so a reader finds the old file or the new one.
+- **Changes at once are all kept.** One lock covers reading, changing, and saving the mesh files. Before, a role list and a removal notice saved together could drop one of them from the file. It covers the node's own process, not an `aspen` command run beside it.
+- **A file already damaged this way** starts with a complete copy, and the node uses that and logs it. For any other damage, the error says what to do.
+
 ## Shipped — 2026-12-22: usage that adds up, and by project; background work counted by one rule (v0.76.0)
 
 - **What a turn cost** (w-ada2). The first turn after a restart, or after a node took an agent back, was recorded at the session's whole lifetime cost, so "today" could be many times the lifetime. A turn's cost is now measured from where its process started counting: its last turn, or the total saved in the transcript for a resumed or forked session. At its first start, a node works the old turns out again and keeps what each said (`cost_was`). On a copy of a real node's history it corrected 159 turns; one agent's day went from $9,580 to $35.41.

@@ -2015,6 +2015,7 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
     }
     if extra_changed {
         if let Some(f) = &files {
+            let _one = crate::mesh::files_lock();
             let c = mesh
                 .extra
                 .read()
@@ -2031,6 +2032,7 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
     }
     if changed {
         if let Some(f) = &files {
+            let _one = crate::mesh::files_lock();
             if let Ok(Some(mut disk)) = f.load_mesh() {
                 let (r, d, roles, issuers) = {
                     let cfg = mesh.config.read().unwrap();
@@ -2153,11 +2155,14 @@ pub fn install_own_cert(inner: &Arc<NodeInner>, mesh: &MeshState, cert: NodeCert
         .as_deref()
         .ok_or_else(|| anyhow!("no data folder"))?;
     let files = crate::mesh::MeshFiles::new(dir);
-    let mut id = files
-        .load_identity()?
-        .ok_or_else(|| anyhow!("no identity on disk"))?;
-    id.install_cert(cert.clone())?;
-    files.save_identity(&id)?;
+    {
+        let _one = crate::mesh::files_lock();
+        let mut id = files
+            .load_identity()?
+            .ok_or_else(|| anyhow!("no identity on disk"))?;
+        id.install_cert(cert.clone())?;
+        files.save_identity(&id)?;
+    }
     let until = cert.body().map(|b| b.not_after).unwrap_or(0);
     *mesh.cert.write().unwrap() = Some(cert);
     tracing::info!(until, "installed a renewed certificate");
@@ -2190,14 +2195,17 @@ pub fn take_notice_in(
             return Ok(false);
         }
         if let Some(f) = &files {
+            let _one = crate::mesh::files_lock();
             if let Ok(Some(mut disk)) = f.load_mesh() {
-                disk.revocations = Some(s.clone());
+                // The newest one held, which may have come after this one.
+                disk.revocations = mesh.config.read().unwrap().revocations.clone();
                 if let Err(e) = f.save_mesh(&disk) {
                     tracing::warn!(error = %e, "could not keep the revocation notice");
                 }
             }
         }
     } else {
+        let _one = crate::mesh::files_lock();
         let kept = {
             let mut extra = mesh.extra.write().unwrap();
             let Some(c) = extra.iter_mut().find(|c| c.mesh == org) else {
@@ -2253,6 +2261,7 @@ pub fn take_issuers_in(
             .count()
     };
     let primary = mesh.mesh_name() == org;
+    let one = crate::mesh::files_lock();
     let (took, kept) = if primary {
         let mut c = mesh.config.write().unwrap();
         (take(&mut c), c.clone())
@@ -2279,6 +2288,7 @@ pub fn take_issuers_in(
             tracing::warn!(mesh = %org, error = %e, "could not keep the issuer statements");
         }
     }
+    drop(one);
     broadcast_roster(inner);
     took
 }
@@ -2326,6 +2336,7 @@ pub fn take_roles_in(
         return 0;
     }
     if let Some(f) = &files {
+        let _one = crate::mesh::files_lock();
         let saved = if primary {
             f.load_mesh().ok().flatten().map(|mut disk| {
                 disk.roles = mesh.config.read().unwrap().roles.clone();

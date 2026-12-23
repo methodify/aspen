@@ -61,7 +61,7 @@ pub fn load(data_dir: &Path) -> Queue {
 
 pub fn save(data_dir: &Path, q: &Queue) -> Result<()> {
     std::fs::create_dir_all(data_dir)?;
-    std::fs::write(path(data_dir), serde_json::to_string_pretty(q)?)?;
+    aspen_core::wholefile::write(&path(data_dir), serde_json::to_string_pretty(q)?)?;
     Ok(())
 }
 

@@ -185,7 +185,7 @@ pub fn load_catalog(data_dir: &Path) -> Catalog {
 }
 fn save_catalog(data_dir: &Path, c: &Catalog) -> Result<()> {
     std::fs::create_dir_all(plugins_root(data_dir))?;
-    std::fs::write(catalog_path(data_dir), serde_json::to_vec_pretty(c)?)?;
+    aspen_core::wholefile::write(&catalog_path(data_dir), serde_json::to_vec_pretty(c)?)?;
     Ok(())
 }
 

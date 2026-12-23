@@ -252,8 +252,8 @@ pub fn load(data_dir: &Path) -> Settings {
 
 pub fn save(data_dir: &Path, settings: &Settings) -> Result<()> {
     std::fs::create_dir_all(data_dir)?;
-    std::fs::write(
-        data_dir.join("settings.json"),
+    aspen_core::wholefile::write(
+        &data_dir.join("settings.json"),
         serde_json::to_string_pretty(settings)?,
     )?;
     Ok(())

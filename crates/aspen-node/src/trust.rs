@@ -198,7 +198,7 @@ impl TrustStore {
             if let Some(p) = self.path.parent() {
                 std::fs::create_dir_all(p).ok();
             }
-            std::fs::write(&self.path, serde_json::to_string_pretty(&list)?)?;
+            aspen_core::wholefile::write(&self.path, serde_json::to_string_pretty(&list)?)?;
         }
         Ok(())
     }
@@ -206,7 +206,7 @@ impl TrustStore {
     pub fn revoke(&self, repo: &Path) -> Result<()> {
         let key = repo.to_string_lossy();
         let list: Vec<String> = self.load().into_iter().filter(|r| r != &key).collect();
-        std::fs::write(&self.path, serde_json::to_string_pretty(&list)?)?;
+        aspen_core::wholefile::write(&self.path, serde_json::to_string_pretty(&list)?)?;
         Ok(())
     }
 }

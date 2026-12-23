@@ -532,6 +532,7 @@ pub fn check_bundle(
 /// the controller) in `mesh.json` when this is the node's first mesh or its
 /// primary, else in `meshes/<org>.json`. Returns a summary.
 pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -> Result<String> {
+    let _one = crate::mesh::files_lock();
     let mut id = files
         .load_identity()?
         .ok_or_else(|| anyhow!("no identity here"))?;
@@ -819,6 +820,7 @@ pub fn renew_soon(inner: &std::sync::Arc<crate::node::NodeInner>, org: &str) {
 
 /// Write a membership's controller section back to its file.
 fn save_controller(files: &MeshFiles, mesh: &str, ctl: Controller) -> Result<()> {
+    let _one = crate::mesh::files_lock();
     if let Some(mut m) = files.load_mesh()?.filter(|m| m.mesh == mesh) {
         m.controller = Some(ctl);
         return files.save_mesh(&m);

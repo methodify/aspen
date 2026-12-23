@@ -58,13 +58,8 @@ pub fn leaf_cert_path(d: &Path) -> PathBuf {
 }
 
 fn write_private(path: &Path, text: &str) -> Result<()> {
-    std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    aspen_core::wholefile::write_private(path, text)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 fn read_opt(path: &Path) -> Result<Option<String>> {
@@ -252,7 +247,7 @@ pub fn ca_ensure(files: &MeshFiles, dns_suffixes: &[String]) -> Result<TlsCa> {
         None => {
             let (key, pem) = mint_ca(&root.mesh, dns_suffixes)?;
             write_private(&ca_key_path(d), &key.serialize_pem())?;
-            std::fs::write(ca_cert_path(d), &pem)?;
+            aspen_core::wholefile::write(&ca_cert_path(d), &pem)?;
             tracing::info!(mesh = %root.mesh, "minted the mesh TLS CA");
             pem_to_der(&pem)?
         }
@@ -395,7 +390,7 @@ pub fn install_leaf(d: &Path, leaf_der: &[u8], ca_der: &[u8]) -> Result<()> {
     }
     let mut pem = der_to_pem(leaf_der);
     pem.push_str(&der_to_pem(ca_der));
-    std::fs::write(leaf_cert_path(d), pem).context("writing tls.crt")?;
+    aspen_core::wholefile::write(&leaf_cert_path(d), pem).context("writing tls.crt")?;
     Ok(())
 }
 

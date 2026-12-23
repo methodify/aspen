@@ -16,6 +16,7 @@ pub mod permission;
 pub mod process;
 pub mod store;
 pub mod time;
+pub mod wholefile;
 
 pub use adapter::{
     AdapterCapabilities, AgentAdapter, SessionHandle, SpawnSpec, ToolDef, ToolProvider, Unsupported,

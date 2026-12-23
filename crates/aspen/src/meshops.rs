@@ -287,6 +287,7 @@ pub fn join_with_policy(files: &MeshFiles, blob: &str, policy: Option<&str>) -> 
             }
         ));
         if let Some(relay) = b.relay {
+            let _one = aspen_node::mesh::files_lock();
             let mut m = files.load_mesh()?.expect("saved above");
             if m.add_relay(&relay) {
                 files.save_mesh(&m)?;
@@ -422,6 +423,7 @@ pub fn relay_with_order(
     remove: bool,
     first: bool,
 ) -> Result<Done> {
+    let _one = aspen_node::mesh::files_lock();
     let mut mesh = files
         .load_mesh()?
         .ok_or_else(|| anyhow!("this node has not joined a mesh"))?;

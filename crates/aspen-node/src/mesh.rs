@@ -346,6 +346,7 @@ impl MeshFiles {
     }
 
     pub fn add_peer(&self, cert: NodeCert, url: Option<String>) -> Result<()> {
+        let _one = files_lock();
         let Some(primary) = self.load_mesh()? else {
             bail!("this node has not joined a mesh (run `aspen mesh init` or `aspen mesh join`)");
         };
@@ -396,6 +397,7 @@ impl MeshFiles {
     /// we have no revocation yet) — this node simply stops dialing and
     /// refusing it is up to the link check on the next hello.
     pub fn remove_peer(&self, node: &str) -> Result<bool> {
+        let _one = files_lock();
         let Some(mut mesh) = self.load_mesh()? else {
             bail!("this node has not joined a mesh");
         };
@@ -419,6 +421,7 @@ impl MeshFiles {
     /// Leave an additional mesh: drop its config and cert. The primary
     /// mesh is left with `leave`.
     pub fn leave_extra(&self, mesh: &str) -> Result<String> {
+        let _one = files_lock();
         if self.load_mesh()?.is_some_and(|m| m.mesh == mesh) {
             bail!("'{mesh}' is this node's primary mesh — `aspen mesh leave` (without --mesh) leaves it");
         }
@@ -435,6 +438,7 @@ impl MeshFiles {
     /// Record a mesh's TLS CA (verified against that mesh's root first).
     /// Returns whether anything changed.
     pub fn set_tls_ca(&self, ca: &TlsCa) -> Result<bool> {
+        let _one = files_lock();
         if let Some(mut m) = self.load_mesh()? {
             if m.mesh == ca.mesh {
                 ca.verify_against(&m.root_public)?;
@@ -471,6 +475,7 @@ impl MeshFiles {
 
     /// Set what peers of a mesh may do here.
     pub fn set_policy(&self, mesh: &str, policy: &str) -> Result<()> {
+        let _one = files_lock();
         if !matches!(policy, "full" | "observe" | "roles") {
             bail!("policy must be full|observe|roles, not {policy:?}");
         }
@@ -494,6 +499,7 @@ impl MeshFiles {
     /// alone unless `discard_root`, since deleting it ends the mesh for
     /// everyone who was certified by it.
     pub fn leave(&self, discard_root: bool) -> Result<String> {
+        let _one = files_lock();
         let mesh = self
             .load_mesh()?
             .ok_or_else(|| anyhow::anyhow!("this node is not in a mesh"))?;
@@ -543,32 +549,72 @@ pub fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
-    match std::fs::read_to_string(path) {
-        Ok(s) => Ok(Some(
-            serde_json::from_str(&s).with_context(|| format!("parsing {}", path.display()))?,
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+/// One save of the mesh files at a time, held from the read to the save:
+/// two tasks that each read `mesh.json`, change their part, and save it
+/// would otherwise drop one of the changes (a removal notice, for one).
+///
+/// Take it before any lock on the live mesh state, never after. A thread
+/// that holds it may take it again.
+pub fn files_lock() -> FilesLock {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let outer = FILES_HELD.with(|h| h.replace(h.get() + 1)) == 0;
+    FilesLock(outer.then(|| L.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+thread_local! {
+    static FILES_HELD: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// See [`files_lock`]. It stays on its thread, so never across an await.
+#[must_use]
+pub struct FilesLock(#[allow(dead_code)] Option<std::sync::MutexGuard<'static, ()>>);
+
+impl Drop for FilesLock {
+    fn drop(&mut self) {
+        FILES_HELD.with(|h| h.set(h.get() - 1));
     }
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let err = match serde_json::from_str(&text) {
+        Ok(v) => return Ok(Some(v)),
+        Err(e) => e,
+    };
+    // Releases before v0.76.1 could write two saves over each other: a
+    // complete file, then the end of a longer one. The complete part is
+    // what the last save wrote, and the next save replaces the file.
+    if let Some(Ok(v)) = serde_json::Deserializer::from_str(&text).into_iter().next() {
+        tracing::warn!(path = %path.display(), error = %err, "this file has leftover text after its end; using the complete part");
+        return Ok(Some(v));
+    }
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let hint = match &*file {
+        "identity.json" => "It holds this machine's keys. Restore it from a backup. Without one, move it away and join the mesh again as a new machine",
+        "root.key" => "It holds the mesh's root key. Restore it from a backup",
+        _ => "Restore it from a backup. Without one, move it away and join the mesh again: `aspen login <controller>` for an organization, or `aspen mesh join`",
+    };
+    Err(err).with_context(|| format!("{} is damaged. {hint}", path.display()))
 }
 
 fn write_json<T: Serialize>(path: &Path, v: &T) -> Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p).ok();
     }
-    std::fs::write(path, serde_json::to_string_pretty(v)?)
+    aspen_core::wholefile::write(path, serde_json::to_string_pretty(v)?)
         .with_context(|| format!("writing {}", path.display()))
 }
 
 fn write_json_private<T: Serialize>(path: &Path, v: &T) -> Result<()> {
-    write_json(path, v)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p).ok();
     }
-    Ok(())
+    aspen_core::wholefile::write_private(path, serde_json::to_string_pretty(v)?)
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 /// What `aspen mesh certify` hands back to a joining node: its own cert plus
@@ -620,6 +666,59 @@ mod issuer_tests {
     ) -> aspen_wire::identity::Signed {
         let st = IssuerStatement::ed25519(key, &["cert"], nb, na).unwrap();
         root.vouch(&st).unwrap()
+    }
+
+    /// The damage an Azure workspace had: a complete config, then the end
+    /// of a longer one.
+    #[test]
+    fn a_file_with_leftover_text_still_reads_and_a_cut_one_says_what_to_do() {
+        let d = tempfile::tempdir().unwrap();
+        let files = MeshFiles::new(d.path());
+        let m = config(&MeshRoot::create("org"));
+        files.save_mesh(&m).unwrap();
+        let p = d.path().join("mesh.json");
+        let good = std::fs::read_to_string(&p).unwrap();
+        std::fs::write(
+            &p,
+            format!("{good}arsal\",\n    \"renew_every\": 9\n  }}\n}}"),
+        )
+        .unwrap();
+        assert_eq!(
+            files.load_mesh().unwrap().unwrap().root_public,
+            m.root_public
+        );
+        files.set_policy("org", "roles").unwrap();
+        let now = std::fs::read_to_string(&p).unwrap();
+        assert!(serde_json::from_str::<MeshConfig>(&now).is_ok());
+        std::fs::write(&p, &good[..good.len() / 2]).unwrap();
+        let e = format!("{:#}", files.load_mesh().unwrap_err());
+        assert!(e.contains("is damaged") && e.contains("aspen login"), "{e}");
+    }
+
+    #[test]
+    fn changes_at_once_are_all_kept() {
+        let d = tempfile::tempdir().unwrap();
+        MeshFiles::new(d.path())
+            .save_mesh(&config(&MeshRoot::create("org")))
+            .unwrap();
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let dir = d.path();
+                s.spawn(move || {
+                    let files = MeshFiles::new(dir);
+                    for i in 0..10 {
+                        let _one = files_lock();
+                        // Taken again inside, as `set_policy` does.
+                        files.set_policy("org", "roles").unwrap();
+                        let mut m = files.load_mesh().unwrap().unwrap();
+                        m.add_relay(&format!("ws://r{t}-{i}/relay"));
+                        files.save_mesh(&m).unwrap();
+                    }
+                });
+            }
+        });
+        let m = MeshFiles::new(d.path()).load_mesh().unwrap().unwrap();
+        assert_eq!(m.relay_urls().len(), 40);
     }
 
     #[test]
