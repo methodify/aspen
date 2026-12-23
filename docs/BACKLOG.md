@@ -43,7 +43,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued for the next release: state files that can't be damaged by two saves
+## Shipped — 2026-12-22: state files that can't be damaged by two saves; background work that counts right; % and ^ in messages (v0.76.1)
 
 - **A node that didn't start on its `mesh.json`** (found by aspen-grove on Azure). Two saves at once wrote over each other, and the file ended with leftover text. Aspen now writes the files it keeps its own state in (the mesh, identity, settings, people, trust, and TLS files) to a temporary file and renames it over the old one, so a reader finds the old file or the new one. On Windows, a read at the moment of a save can fail, and the save itself could fail when it met another one: it asked Windows where the file was, and got the place of the file being replaced. It no longer asks.
 - **Changes at once are all kept.** One lock covers reading, changing, and saving the mesh files. Before, a role list and a removal notice saved together could drop one of them from the file. It covers the node's own process, not an `aspen` command run beside it.
