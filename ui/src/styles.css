@@ -1091,3 +1091,9 @@ a.wcol-sec:hover { color: var(--text-hi); }
   .mention-foot { display: none; }
   .mention-item { min-height: 40px; }
 }
+
+/* Mesh → Setup: what an organization's administrators can see. */
+.org-report { flex-basis: 100%; font-size: 12px; color: var(--text-dim); }
+.org-report summary { cursor: pointer; }
+.org-report p { margin: 6px 0; max-width: 72ch; }
+.org-report pre { margin: 0; padding: 8px 10px; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-sm); font-size: 11px; }

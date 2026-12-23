@@ -17,6 +17,7 @@ pub mod caller;
 pub mod changes;
 pub mod delivery;
 pub mod federation;
+pub mod fleet;
 pub mod gitstate;
 pub mod goals;
 pub mod grove;

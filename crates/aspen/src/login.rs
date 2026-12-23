@@ -71,6 +71,12 @@ pub fn login(
         println!("This is a development controller: it signs certificates with a development key. Use it only for testing.");
     }
 
+    if service.is_none() {
+        if let Some(w) = aspen_wire::fleet::words("report", "versions", &org_name) {
+            println!("{w}");
+        }
+    }
+
     // This node's identity: the same keys and name in every mesh.
     let id = match files.load_identity()? {
         Some(id) => {

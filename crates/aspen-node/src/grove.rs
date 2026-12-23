@@ -403,6 +403,14 @@ pub fn workspace_report(
     Ok(v["stops_after_idle"].as_u64())
 }
 
+/// `POST <api>/machine/report`: what this machine runs (`fleet.rs`). The
+/// answer brings the organization's terms and its fleet notice, which a
+/// node doesn't act on yet.
+pub fn machine_report(api: &str, id: &NodeIdentity, org: &str, report: Value) -> Result<()> {
+    let fields = [("report".to_owned(), report)].into_iter().collect();
+    ask(api, "/machine/report", id, org, fields).map(|_| ())
+}
+
 /// `POST <api>/roles`: the role lists of the projects this machine's
 /// person is on (or was removed from in the last 7 days). The proof is the
 /// same as renewal's.

@@ -43,6 +43,9 @@ pub const DIRECTORY_CTX: &[u8] = b"aspen-directory-v1\0";
 pub const RENEW_CTX: &[u8] = b"aspen-renew-v1\0";
 pub const CALL_CTX: &[u8] = b"aspen-call-v1\0";
 pub const ROLES_CTX: &[u8] = b"aspen-roles-v1\0";
+/// An organization's terms and its fleet notice ([`crate::fleet`]).
+pub const TERMS_CTX: &[u8] = b"aspen-terms-v1\0";
+pub const FLEET_CTX: &[u8] = b"aspen-fleet-v1\0";
 /// An issuer statement: the root vouching for a key that signs for it.
 pub const ISSUER_CTX: &[u8] = b"aspen-issuer-v1\0";
 
@@ -54,12 +57,13 @@ pub fn use_for(ctx: &[u8]) -> Option<&'static str> {
         CERT_V2_CTX => Some("cert"),
         ROLES_CTX => Some("roles"),
         NOTICE_CTX => Some("notice"),
+        TERMS_CTX | FLEET_CTX => Some("fleet"),
         _ => None,
     }
 }
 
 /// The uses an issuer statement may list.
-pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice"];
+pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice", "fleet"];
 
 /// The algorithms of issuer keys this release verifies. A node on an older
 /// release refuses a document from an issuer of another one, naming it.
@@ -289,7 +293,7 @@ pub struct IssuerStatement {
     /// `ed25519`. The field leaves room for `p256` (a key vault may hold
     /// only NIST-curve keys) without a format change.
     pub alg: String,
-    /// Any of `cert`, `roles`, and `notice`.
+    /// Any of `cert`, `roles`, `notice`, and `fleet`.
     pub uses: Vec<String>,
     pub not_before: u64,
     pub not_after: u64,
@@ -311,7 +315,7 @@ impl IssuerStatement {
     pub fn ed25519(public: &[u8], uses: &[&str], not_before: u64, not_after: u64) -> Result<Self> {
         for u in uses {
             if !ISSUER_USES.contains(u) {
-                bail!("an issuer may sign cert, roles, or notice, not {u:?}");
+                bail!("an issuer may sign cert, roles, notice, or fleet, not {u:?}");
             }
         }
         if uses.is_empty() {
@@ -523,6 +527,17 @@ impl Issuer {
         self.draft(NOTICE_CTX, n, |s| s)
     }
 
+    /// An organization's terms for a key in a key vault, as
+    /// [`Issuer::sign_terms`].
+    pub fn terms_draft(&self, t: &crate::fleet::Terms) -> Result<Draft<Signed>> {
+        self.draft(TERMS_CTX, t, |s| s)
+    }
+
+    /// A fleet notice for a key in a key vault, as [`Issuer::sign_fleet`].
+    pub fn fleet_draft(&self, n: &crate::fleet::FleetNotice) -> Result<Draft<Signed>> {
+        self.draft(FLEET_CTX, n, |s| s)
+    }
+
     fn draft<T, D: Serialize>(
         &self,
         ctx: &'static [u8],
@@ -596,6 +611,16 @@ impl Issuer {
     /// Sign a revocation notice.
     pub fn sign_notice(&self, n: &Notice) -> Result<Signed> {
         Signed::make_as(self.key()?, &self.id, NOTICE_CTX, n)
+    }
+
+    /// Sign an organization's terms.
+    pub fn sign_terms(&self, t: &crate::fleet::Terms) -> Result<Signed> {
+        Signed::make_as(self.key()?, &self.id, TERMS_CTX, t)
+    }
+
+    /// Sign a fleet notice.
+    pub fn sign_fleet(&self, n: &crate::fleet::FleetNotice) -> Result<Signed> {
+        Signed::make_as(self.key()?, &self.id, FLEET_CTX, n)
     }
 }
 

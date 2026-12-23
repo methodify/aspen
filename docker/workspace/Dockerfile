@@ -49,7 +49,8 @@ RUN apt-get update \
  && npm cache clean --force
 COPY --from=node /src/target/release/aspen /usr/local/bin/aspen
 COPY docker/workspace/entrypoint.sh /usr/local/bin/aspen-workspace
-ENV ASPEN_DATA=/data
+# ASPEN_FROM_IMAGE: the node says that updates come with a new image.
+ENV ASPEN_DATA=/data ASPEN_FROM_IMAGE=1
 VOLUME /data
 EXPOSE 7420
 # tini passes the controller's SIGTERM to the node and reaps what its

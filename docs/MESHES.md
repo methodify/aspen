@@ -389,6 +389,32 @@ again. It tries again once every `renew_every` seconds meanwhile. On
 When the certificate expires, links to the organization's nodes are refused,
 and links in other meshes aren't affected.
 
+**The machine's report** (w-749b). The node tells the controller which
+versions it runs (`POST /machine/report`, as a signed call): the version of
+Aspen and its update policy, the version of each runtime and whether an agent
+still runs an older one, the operating system, whether the node runs from a
+container image (`ASPEN_FROM_IMAGE=1`, or a workspace), and how the last
+update of each ended. It holds no names of people, agents, or repos, no
+paths, and not what an update printed. A report goes out when the node
+starts, when an update ends, at most once an hour after another change, and
+once a day without one. If the controller has no such route, the node asks
+again after a day or at its next start.
+
+`aspen login` says what the administrators can see before you approve the
+machine. To read the last report exactly as it was sent, open **Mesh →
+Setup**, open **members & add a node**, and select **what <organization>'s
+administrators can see**. The node keeps it in `fleet-reports.json`.
+
+**The organization's terms and the fleet notice** (w-0ce4). Their formats are
+in `aspen_wire::fleet`: signed documents under `aspen-terms-v1` and
+`aspen-fleet-v1`, by an issuer key whose statement has the use `fleet`.
+`Terms` says what the organization asks of a machine (`updates`, `report`),
+and the sentences a person reads for each value come from `fleet::words`, so
+a machine and an administrator read the same text. `FleetNotice` names the
+lowest version of Aspen and of each runtime. A relay's documents carry both.
+A node doesn't accept terms or act on a notice yet; the design is in the
+aspen project's `proposals/2026-12-O-fleet-formats.md`.
+
 A node has one name in every mesh. `--node <name>` names a node before it
 joins its first mesh; after that, the name is fixed.
 

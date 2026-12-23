@@ -250,6 +250,15 @@ function OrgRows({ mesh, node }: { mesh: MeshInfo; node: string }) {
                 To sign in again, run <code>aspen login {c.url}</code> on {node}. Work on {node} continues meanwhile.
               </span>
             )}
+            {m.report && (
+              <details className="org-report">
+                <summary>what {c.name || m.mesh}'s administrators can see</summary>
+                <p>
+                  {node} tells the organization which versions of Aspen and the agent runtimes it has, its operating system, and how its updates ended. This is the last report, exactly as sent {relTime(m.report.at)} ago:
+                </p>
+                <pre>{JSON.stringify(m.report.report, null, 2)}</pre>
+              </details>
+            )}
           </div>
         );
       })}

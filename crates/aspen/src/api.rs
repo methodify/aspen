@@ -8204,6 +8204,8 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
             "root_here": c.mesh == mesh.mesh_name() && s.node.inner.data_dir.as_deref().map(aspen_node::mesh::MeshFiles::new).and_then(|f| f.load_root().ok().flatten()).is_some(),
             // A membership made with `aspen login` (proposals 2026-12-K).
             "controller": c.controller.as_ref().map(|ctl| aspen_node::grove::status_json(ctl, mesh.cert_for(&c.mesh).as_ref())),
+            // What this machine last told that controller, as sent.
+            "report": c.controller.as_ref().and_then(|_| aspen_node::fleet::last_sent(&s.node.inner, &c.mesh)),
         })).collect::<Vec<_>>(),
         "multi_mesh": mesh.is_multi(),
         "consoles": consoles,

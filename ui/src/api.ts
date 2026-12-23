@@ -2081,6 +2081,8 @@ export interface MeshMembership {
   tls_ca?: { fingerprint: string; not_after: number | null } | null;
   /** A membership made with `aspen login`: the organization's controller. */
   controller?: OrgController | null;
+  /** What the node last told that controller about itself, exactly as sent (after 0.77.0). */
+  report?: { at: number; report: unknown } | null;
 }
 
 /** An organization membership's controller (proposals 2026-12-K). */

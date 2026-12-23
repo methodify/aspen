@@ -86,13 +86,18 @@ pub enum RelayFrame {
     },
     /// Signed documents an organization's relay pushes as they're signed
     /// (relay to node): role lists and the newest revocation notice, as a
-    /// certificate bundle carries them. The node verifies each against the
+    /// certificate bundle carries them, and the organization's terms and
+    /// fleet notice ([`crate::fleet`]). The node verifies each against the
     /// organization's root and issuers, so a relay can only withhold one.
     Documents {
         #[serde(default)]
         roles: Vec<crate::identity::Signed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revocations: Option<crate::identity::Signed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terms: Option<crate::identity::Signed>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fleet: Option<crate::identity::Signed>,
     },
 
     // ---- the mailbox (bounded, TTL'd spool at the BUS layer) ----

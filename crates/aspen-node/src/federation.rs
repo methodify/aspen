@@ -5335,6 +5335,8 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                 // Memberships made with `aspen login` renew with their
                 // organization's controller (proposals 2026-12-K), on their
                 // own schedule and back-off.
+                // The report goes first: a renewal may depend on it.
+                crate::fleet::report_due(&inner3).await;
                 crate::grove::renew_due(&inner3).await;
                 crate::grove::fetch_notices(&inner3).await;
                 // A workspace's node tells its controller whether it's at
@@ -6519,7 +6521,9 @@ async fn relay_read_loop(
             RelayFrame::Rejected { reason, code } => {
                 return Err(RelayRejected { reason, code }.into());
             }
-            RelayFrame::Documents { roles, revocations } => {
+            RelayFrame::Documents {
+                roles, revocations, ..
+            } => {
                 let org = mesh.relay_mesh(relay_url);
                 let docs: Vec<_> = roles.iter().chain(revocations.as_ref()).collect();
                 if crate::grove::wants_statement(inner, &org, docs) {
@@ -7167,7 +7171,7 @@ mod capability_tests {
         ))
         .unwrap();
         assert!(
-            matches!(both, RelayFrame::Documents { ref roles, revocations: Some(_) } if roles.len() == 2)
+            matches!(both, RelayFrame::Documents { ref roles, revocations: Some(_), .. } if roles.len() == 2)
         );
         // Either may be missing: no notice, or no lists at all.
         let lists: RelayFrame =
@@ -7182,7 +7186,7 @@ mod capability_tests {
         let notice: RelayFrame =
             serde_json::from_str(&format!(r#"{{"t":"documents","revocations":{sig}}}"#)).unwrap();
         assert!(
-            matches!(notice, RelayFrame::Documents { ref roles, revocations: Some(_) } if roles.is_empty())
+            matches!(notice, RelayFrame::Documents { ref roles, revocations: Some(_), .. } if roles.is_empty())
         );
     }
 
