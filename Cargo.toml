@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/aspen-core", "crates/aspen-claude", "crates/aspen-codex", "crates/aspen-acp", "crates/aspen-node", "crates/aspen-wire", "crates/aspen-relay", "crates/aspen"]
 
 [workspace.package]
-version = "0.78.1"
+version = "0.79.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/genuye/aspen"

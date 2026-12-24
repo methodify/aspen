@@ -43,7 +43,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## On main, for the next release
+## Shipped — 2026-12-24: work across projects, and an organization's signed catalog of patterns (v0.79.0)
 
 - **Work across projects (w-807a).** A **Work** page (`W`) lists every open item you can see by whose turn it is: for you, nobody on it, under way, up next, or waiting, with the reason under each title. **Finished** shows what was closed by day, and what is new since you looked. Each project shows its shape beside the list. WORK.md.
 - **An organization's signed catalog (w-261f).** A node gives agents only the pattern versions that the catalog lists. LIBRARIES.md.
