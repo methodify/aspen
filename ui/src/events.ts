@@ -39,6 +39,16 @@ export interface ToolResultEvent {
   raw?: unknown;
 }
 
+/** The node wrote a user message into the session, from any console, the
+ *  queue, or the bus. */
+export interface UserSentEvent {
+  kind: "user_sent";
+  uuid?: string;
+  text?: string;
+  /** The runtime has it, and no user_replay follows (Codex). */
+  taken?: boolean;
+}
+
 export interface UserReplayEvent {
   kind: "user_replay";
   uuid?: string;
@@ -108,6 +118,7 @@ export type SessionEvent =
   | AssistantMessageEvent
   | ToolUseEvent
   | ToolResultEvent
+  | UserSentEvent
   | UserReplayEvent
   | PermissionAskedEvent
   | PermissionSettledEvent
@@ -123,6 +134,7 @@ const KNOWN_KINDS = new Set<string>([
   "assistant_message",
   "tool_use",
   "tool_result",
+  "user_sent",
   "user_replay",
   "permission_asked",
   "permission_settled",

@@ -262,6 +262,53 @@ describe("operator sends and replay acks", () => {
   });
 });
 
+describe("messages this console didn't send", () => {
+  const users = (s: TranscriptState) => s.items.filter((i): i is UserBubbleItem => i.kind === "user");
+
+  it("shows one from the queue or another console, once, also when its text came before", () => {
+    let s = applyEvent(emptyTranscript(), { kind: "user_sent", uuid: "u-1", text: "continue" });
+    s = applyEvent(s, { kind: "user_sent", uuid: "u-1", text: "continue" });
+    s = applyEvent(s, { kind: "user_replay", uuid: "u-1" });
+    s = applyEvent(s, { kind: "user_sent", uuid: "u-2", text: "continue" });
+    expect(users(s).map((u) => [u.uuid, u.pending])).toEqual([["u-1", false], ["u-2", false]]);
+  });
+
+  it("keeps one bubble for this console's own message, whichever comes first", () => {
+    let s = addLocalUserMessage(emptyTranscript(), "hello", "lk1");
+    s = markLocalUserMessage(s, "lk1", { uuid: "u-1" });
+    s = applyEvent(s, { kind: "user_sent", uuid: "u-1", text: "hello" });
+    s = applyEvent(s, { kind: "user_replay", uuid: "u-1" });
+    expect(users(s)).toHaveLength(1);
+    s = addLocalUserMessage(s, "hello", "lk2");
+    s = applyEvent(s, { kind: "user_sent", uuid: "u-2", text: "hello" });
+    s = markLocalUserMessage(s, "lk2", { uuid: "u-2" });
+    s = applyEvent(s, { kind: "user_replay", uuid: "u-2" });
+    expect(users(s).map((u) => [u.uuid, u.pending])).toEqual([["u-1", false], ["u-2", false]]);
+  });
+
+  it("keeps the local bubble when the node rewrote an attachment's marker", () => {
+    let s = addLocalUserMessage(emptyTranscript(), "see [file 1]", "lk1");
+    s = applyEvent(s, { kind: "user_sent", uuid: "u-1", text: "see /tmp/a.txt" });
+    s = markLocalUserMessage(s, "lk1", { uuid: "u-1" });
+    expect(users(s).map((u) => u.text)).toEqual(["see [file 1]"]);
+  });
+
+  it("settles a message that no ack will follow", () => {
+    for (const first of [true, false]) {
+      let s = addLocalUserMessage(emptyTranscript(), "hello", "lk1");
+      if (first) s = markLocalUserMessage(s, "lk1", { uuid: "u-1" });
+      s = applyEvent(s, { kind: "user_sent", uuid: "u-1", text: "hello", taken: true });
+      if (!first) s = markLocalUserMessage(s, "lk1", { uuid: "u-1" });
+      expect(users(s).map((u) => u.pending)).toEqual([false]);
+    }
+  });
+
+  it("shows bus mail that a send carried", () => {
+    const s = applyEvent(emptyTranscript(), { kind: "user_sent", uuid: "u-1", text: "[aspen bus] normal from @a@r\nhi\n[aspen bus end]\n" });
+    expect(s.items.map((i) => i.kind)).toEqual(["bus"]);
+  });
+});
+
 describe("bus traffic", () => {
   const busText =
     "[aspen bus] from @arch (contextua @ gpu-box) · #contextua · thread t-7\nplease review the diff";

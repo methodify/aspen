@@ -367,6 +367,15 @@ impl ManagedSession {
         *self.turn_state.lock().unwrap()
     }
 
+    /// Tell every open chat of a message written into the session.
+    pub fn sent(&self, uuid: &str, text: &str) {
+        let _ = self.events.send(SessionEvent::UserSent {
+            uuid: uuid.to_owned(),
+            text: text.to_owned(),
+            taken: self.harness == Harness::Codex,
+        });
+    }
+
     pub fn mark_busy(&self) {
         *self.turn_state.lock().unwrap() = TurnState::Busy;
         let mut since = self.busy_since.lock().unwrap();
@@ -3102,6 +3111,7 @@ impl Node {
             }
             sess.mark_busy();
             let uuid = sess.handle.send_user_content(content).await?;
+            sess.sent(&uuid, &plain);
             let _ =
                 self.inner
                     .store
@@ -3128,6 +3138,7 @@ impl Node {
         }
         sess.mark_busy();
         let uuid = sess.handle.send_user(text.clone()).await?;
+        sess.sent(&uuid, &text);
         // The record (PROPOSALS-2026-09-H.md §4): mid-turn input the
         // harness consumes without writing a transcript line is completed
         // from here when the transcript is read.

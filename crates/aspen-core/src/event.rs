@@ -47,6 +47,16 @@ pub enum SessionEvent {
         tool_use_id: Option<String>,
         raw: Value,
     },
+    /// The node wrote a user message into the session: the operator's from
+    /// any console, a queued one, or bus mail. Every open chat shows it; the
+    /// one that sent it knows it by its uuid. `taken`: the runtime has it, and
+    /// no `UserReplay` follows (Codex).
+    UserSent {
+        uuid: String,
+        text: String,
+        #[serde(default)]
+        taken: bool,
+    },
     /// A user message we sent was accepted by the runtime (delivery ack).
     UserReplay { uuid: String },
     /// The runtime asked permission for a tool call and hub's policy did not

@@ -232,7 +232,7 @@ frames, exactly the `SessionEvent` shape (tagged by `kind`, snake_case):
 
 ```
 runtime_init | text_delta | assistant_message | tool_use | tool_result
-| user_replay | permission_asked | permission_settled | turn_ended
+| user_sent | user_replay | permission_asked | permission_settled | turn_ended
 | status | stderr | raw | exited
 ```
 
@@ -246,6 +246,9 @@ Key kinds for the console:
 - `permission_asked { request_id, tool_name, input, suggestions }` — render a
   permission card; answer via the REST endpoint. A later
   `permission_settled` for the same `request_id` (any source) closes it.
+- `user_sent { uuid, text, taken }` — the node wrote a user message into the
+  session: from any console, the queue, or the bus. Match your own by `uuid`.
+  `taken`: the runtime has it, and no `user_replay` follows (Codex).
 - `turn_ended { subtype, total_cost_usd (SESSION-CUMULATIVE — label it so),
   duration_ms, result_text }` — the only signal that unblocks the composer.
 - `exited { code }` — the session is gone; offer resume.

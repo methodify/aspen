@@ -110,6 +110,7 @@ async fn attempt(
             sess.name
         )
     })??;
+    sess.sent(&ingest_uuid, &text);
     if !busy {
         // A bus row woke it: the turn is started by the first sender's
         // owner (PROPOSALS-2026-12-I Part 2 §5.2).

@@ -15,6 +15,7 @@ import type {
   ToolUseEvent,
   ToolResultEvent,
   UserReplayEvent,
+  UserSentEvent,
   PermissionAskedEvent,
   PermissionSettledEvent,
   TurnEndedEvent,
@@ -571,7 +572,14 @@ export function markLocalUserMessage(
     busQueued: patch.busQueued ?? bubble.busQueued,
     pending: patch.failed || patch.busQueued ? false : bubble.pending,
   };
-  return { ...state, items };
+  // The node's own word of it came first and didn't match by text (it
+  // rewrites attachments' markers): this bubble is the one to keep.
+  const twin = patch.uuid
+    ? items.findIndex((it, i) => i !== idx && it.kind === "user" && it.localKey === null && it.uuid === patch.uuid)
+    : -1;
+  if (twin < 0) return { ...state, items };
+  items[idx] = { ...(items[idx] as UserBubbleItem), pending: false };
+  return { ...state, items: items.filter((_, i) => i !== twin) };
 }
 
 // ---------------------------------------------------------------------------
@@ -593,6 +601,8 @@ export function applyEvent(state: TranscriptState, ev: SessionEvent): Transcript
       return applyPermissionSettled(state, ev);
     case "turn_ended":
       return applyTurnEnded(state, ev);
+    case "user_sent":
+      return applyUserSent(state, ev);
     case "user_replay":
       return applyUserReplay(state, ev);
     case "raw":
@@ -810,6 +820,35 @@ function pushBusBubble(state: TranscriptState, text: string): TranscriptState {
   if (state.items.some((it) => it.kind === "bus" && it.text === text)) return state;
   const item: BusBubbleItem = { kind: "bus", id: state.nextId, text };
   return { ...state, items: [...state.items, item], nextId: state.nextId + 1 };
+}
+
+/** A message the node wrote. One this console sent is here already: known by
+ *  its uuid, or, when this comes before the POST's answer, by its text. */
+function applyUserSent(state: TranscriptState, ev: UserSentEvent): TranscriptState {
+  const uuid = typeof ev.uuid === "string" ? ev.uuid : "";
+  const text = typeof ev.text === "string" ? ev.text : "";
+  if (!uuid || !text) return state;
+  let st = state;
+  for (const [si, seg] of splitSegments(text).entries()) {
+    if (seg.bus) {
+      st = pushBusBubble(st, seg.text);
+      continue;
+    }
+    if (!seg.text || isTaskNotice(seg.text)) continue;
+    const id = si === 0 ? uuid : `${uuid}#${si}`;
+    const known = st.items.findIndex((it) => it.kind === "user" && it.uuid === id);
+    const own = known >= 0 ? known : st.items.findIndex((it) => it.kind === "user" && it.localKey !== null && it.uuid === null && !it.failed && it.text === seg.text);
+    if (own >= 0) {
+      const items = st.items.slice();
+      const bubble = items[own] as UserBubbleItem;
+      items[own] = { ...bubble, uuid: id, pending: bubble.pending && ev.taken !== true };
+      st = { ...st, items };
+      continue;
+    }
+    const item: UserBubbleItem = { kind: "user", id: st.nextId, text: seg.text, uuid: id, localKey: null, pending: false, failed: false, at: Date.now() };
+    st = { ...st, items: [...st.items, item], nextId: st.nextId + 1 };
+  }
+  return st;
 }
 
 function applyUserReplay(state: TranscriptState, ev: UserReplayEvent): TranscriptState {
