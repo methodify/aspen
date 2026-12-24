@@ -17,7 +17,7 @@ import { openNewProject } from "./newProject";
 import { openNewSession } from "./sessionStart";
 import type { Channel, Repo, Template } from "./api";
 import { useAppData } from "./App";
-import { useBoards } from "./boardStatus";
+import { isLibrary, useBoards } from "./boardStatus";
 import { openFeedback } from "./feedback";
 import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
@@ -41,6 +41,7 @@ const NAV_TARGETS: { label: string; to: string }[] = [
   { label: "History", to: "/history" },
   { label: "Search", to: "/search" },
   { label: "Projects", to: "/projects" },
+  { label: "Library", to: "/library" },
   { label: "Plugins", to: "/plugins" },
   { label: "Plugins · skills", to: "/plugins?tab=skills" },
   { label: "Usage", to: "/usage" },
@@ -468,7 +469,7 @@ export default function Palette() {
     }
 
     // Each project's views (W3): Desk, Brief and Files.
-    for (const b of boards) {
+    for (const b of boards.filter((b) => !isLibrary(b))) {
       for (const [view, q] of [["Desk", ""], ["Brief", "?view=brief"], ["Files", "?view=files"]] as const) {
         const label = `${b.name} · ${view}`;
         const s = Math.max(score(t, label), score(t, `project ${label}`));

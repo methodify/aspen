@@ -677,8 +677,18 @@ pub fn librarian(inner: &Arc<NodeInner>, lib: &Board, first: Option<&str>) -> Op
         .or_else(|| mine.into_iter().next())
 }
 
+/// The librarian of whoever asks. Someone else at this node's console has
+/// none here.
+pub fn theirs(inner: &Arc<NodeInner>, lib: &Board) -> Option<String> {
+    match crate::caller::current() {
+        Some(c) if !c.owner => None,
+        _ => librarian(inner, lib, None),
+    }
+}
+
 /// Tell the librarian, in its conversation, what the person did in the
-/// list. `normal` wakes it when it's idle.
+/// list. `normal` wakes it when it's idle; `ambient` goes with the next
+/// thing it gets, so that twelve accepted drafts aren't twelve turns.
 fn say(inner: &Arc<NodeInner>, lib: &Board, to: Option<&str>, text: &str, urgency: &str) {
     // Someone else at this node's console has no librarian here.
     if crate::caller::current().is_some_and(|c| !c.owner) {
@@ -689,7 +699,26 @@ fn say(inner: &Arc<NodeInner>, lib: &Board, to: Option<&str>, text: &str, urgenc
     };
     let body = format!("[library \u{201c}{}\u{201d}] {text}", lib.name);
     let to = format!("@{a}");
-    if let Err(e) = crate::tools::send_message(inner, "operator", &to, &body, urgency, None, None) {
+    let sent = if urgency == "ambient" {
+        let thread = format!("project:{}", lib.id);
+        inner
+            .store
+            .insert_message(
+                "operator",
+                &a,
+                &to,
+                urgency,
+                &body,
+                Some(&thread),
+                None,
+                None,
+            )
+            .map(|_| inner.tick_delivery(&a))
+            .map_err(|e| e.to_string())
+    } else {
+        crate::tools::send_message(inner, "operator", &to, &body, urgency, None, None).map(|_| ())
+    };
+    if let Err(e) = sent {
         tracing::warn!(library = %lib.id, agent = %a, error = %e, "the librarian wasn't told");
     }
 }
@@ -995,7 +1024,7 @@ pub fn person_note(
             &b,
             asked,
             &format!("I removed {} {}: {}", n.what, n.id, n.text),
-            "notice",
+            "ambient",
         ),
         _ if id.is_none() && n.what == "decision" => say(
             inner,
@@ -1026,13 +1055,13 @@ pub fn person_draft(inner: &Arc<NodeInner>, lib: &str, id: &str, p: DraftPatch) 
     if before.as_deref() != Some(&d.state) {
         let (text, urgency) = match d.state.as_str() {
             "wanted" => (format!("Write up {}.", d.name), "normal"),
-            "accepted" => (format!("I accepted the draft of {}.", d.name), "notice"),
+            "accepted" => (format!("I accepted the draft of {}.", d.name), "ambient"),
             "skipped" => (
                 format!(
                     "The library doesn't want {}. Don't suggest it again.",
                     d.name
                 ),
-                "notice",
+                "ambient",
             ),
             _ => return Ok(d),
         };

@@ -1038,6 +1038,121 @@ export interface StandardChanges {
   /** Some files were too long to show. */
   cut: boolean;
 }
+/** A library, as the list of them shows it (docs/LIBRARIES.md). */
+export interface LibraryInfo {
+  id: string;
+  name: string;
+  about?: string | null;
+  mesh?: string | null;
+  /** Its librarian's address, when it runs on a node of yours. */
+  librarian?: string | null;
+  standards: number;
+  found: number;
+  wanted: number;
+  drafts: number;
+  accepted: number;
+  used_by: number;
+  questions: number;
+}
+export interface StandardFile {
+  path: string;
+  sha: string;
+  size: number;
+  /** Where a copied file came from: `repo@node@commit:path`. */
+  from?: string;
+}
+export interface StandardMark {
+  at: number;
+  by: EditedBy;
+  note?: string;
+}
+export interface StandardVersion {
+  name: string;
+  version: number;
+  title: string;
+  description: string;
+  goes_with?: string[];
+  files: StandardFile[];
+  note?: string;
+  at: number;
+  by: EditedBy;
+  withdrawn?: StandardMark;
+  built?: StandardMark;
+}
+export interface StandardCheck {
+  ok: boolean;
+  reasons?: string[];
+  notes?: string[];
+  parts?: string[];
+  arriving?: boolean;
+  newer?: boolean;
+}
+export type DraftState = "found" | "wanted" | "draft" | "accepted" | "skipped";
+export interface StandardDraft {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  state: DraftState;
+  files: StandardFile[];
+  at: number;
+  edited: number;
+  by: EditedBy;
+  edited_by: EditedBy;
+  check?: StandardCheck;
+  /** Something was decided about it since it was written. */
+  look?: boolean;
+}
+export interface LibraryNote {
+  id: string;
+  what: "question" | "decision" | "fault";
+  text: string;
+  choices?: string[];
+  touches?: string[];
+  /** A fault's project, by id. */
+  project?: string;
+  at: number;
+  by: EditedBy;
+  agent?: string;
+  answer?: { text: string; at: number; by: EditedBy; agent?: string };
+  sent?: string;
+}
+export interface LibrarySource {
+  project: string;
+  name: string;
+  note?: string;
+  at: number;
+  read_at?: number | null;
+  repos: { repo: string; node: string; state: "on" | "off" | "others" }[];
+  unreadable?: string;
+}
+export interface LibraryUse {
+  project: string;
+  project_name: string;
+  name: string;
+  version: number;
+  reviewed?: { version: number; word: "taken" | "later" | "differs"; at: number; until?: number | null } | null;
+}
+export interface LibraryView {
+  library: boolean;
+  standards: { name: string; latest?: StandardVersion | null; versions: StandardVersion[]; look?: boolean }[];
+  drafts: StandardDraft[];
+  uses: LibraryUse[];
+  sources: LibrarySource[];
+  notes: LibraryNote[];
+  librarian?: string | null;
+  /** You may accept, publish, and answer here. */
+  admin?: boolean;
+}
+/** Which text: a draft by its id, or a version of a standard. */
+export type StandardWhich = { draft: string } | { name: string; version: number };
+export interface HarvestAsk {
+  projects: { project: string; note?: string }[];
+  look_for?: string;
+  consult?: boolean;
+  /** Counts only when the library has no librarian yet. */
+  start?: { node?: string; harness?: Harness; model?: string; effort?: string };
+}
 export type MemoryType = "project" | "feedback" | "reference";
 export interface MemoryNote {
   key: string;
@@ -1155,6 +1270,8 @@ export interface BenchEntry {
   slot?: { parent: string; index: number; size: number } | null;
 }
 export interface ProjectSettings {
+  /** `library`: it holds standards (docs/LIBRARIES.md). */
+  kind?: string;
   /** Agents a usage limit stopped mid-work continue at the reset. */
   continue_at_reset?: boolean;
   /** Minutes before a busy agent with no word counts as quiet (default 15). */
@@ -2493,6 +2610,14 @@ function post<T>(path: string, body?: unknown): Promise<T> {
 
 const enc = encodeURIComponent;
 
+const whichQuery = (w: StandardWhich) => ("draft" in w ? `draft=${enc(w.draft)}` : `name=${enc(w.name)}&version=${w.version}`);
+
+/** A library changed here: its page and the rail's badge follow at once. */
+function saidLibraries<T>(r: T): T {
+  window.dispatchEvent(new Event("aspen:libraries"));
+  return r;
+}
+
 /** What the other names on a transcript get when one keeps it. */
 export type OthersGet = "copy" | "fresh" | "merge";
 
@@ -2710,6 +2835,32 @@ export const api = {
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/accept`, opts),
   workDecline: (id: string, wid: string, reason: string) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/decline`, { reason }),
+  libraries: () => request<{ libraries: LibraryInfo[] }>("/api/libraries"),
+  libraryMake: (body: { name: string; about?: string; mesh?: string }) => post<{ id: string }>("/api/libraries", body).then(saidLibraries),
+  library: (id: string) => request<LibraryView>(`/api/boards/${enc(id)}/standards`),
+  libraryText: (id: string, w: StandardWhich) =>
+    request<{ text?: string | null; arriving?: boolean }>(`/api/boards/${enc(id)}/standards/one?${whichQuery(w)}`),
+  libraryFile: (id: string, w: StandardWhich, path: string) => blobAt(`/api/boards/${enc(id)}/standards/file?${whichQuery(w)}&path=${enc(path)}`),
+  /** What a draft's file changed from the one it was copied from. */
+  libraryOrigin: (id: string, draft: string, path: string) =>
+    request<{ from: string; same?: boolean; diff?: string | null; unreadable?: string }>(`/api/boards/${enc(id)}/standards/origin?draft=${enc(draft)}&path=${enc(path)}`),
+  /** What a draft changes in the newest version of its standard. */
+  libraryDraftChanges: (id: string, draft: string) =>
+    request<Pick<StandardChanges, "from" | "files" | "diff" | "cut">>(`/api/boards/${enc(id)}/standards/changes?draft=${enc(draft)}`),
+  libraryDraft: (id: string, draft: string, patch: { state: DraftState }) =>
+    post<unknown>(`/api/boards/${enc(id)}/standards/drafts/${enc(draft)}`, patch).then(saidLibraries),
+  libraryPublish: (id: string, draft: string, note: string) =>
+    post<StandardVersion>(`/api/boards/${enc(id)}/standards/drafts/${enc(draft)}/publish`, { note }).then(saidLibraries),
+  libraryMark: (id: string, body: { name: string; version: number; what: "withdrawn" | "built"; note?: string }) =>
+    post<unknown>(`/api/boards/${enc(id)}/standards/mark`, body).then(saidLibraries),
+  libraryNoteAdd: (id: string, body: { what: "question" | "decision" | "fault"; text: string; touches?: string[] }) =>
+    post<LibraryNote>(`/api/boards/${enc(id)}/standards/notes`, body).then(saidLibraries),
+  libraryNote: (id: string, note: string, patch: { answer?: string; sent?: string; drop?: boolean }) =>
+    post<LibraryNote>(`/api/boards/${enc(id)}/standards/notes/${enc(note)}`, patch).then(saidLibraries),
+  librarySourceDrop: (id: string, project: string) =>
+    request<unknown>(`/api/boards/${enc(id)}/standards/sources`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ project }) }).then(saidLibraries),
+  libraryHarvest: (id: string, ask: HarvestAsk) =>
+    post<{ librarian: string; started: boolean }>(`/api/boards/${enc(id)}/standards/harvest`, ask).then(saidLibraries),
   standardChanges: (id: string, library: string, name: string) =>
     request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
   standardReview: (id: string, body: { library: string; name: string; word: "taken" | "later" | "differs"; note?: string; until?: number }) =>

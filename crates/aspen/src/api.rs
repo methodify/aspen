@@ -4462,13 +4462,17 @@ async fn drop_standard(
 }
 
 /// GET /api/boards/{id}/standards/changes?library=&name=: from the version
-/// a project uses to the newest.
+/// a project uses to the newest. In a library, ?draft=: from its newest
+/// version to the draft.
 async fn standard_changes(
     State(s): S,
     Path(id): Path<String>,
     Query(q): Query<aspen_node::library::Which>,
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
+        if let Some(d) = &q.draft {
+            return aspen_node::standards::draft_changes(n, &id, d);
+        }
         let lib = q.library.as_deref().unwrap_or("");
         aspen_node::standards::changes(n, &id, lib, &q.name)
     })

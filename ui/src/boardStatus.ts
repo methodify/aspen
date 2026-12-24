@@ -139,10 +139,16 @@ export function projectStatus(b: Board): "active" | "paused" | "archived" {
   return b.status === "paused" || b.status === "archived" ? b.status : "active";
 }
 
+/** A library of standards: a project too, with a page of its own. */
+export function isLibrary(b: Board): boolean {
+  return b.settings?.kind === "library";
+}
+
 /** The rail's projects (A-7): active ones the operator keeps there, in
  *  their synced order (then by name); and the hidden ones with someone
  *  waiting on the operator, which are never hidden entirely. */
 export function railProjects(boards: Board[], agents: Agent[], waiting: Set<string>): { shown: Board[]; hiddenWaiting: Board[] } {
+  boards = boards.filter((b) => !isLibrary(b));
   const active = boards.filter((b) => projectStatus(b) === "active");
   const order = (b: Board) => b.rail?.order ?? Number.MAX_SAFE_INTEGER;
   const shown = active

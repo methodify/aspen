@@ -40,6 +40,8 @@ import { activeProfile, addProfile, listProfiles, onProfilesChange, profileName,
 import { peek } from "./peek";
 import { MenuGroup, MenuRow, SessionMenu } from "./sessionBar";
 import { safeDecode } from "./util";
+import { useLibraries } from "./libraries";
+import { LibrariesPage, LibraryPage } from "./pages/LibraryPage";
 import { agentPath, HomeRedirect } from "./agentRoutes";
 import { projectsOf } from "./boardOps";
 
@@ -88,6 +90,7 @@ export function useAppData(): AppData {
 const NAV: { to: string; key: string; label: string; icon: IconName; hint: string; end?: boolean; phone?: boolean; low?: boolean }[] = [
   { to: "/", key: "N", label: "Now", icon: "now", hint: "what needs you, and the agents at work", end: true, phone: true },
   { to: "/projects", key: "B", label: "Projects", icon: "projects", hint: "every project, its desk and its brief", phone: true },
+  { to: "/library", key: "L", label: "Library", icon: "library", hint: "the patterns your projects start from" },
   { to: "/flow", key: "F", label: "Flow", icon: "flow", hint: "the messages between agents, and yours", phone: true },
   { to: "/search", key: "S", label: "Search", icon: "search", hint: "every transcript on the mesh", phone: true },
   { to: "/history", key: "H", label: "History", icon: "history", hint: "every session, by repo" },
@@ -236,6 +239,8 @@ function useShellState() {
 function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: () => void; phone: boolean }) {
   const { inbox } = useAppData();
   const needs = inbox.length;
+  const { libraries } = useLibraries();
+  const asked = libraries.reduce((n, l) => n + l.questions, 0);
   const [moreOpen, setMoreOpen] = useState(false);
   const [pwaTick, setPwaTick] = useState({ needRefresh: pwa.needRefresh });
   useEffect(() => pwa.onChange(() => setPwaTick({ needRefresh: pwa.needRefresh })), []);
@@ -244,6 +249,7 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       <Icon name={n.icon} size={19} />
       <span className="ri-label">{n.label}</span>
       {(n.label === "Now" || n.label === "Flow") && needs > 0 && <span className="pill" title={`${needs} unread for you`}>{needs}</span>}
+      {n.label === "Library" && asked > 0 && <span className="pill" title={`${asked} ${asked === 1 ? "question" : "questions"} for you in your libraries`}>{asked}</span>}
     </NavLink>
   );
   return (
@@ -265,7 +271,7 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       <button type="button" className="ri ri-more" onClick={() => setMoreOpen(true)} title={pwaTick.needRefresh ? "More: a new console is ready" : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
         <Icon name="more" size={19} />
         <span className="ri-label">More</span>
-        {pwaTick.needRefresh && <span className="rail-wait-pip" title="a new console is ready; to reload, open More" />}
+        {(pwaTick.needRefresh || asked > 0) && <span className="rail-wait-pip" title={pwaTick.needRefresh ? "a new console is ready; to reload, open More" : "a library has a question for you: open More, then Library"} />}
       </button>
       <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
       {!phone && (
@@ -917,6 +923,8 @@ export default function App() {
               <Route path="/projects" element={<BoardsPage />} />
               <Route path="/projects/removed" element={<RemovedProjects />} />
               <Route path="/project/:id" element={<BoardPage />} />
+              <Route path="/library" element={<LibrariesPage />} />
+              <Route path="/library/:id" element={<LibraryPage />} />
               <Route path="/plugins" element={<Plugins />} />
               <Route path="/usage" element={<Usage />} />
               <Route path="/attach" element={<Attach />} />
@@ -932,7 +940,6 @@ export default function App() {
               <Route path="/conversations" element={<Navigate to="/flow" replace />} />
               <Route path="/conversations/:channel" element={<FlowRedirect />} />
               <Route path="/map" element={<Navigate to="/mesh" replace />} />
-              <Route path="/library" element={<Navigate to="/mesh?view=list" replace />} />
               <Route path="*" element={<NoPage />} />
             </Routes>
         </Shell>

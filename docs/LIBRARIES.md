@@ -7,8 +7,32 @@ keeps libraries and the record of who uses what. The code is
 for how a library's agents read the projects they harvest, and `librarian.rs` for the
 tools they write with.
 
-The console has no page for libraries yet. Until it does, you make and publish
-standards through the API.
+In the console, libraries are under **Library** in the main menu.
+
+## The page
+
+**Library** lists yours, each with the questions that wait for you and the drafts to review.
+The menu's badge counts the questions. When you open a library, you see the conversation with
+its librarian beside its patterns, or one of the two. On a phone it's one at a time.
+
+- **Needs your call:** the librarian's questions. Pick an answer, write your own, or select
+  **Discuss** to take the question to the conversation.
+- **A pattern:** its text and its files. When the library already published it, the first thing
+  you see is what the draft changes. For a file copied from a project, you see what changed
+  from the original, and the whole file when you ask for it.
+- **Write it up** and **Not this** answer something that the librarian found. **Accept** says
+  that a draft can be published. **Ask for a change** starts a message about it.
+- **Publish** takes everything you accepted, with one note. Before you confirm, it names the
+  projects that get a work item.
+- **Learns from** lists the projects that the library reads, with their repositories and
+  machines. **Used by** lists the projects that use its patterns, and what each one said about
+  the newest version.
+- **Seen in your projects:** faults that the librarian noticed. You send one to its project as
+  a work request, or dismiss it.
+- **Harvest** and **New library** are dialogs. The first harvest asks where the librarian runs.
+
+Libraries aren't in the list of projects. To see who is on one, change its settings, or delete
+it, open the page's **⋯** menu, and then select **People and settings**.
 
 ## A library is a project
 
@@ -208,7 +232,7 @@ every holder fetches them, also with no agent there.
 |---|---|
 | `GET /api/libraries` | The libraries you can read, with counts |
 | `POST /api/libraries` `{ name, about?, mesh? }` | Makes one |
-| `GET /api/boards/{id}/standards` | A library's standards, drafts, uses, and sources with their repositories, and notes, or the standards a project uses |
+| `GET /api/boards/{id}/standards` | A library's standards, drafts, uses, sources with their repositories, notes, and the address of your librarian, or the standards a project uses |
 | `GET /api/boards/{id}/standards/one` | One, with its text: `?name=&version=`, `?draft=`, or on a project `?library=&name=` |
 | `GET /api/boards/{id}/standards/file` | One of its files: the same, with `&path=` |
 | `POST /api/boards/{id}/standards/import` `{ path }` | Reads folders on the node into drafts: a standard, or a folder of them |
@@ -218,6 +242,7 @@ every holder fetches them, also with no agent there.
 | `POST /api/boards/{id}/standards/mark` `{ name, version, what, note }` | `what` is `withdrawn` or `built` |
 | `POST`, `DELETE /api/boards/{project}/standards/use` `{ library, name, version? }` | Starts or stops using one |
 | `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |
+| `GET /api/boards/{id}/standards/changes?draft=` | What a draft changes in the library's newest version |
 | `POST /api/boards/{project}/standards/review` `{ library, name, word, note?, until? }` | Answers about the newest version |
 | `POST`, `DELETE /api/boards/{id}/standards/sources` `{ project, note? }` | Adds a source, changes its note, or removes it |
 | `POST /api/boards/{id}/standards/harvest` `{ projects: [{ project, note? }], look_for?, consult?, start?: { node?, harness?, model?, effort? } }` | Harvests projects. `start` counts only when the library has no librarian yet |

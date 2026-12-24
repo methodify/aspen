@@ -1,0 +1,175 @@
+// What the Library page shows (docs/LIBRARIES.md), worked out from a
+// library's records: its patterns in one list, and what waits for you.
+import { useCallback, useEffect } from "react";
+import { api, type Agent, type Board, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type StandardDraft, type StandardVersion } from "./api";
+import { panesOf } from "./boardOps";
+import { projectStatus, isLibrary } from "./boardStatus";
+import { findAgent } from "./agentAddr";
+import { usePoll } from "./hooks";
+
+export type PatternState = "draft" | "accepted" | "wanted" | "found" | "published" | "withdrawn" | "skipped";
+
+/** One row of the list: a draft, a published standard, or both. */
+export interface Pattern {
+  /** The draft's id, or the standard's name. */
+  key: string;
+  name: string;
+  title: string;
+  description: string;
+  state: PatternState;
+  draft?: StandardDraft;
+  /** The newest version that isn't withdrawn. */
+  latest?: StandardVersion;
+  versions: StandardVersion[];
+  look: boolean;
+}
+
+/** What waits for you comes first. */
+const ORDER: PatternState[] = ["draft", "accepted", "wanted", "found", "published", "withdrawn", "skipped"];
+
+/** A name as a title, for a pattern that has none yet. */
+export function titleOf(title: string | undefined, name: string): string {
+  if (title?.trim()) return title.trim();
+  const words = name.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function patternsOf(v: Pick<LibraryView, "standards" | "drafts">): Pattern[] {
+  const byName = new Map(v.standards.map((s) => [s.name, s] as const));
+  const drafted = new Set<string>();
+  const out: Pattern[] = v.drafts.map((d) => {
+    const s = byName.get(d.name);
+    drafted.add(d.name);
+    return {
+      key: d.id,
+      name: d.name,
+      title: titleOf(d.title || s?.latest?.title, d.name),
+      description: d.description || s?.latest?.description || "",
+      state: d.state,
+      draft: d,
+      latest: s?.latest ?? undefined,
+      versions: s?.versions ?? [],
+      look: !!d.look,
+    };
+  });
+  for (const s of v.standards) {
+    if (drafted.has(s.name)) continue;
+    const from = s.latest ?? s.versions[0];
+    out.push({
+      key: s.name,
+      name: s.name,
+      title: titleOf(from?.title, s.name),
+      description: from?.description ?? "",
+      state: s.latest ? "published" : "withdrawn",
+      latest: s.latest ?? undefined,
+      versions: s.versions,
+      look: !!s.look,
+    });
+  }
+  return out.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.title.localeCompare(b.title));
+}
+
+export type PatternFilter = "all" | "review" | "found" | "skipped";
+
+export function inFilter(p: Pattern, f: PatternFilter): boolean {
+  if (f === "review") return p.state === "draft";
+  if (f === "found") return p.state === "found";
+  if (f === "skipped") return p.state === "skipped";
+  return p.state !== "skipped";
+}
+
+/** The word on a pattern's row. */
+export function stateWord(p: Pattern): string {
+  const n = p.latest?.version;
+  switch (p.state) {
+    case "found":
+      return "found";
+    case "wanted":
+      return "to be written";
+    case "draft":
+      return n ? "change to review" : "draft to review";
+    case "accepted":
+      return "accepted";
+    case "skipped":
+      return "not wanted";
+    case "withdrawn":
+      return "withdrawn";
+    case "published":
+      return `version ${n}`;
+  }
+}
+
+export const openQuestions = (notes: LibraryNote[]) => notes.filter((n) => n.what === "question" && !n.answer).sort((a, b) => a.at - b.at);
+export const openFaults = (notes: LibraryNote[]) => notes.filter((n) => n.what === "fault" && !n.sent).sort((a, b) => a.at - b.at);
+/** What was decided about a pattern, newest first. */
+export const decisionsOn = (notes: LibraryNote[], name: string) =>
+  notes.filter((n) => (n.what === "decision" || (n.what === "question" && n.answer)) && (n.touches ?? []).includes(name)).sort((a, b) => b.at - a.at);
+
+/** What publishing does: each draft with the version it becomes, and the
+ *  projects that get a work item, because they use a pattern that changes. */
+export function publishPlan(patterns: Pattern[], uses: LibraryUse[]) {
+  const items = patterns
+    .filter((p) => p.state === "accepted" && p.draft)
+    .map((p) => ({ pattern: p, from: p.versions.reduce((n, v) => Math.max(n, v.version), 0) }));
+  const changing = new Set(items.filter((i) => i.from > 0).map((i) => i.pattern.name));
+  const told = new Map<string, string>();
+  for (const u of uses) if (changing.has(u.name)) told.set(u.project, u.project_name || u.project);
+  return { items, told: [...told.values()].sort((a, b) => a.localeCompare(b)) };
+}
+
+/** The projects that use the library, with what each uses. */
+export function usersOf(uses: LibraryUse[]): { project: string; name: string; uses: LibraryUse[] }[] {
+  const m = new Map<string, { project: string; name: string; uses: LibraryUse[] }>();
+  for (const u of uses) {
+    const e = m.get(u.project) ?? { project: u.project, name: u.project_name || u.project, uses: [] };
+    e.uses.push(u);
+    m.set(u.project, e);
+  }
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The projects a library can learn from: those of its mesh that aren't
+ *  libraries, with the machines their agents are on. */
+export function harvestable(boards: Board[], agents: Agent[], mesh: string | null | undefined, here: string | undefined): { id: string; name: string; nodes: string[] }[] {
+  return boards
+    .filter((b) => !b.deleted && !b.query && !isLibrary(b) && (!mesh || !b.mesh || b.mesh === mesh))
+    .sort((a, b) => Number(projectStatus(a) !== "active") - Number(projectStatus(b) !== "active") || a.name.localeCompare(b.name))
+    .map((b) => {
+      const refs = [...panesOf(b.layout).flatMap((p) => (p.kind === "session" && p.agent ? [p.agent] : [])), ...(b.bench ?? []).map((e) => e.agent)];
+      const nodes = refs.map((r) => {
+        const a = findAgent(agents, r);
+        return a ? (a.remote ? a.node : (here ?? a.node)) : r.split("@")[2];
+      });
+      return { id: b.id, name: b.name, nodes: [...new Set(nodes.filter((n): n is string => !!n))].sort() };
+    });
+}
+
+/** SKILL.md without its header, which the page shows as the title. */
+export function bodyOf(text: string): string {
+  const m = /^---\r?\n[\s\S]*?\r?\n---\r?\n?/.exec(text);
+  return (m ? text.slice(m[0].length) : text).replace(/^\s*# .*\r?\n/, "").trim();
+}
+
+/** `repo@node@commit:path` in words; null when it's written another way. */
+export function originOf(from: string): { repo: string; node: string; commit: string; path: string; uncommitted: boolean } | null {
+  const m = /^([^@]+)@([^@]+)@([0-9a-f]+)(\+?):(.+)$/.exec(from);
+  return m ? { repo: m[1], node: m[2], commit: m[3].slice(0, 7), path: m[5], uncommitted: m[4] === "+" } : null;
+}
+
+/** The libraries you can read, again when one changes here. */
+export function useLibraries(): { libraries: LibraryInfo[]; loaded: boolean; error: string | null; refresh: () => void } {
+  const { data, error, refresh } = usePoll(
+    useCallback(() => api.libraries(), []),
+    30_000,
+  );
+  useOnLibraries(refresh);
+  return { libraries: data?.libraries ?? [], loaded: !!data, error, refresh: () => void refresh() };
+}
+
+export function useOnLibraries(refresh: () => unknown) {
+  useEffect(() => {
+    const on = () => void refresh();
+    window.addEventListener("aspen:libraries", on);
+    return () => window.removeEventListener("aspen:libraries", on);
+  }, [refresh]);
+}

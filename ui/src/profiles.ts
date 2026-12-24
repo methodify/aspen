@@ -207,7 +207,7 @@ export function addProfile(): void {
 /** Routes that mean the same thing in every mesh; anything else (a
  *  session, a board, a view) names something in one mesh and is dropped
  *  on switch. */
-const KEEP_ROUTES = new Set(["/", "/flow", "/mesh", "/history", "/search", "/boards", "/plugins", "/usage", "/attach"]);
+const KEEP_ROUTES = new Set(["/", "/flow", "/mesh", "/history", "/search", "/boards", "/library", "/plugins", "/usage", "/attach"]);
 
 function currentRoute(): string {
   // Hosted routes live in the hash (main.tsx).

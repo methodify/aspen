@@ -633,13 +633,14 @@ pub fn list(inner: &Arc<NodeInner>) -> Vec<Value> {
         .filter(|b| crate::authz::may_read_project(inner, &b.id))
         .map(|b| {
             let rows = shown(inner, &b.id);
+            let librarian = crate::librarian::theirs(inner, &b);
             let drafts = |st: &str| {
                 rows.iter()
                     .filter(|r| matches!(r, Row::Draft(d) if !d.deleted && d.state == st))
                     .count()
             };
             json!({
-                "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh,
+                "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh, "librarian": librarian,
                 "standards": versions(&rows).len(),
                 "found": drafts("found"), "wanted": drafts("wanted"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
                 "used_by": used_by(inner, &b.id).len(),
@@ -764,6 +765,8 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
         return Ok(json!({
             "library": true, "standards": standards, "drafts": drafts, "uses": uses,
             "sources": crate::sources::shown(inner, &rows), "notes": notes,
+            "librarian": crate::librarian::theirs(inner, &b),
+            "admin": may(inner, project, Cap::ProjectAdmin).is_ok(),
         }));
     }
     let uses: Vec<Value> = rows
@@ -1942,6 +1945,9 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
+        let c = crate::standards::draft_changes(n, &lib, &d).unwrap();
+        assert_eq!((&c["from"], &c["cut"]), (&json!(1), &json!(false)));
+        assert!(c["diff"].as_str().unwrap().contains("+++ SKILL.md"), "{c}");
         let v2 = publish(n, &lib, &d, "why it changed").unwrap();
         assert_eq!(v2.version, 2);
         let o = overview(n, app).unwrap();
@@ -1954,6 +1960,7 @@ mod tests {
         // The library sees the word and never the note.
         let l = overview(n, &lib).unwrap();
         assert_eq!(l["uses"][0]["reviewed"]["word"], "differs");
+        assert_eq!((&l["admin"], &l["librarian"]), (&json!(true), &json!(null)));
         assert!(!l.to_string().contains("ours is public"));
         let u = review(n, app, &lib, "sign-in", "taken", "", None).unwrap();
         assert_eq!((u.version, u.reviewed.unwrap().word.as_str()), (2, "taken"));

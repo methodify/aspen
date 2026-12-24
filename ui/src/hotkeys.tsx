@@ -47,6 +47,7 @@ export function scopeForPath(pathname: string): string {
   if (pathname.startsWith("/flow")) return "flow";
   if (pathname.startsWith("/session/") || /^\/project\/[^/]+\/agent\//.test(pathname)) return "session";
   if (pathname.startsWith("/board") || pathname.startsWith("/project/")) return "board";
+  if (pathname.startsWith("/library")) return "library";
   if (pathname.startsWith("/plugins")) return "plugins";
   if (pathname.startsWith("/usage")) return "usage";
   if (pathname.startsWith("/mesh")) return "mesh";
@@ -62,6 +63,7 @@ const SCOPE_LABELS: Record<string, string> = {
   mesh: "Mesh",
   history: "History",
   board: "Project",
+  library: "Library",
   plugins: "Plugins",
   usage: "Usage",
 };
@@ -231,6 +233,7 @@ export function GlobalHotkeys() {
     { key: "m", description: "go to Mesh", handler: () => nav("/mesh") },
     { key: "h", description: "go to History", handler: () => nav("/history") },
     { key: "b", description: "go to Projects", handler: () => nav("/boards") },
+    { key: "l", description: "go to Library", handler: () => nav("/library") },
     { key: "p", description: "go to Plugins", handler: () => nav("/plugins") },
     { key: "u", description: "go to Usage", handler: () => nav("/usage") },
     { key: "s", description: "go to Search", handler: () => nav("/search") },

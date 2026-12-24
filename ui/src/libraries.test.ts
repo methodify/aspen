@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, StandardDraft, StandardVersion } from "./api";
+import { bodyOf, decisionsOn, harvestable, inFilter, openFaults, openQuestions, originOf, patternsOf, publishPlan, stateWord, titleOf, usersOf } from "./libraries";
+
+const by = { person: "p", name: "Ana", node: "n" };
+const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
+const draft = (id: string, name: string, state: StandardDraft["state"], extra: Partial<StandardDraft> = {}): StandardDraft => ({ id, name, title: "", description: "", state, files: [], at: 1, edited: 1, by, edited_by: by, ...extra });
+const view = (standards: LibraryView["standards"], drafts: StandardDraft[]) => patternsOf({ standards, drafts });
+
+describe("a library's patterns", () => {
+  const v1 = version("sign-in", 1, { title: "Sign-in" });
+  it("shows a standard and its draft as one row, what waits for you first", () => {
+    const l = view(
+      [
+        { name: "sign-in", latest: v1, versions: [v1] },
+        { name: "jobs", latest: version("jobs", 2), versions: [version("jobs", 2)] },
+      ],
+      [draft("a", "zeta", "found"), draft("b", "sign-in", "draft"), draft("c", "old", "skipped")],
+    );
+    expect(l.map((p) => [p.key, stateWord(p)])).toEqual([
+      ["b", "change to review"],
+      ["a", "found"],
+      ["jobs", "version 2"],
+      ["c", "not wanted"],
+    ]);
+    expect(l[0].title).toBe("Sign-in");
+    expect(l.filter((p) => inFilter(p, "all")).map((p) => p.key)).toEqual(["b", "a", "jobs"]);
+  });
+  it("says when every version is withdrawn", () => {
+    const w = version("x", 1, { withdrawn: { at: 2, by } });
+    expect(view([{ name: "x", latest: null, versions: [w] }], [])[0].state).toBe("withdrawn");
+  });
+  it("names a pattern from its name when it has no title", () => {
+    expect([titleOf("", "app-port"), titleOf(" App ", "x")]).toEqual(["App port", "App"]);
+  });
+});
+
+describe("publishing", () => {
+  const use = (project: string, name: string): LibraryUse => ({ project, project_name: project.toUpperCase(), name, version: 1 });
+  it("counts from the newest version, also a withdrawn one, and names who is told", () => {
+    const vs = [version("sign-in", 2, { withdrawn: { at: 3, by } }), version("sign-in", 1)];
+    const l = view([{ name: "sign-in", latest: vs[1], versions: vs }], [draft("a", "sign-in", "accepted"), draft("b", "new-one", "accepted"), draft("c", "jobs", "draft")]);
+    const p = publishPlan(l, [use("app", "sign-in"), use("web", "jobs"), use("app", "new-one")]);
+    expect(p.items.map((i) => [i.pattern.name, i.from])).toEqual([
+      ["new-one", 0],
+      ["sign-in", 2],
+    ]);
+    expect(p.told).toEqual(["APP"]);
+  });
+  it("lists each project once, with all it uses", () => {
+    expect(usersOf([use("web", "a"), use("app", "a"), use("web", "b")]).map((u) => [u.name, u.uses.length])).toEqual([
+      ["APP", 1],
+      ["WEB", 2],
+    ]);
+  });
+});
+
+describe("a library's notes", () => {
+  const note = (id: string, what: LibraryNote["what"], extra: Partial<LibraryNote> = {}): LibraryNote => ({ id, what, text: id, at: 1, by, ...extra });
+  const answer = { text: "yes", at: 2, by };
+  it("keeps an answered question as a decision", () => {
+    const l = [note("q1", "question", { touches: ["a"] }), note("q2", "question", { touches: ["a"], answer }), note("d", "decision", { touches: ["b"] })];
+    expect(openQuestions(l).map((n) => n.id)).toEqual(["q1"]);
+    expect(decisionsOn(l, "a").map((n) => n.id)).toEqual(["q2"]);
+  });
+  it("leaves out a fault that was sent", () => {
+    expect(openFaults([note("f1", "fault", { sent: "w-1" }), note("f2", "fault")]).map((n) => n.id)).toEqual(["f2"]);
+  });
+});
+
+describe("reading a pattern", () => {
+  it("leaves out the header and the title, which the page shows", () => {
+    expect(bodyOf("---\nname: a\n---\n\n# A\n\n## How\n\nSo.\n\n---\nmore")).toBe("## How\n\nSo.\n\n---\nmore");
+    expect(bodyOf("no header")).toBe("no header");
+  });
+  it("reads where a file came from", () => {
+    expect(originOf("repo@j3@acbc4823b420+:deploy/app.yml")).toEqual({ repo: "repo", node: "j3", commit: "acbc482", path: "deploy/app.yml", uncommitted: true });
+    expect(originOf("by hand")).toBeNull();
+  });
+});
+
+describe("what can be harvested", () => {
+  const b = (id: string, extra: Partial<Board> = {}): Board => ({ id, name: id, updated_at: 0, layout: { kind: "session", id: "p", agent: `a@${id}@far` } as unknown as Board["layout"], ...extra });
+  it("offers this mesh's projects and no library, and finds their machines", () => {
+    const agents = [{ name: "a@app@far", remote: true, node: "far" }] as unknown as Agent[];
+    const l = harvestable([b("old", { status: "archived" }), b("app", { mesh: "m" }), b("lib", { settings: { kind: "library" } }), b("other", { mesh: "x" })], agents, "m", "here");
+    expect(l.map((p) => [p.id, p.nodes])).toEqual([
+      ["app", ["far"]],
+      ["old", ["far"]],
+    ]);
+  });
+});

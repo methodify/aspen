@@ -13,7 +13,7 @@ import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
 import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components";
 import { scoped } from "../profiles";
-import { boardStatus, describeStatus, matchQuery, projectStatus, useBoards, type DynamicQuery } from "../boardStatus";
+import { boardStatus, describeStatus, isLibrary, matchQuery, projectStatus, useBoards, type DynamicQuery } from "../boardStatus";
 import { BriefView, SearchView, type TeamMember } from "./projectViews";
 import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
@@ -1079,6 +1079,7 @@ export default function BoardPage() {
             </button>
           )}
           <BoardMeter bars={st.bars} label={describeStatus(st)} />
+          {isLibrary(board) && <Link className="btn ghost sm" to={`/library/${encodeURIComponent(board.id)}`} title="Its patterns and its conversation. Here you see its people and settings.">open the library</Link>}
           {dynamic && <span className="chip mono" title={JSON.stringify(board.query)}>dynamic · {panes.length}</span>}
           {pstatus !== "active" && <span className={`chip mono project-status ${pstatus}`} title={pstatus === "paused" ? "Paused: hidden from the column, and its agents get no project updates until you resume it. The agents keep running and stay on the team." : "Archived: closed and read-only. Its agents are no longer a team. The agents keep running. To reopen it, resume the project."}>{pstatus}</span>}
         </span>
@@ -1830,7 +1831,8 @@ export function BoardsPage() {
 
   async function load() {
     try {
-      setBoards(await api.boards());
+      // A library has a page of its own (LibraryPage.tsx).
+      setBoards((await api.boards()).filter((b) => !isLibrary(b)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "failed");
     }

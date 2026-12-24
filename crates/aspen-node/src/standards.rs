@@ -159,22 +159,14 @@ fn changed(a: &[FileRef], b: &[FileRef]) -> Vec<Changed> {
         .collect()
 }
 
-/// The difference between a project's copy of a standard and the newest
-/// version, from the library.
-pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> Result<Value> {
-    let u = uses(inner, project)
-        .into_iter()
-        .find(|u| u.library == lib && u.name == name)
-        .ok_or_else(|| anyhow!("no standard {name:?} is used here from that library"))?;
-    if !holds(inner, lib) || !crate::authz::may_read_project(inner, lib) {
-        bail!(
-            "the library \u{201c}{}\u{201d} isn't on this node, or you can't read it",
-            u.library_name
-        );
-    }
-    let n =
-        newer(inner, &u).ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
-    let files = changed(&u.files, &n.files);
+/// The files that aren't the same in two folders, and their difference; the
+/// last one says that some were too long to show.
+fn compare(
+    inner: &NodeInner,
+    (from, a): (&str, &[FileRef]),
+    (to, b): (&str, &[FileRef]),
+) -> Result<(Vec<Changed>, String, bool)> {
+    let files = changed(a, b);
     let read = |project: &str, files: &[FileRef], path: &str| -> Result<Option<Vec<u8>>> {
         if !files.iter().any(|f| f.path == path) {
             return Ok(None);
@@ -184,11 +176,11 @@ pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> 
     let mut diff = String::new();
     let mut cut = false;
     for c in &files {
-        let old = read(project, &u.files, &c.path)?.unwrap_or_default();
-        let new = read(lib, &n.files, &c.path)?.unwrap_or_default();
+        let old = read(from, a, &c.path)?.unwrap_or_default();
+        let new = read(to, b, &c.path)?.unwrap_or_default();
         let part = match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
-            (Ok(a), Ok(b)) if !a.contains('\0') && !b.contains('\0') => {
-                let p = diffy::create_patch(a, b).to_string();
+            (Ok(x), Ok(y)) if !x.contains('\0') && !y.contains('\0') => {
+                let p = diffy::create_patch(x, y).to_string();
                 // Its two header lines name nothing; ours say which file.
                 let body: Vec<&str> = p.lines().skip(2).collect();
                 format!(
@@ -215,6 +207,40 @@ pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> 
             diff.push_str(&part);
         }
     }
+    Ok((files, diff, cut))
+}
+
+/// What a library's draft changes in the newest version of its standard.
+pub fn draft_changes(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<Value> {
+    let d = library::shown(inner, lib)
+        .into_iter()
+        .find_map(|r| match r {
+            Row::Draft(d) if d.id == id => Some(d),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow!("no draft {id:?} here"))?;
+    let v = library::newest(inner, lib, &d.name)
+        .ok_or_else(|| anyhow!("the library has no published version of {}", d.name))?;
+    let (files, diff, cut) = compare(inner, (lib, &v.files), (lib, &d.files))?;
+    Ok(json!({ "from": v.version, "files": files, "diff": diff, "cut": cut }))
+}
+
+/// The difference between a project's copy of a standard and the newest
+/// version, from the library.
+pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> Result<Value> {
+    let u = uses(inner, project)
+        .into_iter()
+        .find(|u| u.library == lib && u.name == name)
+        .ok_or_else(|| anyhow!("no standard {name:?} is used here from that library"))?;
+    if !holds(inner, lib) || !crate::authz::may_read_project(inner, lib) {
+        bail!(
+            "the library \u{201c}{}\u{201d} isn't on this node, or you can't read it",
+            u.library_name
+        );
+    }
+    let n =
+        newer(inner, &u).ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
+    let (files, diff, cut) = compare(inner, (project, &u.files), (lib, &n.files))?;
     Ok(json!({
         "name": u.name, "title": n.title, "library": lib, "library_name": u.library_name,
         "from": u.version, "to": n.version, "notes": notes(inner, &u, &n),
