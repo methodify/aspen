@@ -305,6 +305,13 @@ pub fn split_args(defaults: &str, session: Option<&str>) -> Result<Vec<String>> 
     Ok(out)
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct PluginSettings {
+    /// Minutes between marketplace syncs (default 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_minutes: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,11 +349,4 @@ mod tests {
         p.mode = Some("yolo".into());
         assert!(p.validate().is_err());
     }
-}
-
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-pub struct PluginSettings {
-    /// Minutes between marketplace syncs (default 60).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sync_minutes: Option<u64>,
 }
