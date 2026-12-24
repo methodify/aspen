@@ -1,0 +1,2 @@
+# Built into the program as it is on disk, so it must not get CRLF on Windows.
+crates/aspen-node/src/librarian.md text eol=lf
