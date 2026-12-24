@@ -331,6 +331,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "glance"
         | "consult"
         | "set_consults"
+        | "set_side_tools"
         | "take"
         | "mcp_reconnect"
         | "mcp_toggle"
@@ -4104,6 +4105,11 @@ async fn serve_api_req(
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
+        "set_side_tools" => {
+            let list: Vec<String> =
+                serde_json::from_value(body.get("allow").cloned().unwrap_or(json!([])))?;
+            crate::consult::set_side_tools(&node.inner, agent, &list)
+        }
         "set_consults" => {
             let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
             crate::consult::allow(&node.inner, agent, on)

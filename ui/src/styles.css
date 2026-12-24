@@ -1102,3 +1102,8 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .org-terms li { margin: 2px 0; }
 .org-terms p { margin: 6px 0; max-width: 72ch; }
 .org-fleet-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* The tools a side copy may use, in the agent's mcp menu (CONSULT.md). */
+.side-tools { padding: 0 10px 6px; }
+.side-tools label { display: block; padding: 3px 0; overflow-wrap: anywhere; }
+.side-tools p { margin: 4px 0; }

@@ -291,6 +291,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/mcp", NW),
     ("POST", "/agents/{name}/recap", AM),
     ("POST", "/agents/{name}/consults", NW),
+    ("PUT", "/agents/{name}/side-tools", NW),
     ("POST", "/agents/{name}/glance", AM),
     ("POST", "/agents/{name}/take", AW),
     ("GET", "/search", NR),
@@ -558,7 +559,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
         | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen"
-        | "consult" | "set_consults" | "runtime_again" | "runtime_dismiss" => NW,
+        | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" => UR,
         "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"
         | "runtime_update" => UW,

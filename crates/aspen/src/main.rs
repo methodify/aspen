@@ -797,6 +797,8 @@ async fn cli_main() -> Result<()> {
             // Before anything in the folder is touched: another node may run
             // on it, with its agents.
             let one_node = onenode::hold(&cli.data_dir)?;
+            // Files that side copies of a node that stopped suddenly left.
+            aspen_node::sidecopy::clean(&cli.data_dir);
             // In an organization's workspace, the container's environment
             // carries a one-time token: enroll with it before the node opens
             // (w-354a). A node that already belongs leaves it unused.

@@ -4867,9 +4867,19 @@ impl Node {
             sess.mcp.lock().unwrap().clone()
         };
         let caps = sess.handle.capabilities();
+        let side_servers = match sess.harness {
+            Harness::Claude => {
+                let extra = self.agent_row(name)?.extra_args;
+                crate::sidecopy::usable(&sess.repo, extra.as_deref())
+            }
+            _ => Vec::new(),
+        };
         Ok(serde_json::json!({
             "servers": servers,
             "refreshed_at": *sess.mcp_refreshed_at.lock().unwrap(),
+            // What its side copies may use (sidecopy.rs).
+            "side_tools": self.inner.store.agent_side_tools(name),
+            "side_servers": side_servers,
             "can": { "status": caps.mcp_status, "reconnect": caps.mcp_reconnect, "toggle": caps.mcp_toggle, "auth": caps.mcp_auth, "add": caps.mcp_add },
         }))
     }

@@ -1,0 +1,720 @@
+//! Side copies: a fork of an agent's transcript that is saved nowhere and
+//! answers over several turns (w-2cbe). The agent can be working, idle, or
+//! stopped, and nothing of it changes.
+//!
+//! This is the mechanism only. Who may open one, what it's told, and what is
+//! kept of the answers belong to the feature that uses it, such as
+//! `consult.rs`. A feature says in [`Spec`] what a copy may use beyond
+//! reading files, and gives its copies a `purpose`, so that one feature's
+//! ids mean nothing to another.
+//!
+//! What a copy can always do is read: files in the agent's repository, and
+//! the transcripts of that repository's sessions, so it can look up what a
+//! compaction left out. It has no shell, no writes, and no bus. Files that
+//! usually hold secrets are refused ([`SECRET`]). MCP tools are refused
+//! unless `Spec::allow` names them.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, bail, Result};
+use aspen_core::Harness;
+use serde_json::{json, Map, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::Mutex;
+
+use crate::node::NodeInner;
+
+/// How long a copy waits for the next question.
+pub const IDLE: Duration = Duration::from_secs(15 * 60);
+/// How long one answer may take.
+pub const ANSWER: Duration = Duration::from_secs(5 * 60);
+/// The most copies open on a node, whatever they're for.
+const MOST: usize = 6;
+
+/// Files a copy may not read or find by search, even in the repository.
+const SECRET: &[&str] = &[
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "id_rsa*",
+    "id_ed25519*",
+    "id_ecdsa*",
+    ".netrc",
+    ".npmrc",
+    ".pgpass",
+    ".git-credentials",
+    "credentials.json",
+];
+
+/// What a feature opens a copy with.
+pub struct Spec<'a> {
+    /// The feature: `consult`.
+    pub purpose: &'static str,
+    /// Who may go on with it, as the feature names them.
+    pub owner: &'a str,
+    /// The MCP tools it may use: `server` for all of a server's, or
+    /// `server/tool` for one. Empty for none.
+    pub allow: &'a [String],
+}
+
+/// An agent a copy can be made of: what is known before one is opened.
+pub struct Source {
+    pub agent: String,
+    repo: PathBuf,
+    session: String,
+    pub transcript: PathBuf,
+    /// The context it holds, in tokens: about what the first question reads.
+    pub tokens: Option<u64>,
+    model: Option<String>,
+    extra_args: Vec<String>,
+}
+
+/// One answer, and what it used.
+pub struct Answer {
+    pub text: String,
+    pub asked: u32,
+    pub tokens_new: u64,
+    pub tokens_cached: u64,
+    pub tokens_out: u64,
+}
+
+pub struct Side {
+    pub agent: String,
+    purpose: &'static str,
+    owner: String,
+    child: tokio::process::Child,
+    out: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    err: Arc<std::sync::Mutex<String>>,
+    used: Instant,
+    asked: u32,
+    /// The MCP servers it was started with. The file can hold their
+    /// credentials, so it goes with the copy.
+    servers: Option<PathBuf>,
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+        if let Some(p) = self.servers.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+type Sides = Mutex<HashMap<String, Arc<Mutex<Side>>>>;
+fn sides() -> &'static Sides {
+    static S: OnceLock<Sides> = OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Look up an agent on this node to copy.
+pub async fn source(inner: &Arc<NodeInner>, agent: &str) -> Result<Source> {
+    let row = inner
+        .store
+        .agents()?
+        .into_iter()
+        .find(|a| a.name == agent)
+        .ok_or_else(|| anyhow!("no agent named @{agent} on {}", inner.node_name()))?;
+    if let Some(to) = &row.moved_to {
+        bail!("@{agent} moved to {to}; ask it there");
+    }
+    if row.harness != Harness::Claude {
+        bail!(
+            "@{agent} runs on {}; only Claude agents can be asked through a side copy",
+            row.harness.as_str()
+        );
+    }
+    let session = row
+        .session_id
+        .clone()
+        .filter(|_| !row.fork_pending)
+        .ok_or_else(|| anyhow!("@{agent} has no conversation yet"))?;
+    let transcript = aspen_claude::transcript::transcript_path(&row.repo, &session);
+    if !transcript.exists() {
+        bail!(
+            "@{agent}'s conversation isn't on {}'s disk",
+            inner.node_name()
+        );
+    }
+    let t = transcript.clone();
+    let (tokens, model) = tokio::task::spawn_blocking(move || last_usage(&t)).await?;
+    Ok(Source {
+        agent: agent.to_owned(),
+        extra_args: crate::settings::split_args("", row.extra_args.as_deref()).unwrap_or_default(),
+        repo: row.repo,
+        session,
+        transcript,
+        tokens,
+        model,
+    })
+}
+
+/// Open a copy of `src`. Returns its id.
+pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Result<String> {
+    let id = format!(
+        "c-{}",
+        aspen_wire::random::<4>()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let bin = inner
+        .adapter(Harness::Claude)
+        .map(|a| a.binary().to_owned())
+        .unwrap_or_else(|| "claude".into());
+    let mut all = sides().lock().await;
+    if all.len() >= MOST {
+        bail!(
+            "{} side copies are open on {}, the most it runs; close one, or wait",
+            all.len(),
+            inner.node_name()
+        );
+    }
+    let servers = if spec.allow.is_empty() {
+        None
+    } else {
+        let found = pick(&configured(&src.repo, &src.extra_args), spec.allow)?;
+        let dir = inner
+            .data_dir
+            .as_deref()
+            .ok_or_else(|| anyhow!("no data folder"))?
+            .join("side");
+        Some(write_private(&dir, &id, &found)?)
+    };
+    let mut cmd = crate::gitstate::quiet_command(&bin);
+    cmd.current_dir(&src.repo)
+        .args(args(src, servers.as_deref(), spec.allow))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, _) in std::env::vars() {
+        if k.starts_with("ASPEN_") || k == "CLAUDECODE" || k == "CLAUDE_CODE_ENTRYPOINT" {
+            cmd.env_remove(k);
+        }
+    }
+    let mut child = match tokio::process::Command::from(cmd)
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            if let Some(p) = servers {
+                let _ = std::fs::remove_file(p);
+            }
+            bail!("the side copy didn't start: {e}");
+        }
+    };
+    let out = BufReader::new(child.stdout.take().expect("piped")).lines();
+    let err = Arc::new(std::sync::Mutex::new(String::new()));
+    if let Some(mut e) = child.stderr.take() {
+        let keep = err.clone();
+        tokio::spawn(async move {
+            let mut b = [0u8; 4096];
+            while let Ok(n) = e.read(&mut b).await {
+                if n == 0 {
+                    break;
+                }
+                let mut k = keep.lock().unwrap();
+                if k.len() < 16 * 1024 {
+                    k.push_str(&String::from_utf8_lossy(&b[..n]));
+                }
+            }
+        });
+    }
+    let side = Arc::new(Mutex::new(Side {
+        agent: src.agent.clone(),
+        purpose: spec.purpose,
+        owner: spec.owner.to_owned(),
+        child,
+        out,
+        err,
+        used: Instant::now(),
+        asked: 0,
+        servers,
+    }));
+    all.insert(id.clone(), side.clone());
+    drop(all);
+    // Closed once nobody has asked it anything for a while. A copy that is
+    // answering holds its lock, so it isn't idle.
+    let (id2, weak) = (id.clone(), Arc::downgrade(&side));
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            let Some(s) = weak.upgrade() else { break };
+            let idle = s
+                .try_lock()
+                .map(|c| c.used.elapsed() >= IDLE)
+                .unwrap_or(false);
+            if idle {
+                sides().lock().await.remove(&id2);
+                break;
+            }
+        }
+    });
+    Ok(id)
+}
+
+/// An open copy, for the feature and owner that opened it.
+async fn own(purpose: &str, owner: &str, id: &str) -> Result<Arc<Mutex<Side>>> {
+    let gone = || {
+        anyhow!("that side copy is closed (it waits 15 minutes for a question); leave out `copy` to open a new one")
+    };
+    let side = sides().lock().await.get(id).cloned().ok_or_else(gone)?;
+    let theirs = {
+        let s = side.lock().await;
+        s.owner == owner && s.purpose == purpose
+    };
+    theirs.then_some(side).ok_or_else(gone)
+}
+
+/// Ask an open copy. Returns its agent and the answer. A copy that fails to
+/// answer is closed.
+pub async fn ask(purpose: &str, owner: &str, id: &str, text: &str) -> Result<(String, Answer)> {
+    let side = own(purpose, owner, id).await?;
+    let mut c = side.lock().await;
+    let got = match tokio::time::timeout(ANSWER, turn(&mut c, text)).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow!(
+            "no answer in {} minutes; the copy is closed",
+            ANSWER.as_secs() / 60
+        )),
+    };
+    let r = match got {
+        Ok(r) => r,
+        Err(e) => {
+            drop(c);
+            sides().lock().await.remove(id);
+            return Err(e);
+        }
+    };
+    c.used = Instant::now();
+    c.asked += 1;
+    let n = |k: &str| r["usage"][k].as_u64().unwrap_or(0);
+    Ok((
+        c.agent.clone(),
+        Answer {
+            text: r["result"].as_str().unwrap_or("").trim().to_owned(),
+            asked: c.asked,
+            tokens_new: n("input_tokens") + n("cache_creation_input_tokens"),
+            tokens_cached: n("cache_read_input_tokens"),
+            tokens_out: n("output_tokens"),
+        },
+    ))
+}
+
+pub async fn close(purpose: &str, owner: &str, id: &str) -> Result<()> {
+    own(purpose, owner, id).await?;
+    sides().lock().await.remove(id);
+    Ok(())
+}
+
+/// One user line in, and the `result` frame out.
+async fn turn(c: &mut Side, text: &str) -> Result<Value> {
+    let line = json!({ "type": "user", "message": { "role": "user", "content": text } });
+    let ended = |c: &Side| {
+        let e = c.err.lock().unwrap().clone();
+        let why = e.lines().rev().find(|l| !l.trim().is_empty());
+        anyhow!(
+            "the side copy ended: {}",
+            why.unwrap_or("it gave no reason").trim()
+        )
+    };
+    let stdin = c.child.stdin.as_mut().ok_or_else(|| anyhow!("closed"))?;
+    if stdin
+        .write_all(format!("{line}\n").as_bytes())
+        .await
+        .is_err()
+        || stdin.flush().await.is_err()
+    {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        return Err(ended(c));
+    }
+    while let Some(l) = c.out.next_line().await? {
+        let Ok(v) = serde_json::from_str::<Value>(&l) else {
+            continue;
+        };
+        if v["type"] == "result" {
+            if v["is_error"] == true {
+                bail!(
+                    "the side copy couldn't answer: {}",
+                    v["result"].as_str().unwrap_or("no reason given")
+                );
+            }
+            return Ok(v);
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    Err(ended(c))
+}
+
+// ------------------------------------------------------------ what it may use
+
+/// The settings a copy starts with: what it may not read.
+fn settings() -> String {
+    let deny: Vec<String> = SECRET.iter().map(|p| format!("Read(**/{p})")).collect();
+    json!({ "permissions": { "deny": deny } }).to_string()
+}
+
+fn args(src: &Source, servers: Option<&Path>, allow: &[String]) -> Vec<String> {
+    let history = src.transcript.parent().unwrap_or(Path::new("."));
+    let mut a: Vec<String> = [
+        "-p",
+        "--resume",
+        &src.session,
+        "--fork-session",
+        "--no-session-persistence",
+        "--restricted",
+        "--strict-mcp-config",
+        "--tools",
+        "Read,Grep,Glob",
+        "--settings",
+        &settings(),
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    a.push(format!("--add-dir={}", history.to_string_lossy()));
+    if let Some(p) = servers {
+        // A tool that isn't named here is refused: nobody is there to ask.
+        let named: Vec<String> = allow.iter().map(|t| tool_name(t)).collect();
+        a.push(format!("--mcp-config={}", p.to_string_lossy()));
+        a.push(format!("--allowedTools={}", named.join(",")));
+    }
+    if let Some(m) = &src.model {
+        a.extend(["--model".to_owned(), m.clone()]);
+    }
+    a
+}
+
+/// `ide` as `mcp__ide`, and `ide/get_code` as `mcp__ide__get_code`: how the
+/// runtime names them.
+fn tool_name(entry: &str) -> String {
+    let safe = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    match entry.split_once('/') {
+        Some((s, t)) => format!("mcp__{}__{}", safe(s), safe(t)),
+        None => format!("mcp__{}", safe(entry)),
+    }
+}
+
+/// An allowlist as it's kept: trimmed, each once, and one tool of a server
+/// dropped when the whole server is there.
+pub fn tidy(list: &[String]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for e in list.iter().map(|e| e.trim()) {
+        let (server, tool) = match e.split_once('/') {
+            Some((s, t)) => (s, Some(t)),
+            None => (e, None),
+        };
+        let bad = |s: &str| s.is_empty() || s.contains([',', '*', '(', ')']) || s.len() > 200;
+        if bad(server) || tool.is_some_and(bad) {
+            bail!("{e:?} isn't a server, or a server and a tool as server/tool");
+        }
+        if !out.iter().any(|o| o == e) {
+            out.push(e.to_owned());
+        }
+    }
+    let whole: Vec<String> = out.iter().filter(|e| !e.contains('/')).cloned().collect();
+    out.retain(|e| {
+        e.split_once('/')
+            .is_none_or(|(s, _)| !whole.iter().any(|w| w == s))
+    });
+    out.sort();
+    Ok(out)
+}
+
+/// The MCP servers the agent's runtime would start with, by name: the
+/// person's, the repository's `.mcp.json`, the person's for this repository,
+/// and the agent's own `--mcp-config`. A later one replaces an earlier one.
+/// A plugin's servers aren't here.
+fn configured(repo: &Path, extra_args: &[String]) -> Map<String, Value> {
+    let read = |p: &Path| -> Value {
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Value::Null)
+    };
+    let mut all = Map::new();
+    let mut add = |v: &Value| {
+        if let Some(m) = v.get("mcpServers").and_then(|m| m.as_object()) {
+            all.extend(m.clone());
+        }
+    };
+    let mine = claude_json().map(|p| read(&p)).unwrap_or(Value::Null);
+    add(&mine);
+    add(&read(&repo.join(".mcp.json")));
+    if let Some(p) = mine
+        .get("projects")
+        .and_then(|p| p.get(repo.to_string_lossy().as_ref()))
+    {
+        add(p);
+    }
+    let mut it = extra_args.iter().peekable();
+    while let Some(a) = it.next() {
+        let mut given: Vec<&str> = Vec::new();
+        if let Some(v) = a.strip_prefix("--mcp-config=") {
+            given.push(v);
+        } else if a == "--mcp-config" {
+            while let Some(v) = it.next_if(|v| !v.starts_with('-')) {
+                given.push(v);
+            }
+        }
+        for v in given {
+            match serde_json::from_str::<Value>(v) {
+                Ok(j) => add(&j),
+                Err(_) => add(&read(&repo.join(v))),
+            }
+        }
+    }
+    all
+}
+
+/// The servers a side copy of this agent could be allowed to use. Not a
+/// plugin's or a claude.ai connector, whose settings aren't on disk here,
+/// and not one called `ide`: Claude keeps that name for an editor.
+pub fn usable(repo: &Path, extra_args: Option<&str>) -> Vec<String> {
+    let flags = crate::settings::split_args("", extra_args).unwrap_or_default();
+    configured(repo, &flags)
+        .into_iter()
+        .map(|(k, _)| k)
+        .filter(|k| k != "ide")
+        .collect()
+}
+
+/// Where Claude keeps a person's own servers.
+fn claude_json() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        return Some(PathBuf::from(d).join(".claude.json"));
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|h| PathBuf::from(h).join(".claude.json"))
+}
+
+/// The servers an allowlist names, and no others.
+fn pick(all: &Map<String, Value>, allow: &[String]) -> Result<Value> {
+    let mut m = Map::new();
+    for e in allow {
+        let name = e.split('/').next().unwrap_or(e);
+        let Some(c) = all.get(name) else {
+            bail!(
+                "this agent's side copies may use the MCP server {name:?}, but it isn't in the \
+                 agent's own settings; a plugin's servers and claude.ai connectors can't be used. \
+                 Change it in the agent's mcp menu"
+            );
+        };
+        m.insert(name.to_owned(), c.clone());
+    }
+    Ok(json!({ "mcpServers": m }))
+}
+
+/// Write a file only this account can read.
+fn write_private(dir: &Path, id: &str, v: &Value) -> Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let p = dir.join(format!("{id}.json"));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(&p)?.write_all(v.to_string().as_bytes())?;
+    Ok(p)
+}
+
+/// At start: remove what a node that stopped suddenly left behind.
+pub fn clean(data_dir: &Path) {
+    let _ = std::fs::remove_dir_all(data_dir.join("side"));
+}
+
+/// The context an agent holds, in tokens, and its model, from the last
+/// answer in its transcript.
+fn last_usage(transcript: &Path) -> (Option<u64>, Option<String>) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(transcript) else {
+        return (None, None);
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(4 * 1024 * 1024)));
+    let mut b = Vec::new();
+    let _ = f.read_to_end(&mut b);
+    for line in String::from_utf8_lossy(&b).lines().rev() {
+        if !line.contains("\"usage\"") {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v["type"] != "assistant" || v["isSidechain"] == true {
+            continue;
+        }
+        let Some(model) = v["message"]["model"]
+            .as_str()
+            .filter(|m| m.starts_with("claude"))
+        else {
+            continue;
+        };
+        let u = &v["message"]["usage"];
+        let tokens = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .iter()
+        .map(|k| u[*k].as_u64().unwrap_or(0))
+        .sum();
+        return (Some(tokens), Some(model.to_owned()));
+    }
+    (None, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn src(model: Option<&str>) -> Source {
+        Source {
+            agent: "why@web".into(),
+            repo: "/r".into(),
+            session: "s1".into(),
+            transcript: "/h/s1.jsonl".into(),
+            tokens: None,
+            model: model.map(str::to_owned),
+            extra_args: vec![],
+        }
+    }
+    fn list(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_copy_can_only_read_and_is_never_saved() {
+        let a = args(&src(Some("claude-x")), None, &[]);
+        let after = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
+        assert_eq!(after("--resume"), "s1");
+        assert_eq!(after("--tools"), "Read,Grep,Glob");
+        assert_eq!(after("--model"), "claude-x");
+        for k in [
+            "--fork-session",
+            "--no-session-persistence",
+            "--restricted",
+            "--strict-mcp-config",
+            "--add-dir=/h",
+        ] {
+            assert!(a.iter().any(|x| x == k), "{k}");
+        }
+        assert!(!a.iter().any(|x| x.starts_with("--allowedTools")));
+        assert!(!a.iter().any(|x| x.starts_with("--mcp-config")));
+        let s: Value = serde_json::from_str(&after("--settings")).unwrap();
+        let deny = s["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.contains(&json!("Read(**/.env)")));
+        assert!(deny.contains(&json!("Read(**/*.pem)")));
+        assert!(!args(&src(None), None, &[]).iter().any(|x| x == "--model"));
+    }
+
+    #[test]
+    fn it_gets_the_mcp_tools_that_are_named_and_no_others() {
+        let allow = list(&["ide/get_code", "my docs"]);
+        let a = args(&src(None), Some(Path::new("/d/c.json")), &allow);
+        assert!(a.contains(&"--mcp-config=/d/c.json".to_string()));
+        assert!(a.contains(&"--allowedTools=mcp__ide__get_code,mcp__my_docs".to_string()));
+        assert!(a.contains(&"--strict-mcp-config".to_string()));
+
+        let all: Map<String, Value> = serde_json::from_value(
+            json!({ "ide": { "command": "x" }, "my docs": {}, "mail": { "command": "y" } }),
+        )
+        .unwrap();
+        let p = pick(&all, &allow).unwrap();
+        let got: Vec<&String> = p["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(got.len(), 2);
+        assert!(p["mcpServers"].get("mail").is_none());
+        assert!(pick(&all, &list(&["gone"])).is_err());
+    }
+
+    #[test]
+    fn an_allowlist_is_tidied() {
+        let t = |l: &[&str]| tidy(&list(l));
+        assert_eq!(
+            t(&["ide/a", " ide/a ", "docs/b", "ide/c"]).unwrap(),
+            ["docs/b", "ide/a", "ide/c"]
+        );
+        assert_eq!(t(&["ide/a", "ide"]).unwrap(), ["ide"]);
+        assert!(t(&[]).unwrap().is_empty());
+        for bad in ["", "ide/", "/x", "ide/*", "a,Bash", "Bash(ls)"] {
+            assert!(t(&[bad]).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn servers_come_from_the_repository_and_the_agents_own_flags() {
+        let d = std::env::temp_dir().join(format!("sidecopy-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join(".mcp.json"),
+            r#"{"mcpServers":{"zz-ide":{"command":"a"},"zz-db":{"command":"b"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("more.json"),
+            r#"{"mcpServers":{"zz-file":{"command":"c"}}}"#,
+        )
+        .unwrap();
+        let flags = list(&[
+            "--mcp-config",
+            "more.json",
+            r#"{"mcpServers":{"zz-ide":{"command":"mine"}}}"#,
+            "--model",
+            "m",
+        ]);
+        let got = configured(&d, &flags);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got["zz-ide"]["command"], "mine");
+        assert_eq!(got["zz-db"]["command"], "b");
+        assert_eq!(got["zz-file"]["command"], "c");
+    }
+
+    #[test]
+    fn the_last_answers_context_and_model_are_read() {
+        let p = std::env::temp_dir().join(format!("consult-{}.jsonl", std::process::id()));
+        std::fs::write(
+            &p,
+            concat!(
+                r#"{"type":"assistant","message":{"model":"claude-a","usage":{"input_tokens":1}}}"#,
+                "\n",
+                r#"{"type":"assistant","message":{"model":"claude-b","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20}}}"#,
+                "\n",
+                r#"{"type":"assistant","isSidechain":true,"message":{"model":"claude-c","usage":{"input_tokens":9}}}"#,
+                "\n",
+                r#"{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}}}"#,
+                "\n{\"type\":\"user\"}\n"
+            ),
+        )
+        .unwrap();
+        let got = last_usage(&p);
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(got, (Some(125), Some("claude-b".into())));
+    }
+}

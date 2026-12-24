@@ -5,8 +5,9 @@ why something was done, or what it thinks of a draft. The answer comes from a
 side copy, which knows what that agent knows. The agent itself never sees the
 conversation, and nothing about it changes.
 
-The code is `crates/aspen-node/src/consult.rs`. The reasons are in the aspen
-project's `proposals/2026-12-Q-consult.md`.
+`sidecopy.rs` in `crates/aspen-node/src` runs a side copy, for any feature.
+`consult.rs` is the first to use it. The reasons are in the aspen project's
+`proposals/2026-12-Q-consult.md`.
 
 ## Turn it on
 
@@ -46,7 +47,12 @@ read, and the asker calls again with `large_ok`. Every answer says what it used.
 - **It reads** files in the agent's repository, and the transcripts of the
   sessions in that repository. When a compaction left only a summary, it can
   search the full conversation for what was said.
-- **It can't** run commands, write, use MCP servers, or reach the bus.
+- **It can't** run commands, write, or reach the bus.
+- **It can use MCP tools only when you pick them.** To pick them, open the
+  asked agent's **mcp** menu while it runs, and choose what its side copies may
+  use: some of a server's tools, or all of them. This helps when an agent's
+  work isn't in files, for example when it edits code through an MCP server.
+  Pick tools that only read, because nobody is asked before a copy uses one.
 - **It can't read** outside those two folders, through a symbolic link or
   otherwise, or files that usually hold secrets, such as `.env`, `*.pem`,
   `*.key`, and `.npmrc`. The list is `SECRET` in the code.
@@ -56,6 +62,23 @@ read, and the asker calls again with `large_ok`. Every answer says what it used.
 A copy can still repeat anything its agent has seen, including a secret that a
 command once printed. So a node answers only for its own owner: another
 person's agent is refused (`authz.rs`).
+
+Not every server is offered. A plugin's servers and claude.ai connectors can't
+be used, because their settings aren't in the agent's own files. Neither can a
+server named `ide`: Claude keeps that name for an editor. When a server you
+picked is no longer set up, the consult is refused and says so.
+
+The copy gets the settings of the servers you picked, and no others, in a file
+under `<data>/side/` that only your account can read. They can hold
+credentials, so the file goes away with the copy.
+
+## For another feature
+
+`sidecopy::source` looks an agent up and says how much context it holds.
+`sidecopy::open` takes a `Spec`: the feature's `purpose`, who may go on with the
+copy, and the MCP tools it may use. Then call `ask` and `close`. The feature
+decides who may open a copy, what it's told, and what's kept of the answers.
+All features share the limit of 6 copies on a node.
 
 ## Not yet
 
@@ -70,5 +93,8 @@ compacted with an instruction to drop one decision, and the copy found that
 decision, word for word, in the transcript. It couldn't read `.env` or write a
 file. The transcript's hash was the same before and after. A real agent then
 held such a conversation by itself, and challenged an answer.
+
+With one MCP tool picked, the copy used that tool. A tool of the same server
+that wasn't picked was refused when the copy tried it, and never ran.
 
 Not run: Windows, macOS, and an agent with a context over 100,000 tokens.

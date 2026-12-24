@@ -53,6 +53,7 @@ import {
   serverNow,
   type ActivityCounts,
   type McpList,
+  type McpServerState,
   type ProcessInfo,
   type TemplateSpec,
 } from "./../api";
@@ -856,6 +857,42 @@ function ActivityMenu({ agent, counts, openSignal }: { agent: string; counts: Ac
   );
 }
 
+/** Which of a server's tools this agent's side copies may use when another
+ *  agent consults one (CONSULT.md): none, all, or the ones picked. */
+function SideTools({ server, allow, onChange }: { server: McpServerState; allow: string[]; onChange: (next: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  const all = allow.includes(server.name);
+  const picked = server.tools.filter((t) => allow.includes(`${server.name}/${t}`));
+  const rest = allow.filter((a) => a !== server.name && !a.startsWith(`${server.name}/`));
+  const set = (tools: string[]) => onChange([...rest, ...tools.map((t) => `${server.name}/${t}`)]);
+  return (
+    <div className="mono-meta side-tools">
+      <button type="button" className="btn ghost sm" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        side copies may use: {all ? "all tools" : picked.length ? `${picked.length} of ${server.tools.length} tools` : "none"} {open ? "▴" : "▾"}
+      </button>
+      {open && (
+        <div role="group" aria-label={`tools of ${server.name} that side copies may use`}>
+          <p className="dim">A side copy answers when another agent consults this one. Pick tools that only read: nobody is asked before a copy uses one.</p>
+          <label>
+            <input type="checkbox" checked={all} onChange={(e) => onChange(e.target.checked ? [...rest, server.name] : rest)} /> all tools, also ones added later
+          </label>
+          {server.tools.map((t) => (
+            <label key={t}>
+              <input
+                type="checkbox"
+                disabled={all}
+                checked={all || picked.includes(t)}
+                onChange={(e) => set(e.target.checked ? [...picked, t] : picked.filter((p) => p !== t))}
+              />{" "}
+              <span className="mono">{t}</span>
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** "mcp ▾" (PROPOSALS-MCP.md §3.3): the session's MCP servers as the
  *  harness sees them — status, tools, error, and the controls the harness
  *  offers. Refresh asks the harness now, so what the operator sees is the
@@ -989,6 +1026,18 @@ function McpMenu({ agent, summary, openSignal }: { agent: string; summary: { tot
                     )}
                   </span>
                 </div>
+                {list.side_tools && list.side_servers?.includes(m.name) && m.tools.length > 0 && (
+                  <SideTools
+                    server={m}
+                    allow={list.side_tools}
+                    onChange={(next) =>
+                      void api
+                        .setSideTools(agent, next)
+                        .then((r) => setList((l) => (l ? { ...l, side_tools: r.side_tools } : l)))
+                        .catch((e) => setErr(errText(e)))
+                    }
+                  />
+                )}
               </div>
             ))}
             {list?.can.add && (

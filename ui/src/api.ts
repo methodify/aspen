@@ -212,6 +212,10 @@ export interface McpList {
   servers: McpServerState[];
   /** epoch seconds of the last time the harness was asked; 0 = never */
   refreshed_at: number;
+  /** What its side copies may use: `server` or `server/tool`. */
+  side_tools?: string[];
+  /** The servers a side copy could be allowed to use. */
+  side_servers?: string[];
   can: { status: boolean; reconnect: boolean; toggle: boolean; auth: boolean; add: boolean };
 }
 /** A child process of the session (PROPOSALS-MCP.md §6.4). */
@@ -2724,6 +2728,8 @@ export const api = {
   projectFileRestore: (id: string, path: string, sha: string) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/files/restore`, { path, sha }),
   projectSearch: (id: string, q: string) => request<ProjectSearch>(`/api/boards/${enc(id)}/search?q=${enc(q)}`),
+  setSideTools: (name: string, allow: string[]) =>
+    request<{ ok: boolean; side_tools: string[] }>(`/api/agents/${enc(name)}/side-tools`, { method: "PUT", body: JSON.stringify({ allow }), headers: { "content-type": "application/json" } }),
   setConsults: (name: string, on: boolean) => post<{ ok: boolean }>(`/api/agents/${enc(name)}/consults`, { on }),
   setEffort: (name: string, effort: string | null) => post<{ ok: boolean }>(`/api/agents/${enc(name)}/effort`, { effort }),
   deleteBoard: async (id: string) => {

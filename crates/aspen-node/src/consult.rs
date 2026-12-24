@@ -1,36 +1,24 @@
 //! Consult: an agent asks a side copy of another agent (w-2cbe, project
-//! proposal 2026-12-Q). The copy is a fork of the agent's transcript, which
-//! is saved nowhere, so the agent can be working, idle, or stopped, and
-//! nothing of it changes. It answers several questions until the asker
-//! closes it or it has been idle for [`IDLE`].
+//! proposal 2026-12-Q). `sidecopy.rs` runs the copy: it knows what the agent
+//! knows, only reads, and is saved nowhere.
 //!
-//! The copy reads files in the agent's repository, and the transcripts of
-//! that repository's sessions, so it can look up what a compaction left out
-//! of its context. It does nothing else: no shell, no writes, no MCP
-//! servers, no bus. It can still repeat anything
-//! its agent has seen, so a node serves this only to the agent's own person
-//! (`authz::op_need`), and an agent may ask only when the operator allowed
-//! it (`agents.consults`).
+//! A copy can still repeat anything its agent has seen, so a node serves
+//! this only to the agent's own person (`authz::op_need`), and an agent may
+//! ask only when the operator allowed it (`agents.consults`). The MCP tools
+//! an agent's copies may use are the operator's choice for that agent
+//! (`agents.side_tools`), and none at first.
 
 use std::collections::HashMap;
-use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
-use aspen_core::Harness;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::Mutex;
 
 use crate::node::NodeInner;
+use crate::sidecopy::{self, Spec};
 
-/// How long a copy waits for the next question.
-const IDLE: Duration = Duration::from_secs(15 * 60);
-/// How long one answer may take.
-pub const ANSWER: Duration = Duration::from_secs(5 * 60);
-/// The most copies open on a node.
-const MOST: usize = 6;
+const PURPOSE: &str = "consult";
 /// An agent with more context than this is asked only when the asker says
 /// so, after reading what it costs.
 pub const LARGE: u64 = 100_000;
@@ -39,40 +27,6 @@ const QUESTION_MAX: usize = 32 * 1024;
 /// How much of a question and an answer the agent's history keeps.
 const KEPT: usize = 4000;
 
-/// Files a copy may not read or find by search, even in the repository.
-const SECRET: &[&str] = &[
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.pfx",
-    "*.p12",
-    "id_rsa*",
-    "id_ed25519*",
-    "id_ecdsa*",
-    ".netrc",
-    ".npmrc",
-    ".pgpass",
-    ".git-credentials",
-    "credentials.json",
-];
-
-struct Side {
-    agent: String,
-    by: String,
-    child: tokio::process::Child,
-    out: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
-    err: Arc<std::sync::Mutex<String>>,
-    used: Instant,
-    asked: u32,
-}
-
-type Sides = Mutex<HashMap<String, Arc<Mutex<Side>>>>;
-fn sides() -> &'static Sides {
-    static S: OnceLock<Sides> = OnceLock::new();
-    S.get_or_init(Default::default)
-}
-
 /// Which agent each copy asked for from this node is of, so that a
 /// follow-up needs only the copy's id. By asker and id.
 fn asked_from_here() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
@@ -80,100 +34,26 @@ fn asked_from_here() -> &'static std::sync::Mutex<HashMap<(String, String), Stri
     A.get_or_init(Default::default)
 }
 
-/// The settings a copy starts with: what it may not read.
-fn settings() -> String {
-    let deny: Vec<String> = SECRET.iter().map(|p| format!("Read(**/{p})")).collect();
-    json!({ "permissions": { "deny": deny } }).to_string()
-}
-
-fn args(session: &str, model: Option<&str>, history: &str) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "-p",
-        "--resume",
-        session,
-        "--fork-session",
-        "--no-session-persistence",
-        "--restricted",
-        "--strict-mcp-config",
-        "--tools",
-        "Read,Grep,Glob",
-        "--settings",
-        &settings(),
-        "--add-dir",
-        history,
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    if let Some(m) = model {
-        a.extend(["--model".to_owned(), m.to_owned()]);
-    }
-    a
-}
-
-fn first_question(agent: &str, by: &str, transcript: &str, question: &str) -> String {
+fn first_question(agent: &str, by: &str, transcript: &str, tools: &[String], q: &str) -> String {
+    let also = if tools.is_empty() {
+        ", and nothing else".to_owned()
+    } else {
+        format!(
+            ". You can also use these MCP tools, only to look things up: {}. Nothing else works",
+            tools.join(", ")
+        )
+    };
     format!(
         "You are a side copy of @{agent}, made to answer questions from @{by}, another agent of the \
          same person. The original doesn't see this and nothing here is saved to its conversation. \
          A tool call of the original with no result yet is still running there. You can read and \
-         search files in the repository, and nothing else. When part of this conversation reached \
-         you only as a summary, the full text is still in {transcript}, one JSON object a line: \
-         search it with Grep for words from the question, and read only the lines you need. Answer from what you know of this work: \
-         say what you remember and what you're inferring, name the file, commit, or conversation it \
-         rests on when you can, and say so when you don't know. Disagree when you do. Never repeat a \
-         password, key, or token.\n\n{question}"
+         search files in the repository{also}. When part of this conversation reached you only as a \
+         summary, the full text is still in {transcript}, one JSON object a line: search it with \
+         Grep for words from the question, and read only the lines you need. Answer from what you \
+         know of this work: say what you remember and what you're inferring, name the file, commit, \
+         or conversation it rests on when you can, and say so when you don't know. Disagree when you \
+         do. Never repeat a password, key, or token.\n\n{q}"
     )
-}
-
-/// The context an agent holds, in tokens, and its model, from the last
-/// answer in its transcript.
-fn last_usage(transcript: &std::path::Path) -> (Option<u64>, Option<String>) {
-    use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = std::fs::File::open(transcript) else {
-        return (None, None);
-    };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    let _ = f.seek(SeekFrom::Start(len.saturating_sub(4 * 1024 * 1024)));
-    let mut b = Vec::new();
-    let _ = f.read_to_end(&mut b);
-    for line in String::from_utf8_lossy(&b).lines().rev() {
-        if !line.contains("\"usage\"") {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if v["type"] != "assistant" || v["isSidechain"] == true {
-            continue;
-        }
-        let Some(model) = v["message"]["model"]
-            .as_str()
-            .filter(|m| m.starts_with("claude"))
-        else {
-            continue;
-        };
-        return (
-            Some(tokens_in(&v["message"]["usage"])),
-            Some(model.to_owned()),
-        );
-    }
-    (None, None)
-}
-
-fn tokens_in(u: &Value) -> u64 {
-    [
-        "input_tokens",
-        "cache_read_input_tokens",
-        "cache_creation_input_tokens",
-    ]
-    .iter()
-    .map(|k| u[*k].as_u64().unwrap_or(0))
-    .sum()
 }
 
 /// The op `consult` on the agent's node: `{by, question, id?, large_ok?,
@@ -181,15 +61,14 @@ fn tokens_in(u: &Value) -> u64 {
 /// asker has to agree to the cost first.
 pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<Value> {
     let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+    let yes = |k: &str| body.get(k).and_then(|c| c.as_bool()) == Some(true);
     let by = s("by").trim_start_matches('@').to_owned();
     if by.is_empty() {
         bail!("a consult names who asks");
     }
     let id = s("id").to_owned();
-    if body.get("close").and_then(|c| c.as_bool()) == Some(true) {
-        let side = own(&id, &by).await?;
-        side.lock().await.child.start_kill().ok();
-        sides().lock().await.remove(&id);
+    if yes("close") {
+        sidecopy::close(PURPOSE, &by, &id).await?;
         return Ok(json!({ "id": id, "closed": true }));
     }
     let question = s("question");
@@ -199,236 +78,53 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
     if question.len() > QUESTION_MAX {
         bail!("the question is longer than {} KB", QUESTION_MAX / 1024);
     }
-    let (id, side, text) = if id.is_empty() {
-        let large_ok = body.get("large_ok").and_then(|c| c.as_bool()) == Some(true);
-        match open(inner, agent, &by, large_ok).await? {
-            Opened::Large(tokens) => return Ok(json!({ "large": true, "tokens": tokens })),
-            Opened::Side(id, side, transcript) => {
-                let q = first_question(agent, &by, &transcript, question);
-                (id, side, q)
-            }
+    let (id, text) = if id.is_empty() {
+        let src = sidecopy::source(inner, agent).await?;
+        if let Some(t) = src.tokens.filter(|t| *t > LARGE && !yes("large_ok")) {
+            return Ok(json!({ "large": true, "tokens": t }));
         }
+        let allow = inner.store.agent_side_tools(agent);
+        let id = sidecopy::open(
+            inner,
+            &src,
+            Spec {
+                purpose: PURPOSE,
+                owner: &by,
+                allow: &allow,
+            },
+        )
+        .await?;
+        let t = src.transcript.to_string_lossy();
+        (id, first_question(agent, &by, &t, &allow, question))
     } else {
-        let side = own(&id, &by).await?;
-        (id, side, question.to_owned())
+        (id, question.to_owned())
     };
-    let mut c = side.lock().await;
-    let agent = c.agent.clone();
-    let got = match tokio::time::timeout(ANSWER, ask(&mut c, &text)).await {
-        Ok(r) => r,
-        Err(_) => Err(anyhow!(
-            "no answer in {} minutes; the copy is closed",
-            ANSWER.as_secs() / 60
-        )),
-    };
-    let r = match got {
-        Ok(r) => r,
-        Err(e) => {
-            c.child.start_kill().ok();
-            drop(c);
-            sides().lock().await.remove(&id);
-            return Err(e);
-        }
-    };
-    c.used = Instant::now();
-    c.asked += 1;
-    let answer = r["result"].as_str().unwrap_or("").trim().to_owned();
-    let u = &r["usage"];
-    let n = |k: &str| u[k].as_u64().unwrap_or(0);
-    let out = json!({
-        "id": id,
-        "agent": agent,
-        "answer": answer,
-        "asked": c.asked,
-        "tokens_new": n("input_tokens") + n("cache_creation_input_tokens"),
-        "tokens_cached": n("cache_read_input_tokens"),
-        "tokens_out": n("output_tokens"),
-    });
+    let (agent, a) = sidecopy::ask(PURPOSE, &by, &id, &text).await?;
     let cut = |t: &str| t.chars().take(KEPT).collect::<String>();
     let _ = inner.store.record_event(
         &agent,
         "consulted",
         json!({
-            "by": by, "id": id, "question": cut(question), "answer": cut(&answer),
-            "tokens_new": out["tokens_new"], "tokens_cached": out["tokens_cached"],
-            "tokens_out": out["tokens_out"],
+            "by": by, "id": id, "question": cut(question), "answer": cut(&a.text),
+            "tokens_new": a.tokens_new, "tokens_cached": a.tokens_cached, "tokens_out": a.tokens_out,
         }),
     );
-    Ok(out)
+    Ok(json!({
+        "id": id, "agent": agent, "answer": a.text, "asked": a.asked,
+        "tokens_new": a.tokens_new, "tokens_cached": a.tokens_cached, "tokens_out": a.tokens_out,
+    }))
 }
 
-/// An open copy, for the one who opened it.
-async fn own(id: &str, by: &str) -> Result<Arc<Mutex<Side>>> {
-    let gone = || {
-        anyhow!("that side copy is closed (it waits 15 minutes for a question); leave out `copy` to open a new one")
-    };
-    let side = sides().lock().await.get(id).cloned().ok_or_else(gone)?;
-    let theirs = side.lock().await.by == by;
-    theirs.then_some(side).ok_or_else(gone)
-}
-
-enum Opened {
-    /// Its id, and where the agent's transcript is.
-    Side(String, Arc<Mutex<Side>>, String),
-    Large(u64),
-}
-
-async fn open(inner: &Arc<NodeInner>, agent: &str, by: &str, large_ok: bool) -> Result<Opened> {
-    let row = inner
+/// The MCP tools an agent's side copies may use: `server` or `server/tool`.
+pub fn set_side_tools(inner: &Arc<NodeInner>, agent: &str, list: &[String]) -> Result<Value> {
+    let list = sidecopy::tidy(list)?;
+    if !inner.store.set_agent_side_tools(agent, &list)? {
+        bail!("no agent named @{agent}");
+    }
+    let _ = inner
         .store
-        .agents()?
-        .into_iter()
-        .find(|a| a.name == agent)
-        .ok_or_else(|| anyhow!("no agent named @{agent} on {}", inner.node_name()))?;
-    if let Some(to) = &row.moved_to {
-        bail!("@{agent} moved to {to}; ask it there");
-    }
-    if row.harness != Harness::Claude {
-        bail!(
-            "@{agent} runs on {}; only Claude agents can be asked through a side copy",
-            row.harness.as_str()
-        );
-    }
-    let sid = row
-        .session_id
-        .clone()
-        .filter(|_| !row.fork_pending)
-        .ok_or_else(|| anyhow!("@{agent} has no conversation yet"))?;
-    let path = aspen_claude::transcript::transcript_path(&row.repo, &sid);
-    if !path.exists() {
-        bail!(
-            "@{agent}'s conversation isn't on {}'s disk",
-            inner.node_name()
-        );
-    }
-    let history = path
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let transcript = path.to_string_lossy().into_owned();
-    let (tokens, model) = tokio::task::spawn_blocking(move || last_usage(&path)).await?;
-    if let Some(t) = tokens.filter(|t| *t > LARGE && !large_ok) {
-        return Ok(Opened::Large(t));
-    }
-    let bin = inner
-        .adapter(Harness::Claude)
-        .map(|a| a.binary().to_owned())
-        .unwrap_or_else(|| "claude".into());
-    let mut all = sides().lock().await;
-    if all.len() >= MOST {
-        bail!(
-            "{} side copies are open on {}, the most it runs; close one, or wait",
-            all.len(),
-            inner.node_name()
-        );
-    }
-    let mut cmd = crate::gitstate::quiet_command(&bin);
-    cmd.current_dir(&row.repo)
-        .args(args(&sid, model.as_deref(), &history))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (k, _) in std::env::vars() {
-        if k.starts_with("ASPEN_") || k == "CLAUDECODE" || k.starts_with("CLAUDE_CODE_ENTRYPOINT") {
-            cmd.env_remove(k);
-        }
-    }
-    let mut child = tokio::process::Command::from(cmd)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| anyhow!("the side copy didn't start: {e}"))?;
-    let out = BufReader::new(child.stdout.take().expect("piped")).lines();
-    let err = Arc::new(std::sync::Mutex::new(String::new()));
-    if let Some(mut e) = child.stderr.take() {
-        let keep = err.clone();
-        tokio::spawn(async move {
-            let mut b = [0u8; 4096];
-            while let Ok(n) = e.read(&mut b).await {
-                if n == 0 {
-                    break;
-                }
-                let mut k = keep.lock().unwrap();
-                if k.len() < 16 * 1024 {
-                    k.push_str(&String::from_utf8_lossy(&b[..n]));
-                }
-            }
-        });
-    }
-    let id = format!(
-        "c-{}",
-        aspen_wire::random::<4>()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    );
-    let side = Arc::new(Mutex::new(Side {
-        agent: agent.to_owned(),
-        by: by.to_owned(),
-        child,
-        out,
-        err,
-        used: Instant::now(),
-        asked: 0,
-    }));
-    all.insert(id.clone(), side.clone());
-    drop(all);
-    // Closed once nobody has asked it anything for a while. A copy that is
-    // answering holds its lock, so it isn't idle.
-    let (id2, weak) = (id.clone(), Arc::downgrade(&side));
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            let Some(s) = weak.upgrade() else { break };
-            let idle = s
-                .try_lock()
-                .map(|c| c.used.elapsed() >= IDLE)
-                .unwrap_or(false);
-            if idle {
-                sides().lock().await.remove(&id2);
-                break;
-            }
-        }
-    });
-    Ok(Opened::Side(id, side, transcript))
-}
-
-/// Ask an open copy: one user line in, and the `result` frame out.
-async fn ask(c: &mut Side, text: &str) -> Result<Value> {
-    let line = json!({ "type": "user", "message": { "role": "user", "content": text } });
-    let ended = |c: &Side| {
-        let e = c.err.lock().unwrap().clone();
-        let why = e.lines().rev().find(|l| !l.trim().is_empty());
-        anyhow!(
-            "the side copy ended: {}",
-            why.unwrap_or("it gave no reason").trim()
-        )
-    };
-    let stdin = c.child.stdin.as_mut().ok_or_else(|| anyhow!("closed"))?;
-    if stdin
-        .write_all(format!("{line}\n").as_bytes())
-        .await
-        .is_err()
-        || stdin.flush().await.is_err()
-    {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        return Err(ended(c));
-    }
-    while let Some(l) = c.out.next_line().await? {
-        let Ok(v) = serde_json::from_str::<Value>(&l) else {
-            continue;
-        };
-        if v["type"] == "result" {
-            if v["is_error"] == true {
-                bail!(
-                    "the side copy couldn't answer: {}",
-                    v["result"].as_str().unwrap_or("no reason given")
-                );
-            }
-            return Ok(v);
-        }
-    }
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    Err(ended(c))
+        .record_event(agent, "side_tools", json!({ "allow": list }));
+    Ok(json!({ "ok": true, "side_tools": list }))
 }
 
 /// The operator allows an agent to ask side copies, or stops allowing it.
@@ -490,8 +186,14 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
             None => serve(inner, &agent, &body).await,
             Some(n) => {
                 let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
-                mesh.api_call(n, "consult", &agent, body, ANSWER + Duration::from_secs(20))
-                    .await
+                mesh.api_call(
+                    n,
+                    "consult",
+                    &agent,
+                    body,
+                    crate::sidecopy::ANSWER + Duration::from_secs(20),
+                )
+                .await
             }
         }
     })
@@ -541,51 +243,6 @@ fn told(agent: &str, r: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_copy_can_only_read_and_is_never_saved() {
-        let a = args("s1", Some("claude-x"), "/h");
-        assert!(a.windows(2).any(|w| w == ["--add-dir", "/h"]));
-        let after = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
-        assert_eq!(after("--resume"), "s1");
-        assert_eq!(after("--tools"), "Read,Grep,Glob");
-        assert_eq!(after("--model"), "claude-x");
-        for k in [
-            "--fork-session",
-            "--no-session-persistence",
-            "--restricted",
-            "--strict-mcp-config",
-        ] {
-            assert!(a.iter().any(|x| x == k), "{k}");
-        }
-        let s: Value = serde_json::from_str(&after("--settings")).unwrap();
-        let deny = s["permissions"]["deny"].as_array().unwrap();
-        assert!(deny.contains(&json!("Read(**/.env)")));
-        assert!(deny.contains(&json!("Read(**/*.pem)")));
-        assert!(!args("s1", None, "/h").iter().any(|x| x == "--model"));
-    }
-
-    #[test]
-    fn the_last_answers_context_and_model_are_read() {
-        let p = std::env::temp_dir().join(format!("consult-{}.jsonl", std::process::id()));
-        std::fs::write(
-            &p,
-            concat!(
-                r#"{"type":"assistant","message":{"model":"claude-a","usage":{"input_tokens":1}}}"#,
-                "\n",
-                r#"{"type":"assistant","message":{"model":"claude-b","usage":{"input_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":20}}}"#,
-                "\n",
-                r#"{"type":"assistant","isSidechain":true,"message":{"model":"claude-c","usage":{"input_tokens":9}}}"#,
-                "\n",
-                r#"{"type":"assistant","message":{"model":"<synthetic>","usage":{"input_tokens":0}}}"#,
-                "\n{\"type\":\"user\"}\n"
-            ),
-        )
-        .unwrap();
-        let got = last_usage(&p);
-        std::fs::remove_file(&p).unwrap();
-        assert_eq!(got, (Some(125), Some("claude-b".into())));
-    }
 
     #[test]
     fn a_large_agent_is_asked_only_after_the_cost_is_said() {

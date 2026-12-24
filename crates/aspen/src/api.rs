@@ -226,6 +226,7 @@ pub async fn serve(
         .route("/agents/{name}/recap", post(post_recap))
         .route("/agents/{name}/glance", post(post_glance))
         .route("/agents/{name}/consults", post(post_consults))
+        .route("/agents/{name}/side-tools", put(put_side_tools))
         .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
         .route(
@@ -10228,6 +10229,28 @@ async fn post_consults(
         return proxy_agent(&s, &node, "set_consults", &bare, json!({ "on": b.on })).await;
     }
     match aspen_node::consult::allow(&s.node.inner, &name, b.on) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SideToolsBody {
+    allow: Vec<String>,
+}
+
+/// PUT /api/agents/{name}/side-tools `{allow: ["server", "server/tool"]}`:
+/// the MCP tools the agent's side copies may use.
+async fn put_side_tools(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(b): Json<SideToolsBody>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        let body = json!({ "allow": b.allow });
+        return proxy_agent(&s, &node, "set_side_tools", &bare, body).await;
+    }
+    match aspen_node::consult::set_side_tools(&s.node.inner, &name, &b.allow) {
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }

@@ -981,6 +981,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN stamps TEXT",
         "ALTER TABLE agents ADD COLUMN effort TEXT",
         "ALTER TABLE agents ADD COLUMN consults INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE agents ADD COLUMN side_tools TEXT",
         "ALTER TABLE boards ADD COLUMN decisions TEXT",
         "ALTER TABLE boards ADD COLUMN roots TEXT",
         "ALTER TABLE boards ADD COLUMN links TEXT",
@@ -1622,6 +1623,30 @@ impl BusStore {
         Ok(conn.execute(
             "UPDATE agents SET consults=?2 WHERE name=?1",
             params![name, on as i64],
+        )? > 0)
+    }
+
+    /// The MCP tools the agent's side copies may use (sidecopy.rs).
+    pub fn agent_side_tools(&self, name: &str) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT side_tools FROM agents WHERE name=?1",
+            params![name],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .ok()
+        .flatten()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+    }
+
+    /// False when there is no such agent.
+    pub fn set_agent_side_tools(&self, name: &str, list: &[String]) -> Result<bool> {
+        let text = (!list.is_empty()).then(|| serde_json::json!(list).to_string());
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE agents SET side_tools=?2 WHERE name=?1",
+            params![name, text],
         )? > 0)
     }
 
