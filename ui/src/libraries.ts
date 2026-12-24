@@ -1,7 +1,7 @@
 // What the Library page shows (docs/LIBRARIES.md), worked out from a
 // library's records: its patterns in one list, and what waits for you.
 import { useCallback, useEffect } from "react";
-import { api, type Agent, type Board, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type StandardDraft, type StandardVersion } from "./api";
+import { api, type Agent, type Board, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type ProjectUse, type StandardDraft, type StandardVersion } from "./api";
 import { panesOf } from "./boardOps";
 import { projectStatus, isLibrary } from "./boardStatus";
 import { findAgent } from "./agentAddr";
@@ -185,6 +185,14 @@ export interface PickedStandard {
   library: string;
   name: string;
   version: number;
+}
+
+/** What the project said about the newer version of a pattern it uses, in
+ *  words; null when it hasn't decided, or has to again. */
+export function reviewWord(u: ProjectUse): string | null {
+  if (!u.newer || u.to_review || u.reviewed?.version !== u.newer.version) return null;
+  if (u.reviewed.word === "differs") return "and this project goes another way";
+  return u.reviewed.until ? `put off until ${new Date(u.reviewed.until * 1000).toISOString().slice(0, 10)}` : "put off";
 }
 
 /** The patterns that go with the picked ones, directly or through another,

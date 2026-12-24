@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
+import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
+import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -112,5 +112,15 @@ describe("starting a project", () => {
   it("sends a test build's report to the librarian when there is one", () => {
     expect(testBuildPrompt("Sign-in", "sign-in", 3, "Apps", "librarian@apps@j3")).toContain("@librarian@apps@j3 with bus_send");
     expect(testBuildPrompt("Sign-in", "sign-in", 3, "Apps", null)).not.toContain("bus_send");
+  });
+});
+
+describe("a pattern that a project uses", () => {
+  const use = (extra: Partial<ProjectUse>): ProjectUse => ({ library: "l", library_name: "L", name: "a", version: 1, title: "", description: "", newer: { version: 3, at: 1, by }, ...extra });
+  it("says what was decided about the newer version, not about an earlier one", () => {
+    expect(reviewWord(use({ to_review: true }))).toBeNull();
+    expect(reviewWord(use({ reviewed: { version: 2, word: "differs" } }))).toBeNull();
+    expect(reviewWord(use({ reviewed: { version: 3, word: "differs" } }))).toBe("and this project goes another way");
+    expect(reviewWord(use({ reviewed: { version: 3, word: "later", until: Date.UTC(2027, 0, 5) / 1000 } }))).toBe("put off until 2027-01-05");
   });
 });

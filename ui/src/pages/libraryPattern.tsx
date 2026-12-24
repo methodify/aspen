@@ -44,7 +44,7 @@ function Diff({ text, label }: { text: string; label: string }) {
   );
 }
 
-function Body({ text }: { text: string }) {
+export function Body({ text }: { text: string }) {
   return (
     <MarkdownBody
       text={text}

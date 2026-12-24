@@ -835,7 +835,10 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             _ => None,
         })
         .collect();
-    Ok(json!({ "library": false, "uses": uses }))
+    Ok(json!({
+        "library": false, "uses": uses,
+        "admin": may(inner, project, Cap::ProjectAdmin).is_ok(),
+    }))
 }
 
 /// Whether the project still has to decide about version `n`.

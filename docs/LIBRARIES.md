@@ -210,6 +210,11 @@ you what they leave to the project before it builds.
 
 You see the libraries of the project's mesh.
 
+**For a project that exists already,** also one that an organization made, open its **Brief** and,
+under **Patterns**, select **add a pattern**. An owner of the project can add and remove patterns,
+and its agents hear of each change. The card shows the version the project uses, a newer one to
+decide about, and the reason when an organization's catalog keeps the pattern from agents.
+
 ## A test build
 
 Nobody has compiled a pattern that was only copied. On a published pattern, **Build a test project**

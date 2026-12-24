@@ -5,7 +5,8 @@ import { api, type StandardVersion } from "./api";
 import { missingFriends, titleOf, usableOf, useLibraries, type PickedStandard } from "./libraries";
 import { errText } from "./libraryDialogs";
 
-export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: string; first?: string; value: PickedStandard[]; test?: boolean; onChange: (v: PickedStandard[]) => void }) {
+/** `used`: the patterns a project has already, when it isn't a new one. */
+export function PatternPick({ mesh, first, value, test, used, onChange }: { mesh?: string; first?: string; value: PickedStandard[]; test?: boolean; used?: PickedStandard[]; onChange: (v: PickedStandard[]) => void }) {
   const { libraries } = useLibraries();
   const usable = libraries.filter((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh)).sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.name.localeCompare(b.name));
   const [open, setOpen] = useState<string | null>(first ?? null);
@@ -28,10 +29,11 @@ export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: str
   if (!usable.length) return null;
   const has = (lib: string, name: string) => value.some((x) => x.library === lib && x.name === name);
   const pick = (lib: string, v: StandardVersion): PickedStandard => ({ library: lib, name: v.name, version: v.version });
-  const friends = missingFriends(value, held);
+  const isUsed = (lib: string, name: string) => !!used?.some((x) => x.library === lib && x.name === name);
+  const friends = missingFriends(value, held).filter((f) => !isUsed(f.library, f.v.name));
   return (
     <div className="np-field">
-      <span className="label">Start from</span>
+      <span className="label">{used ? "Library" : "Start from"}</span>
       <div className="lib-files" role="group" aria-label="libraries">
         {usable.map((l) => {
           const n = value.filter((x) => x.library === l.id).length;
@@ -49,9 +51,10 @@ export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: str
           {held[open]?.length === 0 && <span className="np-hint">No project can start from this library yet. An organization's library offers only the versions that its catalog lists.</span>}
           {(held[open] ?? []).map((v) => (
             <label key={v.name} className="lib-check">
-              <input type="checkbox" checked={has(open, v.name)} onChange={() => onChange(has(open, v.name) ? value.filter((x) => !(x.library === open && x.name === v.name)) : [...value, pick(open, v)])} />
+              <input type="checkbox" checked={isUsed(open, v.name) || has(open, v.name)} disabled={isUsed(open, v.name)} onChange={() => onChange(has(open, v.name) ? value.filter((x) => !(x.library === open && x.name === v.name)) : [...value, pick(open, v)])} />
               <span>
                 {titleOf(v.title, v.name)}
+                {isUsed(open, v.name) && <span className="mono-meta"> in use</span>}
                 <span className="np-hint">{v.description}</span>
               </span>
             </label>
@@ -70,7 +73,9 @@ export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: str
       <span className="np-hint">
         {test
           ? "The agent builds the smallest project that shows whether the pattern works, and reports what was missing or wrong. It runs on your plan, and asks before it runs commands as any agent does."
-          : "The first agent reads the patterns you pick, and asks you what they leave to the project. Leave them out for a project that starts from nothing."}
+          : used
+            ? "The agents of this project hear of what you add, and can read it from then on."
+            : "The first agent reads the patterns you pick, and asks you what they leave to the project. Leave them out for a project that starts from nothing."}
       </span>
     </div>
   );

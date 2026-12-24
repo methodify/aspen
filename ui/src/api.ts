@@ -1146,8 +1146,29 @@ export interface LibraryView {
   /** You may accept, publish, and answer here. */
   admin?: boolean;
 }
-/** Which text: a draft by its id, or a version of a standard. */
-export type StandardWhich = { draft: string } | { name: string; version: number };
+/** A pattern that a project uses, in the project's own copy. */
+export interface ProjectUse {
+  library: string;
+  library_name: string;
+  name: string;
+  version: number;
+  title: string;
+  description: string;
+  /** Why agents don't get it, when an organization's catalog stops it. */
+  blocked?: string;
+  newer?: { version: number; note?: string; at: number; by: EditedBy } | null;
+  /** The project hasn't decided about the newer version. */
+  to_review?: boolean;
+  reviewed?: { version: number; word: "taken" | "later" | "differs"; note?: string; until?: number | null } | null;
+}
+export interface ProjectUses {
+  library: false;
+  uses: ProjectUse[];
+  /** You may add and remove patterns here. */
+  admin?: boolean;
+}
+/** Which text: a draft by its id, a version of a standard, or a project's copy. */
+export type StandardWhich = { draft: string } | { name: string; version: number } | { name: string; library: string };
 export interface HarvestAsk {
   projects: { project: string; note?: string }[];
   look_for?: string;
@@ -2617,7 +2638,7 @@ function post<T>(path: string, body?: unknown): Promise<T> {
 
 const enc = encodeURIComponent;
 
-const whichQuery = (w: StandardWhich) => ("draft" in w ? `draft=${enc(w.draft)}` : `name=${enc(w.name)}&version=${w.version}`);
+const whichQuery = (w: StandardWhich) => ("draft" in w ? `draft=${enc(w.draft)}` : "library" in w ? `name=${enc(w.name)}&library=${enc(w.library)}` : `name=${enc(w.name)}&version=${w.version}`);
 
 /** A library changed here: its page and the rail's badge follow at once. */
 function saidLibraries<T>(r: T): T {
@@ -2873,7 +2894,11 @@ export const api = {
   standardChanges: (id: string, library: string, name: string) =>
     request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
   /** The project uses a version of a standard from now on. */
-  standardUse: (id: string, body: { library: string; name: string; version?: number }) => post<unknown>(`/api/boards/${enc(id)}/standards/use`, body),
+  standardUse: (id: string, body: { library: string; name: string; version?: number }) => post<unknown>(`/api/boards/${enc(id)}/standards/use`, body).then(saidLibraries),
+  /** The patterns a project uses. */
+  projectUses: (id: string) => request<ProjectUses>(`/api/boards/${enc(id)}/standards`),
+  standardDrop: (id: string, body: { library: string; name: string }) =>
+    request<unknown>(`/api/boards/${enc(id)}/standards/use`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(saidLibraries),
   standardReview: (id: string, body: { library: string; name: string; word: "taken" | "later" | "differs"; note?: string; until?: number }) =>
     post<unknown>(`/api/boards/${enc(id)}/standards/review`, body),
   projectWorkImport: (id: string, jsonl: string) =>

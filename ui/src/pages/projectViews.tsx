@@ -11,6 +11,7 @@ import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem
 import { IndexResults, SearchWaiting } from "../searchResults";
 import { streamSearch, type SearchStream } from "../searchStream";
 import { MemoryCard } from "./projectMemory";
+import { PatternsCard } from "./projectPatterns";
 import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
@@ -393,6 +394,7 @@ export function BriefView({
       <div className="brief-col">
         <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
         <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
+        <PatternsCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
         {board.settings?.memory && <MemoryCard board={board} readOnly={readOnly} reloadKey={reloadKey} />}
       </div>
       <div className="brief-col">
