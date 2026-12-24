@@ -371,6 +371,12 @@ pub async fn serve(
             post(use_standard).delete(drop_standard),
         )
         .route("/boards/{id}/standards/review", post(review_standard))
+        .route("/boards/{id}/standards/origin", get(draft_origin))
+        .route("/boards/{id}/standards/notes", post(post_library_note))
+        .route(
+            "/boards/{id}/standards/notes/{nid}",
+            post(patch_library_note),
+        )
         .route(
             "/boards/{id}/standards/sources",
             post(add_source).delete(drop_source),
@@ -4275,7 +4281,7 @@ async fn patch_draft(
     Json(b): Json<DraftBody>,
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
-        aspen_node::library::save_draft(n, &id, Some(&did), b.patch()?)
+        aspen_node::librarian::person_draft(n, &id, &did, b.patch()?)
     })
     .await
 }
@@ -4362,6 +4368,39 @@ async fn use_standard(
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
         aspen_node::library::choose(n, &id, &b.library, &b.name, b.version)
+    })
+    .await
+}
+
+async fn draft_origin(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<aspen_node::library::Which>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::librarian::against_source(n, &id, &q)
+    })
+    .await
+}
+
+async fn post_library_note(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<aspen_node::library::NotePatch>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::librarian::person_note(n, &id, None, b)
+    })
+    .await
+}
+
+async fn patch_library_note(
+    State(s): S,
+    Path((id, nid)): Path<(String, String)>,
+    Json(b): Json<aspen_node::library::NotePatch>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::librarian::person_note(n, &id, Some(&nid), b)
     })
     .await
 }

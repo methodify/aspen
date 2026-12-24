@@ -34,9 +34,11 @@ use crate::store::Board;
 
 /// What `settings.kind` says on a library.
 pub const KIND: &str = "library";
-/// A draft's states: seen in a project, written, accepted by a person, or
-/// not wanted (so it isn't suggested again).
-pub const STATES: &[&str] = &["found", "draft", "accepted", "skipped"];
+/// A draft's states: seen in a project, asked for by a person, written,
+/// accepted by a person, or not wanted (so it isn't suggested again).
+pub const STATES: &[&str] = &["found", "wanted", "draft", "accepted", "skipped"];
+/// What a [`Note`] can be.
+pub const NOTES: &[&str] = &["question", "decision", "fault"];
 /// What a project decides about a new version.
 pub const WORDS: &[&str] = &["taken", "later", "differs"];
 const TEXT_MAX: usize = 4000;
@@ -166,6 +168,81 @@ pub struct Source {
     pub removed: bool,
 }
 
+/// Something about the library that isn't a standard, for its stewards: a
+/// question for them, a decision they made, or a fault that the librarian
+/// saw in a source. The conversation is compacted; this isn't.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub library: String,
+    pub id: String,
+    /// One of [`NOTES`].
+    pub what: String,
+    pub text: String,
+    /// With a question: answers to pick from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    /// The standards it's about, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touches: Vec<String>,
+    /// With a fault: the source project it's in, by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub at: f64,
+    pub by: By,
+    /// The agent that wrote it, by its address. None: a person did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<Answer>,
+    /// The standards that were looked at again since it was decided.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looked: Vec<String>,
+    /// With a fault: the work item it became in that project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent: Option<String>,
+    pub edited: f64,
+    pub edited_by: By,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Answer {
+    pub text: String,
+    pub at: f64,
+    pub by: By,
+    /// The agent that wrote down what the person said to it. None: the
+    /// person answered in the console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+impl Note {
+    /// It says how something is to be done.
+    pub fn decided(&self) -> bool {
+        !self.deleted
+            && (self.what == "decision" || (self.what == "question" && self.answer.is_some()))
+    }
+    /// Whether the standard `name` still has to be looked at because of it.
+    pub fn asks_to_look(&self, name: &str) -> bool {
+        let has = |l: &[String]| l.iter().any(|n| n == name);
+        self.decided() && has(&self.touches) && !has(&self.looked)
+    }
+}
+
+/// Where the files of a published version came from, for the stewards. The
+/// version itself doesn't say: it goes to every project that uses it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Origin {
+    pub library: String,
+    pub name: String,
+    pub version: u32,
+    /// Path → `repository@commit:path`.
+    pub from: BTreeMap<String, String>,
+    pub at: f64,
+    pub by: By,
+}
+
 /// A row of `project_standards`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -174,6 +251,8 @@ pub enum Row {
     Draft(Draft),
     Use(Use),
     Source(Source),
+    Note(Note),
+    Origin(Origin),
 }
 
 impl Row {
@@ -184,6 +263,8 @@ impl Row {
             Row::Draft(d) => &d.library,
             Row::Use(u) => &u.project,
             Row::Source(s) => &s.library,
+            Row::Note(n) => &n.library,
+            Row::Origin(o) => &o.library,
         }
     }
     pub fn id(&self) -> String {
@@ -192,6 +273,8 @@ impl Row {
             Row::Draft(d) => format!("d/{}", d.id),
             Row::Use(u) => use_id(&u.library, &u.name),
             Row::Source(s) => source_id(&s.project),
+            Row::Note(n) => format!("n/{}", n.id),
+            Row::Origin(o) => format!("o/{}", version_id(&o.name, o.version)),
         }
     }
     pub fn files(&self) -> &[FileRef] {
@@ -212,6 +295,8 @@ impl Row {
             Row::Draft(d) => d.edited,
             Row::Use(u) => u.edited,
             Row::Source(s) => s.edited.max(s.read_at.unwrap_or(0.0)),
+            Row::Note(n) => n.edited.max(n.answer.as_ref().map_or(0.0, |a| a.at)),
+            Row::Origin(o) => o.at,
         }
     }
     /// The node its latest version was made on.
@@ -221,6 +306,8 @@ impl Row {
             Row::Draft(d) => &d.edited_by.node,
             Row::Use(u) => &u.edited_by.node,
             Row::Source(s) => &s.edited_by.node,
+            Row::Note(n) => &n.edited_by.node,
+            Row::Origin(o) => &o.by.node,
         }
     }
     /// Whether what it says about its files holds together. A row from a
@@ -254,12 +341,21 @@ impl Row {
             Row::Source(s) => {
                 !s.project.is_empty() && s.project != s.library && s.note.len() <= NOTE_MAX
             }
+            Row::Note(n) => {
+                NOTES.contains(&n.what.as_str())
+                    && n.text.len() <= NOTE_MAX
+                    && n.answer.as_ref().is_none_or(|a| a.text.len() <= NOTE_MAX)
+                    && n.choices.len() <= LIST_MAX
+                    && n.touches.len().max(n.looked.len()) <= standard::FILES_MAX
+            }
+            Row::Origin(o) => standard::name_ok(&o.name) && o.from.len() <= standard::FILES_MAX,
         }
     }
 }
 
-/// The longest note on a source.
+/// The longest note, in bytes, and the most choices a question has.
 const NOTE_MAX: usize = 4000;
+const LIST_MAX: usize = 8;
 
 fn version_id(name: &str, version: u32) -> String {
     format!("v/{name}/{version:06}")
@@ -310,6 +406,29 @@ pub fn merge(cur: &Row, inc: &Row) -> Option<Row> {
                 return None;
             }
         }
+        (Row::Note(a), Row::Note(b)) => {
+            let text = |n: &Note| serde_json::to_string(n).unwrap_or_default();
+            let (new, old) = if b.edited > a.edited || (b.edited == a.edited && text(b) > text(a)) {
+                (b, a)
+            } else {
+                (a, b)
+            };
+            // An answer given on one node, and the librarian's marks made on
+            // another, both count. The marks are about one answer.
+            let mut m = new.clone();
+            if new.answer != old.answer {
+                let at = |n: &Note| n.answer.as_ref().map_or(0.0, |a| a.at);
+                if at(old) > at(new) {
+                    m.answer = old.answer.clone();
+                    m.looked = old.looked.clone();
+                }
+            } else {
+                m.looked.extend(old.looked.iter().cloned());
+                m.looked.sort();
+                m.looked.dedup();
+            }
+            Row::Note(m)
+        }
         (Row::Source(a), Row::Source(b)) => {
             let text = |s: &Source| serde_json::to_string(s).unwrap_or_default();
             let mut m = if b.edited > a.edited || (b.edited == a.edited && text(b) > text(a)) {
@@ -356,7 +475,7 @@ pub fn may_write(gate: &MergeGate, cur: Option<&Row>, inc: &Row) -> bool {
     let p = inc.project();
     let admin = || gate.may(p, Cap::ProjectAdmin);
     match inc {
-        Row::Version(_) | Row::Source(_) => admin(),
+        Row::Version(_) | Row::Source(_) | Row::Note(_) | Row::Origin(_) => admin(),
         Row::Draft(d) => {
             let author = match cur {
                 Some(Row::Draft(c)) => &c.by,
@@ -399,6 +518,9 @@ pub fn may_have(gate: &MergeGate, r: &Row) -> bool {
                 || gate.home_of(&s.library)
                 || gate.may(&s.library, Cap::ProjectAdmin)
                 || gate.is_person(&s.by.person)
+        }
+        Row::Note(Note { library, .. }) | Row::Origin(Origin { library, .. }) => {
+            gate.trusted() || gate.home_of(library) || gate.may(library, Cap::ProjectAdmin)
         }
         _ => true,
     }
@@ -467,7 +589,7 @@ fn keep_lost(inner: &Arc<NodeInner>, lost: &Version, won: &Version) {
     );
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     aspen_wire::random::<4>()
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -477,7 +599,7 @@ fn new_id() -> String {
 // -------------------------------------------------------------------- reading
 
 /// A library's standard: its versions, newest first.
-fn versions(rows: &[Row]) -> BTreeMap<String, Vec<&Version>> {
+pub(crate) fn versions(rows: &[Row]) -> BTreeMap<String, Vec<&Version>> {
     let mut m: BTreeMap<String, Vec<&Version>> = BTreeMap::new();
     for r in rows {
         if let Row::Version(v) = r {
@@ -519,8 +641,12 @@ pub fn list(inner: &Arc<NodeInner>) -> Vec<Value> {
             json!({
                 "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh,
                 "standards": versions(&rows).len(),
-                "found": drafts("found"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
+                "found": drafts("found"), "wanted": drafts("wanted"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
                 "used_by": used_by(inner, &b.id).len(),
+                "questions": rows
+                    .iter()
+                    .filter(|r| matches!(r, Row::Note(n) if n.what == "question" && n.answer.is_none()))
+                    .count(),
             })
         })
         .collect()
@@ -541,17 +667,19 @@ fn used_by(inner: &NodeInner, library: &str) -> Vec<Use> {
 }
 
 /// A project's rows that the caller may see.
-fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
+pub(crate) fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
     let mut rows = inner.store.standard_rows(Some(project)).unwrap_or_default();
     if rows
         .iter()
-        .any(|r| matches!(r, Row::Draft(_) | Row::Source(_)))
+        .any(|r| !matches!(r, Row::Version(_) | Row::Use(_)))
     {
         let me = crate::caller::by(inner);
         let admin = may(inner, project, Cap::ProjectAdmin).is_ok();
         rows.retain(|r| match r {
             Row::Draft(d) => !d.deleted && (admin || d.by.person == me.person),
             Row::Source(s) => !s.removed && (admin || s.by.person == me.person),
+            Row::Note(n) => !n.deleted && admin,
+            Row::Origin(_) => admin,
             _ => true,
         });
     }
@@ -591,11 +719,19 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
     let b = board(inner, project)?;
     let rows = shown(inner, project);
     if is_library(&b) {
+        let notes: Vec<&Note> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Note(n) => Some(n),
+                _ => None,
+            })
+            .collect();
+        let look = |name: &str| notes.iter().any(|n| n.asks_to_look(name));
         let standards: Vec<Value> = versions(&rows)
             .into_iter()
             .map(|(name, vs)| {
                 let latest = vs.iter().find(|v| v.withdrawn.is_none());
-                json!({ "name": name, "latest": latest, "versions": vs })
+                json!({ "name": name, "latest": latest, "versions": vs, "look": look(&name) })
             })
             .collect();
         let drafts: Vec<Value> = rows
@@ -603,6 +739,7 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             .filter_map(|r| match r {
                 Row::Draft(d) => {
                     let mut v = json!(d);
+                    v["look"] = json!(look(&d.name));
                     if !d.files.is_empty() {
                         v["check"] = check(inner, &d.library, &d.files);
                     }
@@ -626,7 +763,7 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             .collect();
         return Ok(json!({
             "library": true, "standards": standards, "drafts": drafts, "uses": uses,
-            "sources": crate::sources::shown(inner, &rows),
+            "sources": crate::sources::shown(inner, &rows), "notes": notes,
         }));
     }
     let uses: Vec<Value> = rows
@@ -746,7 +883,7 @@ fn load(inner: &NodeInner, project: &str, files: &[FileRef]) -> Result<Files> {
 
 /// What reading it says: nothing wrong, what to look at, or why it can't be
 /// published.
-fn check(inner: &NodeInner, project: &str, files: &[FileRef]) -> Value {
+pub(crate) fn check(inner: &NodeInner, project: &str, files: &[FileRef]) -> Value {
     match load(inner, project, files) {
         Err(e) => json!({ "ok": false, "arriving": true, "reasons": [e.to_string()] }),
         Ok(f) => match standard::read(&f) {
@@ -973,13 +1110,38 @@ pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Resul
         title: s.title,
         description: s.header.description,
         goes_with: s.header.goes_with,
-        files: d.files.clone(),
+        files: d
+            .files
+            .iter()
+            .map(|f| FileRef {
+                from: None,
+                ..f.clone()
+            })
+            .collect(),
         note: cut(note),
         at: now,
         by: crate::caller::by(inner),
         withdrawn: None,
         built: None,
     };
+    let from: BTreeMap<String, String> = d
+        .files
+        .iter()
+        .filter_map(|f| Some((f.path.clone(), f.from.clone()?)))
+        .collect();
+    if !from.is_empty() {
+        put(
+            inner,
+            Row::Origin(Origin {
+                library: lib.to_owned(),
+                name: v.name.clone(),
+                version: v.version,
+                from,
+                at: now,
+                by: v.by.clone(),
+            }),
+        )?;
+    }
     put(inner, Row::Version(v.clone()))?;
     d.deleted = true;
     d.files.clear();
@@ -1142,6 +1304,156 @@ pub fn drop_use(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) ->
     u.edited_by = crate::caller::by(inner);
     put(inner, Row::Use(u))?;
     Ok(())
+}
+
+/// Where a version's files came from, for a steward.
+pub(crate) fn origin(
+    inner: &NodeInner,
+    lib: &str,
+    name: &str,
+    version: u32,
+) -> BTreeMap<String, String> {
+    match inner
+        .store
+        .standard_row(lib, &format!("o/{}", version_id(name, version)))
+    {
+        Ok(Some(Row::Origin(o))) if may(inner, lib, Cap::ProjectAdmin).is_ok() => o.from,
+        _ => BTreeMap::new(),
+    }
+}
+
+/// A library's notes, newest first, for those who publish there.
+pub fn notes(inner: &NodeInner, lib: &str) -> Vec<Note> {
+    if may(inner, lib, Cap::ProjectAdmin).is_err() {
+        return Vec::new();
+    }
+    let mut v: Vec<Note> = inner
+        .store
+        .standard_rows(Some(lib))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| match r {
+            Row::Note(n) if !n.deleted => Some(n),
+            _ => None,
+        })
+        .collect();
+    v.sort_by(|a, b| b.at.total_cmp(&a.at));
+    v
+}
+
+/// A change to a note, or a new one. What isn't given stays.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct NotePatch {
+    #[serde(default)]
+    pub what: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub choices: Option<Vec<String>>,
+    #[serde(default)]
+    pub touches: Option<Vec<String>>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub answer: Option<String>,
+    /// Standards that were looked at again.
+    #[serde(default)]
+    pub looked: Vec<String>,
+    #[serde(default)]
+    pub sent: Option<String>,
+    #[serde(default)]
+    pub drop: bool,
+}
+
+/// Write a note, or change one. `agent` is the agent that does, by its
+/// address.
+pub fn save_note(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    id: Option<&str>,
+    p: NotePatch,
+    agent: Option<&str>,
+) -> Result<Note> {
+    library(inner, lib)?;
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let agent = agent.map(str::to_owned);
+    let mut n = match id {
+        Some(id) => match inner.store.standard_row(lib, &format!("n/{id}"))? {
+            Some(Row::Note(n)) if !n.deleted => n,
+            _ => bail!("no note {id:?} here"),
+        },
+        None => Note {
+            library: lib.to_owned(),
+            id: new_id(),
+            what: p.what.clone().unwrap_or_default(),
+            at: now,
+            by: me.clone(),
+            agent: agent.clone(),
+            ..Default::default()
+        },
+    };
+    if !NOTES.contains(&n.what.as_str()) {
+        bail!("a note is one of {}", NOTES.join(", "));
+    }
+    let tidy = |l: Vec<String>| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for x in l {
+            let x = x.trim().to_owned();
+            if !x.is_empty() && !out.contains(&x) {
+                out.push(x);
+            }
+        }
+        out
+    };
+    if let Some(t) = p.text {
+        n.text = t.trim().to_owned();
+    }
+    if n.text.is_empty() {
+        bail!("the note has no text");
+    }
+    if let Some(l) = p.choices {
+        n.choices = tidy(l);
+    }
+    if let Some(l) = p.touches {
+        n.touches = tidy(l);
+        if let Some(x) = n.touches.iter().find(|x| !standard::name_ok(x)) {
+            bail!("{x:?} isn't a standard's name");
+        }
+    }
+    if p.project.is_some() {
+        n.project = p.project;
+    }
+    if let Some(t) = p.answer {
+        if n.what != "question" {
+            bail!("only a question has an answer");
+        }
+        if t.trim().is_empty() {
+            bail!("the answer is empty");
+        }
+        n.answer = Some(Answer {
+            text: t.trim().to_owned(),
+            at: now,
+            by: me.clone(),
+            agent,
+        });
+        n.looked.clear();
+    }
+    n.looked.extend(p.looked);
+    n.looked = tidy(std::mem::take(&mut n.looked));
+    if p.sent.is_some() {
+        n.sent = p.sent;
+    }
+    n.deleted = p.drop;
+    n.edited = now;
+    n.edited_by = me;
+    if !Row::Note(n.clone()).sound() {
+        bail!(
+            "the note is too long: {NOTE_MAX} bytes for a text, and {LIST_MAX} choices, are the most"
+        );
+    }
+    put(inner, Row::Note(n.clone()))?;
+    Ok(n)
 }
 
 /// A library's sources, those that were removed left out.
@@ -1344,7 +1656,7 @@ pub fn import(inner: &Arc<NodeInner>, lib: &str, dir: &Path) -> Result<Vec<Value
 
 /// A harvested `SKILL.md` lists what it goes with in its text. Say it in the
 /// header too, for the names the library has. `None`: nothing to add.
-fn linked(main: &[u8], names: &[String]) -> Option<String> {
+pub(crate) fn linked(main: &[u8], names: &[String]) -> Option<String> {
     let text = std::str::from_utf8(main).ok()?;
     let mut one = Files::new();
     one.insert(standard::MAIN.into(), main.to_vec());
@@ -1376,7 +1688,7 @@ fn linked(main: &[u8], names: &[String]) -> Option<String> {
 }
 
 /// A folder's files. A link is left out: a standard holds its own bytes.
-fn read_dir(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
+pub(crate) fn read_dir(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
     for e in std::fs::read_dir(dir)?.flatten() {
         let (p, t) = (e.path(), e.file_type()?);
         if t.is_dir() {

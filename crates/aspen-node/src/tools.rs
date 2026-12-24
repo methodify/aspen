@@ -78,6 +78,25 @@ the path: keep it with whatever you take from the file. You can't change anythin
 const SOURCE_LOG_DESC: &str = "For an agent on a library: the commits of a source project's \
 repository, newest first, with their messages. Give a path for one file's history, which often says \
 why it is the way it is.";
+const LIBRARY_LIST_DESC: &str = "For an agent on a library: everything it holds. The standards that a \
+person asked for, the drafts, what is published, what was found, and what isn't wanted; the questions \
+that wait for the person; and what they decided, with the standards to look at again because of it. \
+Read it first, and after your conversation was compacted: the records are what counts.";
+const LIBRARY_OPEN_DESC: &str = "For an agent on a library: put a draft's files, or a published \
+standard's, in a folder of yours, to change with your own tools. library_save then makes the draft.";
+const LIBRARY_COPY_DESC: &str = "For an agent on a library: copy a whole file, as it is, from a source \
+project's repository into a standard's folder. It keeps where the file came from, so the person reviews \
+what you changed in it and not every line. Use it for each file that you take from a project; don't \
+retype one.";
+const LIBRARY_SAVE_DESC: &str = "For an agent on a library: make the draft of what's in the standard's \
+folder, for the person to review. The answer says what is still missing. With state 'found' or \
+'skipped' it's only an entry in the list. You can't accept or publish: only the person does, in the \
+console, and a word in the conversation such as \"continue\" isn't that.";
+const LIBRARY_NOTE_DESC: &str = "For an agent on a library: keep a question for the person, a decision \
+they made in the conversation, or a fault you saw in a source project. Ask about what only a person can \
+say, such as which of two ways is the standard; first ask an agent that may know. Name the standards it \
+touches: when it's decided, each of them has to be looked at again. Write a decision only when the \
+person made it in the conversation, in their words; one they made in the list is kept already.";
 const PROJECT_UNPIN_DESC: &str = "Remove a pin from a project (project_get lists the pins).";
 const PROJECT_WRITE_DESC: &str = "Write (create or replace) a project's shared file, text. Every \
 member's node gets it, and the others are told (without being woken). Two writes to one path \
@@ -137,6 +156,10 @@ never sees it, and it can be stopped. Go on with the same copy by passing its id
 question rereads that agent's whole context on the operator's plan, so put your questions together, and \
 close the copy when you're done. An answer is what a copy remembers or infers, not a ruling: check what \
 matters. To ask for work, or to reach the agent itself, use bus_send.";
+
+fn library_arg() -> Value {
+    json!({ "type": "string", "description": "The library's name or id; leave it out when you are on just one." })
+}
 
 fn source_arg() -> Value {
     json!({ "type": "string", "description": "Only this source project: its name or id." })
@@ -529,6 +552,79 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "library_list",
+                description: LIBRARY_LIST_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "name": { "type": "string", "description": "One standard, with its files, where each came from, and every decision about it." }
+                    }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "library_open",
+                description: LIBRARY_OPEN_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "name": { "type": "string" },
+                        "over": { "type": "boolean", "description": "Lose what you changed there and didn't save." }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "library_copy",
+                description: LIBRARY_COPY_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "name": { "type": "string", "description": "The standard it's for." },
+                        "repo": { "type": "string", "description": "As source_repos names it." },
+                        "path": { "type": "string", "description": "The file in that repository." },
+                        "to": { "type": "string", "description": "Where in the standard; files/<name> unless you say." }
+                    },
+                    "required": ["name", "repo", "path"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "library_save",
+                description: LIBRARY_SAVE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "name": { "type": "string", "description": "Lowercase letters, digits, and hyphens." },
+                        "state": { "type": "string", "enum": ["draft", "found", "skipped"], "description": "found: seen in a project, and not written. skipped: the person doesn't want it." },
+                        "title": { "type": "string", "description": "With found: its title." },
+                        "description": { "type": "string", "description": "With found: one line on what it is and where you saw it." }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "library_note",
+                description: LIBRARY_NOTE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "what": { "type": "string", "enum": ["question", "decision", "fault"] },
+                        "text": { "type": "string" },
+                        "choices": { "type": "array", "items": { "type": "string" }, "description": "With a question: short answers to pick from, 8 at most. The person can always write their own." },
+                        "touches": { "type": "array", "items": { "type": "string" }, "description": "The standards it's about, by name." },
+                        "project": { "type": "string", "description": "With a fault: the source project it's in." },
+                        "id": { "type": "string", "description": "To change one that exists." },
+                        "answer": { "type": "string", "description": "With a question's id: what the person told you, in their words." },
+                        "looked": { "type": "array", "items": { "type": "string" }, "description": "With a decision: standards that need no change, or that you changed already." },
+                        "drop": { "type": "boolean", "description": "Remove it." }
+                    }
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -701,6 +797,10 @@ impl BusTools {
             }
             "source_repos" | "source_search" | "source_read" | "source_log" => {
                 crate::sources::tool(&self.inner, &self.me, name, &args)
+                    .map_err(|e| format!("{e:#}"))
+            }
+            "library_list" | "library_open" | "library_copy" | "library_save" | "library_note" => {
+                crate::librarian::tool(&self.inner, &self.me, name, &args)
                     .map_err(|e| format!("{e:#}"))
             }
             "work_request" => work_request_tool(&self.inner, &self.me, &args),

@@ -26,6 +26,7 @@ pub mod grove;
 pub mod holders;
 pub mod hoststats;
 pub mod index;
+pub mod librarian;
 pub mod library;
 pub mod limits;
 pub mod mcc;

@@ -626,18 +626,30 @@ fn write_out(inner: &NodeInner, project: &str, u: &Use, repo: &Path) -> Result<P
         .join(".aspen")
         .join("standards")
         .join(format!("{}-v{}", u.name, u.version));
-    let files: Vec<(&FileRef, Vec<u8>)> = u
+    let files: Vec<(&str, Vec<u8>)> = u
         .files
         .iter()
-        .map(|f| Ok((f, library::bytes(inner, project, &u.files, &f.path)?)))
+        .map(|f| {
+            Ok((
+                f.path.as_str(),
+                library::bytes(inner, project, &u.files, &f.path)?,
+            ))
+        })
         .collect::<Result<_>>()?;
+    place(repo, &root, files)?;
+    Ok(root)
+}
+
+/// Write files under `root`, a folder of Aspen's own in the agent's repo,
+/// and never through a link.
+pub(crate) fn place(repo: &Path, root: &Path, files: Vec<(&str, Vec<u8>)>) -> Result<()> {
     crate::projfiles::exclude_aspen(repo);
-    for (f, bytes) in files {
+    for (path, bytes) in files {
         // `sound` refused any path that leaves the folder. A link in the
         // way could still lead out of it.
-        standard::path_ok(&f.path).map_err(|e| anyhow!("{}: {e}", f.path))?;
-        let to = f.path.split('/').fold(root.clone(), |p, c| p.join(c));
-        let parent = to.parent().unwrap_or(&root);
+        standard::path_ok(path).map_err(|e| anyhow!("{path}: {e}"))?;
+        let to = path.split('/').fold(root.to_owned(), |p, c| p.join(c));
+        let parent = to.parent().unwrap_or(root);
         for dir in parent.ancestors().take_while(|d| *d != repo) {
             if std::fs::symlink_metadata(dir).is_ok_and(|m| !m.is_dir()) {
                 bail!("{} is a link or a file, not a folder", dir.display());
@@ -659,7 +671,7 @@ fn write_out(inner: &NodeInner, project: &str, u: &Use, repo: &Path) -> Result<P
             std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    Ok(root)
+    Ok(())
 }
 
 /// An agent's answer about a new version. It can put the version off or go

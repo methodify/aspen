@@ -437,6 +437,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/standards/review", WW),
     ("POST", "/boards/{id}/standards/sources", PA),
     ("DELETE", "/boards/{id}/standards/sources", PA),
+    ("GET", "/boards/{id}/standards/origin", PA),
+    ("POST", "/boards/{id}/standards/notes", PA),
+    ("POST", "/boards/{id}/standards/notes/{nid}", PA),
     ("GET", "/boards/{id}/links", PR),
     ("POST", "/boards/{id}/links", TRUST),
     ("DELETE", "/boards/{id}/links/{link}", PA),
@@ -623,6 +626,9 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
         | "work_decline" | "standards_review" => WW,
         "project_remember" | "project_forget" => MW,
+        // Each checks the library itself, which publishers write in.
+        "library_list" | "library_open" | "library_copy" => PR,
+        "library_save" | "library_note" => MW,
         _ => return None,
     })
 }
@@ -2375,6 +2381,11 @@ mod tests {
             "source_search",
             "source_read",
             "source_log",
+            "library_list",
+            "library_open",
+            "library_copy",
+            "library_save",
+            "library_note",
         ] {
             assert!(tool_need(t).is_some(), "{t}");
         }

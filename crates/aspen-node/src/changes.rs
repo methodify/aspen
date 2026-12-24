@@ -15,7 +15,7 @@ const DIFF_CAP: usize = 512 * 1024;
 /// The most files listed.
 const LIST_CAP: usize = 2000;
 
-fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
+pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
     let out = crate::gitstate::quiet_command("git")
         .arg("-C")
         .arg(repo)

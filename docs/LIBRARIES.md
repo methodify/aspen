@@ -3,8 +3,9 @@
 A library holds standards: the patterns that your projects start from.
 [STANDARDS.md](STANDARDS.md) says what a standard is. This page says how a node
 keeps libraries and the record of who uses what. The code is
-`crates/aspen-node/src/library.rs`, `standards.rs` for what agents get, and `sources.rs`
-for how a library's agents read the projects they harvest.
+`crates/aspen-node/src/library.rs`, `standards.rs` for what agents get, `sources.rs`
+for how a library's agents read the projects they harvest, and `librarian.rs` for the
+tools they write with.
 
 The console has no page for libraries yet. Until it does, you make and publish
 standards through the API.
@@ -20,9 +21,11 @@ has roles, and it stays in its mesh, as any project does.
 | Version | the library | A published standard. It never changes. It can be withdrawn, and someone can say that they built a project from it |
 | Use | the project that uses it | Which version, its hash, and what the project decided about a later one |
 | Source | the library | A project that the library harvests, with a note, and when an agent of the library last read it |
+| Note | the library | A question for you, with your answer; a decision you made; or a fault that the librarian saw in a source |
+| Origin | the library | Where the files of a published version came from: repository, commit, and path |
 
-A draft's state is `found` (seen in a project, not written yet), `draft`,
-`accepted`, or `skipped` (not wanted, so it isn't suggested again).
+A draft's state is `found` (seen in a project, not written yet), `wanted` (you asked
+for it), `draft`, `accepted`, or `skipped` (not wanted, so it isn't suggested again).
 
 **A project has its own copy** of every file of the standards it uses, because
 its members may not hold the library. A file is checked against its hash each
@@ -34,6 +37,7 @@ time it's read.
 |---|---|
 | Make a draft, and change your own | `memory.write`, which builders have |
 | Change someone else's draft, accept, publish, withdraw | `project.admin` |
+| Write a note, answer a question | `project.admin` |
 | Add a source, or remove one | `project.admin` on the library, and `project.read` on the project you add |
 | Start using a standard, take a new version, stop using one | `project.admin` on the project, because it brings new files to every member |
 | Answer `later` or `differs` about a new version | `work.write` on the project |
@@ -44,7 +48,9 @@ from a peer.
 **A draft isn't sent to every member.** It goes to the nodes of people who may
 publish in the library, of its author, and to a project home, because it holds
 real files that nobody has looked at yet. A source goes to the same people, because it
-names a project that not every reader of the library may know.
+names a project that not every reader of the library may know. Notes and origins go only to
+those who may publish and to a project home. So a published standard doesn't say which
+repository a file came from, and the people who look after the library can still see it.
 
 ## What an agent gets
 
@@ -100,6 +106,34 @@ Aspen finds a project's repositories through its agents: each one where a member
 When you remove a source, the library's agents can't read the project from then on. What
 they took from it stays.
 
+## The librarian's tools
+
+An agent on a library keeps its work in records, so a compacted conversation loses
+nothing.
+
+| Tool | Does |
+|---|---|
+| `library_list` | Everything the library holds, by state, with the open questions and what you decided. With a name: one standard, its files, and every decision about it |
+| `library_open` | Puts a draft, or a published standard, in a folder under `.aspen/library/` in the agent's repo |
+| `library_copy` | Copies a file from a source's repository into that folder, and keeps where it came from |
+| `library_save` | Makes the draft of what's in the folder, and says what keeps it from being published |
+| `library_note` | Keeps a question, a decision, or a fault |
+
+- **Only a person accepts, publishes, and withdraws.** No tool does. When the agent changes
+  an accepted draft, the draft waits for you again.
+- **A decision names the standards it touches.** Each of them, also a published one, is
+  marked for another look until the agent saves a new draft of it or says that it needs no
+  change.
+- **What you do in the list, the agent hears:** an answer, a decision, and a standard you ask
+  for reach it as a message, and wake it when it's idle. An accepted draft, and one you don't
+  want, wait for its next turn.
+- **When a draft was changed in two places,** the agent's save is refused, and it opens the
+  draft again.
+- **The change from the source:** for a copied file, Aspen reads the original again, at the
+  commit it was copied from, and shows the difference. The library keeps no copy of the
+  original, because that can hold names and addresses that no standard may. When its machine
+  is off, or the file wasn't committed, Aspen says so.
+
 ## A new version
 
 When the library has a later version than the project uses, the project gets one work
@@ -141,6 +175,7 @@ every holder fetches them, also with no agent there.
 
 - **Drafts, uses, and sources:** the later change wins. When a source was last read is
   merged on its own, so a late record of it doesn't bring back a source that was removed.
+- **Notes:** an answer given on one node, and a change made on another, both count.
 - **Versions:** the text stays as it was published. The first withdrawal stands.
 - **Two versions with the same number,** published on two nodes that weren't
   linked: the earlier stands on every node. The other becomes a draft again on
@@ -155,7 +190,7 @@ every holder fetches them, also with no agent there.
 |---|---|
 | `GET /api/libraries` | The libraries you can read, with counts |
 | `POST /api/libraries` `{ name, about?, mesh? }` | Makes one |
-| `GET /api/boards/{id}/standards` | A library's standards, drafts, uses, and sources with their repositories, or the standards a project uses |
+| `GET /api/boards/{id}/standards` | A library's standards, drafts, uses, and sources with their repositories, and notes, or the standards a project uses |
 | `GET /api/boards/{id}/standards/one` | One, with its text: `?name=&version=`, `?draft=`, or on a project `?library=&name=` |
 | `GET /api/boards/{id}/standards/file` | One of its files: the same, with `&path=` |
 | `POST /api/boards/{id}/standards/import` `{ path }` | Reads folders on the node into drafts: a standard, or a folder of them |
@@ -167,6 +202,9 @@ every holder fetches them, also with no agent there.
 | `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |
 | `POST /api/boards/{project}/standards/review` `{ library, name, word, note?, until? }` | Answers about the newest version |
 | `POST`, `DELETE /api/boards/{id}/standards/sources` `{ project, note? }` | Adds a source, changes its note, or removes it |
+| `POST /api/boards/{id}/standards/notes` `{ what, text, choices?, touches?, project? }` | Writes a note |
+| `POST /api/boards/{id}/standards/notes/{note}` `{ answer?, text?, touches?, looked?, sent?, drop? }` | Answers a question, or changes a note |
+| `GET /api/boards/{id}/standards/origin?draft=&path=` | What a draft's file changed from the one it was copied from |
 
 An import adds `aspen-goes-with` to a header that has none, from the names listed
 under **Goes with** in its text. When a folder is the same as the newest version,

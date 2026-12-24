@@ -22,6 +22,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
+use aspen_wire::standard;
+use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::artifacts::{git_files, walk_files};
@@ -394,6 +396,7 @@ impl Tree {
             "about" => self.about(),
             "search" => self.search(s("text"), s("name"), s("any_case") == "yes")?,
             "read" => self.read(s("path"), n("from").unwrap_or(1), n("lines"))?,
+            "file" => self.whole(s("path"), s("commit"))?,
             "log" => self.log(s("path"), n("limit").unwrap_or(20))?,
             other => bail!("unknown question {other:?} about a repository"),
         };
@@ -557,11 +560,43 @@ impl Tree {
         }
         Ok(json!({
             "path": path, "text": out, "from": from, "to": to, "total": total,
-            // Not what the commit holds: changed since, or not added yet.
-            "uncommitted": self
-                .run(&["status", "--porcelain", "--", &literal(&path)])
-                .is_some_and(|t| !t.trim().is_empty()),
+            "uncommitted": self.uncommitted(&path),
         }))
+    }
+
+    /// A whole file for a standard: as it is now, or as a commit has it.
+    fn whole(&self, path: &str, commit: &str) -> Result<Value> {
+        let path = clean(path)?;
+        let bytes = if commit.is_empty() {
+            let at = self.file(&path)?;
+            let size = std::fs::metadata(&at)?.len();
+            if size > standard::FOLDER_MAX as u64 {
+                bail!("{path:?} is larger than a standard may be ({size} bytes)");
+            }
+            std::fs::read(&at)?
+        } else {
+            if !self.git || commit.len() > 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+                bail!("{commit:?} isn't a commit");
+            }
+            let out = crate::changes::git(&self.root, &["show", &format!("{commit}:./{path}")])?;
+            if !out.status.success() {
+                bail!("the repository has no {path:?} at commit {commit}");
+            }
+            if out.stdout.len() > standard::FOLDER_MAX {
+                bail!("{path:?} was larger than a standard may be");
+            }
+            out.stdout
+        };
+        Ok(json!({
+            "path": path, "uncommitted": commit.is_empty() && self.uncommitted(&path),
+            "content": base64::engine::general_purpose::STANDARD.encode(bytes),
+        }))
+    }
+
+    /// Not what the commit holds: changed since, or not added yet.
+    fn uncommitted(&self, path: &str) -> bool {
+        self.run(&["status", "--porcelain", "--", &literal(path)])
+            .is_some_and(|t| !t.trim().is_empty())
     }
 
     fn log(&self, path: &str, limit: usize) -> Result<Value> {
@@ -682,6 +717,61 @@ fn cut(s: &str, max: usize) -> String {
         Some((i, _)) => format!("{}\u{2026} [cut]", &s[..i]),
         None => s.to_owned(),
     }
+}
+
+/// Where a file came from, as a draft keeps it: `repo@node@commit:path`. A
+/// `+` after the commit: the file had changes that weren't committed.
+fn origin(repo: &Repo, v: &Value, path: &str) -> String {
+    format!(
+        "{}@{}{}:{path}",
+        repo.at(),
+        v["commit"].as_str().unwrap_or("none"),
+        if v["uncommitted"] == true { "+" } else { "" }
+    )
+}
+
+/// A file of a source for a draft, with where it came from.
+pub(crate) fn copy(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    repo: &str,
+    path: &str,
+) -> Result<(Vec<u8>, String)> {
+    let r = one_repo(repos(inner, me, "")?.0, repo)?;
+    let v = crate::pins::block(look(inner, &r, json!({ "what": "file", "path": path })))??;
+    for (lib, project, _) in &r.of {
+        library::source_read(inner, lib, project);
+    }
+    let bytes = crate::projfiles::decode_b64(v["content"].as_str().unwrap_or(""))
+        .map_err(|e| anyhow!("{e}"))?;
+    let from = origin(&r, &v, v["path"].as_str().unwrap_or(path));
+    Ok((bytes, from))
+}
+
+/// The file that a draft's copy was made from, read again where it is. The
+/// library keeps no copy of it: it can name things that no standard may.
+pub(crate) fn original(inner: &Arc<NodeInner>, lib: &Board, from: &str) -> Result<Vec<u8>> {
+    let (at, path) = from
+        .split_once(':')
+        .ok_or_else(|| anyhow!("it doesn't say which file"))?;
+    let (repo, commit) = at
+        .rsplit_once('@')
+        .ok_or_else(|| anyhow!("it doesn't say which commit"))?;
+    if commit.ends_with('+') || commit == "none" {
+        bail!("the file wasn't committed when it was copied, so what it was can't be shown");
+    }
+    let all = of_library(inner, lib)
+        .iter()
+        .filter_map(|f| f.project.as_ref().ok())
+        .flat_map(|b| repos_of(inner, b))
+        .collect();
+    let r = one_repo(all, repo)?;
+    let v = crate::pins::block(look(
+        inner,
+        &r,
+        json!({ "what": "file", "path": path, "commit": commit }),
+    ))??;
+    crate::projfiles::decode_b64(v["content"].as_str().unwrap_or("")).map_err(|e| anyhow!("{e}"))
 }
 
 // ---------------------------------------------------------------- the tools
