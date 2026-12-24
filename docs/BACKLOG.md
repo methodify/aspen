@@ -43,7 +43,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: the newest agy; a machine's report to its organization; an organization's terms and lowest versions; measurements
+## Shipped — 2026-12-24: libraries of patterns, and projects that start from them; measurements and Mesh → Health; an organization's terms and lowest versions; members that stop are asked to go on (v0.78.0)
 
 - **The newest published agy (w-60f3, 2026-12-23).** The runtime table on Mesh → Machines knew only the newest agy on your own machines, so **update** was always there. The node now reads the version from the manifest that agy's installer uses, and offers an update only when a machine is behind. If that address stops answering before a node has read it, **update** is always there again. SERVICING.md §8d.
 - **A machine's report to its organization (w-749b, designed with aspen-grove, 2026-12-23).** A node that joined with `aspen login` tells the controller which versions of Aspen and the runtimes it has, and how its updates ended. It names no person, agent, or repo. `aspen login` says so before you approve the machine, and **Mesh → Setup**, under **members & add a node**, shows the last report exactly as sent. MESHES.md.
