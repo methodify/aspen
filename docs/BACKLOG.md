@@ -43,6 +43,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: joining an organization's library, and requests on a phone (v0.78.1)
+
+- **Joining an organization's library or project later (w-39cb).** Someone added to a library after it was made saw an ordinary project, because their node's new record hid the settings made before. Now what a person set wins, and records that v0.78.0 made repair themselves. An organization's project starts with work items and memory on. **New project** and **New library** open the organization's own page, where it makes them. MESHES.md, LIBRARIES.md.
+- **Refusals in an organization** say that roles change in its controller, not with `aspen roles set`. A person's own node refuses a change to a project that their role doesn't allow, because no other node takes it.
+- **Requests between projects on a phone.** The title has the whole width under the id and sender, instead of a column one letter wide.
+
 ## Shipped — 2026-12-24: libraries of patterns, and projects that start from them; measurements and Mesh → Health; an organization's terms and lowest versions; members that stop are asked to go on (v0.78.0)
 
 - **The newest published agy (w-60f3, 2026-12-23).** The runtime table on Mesh → Machines knew only the newest agy on your own machines, so **update** was always there. The node now reads the version from the manifest that agy's installer uses, and offers an update only when a machine is behind. If that address stops answering before a node has read it, **update** is always there again. SERVICING.md §8d.
