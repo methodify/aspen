@@ -217,6 +217,18 @@ export function certBody(c: NodeCert | null | undefined): CertBody | null {
   }
 }
 
+/** The node a console takes when none is the person's own: one of the
+ *  organization's machines before another person's, else the first that
+ *  answered. */
+export function betterFallback(held: Fallback | null, node: string, cert: NodeCert): Fallback {
+  const org = certBody(cert)?.kind === "service";
+  return held && (held.org || !org) ? held : { node, org };
+}
+interface Fallback {
+  node: string;
+  org: boolean;
+}
+
 /** Whether to ask for a new certificate in the next hello: a version 1
  *  certificate (it renews to version 2 once the mesh is upgraded; until
  *  then the node links as usual), or a version 2 one with half its
@@ -430,9 +442,9 @@ export class Tunnel {
   orgRenew: (() => Promise<ConsoleIdentity | null>) | null = null;
   /** Asked the controller since the last link came up. */
   private orgAsked = false;
-  /** Picking a node: the ones tried, the first that isn't the person's
+  /** Picking a node: the ones tried, the best that isn't the person's
    *  own (used when none is), and whether the pick is made. */
-  private pick: { tried: string[]; fallback: string | null; settled: boolean; timer: number } | null = null;
+  private pick: { tried: string[]; fallback: Fallback | null; settled: boolean; timer: number } | null = null;
   /** Its node left the relay: the timer that ends the wait for it, or 0. */
   private away = 0;
   private frags = new Map<string, { n: number; pieces: (string | null)[]; at: number }>();
@@ -1060,11 +1072,11 @@ export class Tunnel {
               return;
             }
             // Picking: the node someone attached to, then the person's own,
-            // else the first that answered.
+            // the organization's, and else the first that answered.
             if (this.pick && !this.pick.settled) {
               const mine = certBody(cert)?.person?.id;
               if (!this.config.chosen && (!mine || certBody(theirs)?.person?.id !== mine)) {
-                this.pick.fallback ??= from;
+                this.pick.fallback = betterFallback(this.pick.fallback, from, theirs);
                 this.nextPick();
                 return;
               }
@@ -1216,7 +1228,7 @@ export class Tunnel {
       return;
     }
     if (p.fallback) {
-      this.config = { ...this.config, node: p.fallback };
+      this.config = { ...this.config, node: p.fallback.node };
       this.settlePick();
       this.sendHello();
       return;

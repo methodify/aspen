@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
+import { betterFallback, chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -159,5 +159,15 @@ describe("tabs that share a link", () => {
     kept.set("aspen.console.identity", JSON.stringify({ node: "console-b" }));
     t.onShared({ t: "who" });
     expect(t.config.node).toBe("one");
+  });
+});
+
+describe("the node taken when none is the person's own", () => {
+  const cert = (kind: string) => ({ v2: { payload: btoa(JSON.stringify({ v: 2, kind })) } }) as unknown as Parameters<typeof betterFallback>[2];
+  it("is the organization's before another person's, whoever answers first", () => {
+    const pick = (l: [string, string][]) => l.reduce<ReturnType<typeof betterFallback> | null>((f, [n, k]) => betterFallback(f, n, cert(k)), null)?.node;
+    expect(pick([["sana", "node"], ["home-1", "service"], ["bo", "node"]])).toBe("home-1");
+    expect(pick([["home-1", "service"], ["home-2", "service"], ["sana", "node"]])).toBe("home-1");
+    expect(pick([["sana", "node"], ["bo", "node"]])).toBe("sana");
   });
 });
