@@ -3052,6 +3052,7 @@ impl Node {
         // A console signed the node in to another account: no turn until
         // the owner confirms it (PROPOSALS-2026-12-I Part 2 §5.3).
         crate::signin::gate(&self.inner, sess.harness.as_str(), name)?;
+        sess.watch.lock().unwrap().interrupted = false;
         if !attachments.is_empty() {
             let sid = self
                 .agent_row(name)?
@@ -3138,6 +3139,9 @@ impl Node {
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
+        if sess.turn_state() == TurnState::Busy {
+            sess.watch.lock().unwrap().interrupted = true;
+        }
         sess.handle.interrupt().await
     }
 

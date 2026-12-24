@@ -407,7 +407,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     project save drops it.
   - Settings (§G): `work` and `memory` (absent: off; the node sets both true on a project the
     console creates), `watch_quiet_min`, `watch_tool_min`, `take_work`, `take`
-    (`assigned_then_ready` | `assigned_only`), `take_agents` (`{agent: bool}`), `memory_budget`.
+    (`assigned_then_ready` | `assigned_only`), `take_agents` (`{agent: bool}`),
+    `nudge` and `nudge_min` (w-2152: BOARDS.md §15), `memory_budget`.
   - `GET /api/boards/{id}/activity` gathers the team thread from every reachable peer (mesh op
     `project_activity`).
   - Mesh: in the roster's project map and `project_pull` (above); op

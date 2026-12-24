@@ -36,6 +36,7 @@ pub mod mesh;
 pub mod migrate;
 pub mod node;
 pub mod notify;
+pub mod nudge;
 pub mod pending;
 pub mod people;
 pub mod permit;

@@ -15,6 +15,10 @@ import { MentionField } from "../mentions";
 import { StandardAnswer } from "./standardAnswer";
 import { NOBODY, WorkTimeline } from "./workTimeline";
 
+/** Minutes a member is idle before it's asked to go on. */
+export const NUDGE_STEPS = [5, 10, 15, 30];
+export const NUDGE_MIN = 5;
+
 type Filter = "ready" | "progress" | "blocked" | "open" | "done" | "all";
 type View = "list" | "timeline";
 /** Where items came from: being a request is part of what an item is, not
@@ -315,6 +319,21 @@ export function WorkView({
             ]}
           />
           <span className="mono-meta">{board.settings?.take_work ? "one item at a time per agent; permission prompts apply as always" : "off: agents take items only when you or they claim them"}</span>
+        </div>
+      )}
+      {!readOnly && (
+        <div className="work-take">
+          <label className="work-take-switch" title="When a member stops with an item in progress, and nothing runs that would wake it, Aspen sends it one message: go on, or say on the item what you're waiting for. If it stops again, you get a notice.">
+            <input type="checkbox" checked={!!board.settings?.nudge} onChange={(e) => onSettings({ nudge: e.target.checked })} />
+            Members that stop with an item in progress are asked to go on
+          </label>
+          <Segmented<string>
+            label="how long they're idle first"
+            value={String(board.settings?.nudge_min ?? NUDGE_MIN)}
+            onChange={(v) => onSettings({ nudge_min: Number(v) })}
+            items={NUDGE_STEPS.map((m) => ({ id: String(m), label: `${m}m`, title: `After ${m} minutes idle` }))}
+          />
+          <span className="mono-meta">{board.settings?.nudge ? "one message for each stop; then you hear of it" : "off: a member that stops waits for you"}</span>
         </div>
       )}
       {err && <div className="error-bar">{err}</div>}

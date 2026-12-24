@@ -1295,6 +1295,14 @@ export default function BoardPage() {
                 }}
               />
               <MenuRow
+                label={board.settings?.nudge ? "Ask stopped members to go on: on" : "Ask stopped members to go on: off"}
+                hint="When a member stops with an item in progress, and nothing runs that would wake it, Aspen asks it once to go on or to say what it's waiting for. The Work tab sets how long it's idle first."
+                onClick={() => {
+                  setProjMenu(false);
+                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), nudge: !b.settings?.nudge } }));
+                }}
+              />
+              <MenuRow
                 label={`Quiet after: ${board.settings?.watch_quiet_min ?? 15}m`}
                 hint="The watchdog tells you when a busy member has had no word from its runtime, and no tool running, for this long. Select to change."
                 onClick={() => {

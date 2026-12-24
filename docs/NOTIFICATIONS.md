@@ -20,7 +20,7 @@ owns the session:
 | `exited` | the process died with a non-zero code or a signal, outside a daemon shutdown | the code |
 | `inbox` | an agent sends to `@operator` on the bus | the message's first 200 chars |
 | `usage_limit` | a usage limit stops agents (one notice for every agent the same limit stopped) | when it resets, and the agents |
-| `watch` | the watchdog sees a busy agent quiet past the project's threshold, a tool call running long, repeated API retries, or an exit mid-turn (PROPOSALS-2026-12-G §G3); it takes the place of `exited` for an exit mid-turn | the agents, the tool, or the exit code |
+| `watch` | the watchdog sees a busy agent quiet past the project's threshold, a tool call running long, repeated API retries, an exit mid-turn (PROPOSALS-2026-12-G §G3), or an agent that stopped again with an item in progress after it was asked to go on (BOARDS.md §15); it takes the place of `exited` for an exit mid-turn | the agents, the tool, or the exit code |
 | `goal` | a Claude agent's goal (`/goal`) is met or cleared, as its transcript says; the node reads goals on the watchdog's 30 s tick | the goal's text; when met, how long it took, the tokens, and the check's reason |
 | `project_quiet` | the last member at work on an active project stops, a minute after (B-5). A member is at work during a turn, and while a command, subagent, or workflow of its own still runs; a monitor doesn't count. A project with one member tells only after a run of 10 minutes or more, so it does not fire after every turn | each member's state and the first line of its last reply |
 

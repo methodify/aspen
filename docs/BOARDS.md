@@ -377,6 +377,21 @@ with both on, and one from before starts with both off.
 - **Taking work.** To have members start on the next item themselves, turn on **members take
   ready work when idle** in the Work tab or the project ⋯ menu, and choose what they take:
   assigned, then ready, or assigned only. An agent's ⋯ menu can set it on or off for that agent.
+  A member takes one item at a time. An item with parts that aren't done is a heading, so holding
+  it in progress doesn't stop the member from taking the parts.
+- **Members that stop.** An agent can end its turn with "next I'll do X" and then wait, with
+  nothing to wake it. To have Aspen ask it to go on, turn on **Members that stop with an item in
+  progress are asked to go on** in the Work tab, and choose how long the member is idle first
+  (5 minutes unless you change it). Aspen sends one message: go on, or say on the item what you're
+  waiting for and set it to blocked. The message says that it isn't an answer or an approval from
+  you. If the member stops again and the item hasn't changed, you get a notice, and Aspen sends
+  nothing more until you write to the member or the item changes. After three messages in a row
+  without a word from you, you get the notice even if the item changed.
+
+  Aspen doesn't ask a member that has work or a monitor running in the background, a wake-up or a
+  schedule of its own, queued messages, a question open for you, or a usage limit, or one whose
+  turn you stopped. A server that a member left running in the background counts as background
+  work. Aspen can't see a message you're still writing.
 - **Memory.** Notes the team keeps (Brief → **Memory**, or `project_remember`): every member
   carries them in its start instructions, within a budget. Past the budget the oldest are left
   out of the instructions, and `project_recall` still finds them.

@@ -979,7 +979,7 @@ fn occupied(s: &ManagedSession) -> Option<String> {
 /// that failed counts as work, and so does a shell the runtime started for
 /// a command and still runs, whether or not the ledger knows the command:
 /// a restart would stop it.
-async fn working_behind(inner: &Arc<NodeInner>, s: &ManagedSession) -> bool {
+pub(crate) async fn working_behind(inner: &Arc<NodeInner>, s: &ManagedSession) -> bool {
     let (_, counts) = crate::node::derive_activity(inner, s).await;
     if has_work(&counts) {
         return true;

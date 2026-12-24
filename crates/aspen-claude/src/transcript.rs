@@ -50,6 +50,90 @@ pub fn transcript_path(project_path: &Path, session_id: &str) -> PathBuf {
     dir.join(format!("{session_id}.jsonl"))
 }
 
+/// Whether the runtime will wake this session by itself: a wake-up that is
+/// still to come (`ScheduleWakeup`), or a scheduled prompt (`CronCreate`)
+/// that nobody deleted. Both end with the process, so only what was asked
+/// since `since` counts.
+pub fn wakes_itself(project_path: &Path, session_id: &str, since: f64, now: f64) -> bool {
+    std::fs::read_to_string(transcript_path(project_path, session_id))
+        .is_ok_and(|t| wakes(t.lines(), since, now))
+}
+
+fn wakes<'a>(lines: impl Iterator<Item = &'a str>, since: f64, now: f64) -> bool {
+    let mut schedules = 0i64;
+    let mut wake_at = None::<f64>;
+    for l in lines.filter(|l| l.contains("ScheduleWakeup") || l.contains("\"Cron")) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(l) else {
+            continue;
+        };
+        let at = v["timestamp"]
+            .as_str()
+            .and_then(aspen_core::time::parse_iso);
+        let Some(at) = at.filter(|t| *t >= since) else {
+            continue;
+        };
+        for b in v["message"]["content"].as_array().into_iter().flatten() {
+            if b["type"] != "tool_use" {
+                continue;
+            }
+            match b["name"].as_str() {
+                Some("CronCreate") => schedules += 1,
+                Some("CronDelete") => schedules -= 1,
+                Some("ScheduleWakeup") => {
+                    wake_at = (b["input"]["stop"] != true).then(|| {
+                        // The runtime keeps the delay between these.
+                        at + b["input"]["delaySeconds"]
+                            .as_f64()
+                            .unwrap_or(3600.0)
+                            .clamp(60.0, 3600.0)
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    // A minute more: a wake-up can come a little late.
+    schedules > 0 || wake_at.is_some_and(|t| t + 60.0 > now)
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::wakes;
+
+    fn line(at: &str, name: &str, input: &str) -> String {
+        format!(
+            r#"{{"timestamp":"{at}","message":{{"content":[{{"type":"tool_use","name":"{name}","input":{input}}}]}}}}"#
+        )
+    }
+
+    #[test]
+    fn a_wake_up_or_a_schedule_still_to_come() {
+        let t0 = aspen_core::time::parse_iso("2026-12-24T10:00:00Z").unwrap();
+        let on =
+            |ls: &[String], since: f64, now: f64| wakes(ls.iter().map(|s| s.as_str()), since, now);
+        let wake = line(
+            "2026-12-24T10:00:00Z",
+            "ScheduleWakeup",
+            r#"{"delaySeconds":600}"#,
+        );
+        assert!(on(std::slice::from_ref(&wake), t0, t0 + 500.0));
+        assert!(!on(std::slice::from_ref(&wake), t0, t0 + 700.0));
+        // Asked of an earlier process.
+        assert!(!on(std::slice::from_ref(&wake), t0 + 1.0, t0 + 500.0));
+        let stop = line("2026-12-24T10:01:00Z", "ScheduleWakeup", r#"{"stop":true}"#);
+        assert!(!on(&[wake, stop], t0, t0 + 100.0));
+        let cron = line(
+            "2026-12-24T10:00:00Z",
+            "CronCreate",
+            r#"{"cron":"7 * * * *"}"#,
+        );
+        assert!(on(std::slice::from_ref(&cron), t0, t0 + 9000.0));
+        let gone = line("2026-12-24T10:02:00Z", "CronDelete", r#"{"id":"x"}"#);
+        assert!(!on(&[cron, gone], t0, t0 + 9000.0));
+        assert!(!on(&["mentions ScheduleWakeup".into()], t0, t0));
+    }
+}
+
 /// One session discovered on disk.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {

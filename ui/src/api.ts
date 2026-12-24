@@ -1287,6 +1287,11 @@ export interface ProjectSettings {
   take_work?: boolean;
   /** What they take: assigned, then ready (the default), or assigned only. */
   take?: "assigned_then_ready" | "assigned_only";
+  /** A member that stops with an item in progress is told to go on, or to
+   *  say what it waits for (docs/BOARDS.md §15). */
+  nudge?: boolean;
+  /** Minutes it's idle first (default 5). */
+  nudge_min?: number;
 }
 
 /** A project this node was removed from. `hide` keeps the copy, read-only. */

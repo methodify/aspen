@@ -48,6 +48,8 @@ pub struct Watch {
     told_retry: bool,
     /// The operator stopped it: an exit mid-turn is not news.
     pub stopping: bool,
+    /// The operator interrupted the turn, and hasn't written since.
+    pub interrupted: bool,
     /// The mark the last look made: `{kind, since, tool?, retries?}`.
     pub mark: Option<Value>,
     /// The last "stuck or thinking?" answer: `{text, at}`.
@@ -190,6 +192,11 @@ pub fn exited(inner: &Arc<NodeInner>, sess: &ManagedSession, code: Option<i32>) 
         Some(&format!("/session/{}", sess.name)),
     );
     true
+}
+
+/// Whether the operator stopped its last turn and hasn't written since.
+pub fn interrupted(sess: &ManagedSession) -> bool {
+    sess.watch.lock().unwrap().interrupted
 }
 
 /// The operator is stopping it.
@@ -508,6 +515,7 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
                 let _ = tokio::task::spawn_blocking(move || crate::standards::tend(&inner)).await;
             }
             crate::take::sweep(&inner, t);
+            crate::nudge::sweep(&inner, t);
         }
     });
 }

@@ -146,16 +146,17 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
     if boards.is_empty() {
         return Ok(false);
     }
-    // One item in progress per agent, across its projects.
-    let holding = crate::projects::of_agent(inner, name).iter().any(|b| {
-        crate::work::items(inner, &b.id)
-            .iter()
-            .any(|w| w.status == "in_progress" && w.assignee.as_deref() == Some(name))
-    });
-    if holding {
-        return Ok(false);
-    }
-    if let Some(why) = held_back(inner, &sess) {
+    // One item in progress per agent, across its projects. A heading over
+    // items that aren't done is not one (w-80f3).
+    let holding = crate::projects::of_agent(inner, name)
+        .iter()
+        .any(|b| !crate::nudge::in_hand(&crate::work::items(inner, &b.id), name).is_empty());
+    let why = if holding {
+        Some("it has an item in progress")
+    } else {
+        held_back(inner, &sess)
+    };
+    if let Some(why) = why {
         // Say why when there is work it would have taken, so a missed
         // hand-off can be read from the log (2026-12-20: one turn end
         // sent nothing and left no trace).
@@ -169,12 +170,8 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
         return Ok(false);
     }
     // One sender at a time per agent: the queue's guard.
-    if !inner.queue_sending.lock().unwrap().insert(name.to_owned()) {
+    let Some(_guard) = Guard::new(inner, name) else {
         return Ok(false);
-    }
-    let _guard = Guard {
-        inner: inner.clone(),
-        name: name.to_owned(),
     };
     for b in boards {
         let Some(next) = crate::work::next_for(inner, &b.id, name, assigned_only(&b)) else {
@@ -211,7 +208,7 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
 
 /// What holds the agent back from a new item, if anything: busy, paused,
 /// asking the operator, recapping, something queued, or not yet settled.
-fn held_back(inner: &Arc<NodeInner>, sess: &ManagedSession) -> Option<&'static str> {
+pub(crate) fn held_back(inner: &Arc<NodeInner>, sess: &ManagedSession) -> Option<&'static str> {
     if sess.turn_state() == TurnState::Busy {
         return Some("busy");
     }
@@ -272,9 +269,24 @@ pub fn sweep(inner: &Arc<NodeInner>, now: f64) {
 /// How long an agent stays idle before the sweep looks for it.
 const SWEEP_IDLE_SECS: f64 = 60.0;
 
-struct Guard {
+pub(crate) struct Guard {
     inner: Arc<NodeInner>,
     name: String,
+}
+
+impl Guard {
+    /// `None` while another sender has the agent.
+    pub(crate) fn new(inner: &Arc<NodeInner>, name: &str) -> Option<Self> {
+        inner
+            .queue_sending
+            .lock()
+            .unwrap()
+            .insert(name.to_owned())
+            .then(|| Guard {
+                inner: inner.clone(),
+                name: name.to_owned(),
+            })
+    }
 }
 
 impl Drop for Guard {
