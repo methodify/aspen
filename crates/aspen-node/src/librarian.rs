@@ -1411,7 +1411,7 @@ mod tests {
         let d = r.draft();
         assert_eq!(d.state, "draft");
 
-        let v = library::publish(n, &r.lib, &d.id, "first").unwrap();
+        let (v, _) = library::publish(n, &r.lib, &d.id, "first").unwrap();
         // Only the stewards' own record says where it came from.
         assert!(v.files.iter().all(|f| f.from.is_none()));
         std::fs::remove_dir_all(&r.desk).unwrap();

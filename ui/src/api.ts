@@ -1108,6 +1108,13 @@ export interface StandardVersion {
   /** What the organization's catalog says of it. Absent when nothing checks it. */
   catalog?: "listed" | "withdrawn" | "other_hash" | "missing";
 }
+/** Who asks an organization's controller to list or withdraw a version. */
+export interface CatalogAsk {
+  asks: "node" | "console" | "nobody";
+  org: string;
+  /** With `console`: the bodies to send, each as it is. */
+  requests?: unknown[];
+}
 export interface StandardCheck {
   ok: boolean;
   reasons?: string[];
@@ -2908,11 +2915,11 @@ export const api = {
   libraryDraft: (id: string, draft: string, patch: { state: DraftState }) =>
     post<unknown>(`/api/boards/${enc(id)}/standards/drafts/${enc(draft)}`, patch).then(saidLibraries),
   libraryPublish: (id: string, draft: string, note: string) =>
-    post<StandardVersion>(`/api/boards/${enc(id)}/standards/drafts/${enc(draft)}/publish`, { note }).then(saidLibraries),
+    post<{ catalog?: CatalogAsk }>(`/api/boards/${enc(id)}/standards/drafts/${enc(draft)}/publish`, { note }).then(saidLibraries),
   libraryMark: (id: string, body: { name: string; version: number; what: "withdrawn" | "built"; note?: string }) =>
-    post<unknown>(`/api/boards/${enc(id)}/standards/mark`, body).then(saidLibraries),
-  /** Ask the organization to list what its catalog doesn't have. */
-  libraryAskCatalog: (id: string) => post<{ asked: number }>(`/api/boards/${enc(id)}/standards/catalog`, {}).then(saidLibraries),
+    post<{ catalog?: CatalogAsk }>(`/api/boards/${enc(id)}/standards/mark`, body).then(saidLibraries),
+  /** Ask the organization for what its catalog doesn't say yet. */
+  libraryAskCatalog: (id: string) => post<{ asked: number; catalog?: CatalogAsk | null }>(`/api/boards/${enc(id)}/standards/catalog`, {}).then(saidLibraries),
   libraryNoteAdd: (id: string, body: { what: "question" | "decision" | "fault"; text: string; touches?: string[] }) =>
     post<LibraryNote>(`/api/boards/${enc(id)}/standards/notes`, body).then(saidLibraries),
   libraryNote: (id: string, note: string, patch: { answer?: string; sent?: string; drop?: boolean }) =>

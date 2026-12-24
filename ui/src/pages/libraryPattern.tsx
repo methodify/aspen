@@ -3,6 +3,7 @@
 // about it, and the word on it (docs/LIBRARIES.md).
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type LibraryNote, type StandardChanges, type StandardFile, type StandardVersion, type StandardWhich } from "../api";
+import { passOn } from "../catalogAsk";
 import { relTime } from "../components";
 import { isExternal, kindOf, MarkdownBody, Numbered } from "../fileBody";
 import { bodyOf, decisionsOn, originOf, stateWord, titleOf, usableOf, type Pattern } from "../libraries";
@@ -196,7 +197,7 @@ const CATALOG: Partial<Record<NonNullable<StandardVersion["catalog"]>, string>> 
   withdrawn: "The organization withdrew it, so agents don't get it.",
 };
 
-function AskCatalog({ lib }: { lib: string }) {
+function AskCatalog({ lib, label }: { lib: string; label: string }) {
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -209,12 +210,13 @@ function AskCatalog({ lib }: { lib: string }) {
           setBusy(true);
           api
             .libraryAskCatalog(lib)
-            .then(() => setSaid("Asked. It's listed when the organization's controller answers."))
+            .then((r) => passOn(r.catalog))
+            .then(() => setSaid("Asked. This page shows it when the organization's catalog arrives."))
             .catch((e) => setSaid(errText(e)))
             .finally(() => setBusy(false));
         }}
       >
-        Ask to list it
+        {label}
       </button>
       {said && <span className="np-hint">{said}</span>}
     </>
@@ -237,7 +239,9 @@ function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }
             {v.built?.note && <p className="np-hint">Built: {v.built.note}</p>}
             {v.withdrawn?.note && <p className="np-hint">Withdrawn: {v.withdrawn.note}</p>}
             {v.catalog && CATALOG[v.catalog] && <p className="np-hint">{CATALOG[v.catalog]}</p>}
-            {admin && v.catalog === "missing" && !v.withdrawn && <AskCatalog lib={lib} />}
+            {v.withdrawn && v.catalog === "listed" && <p className="np-hint">The organization's catalog still lists it, so agents in projects that use it still get it.</p>}
+            {admin && v.catalog === "missing" && !v.withdrawn && <AskCatalog lib={lib} label="Ask to list it" />}
+            {admin && v.catalog === "listed" && v.withdrawn && <AskCatalog lib={lib} label="Ask to withdraw it" />}
             {admin && !v.withdrawn && !v.built && <Ask label="It was built" hint="Which project, if it helps" action="Save" onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "built", note })} />}
             {admin && !v.withdrawn && (
               <Ask
@@ -245,7 +249,7 @@ function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }
                 hint={v.catalog ? "Why? No project starts from it after this, and agents stop getting it." : "Why? No project starts from it after this, and one that has it keeps it."}
                 action="Withdraw it"
                 danger
-                onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "withdrawn", note })}
+                onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "withdrawn", note }).then((r) => passOn(r.catalog))}
               />
             )}
           </li>

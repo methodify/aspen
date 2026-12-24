@@ -334,6 +334,14 @@ async function send<T>(url: string, csrf: string, body: unknown = {}): Promise<T
   return (await r.json()) as T;
 }
 
+/** An entry that the organization's catalog didn't take. */
+export interface CatalogRefusal {
+  name: string;
+  version: number;
+  error: string;
+}
+/** Ask for changes in a library's catalog, as the signed-in person. */
+export const askCatalog = (api: string, csrf: string, body: unknown) => send<{ refused?: CatalogRefusal[] }>(`${api}/catalog/console`, csrf, body);
 export const hosting = (api: string) => read<Hosting>(`${api}/workspace`);
 export const startWorkspace = (api: string, csrf: string) => send<Hosting>(`${api}/workspace/start`, csrf);
 export const waitingMachine = (api: string, code: string) => read<WaitingMachine>(`${api}/device/pending?code=${encodeURIComponent(code)}`);

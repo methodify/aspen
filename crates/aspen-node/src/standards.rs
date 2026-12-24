@@ -843,7 +843,7 @@ mod tests {
             },
         )
         .unwrap();
-        library::publish(n, lib, &d.id, note).unwrap()
+        library::publish(n, lib, &d.id, note).unwrap().0
     }
 
     fn items(n: &Arc<NodeInner>) -> Vec<WorkItem> {

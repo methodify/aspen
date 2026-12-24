@@ -4309,6 +4309,21 @@ struct PublishBody {
     note: String,
 }
 
+/// A version, and in `catalog` who asks the organization's controller to
+/// list or withdraw it. Absent when no controller signs a catalog of it.
+fn with_catalog(
+    (v, asked): (
+        aspen_node::library::Version,
+        Option<aspen_node::catalog::Asked>,
+    ),
+) -> Value {
+    let mut j = json!(v);
+    if let Some(a) = asked {
+        j["catalog"] = json!(a);
+    }
+    j
+}
+
 async fn publish_draft(
     State(s): S,
     Path((id, did)): Path<(String, String)>,
@@ -4316,7 +4331,7 @@ async fn publish_draft(
 ) -> impl IntoResponse {
     let note = body.map(|b| b.0.note).unwrap_or_default();
     library_call(&s, move |n| {
-        aspen_node::library::publish(n, &id, &did, &note)
+        aspen_node::library::publish(n, &id, &did, &note).map(with_catalog)
     })
     .await
 }
@@ -4337,7 +4352,7 @@ async fn mark_standard(
     Json(b): Json<MarkBody>,
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
-        aspen_node::library::mark(n, &id, &b.name, b.version, &b.what, &b.note)
+        aspen_node::library::mark(n, &id, &b.name, b.version, &b.what, &b.note).map(with_catalog)
     })
     .await
 }
@@ -4346,7 +4361,8 @@ async fn mark_standard(
 /// doesn't have.
 async fn ask_catalog(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
     library_call(&s, move |n| {
-        Ok(json!({ "asked": aspen_node::catalog::ask_all(n, &id)? }))
+        let (n, c) = aspen_node::catalog::ask_all(n, &id)?;
+        Ok(json!({ "asked": n, "catalog": c }))
     })
     .await
 }

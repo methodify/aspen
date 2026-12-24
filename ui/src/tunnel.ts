@@ -454,6 +454,14 @@ export class Tunnel {
   }
 
   /** Nodes reached directly right now (for the bar and the Meshes page). */
+  /** The certificate of the node this console works through, when it's one
+   *  this console trusts. Another tab can hold the link, so it falls back
+   *  to the certificate kept from it. */
+  nodeCert(): NodeCert | null {
+    const id = loadIdentity();
+    const c = this.target ?? id?.known?.[this.config.node] ?? null;
+    return id && c && trusts(id, c) ? c : null;
+  }
   get directNodes(): string[] {
     const out: string[] = [];
     for (const [n, e] of this.direct) if (e.url && e.token) out.push(n);

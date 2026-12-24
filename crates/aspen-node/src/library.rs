@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 
 use crate::authz::{Cap, MergeGate};
 use crate::caller::By;
-use crate::catalog::{self, Catalogs, Says};
+use crate::catalog::{self, Asked, Catalogs, Says};
 use crate::node::NodeInner;
 use crate::projfiles;
 use crate::store::Board;
@@ -1132,7 +1132,14 @@ pub fn delete_draft(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<()> {
 }
 
 /// Publish a draft as the next version of its standard.
-pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Result<Version> {
+///
+/// Also says how it reaches the organization's catalog.
+pub fn publish(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    id: &str,
+    note: &str,
+) -> Result<(Version, Option<Asked>)> {
     library(inner, lib)?;
     may(inner, lib, Cap::ProjectAdmin)?;
     let Some(Row::Draft(mut d)) = inner.store.standard_row(lib, &format!("d/{id}"))? else {
@@ -1207,13 +1214,13 @@ pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Resul
         )?;
     }
     put(inner, Row::Version(v.clone()))?;
-    catalog::ask(inner, lib, vec![(v.name.clone(), v.version)], vec![])?;
+    let asked = catalog::ask(inner, lib, vec![(v.name.clone(), v.version)], vec![])?;
     d.deleted = true;
     d.files.clear();
     d.edited = inner.store.hlc_now();
     d.edited_by = v.by.clone();
     put(inner, Row::Draft(d))?;
-    Ok(v)
+    Ok((v, asked))
 }
 
 /// Say that no project should start from a version, or that someone built a
@@ -1225,7 +1232,7 @@ pub fn mark(
     version: u32,
     what: &str,
     note: &str,
-) -> Result<Version> {
+) -> Result<(Version, Option<Asked>)> {
     library(inner, lib)?;
     may(inner, lib, Cap::ProjectAdmin)?;
     let Some(Row::Version(mut v)) = inner.store.standard_row(lib, &version_id(name, version))?
@@ -1244,10 +1251,11 @@ pub fn mark(
         _ => bail!("a version is marked withdrawn or built"),
     }
     put(inner, Row::Version(v.clone()))?;
-    if what == "withdrawn" {
-        catalog::ask(inner, lib, vec![], vec![(v.name.clone(), v.version)])?;
-    }
-    Ok(v)
+    let asked = match what {
+        "withdrawn" => catalog::ask(inner, lib, vec![], vec![(v.name.clone(), v.version)])?,
+        _ => None,
+    };
+    Ok((v, asked))
 }
 
 /// Start using a version of a standard (the newest, without one), or move
@@ -1984,7 +1992,7 @@ mod tests {
         let app = "app1";
         crate::boards::patch_and_notify(n, &json!({ "id": app, "name": "App" })).unwrap();
         assert!(choose(n, app, &lib, "sign-in", None).is_err());
-        let v1 = publish(n, &lib, &draft("sign-in"), "first").unwrap();
+        let (v1, _) = publish(n, &lib, &draft("sign-in"), "first").unwrap();
         assert_eq!((v1.version, v1.files.len()), (1, 2));
         assert!(publish(n, &lib, &draft("sign-in"), "").is_err());
 
@@ -2018,7 +2026,7 @@ mod tests {
         let c = crate::standards::draft_changes(n, &lib, &d).unwrap();
         assert_eq!((&c["from"], &c["cut"]), (&json!(1), &json!(false)));
         assert!(c["diff"].as_str().unwrap().contains("+++ SKILL.md"), "{c}");
-        let v2 = publish(n, &lib, &d, "why it changed").unwrap();
+        let (v2, _) = publish(n, &lib, &d, "why it changed").unwrap();
         assert_eq!(v2.version, 2);
         let o = overview(n, app).unwrap();
         assert_eq!(o["uses"][0]["to_review"], true);

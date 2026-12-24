@@ -157,6 +157,11 @@ impl Catalogs {
         Some(c.says(name, version, hash))
     }
 
+    /// Whether this node holds a catalog of library `lib` in `mesh`.
+    pub fn holds(&self, mesh: &str, lib: &str) -> bool {
+        self.held.contains_key(&(mesh.to_owned(), lib.to_owned()))
+    }
+
     /// Whether a version may be used: listed, or not checked.
     pub fn allows(&self, mesh: &str, v: &Version) -> bool {
         matches!(
@@ -213,7 +218,7 @@ struct Ask {
 
 const FILE: &str = "catalog-asks.json";
 
-fn asks(dir: &Path) -> Vec<Ask> {
+fn asks_of(dir: &Path) -> Vec<Ask> {
     std::fs::read_to_string(dir.join(FILE))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -292,69 +297,177 @@ fn is_theirs(inner: &NodeInner, org: &str) -> bool {
     }
 }
 
+/// Who asks the controller for a change someone made here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Asks {
+    /// This node: whoever made the change is its person.
+    Node,
+    /// The console that made it, with its person's session at the
+    /// controller (`POST /catalog/console`).
+    Console,
+    /// Nobody: neither this node nor the console can ask.
+    Nobody,
+}
+
+/// How a change reaches the catalog, for the answer to whoever made it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Asked {
+    pub asks: Asks,
+    pub org: String,
+    /// With [`Asks::Console`]: the bodies to send, each as it is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<Value>,
+}
+
+/// Who asks, for a change by someone who `theirs` says is this node's own
+/// person. A console hands over only what a machine of the organization's
+/// gave it: another member's machine could name hashes of its own choice,
+/// and a steward's session would have them listed.
+fn who_asks(theirs: bool, from_console: bool, service: bool) -> Asks {
+    match (theirs, from_console && service) {
+        (true, _) => Asks::Node,
+        (false, true) => Asks::Console,
+        (false, false) => Asks::Nobody,
+    }
+}
+
+/// Whether a key that `org` vouches for may sign catalogs.
+fn signs_catalogs(inner: &NodeInner, org: &str) -> bool {
+    inner
+        .mesh()
+        .map(|m| m.configs())
+        .unwrap_or_default()
+        .iter()
+        .filter(|c| c.mesh == org)
+        .flat_map(|c| &c.issuers)
+        .filter_map(|s| s.peek::<aspen_wire::identity::IssuerStatement>())
+        .any(|s| s.uses.iter().any(|u| u == "catalog"))
+}
+
+/// While the library has no catalog, a request carries all it has, so that
+/// what was published before is still given to agents.
+fn complete(a: &mut Ask, rows: &[Version], held: bool) {
+    if held {
+        return;
+    }
+    a.add = rows
+        .iter()
+        .filter(|v| v.withdrawn.is_none())
+        .map(|v| (v.name.clone(), v.version))
+        .collect();
+}
+
+/// The bodies that ask for `a`, as `POST /catalog` takes them.
+fn bodies(a: Ask, rows: &[Version]) -> Vec<Value> {
+    let mut l = vec![a];
+    let mut out = vec![];
+    while let Some(p) = l.first().map(part) {
+        let (add, withdraw) = body(&p, rows);
+        if !(add.is_empty() && withdraw.is_empty()) {
+            out.push(json!({ "collection": p.library, "add": add, "withdraw": withdraw }));
+        }
+        take_from(&mut l, &p);
+    }
+    out
+}
+
 /// Someone published or withdrew versions of a library here. When the
 /// library is an organization's, ask its controller to say so in the
-/// catalog. Nothing on a personal mesh.
+/// catalog, or say who has to. `None` on a personal mesh.
 pub fn ask(
     inner: &Arc<NodeInner>,
     lib: &str,
     add: Vec<(String, u32)>,
     withdraw: Vec<(String, u32)>,
-) -> Result<bool> {
+) -> Result<Option<Asked>> {
     let (Some(org), Some(dir)) = (org_of(inner, lib), inner.data_dir.as_deref()) else {
-        return Ok(false);
+        return Ok(None);
     };
-    if !is_theirs(inner, &org) {
-        tracing::info!(library = %lib, mesh = %org, "not asking for the catalog: the person who published isn't the one this node belongs to");
-        return Ok(false);
+    let mut new = Ask {
+        org: org.clone(),
+        library: lib.to_owned(),
+        add,
+        withdraw,
+    };
+    let console = crate::caller::current().is_some_and(|c| !c.local && c.console.is_some());
+    let service = inner
+        .mesh()
+        .and_then(|m| m.cert_for(&org))
+        .is_some_and(|c| c.kind() == "service");
+    let asks = who_asks(is_theirs(inner, &org), console, service);
+    let mut requests = vec![];
+    match asks {
+        Asks::Node => {
+            {
+                let _one = asks_lock();
+                let mut l = asks_of(dir);
+                add_to(&mut l, &new);
+                keep(dir, &l)?;
+            }
+            not_before().lock().unwrap().remove(&org);
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                let inner = inner.clone();
+                rt.spawn(async move { ask_due(&inner).await });
+            }
+        }
+        Asks::Console => {
+            let held = Catalogs::load(inner).holds(&org, lib);
+            let rows = versions(inner, lib);
+            complete(&mut new, &rows, held);
+            requests = bodies(new, &rows);
+        }
+        Asks::Nobody => {
+            // Nothing to tell anyone when the organization signs none.
+            if !signs_catalogs(inner, &org) {
+                return Ok(None);
+            }
+            tracing::info!(library = %lib, mesh = %org, "not asking for the catalog: the person who published isn't the one this node belongs to");
+        }
     }
-    {
-        let _one = asks_lock();
-        let mut l = asks(dir);
-        let new = Ask {
-            org: org.clone(),
-            library: lib.to_owned(),
-            add,
-            withdraw,
-        };
-        add_to(&mut l, &new);
-        keep(dir, &l)?;
-    }
-    not_before().lock().unwrap().remove(&org);
-    if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        let inner = inner.clone();
-        rt.spawn(async move { ask_due(&inner).await });
-    }
-    Ok(true)
+    Ok(Some(Asked {
+        asks,
+        org,
+        requests,
+    }))
 }
 
-/// Ask for every version of a library that its catalog doesn't list:
-/// someone who may publish stands for them.
-pub fn ask_all(inner: &Arc<NodeInner>, lib: &str) -> Result<usize> {
+/// Ask for everything about a library that its catalog doesn't say yet:
+/// the versions it doesn't list, and the withdrawn ones it still lists.
+/// Someone who may publish stands for them. Returns how many.
+pub fn ask_all(inner: &Arc<NodeInner>, lib: &str) -> Result<(usize, Option<Asked>)> {
     crate::library::may(inner, lib, crate::authz::Cap::ProjectAdmin)?;
     let Some(org) = org_of(inner, lib) else {
         bail!("only an organization's library has a catalog");
     };
     let c = Catalogs::load(inner);
-    let add: Vec<(String, u32)> = versions(inner, lib)
-        .into_iter()
-        .filter(|v| v.withdrawn.is_none())
-        .filter(|v| {
-            matches!(
-                c.says(&org, lib, &v.name, v.version, &v.hash),
-                None | Some(Says::Missing)
-            )
-        })
-        .map(|v| (v.name, v.version))
-        .collect();
-    if add.is_empty() {
-        return Ok(0);
+    let (add, withdraw) = unsaid(&versions(inner, lib), |v| {
+        c.says(&org, lib, &v.name, v.version, &v.hash)
+    });
+    let n = add.len() + withdraw.len();
+    if n == 0 {
+        return Ok((0, None));
     }
-    let n = add.len();
-    if !ask(inner, lib, add, vec![])? {
-        bail!("this node belongs to someone else in {org}, so it can't ask for you. Open the library on your own node");
+    let asked = ask(inner, lib, add, withdraw)?;
+    if asked.as_ref().is_some_and(|a| a.asks == Asks::Nobody) {
+        bail!("this node belongs to someone else in {org}, so it can't ask for you. Open the library on your own node, or on the organization's");
     }
-    Ok(n)
+    Ok((n, asked))
+}
+
+type Named = Vec<(String, u32)>;
+
+/// What a catalog has to learn: the versions to list, and to withdraw.
+fn unsaid(rows: &[Version], says: impl Fn(&Version) -> Option<Says>) -> (Named, Named) {
+    let (mut add, mut withdraw) = (vec![], vec![]);
+    for v in rows {
+        match (v.withdrawn.is_some(), says(v)) {
+            (false, None | Some(Says::Missing)) => add.push((v.name.clone(), v.version)),
+            (true, Some(Says::Listed)) => withdraw.push((v.name.clone(), v.version)),
+            _ => {}
+        }
+    }
+    (add, withdraw)
 }
 
 fn versions(inner: &NodeInner, lib: &str) -> Vec<Version> {
@@ -431,7 +544,7 @@ pub async fn ask_due(inner: &Arc<NodeInner>) {
         return;
     }
     let _one = ONE.lock().await;
-    for a in asks(&dir) {
+    for a in asks_of(&dir) {
         let cfg = mesh.configs().into_iter().find(|c| c.mesh == a.org);
         let Some(cfg) = cfg.filter(|c| c.controller.is_some()) else {
             settle(&dir, &a);
@@ -451,17 +564,11 @@ pub async fn ask_due(inner: &Arc<NodeInner>) {
         }
         let rows = versions(inner, &a.library);
         let mut a = a;
-        // While the library has no catalog, a request carries all it has,
-        // so that what was published before is still given to agents.
         let held = read(&dir, &a.org, &cfg.root_public);
         if !held.docs.contains_key(&a.library) {
-            a.add = rows
-                .iter()
-                .filter(|v| v.withdrawn.is_none())
-                .map(|v| (v.name.clone(), v.version))
-                .collect();
+            complete(&mut a, &rows, false);
             let _one = asks_lock();
-            let mut l = asks(&dir);
+            let mut l = asks_of(&dir);
             add_to(&mut l, &a);
             if let Err(e) = keep(&dir, &l) {
                 tracing::warn!(error = %e, "couldn't keep what waits for the catalog");
@@ -593,7 +700,7 @@ fn failed(inner: &Arc<NodeInner>, dir: &Path, a: &Ask, who: &str, e: &anyhow::Er
 
 fn settle(dir: &Path, a: &Ask) {
     let _one = asks_lock();
-    let mut l = asks(dir);
+    let mut l = asks_of(dir);
     take_from(&mut l, a);
     if let Err(e) = keep(dir, &l) {
         tracing::warn!(error = %e, "couldn't keep what waits for the catalog");
@@ -690,6 +797,70 @@ mod tests {
             take_from(&mut l, &p);
         }
         assert_eq!(sizes, [100, 100, 50]);
+    }
+
+    fn version(name: &str, version: u32, withdrawn: bool) -> Version {
+        let mark = json!({ "at": 1.0, "by": { "person": "p", "name": "P", "node": "n" } });
+        serde_json::from_value(json!({
+            "library": "lib", "name": name, "version": version, "hash": format!("h{version}"),
+            "title": name, "description": "", "files": [], "at": 1.0,
+            "by": { "person": "p", "name": "P", "node": "n" },
+            "withdrawn": withdrawn.then_some(mark),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_console_asks_only_for_what_the_organizations_machine_gave_it() {
+        assert_eq!(who_asks(true, true, false), Asks::Node);
+        assert_eq!(who_asks(false, true, true), Asks::Console);
+        assert_eq!(who_asks(false, true, false), Asks::Nobody);
+        assert_eq!(who_asks(false, false, true), Asks::Nobody);
+    }
+
+    #[test]
+    fn a_consoles_first_request_carries_every_version() {
+        let mut rows: Vec<_> = (1..=120).map(|v| version("a", v, v == 3)).collect();
+        rows.push(version("b", 1, false));
+        let new = || Ask {
+            org: "contoso".into(),
+            library: "lib".into(),
+            add: vec![("b".into(), 1)],
+            withdraw: vec![],
+        };
+        let mut first = new();
+        complete(&mut first, &rows, false);
+        let l = bodies(first, &rows);
+        let names = |b: &Value| b["add"].as_array().unwrap().len();
+        assert_eq!(l.iter().map(names).collect::<Vec<_>>(), [100, 20]);
+        assert_eq!(l[0]["collection"], "lib");
+        let mut later = new();
+        complete(&mut later, &rows, true);
+        let l = bodies(later, &rows);
+        assert_eq!(
+            l,
+            [json!({ "collection": "lib", "withdraw": [],
+                "add": [{ "name": "b", "version": 1, "hash": "h1" }] })]
+        );
+    }
+
+    #[test]
+    fn asking_again_covers_a_withdrawal_that_the_catalog_missed() {
+        let rows = [
+            version("a", 1, true),
+            version("a", 2, false),
+            version("a", 3, false),
+            version("a", 4, true),
+        ];
+        let (add, withdraw) = unsaid(&rows, |v| {
+            Some(match v.version {
+                1 | 2 => Says::Listed,
+                3 => Says::Missing,
+                _ => Says::Withdrawn,
+            })
+        });
+        assert_eq!(add, [("a".to_string(), 3)]);
+        assert_eq!(withdraw, [("a".to_string(), 1)]);
     }
 
     #[test]

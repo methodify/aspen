@@ -3,7 +3,7 @@
 // up through the organization's relay. See grove.ts for the controller's
 // calls and the checks on what it sends.
 
-import { certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type WellKnown } from "./grove";
+import { certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type Session, type WellKnown } from "./grove";
 import { setProfileMesh } from "./profiles";
 import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, type ConsoleIdentity, type NodeCert } from "./tunnel";
 
@@ -19,13 +19,13 @@ function toSignIn(w: WellKnown): Promise<never> {
 /** Ask the controller for the signed-in person: `f` gets its address and
  *  the token a change needs. Sends the browser to sign in when they are
  *  signed out. */
-export async function asPerson<T>(f: (api: string, csrf: string) => Promise<T>): Promise<T> {
+export async function asPerson<T>(f: (api: string, csrf: string, person: Session["person"]) => Promise<T>): Promise<T> {
   const w = controller;
   if (!w) throw new Error("no controller serves this console");
   const s = await session(w.api);
   if (!s) return toSignIn(w);
   try {
-    return await f(w.api, s.csrf);
+    return await f(w.api, s.csrf, s.person);
   } catch (e) {
     if (e instanceof Refusal && e.code === "signed_out") return toSignIn(w);
     throw e;

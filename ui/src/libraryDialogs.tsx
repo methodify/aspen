@@ -2,6 +2,7 @@
 // (docs/LIBRARIES.md).
 import { useEffect, useMemo, useState } from "react";
 import { api, type Harness, type LibraryView, type MeshRepoNode } from "./api";
+import { passOn } from "./catalogAsk";
 import { useAppData } from "./App";
 import { useBoards } from "./boardStatus";
 import { Modal } from "./channels";
@@ -251,17 +252,21 @@ export function PublishDialog({ lib, view, patterns, onClose }: { lib: string; v
   const go = async () => {
     setBusy(true);
     setErr(null);
+    let unlisted: string | null = null;
     for (const i of left) {
       try {
-        await api.libraryPublish(lib, i.pattern.key, note.trim());
+        const v = await api.libraryPublish(lib, i.pattern.key, note.trim());
         setDone((d) => [...d, i.pattern.key]);
+        await passOn(v.catalog).catch((e) => (unlisted = errText(e)));
       } catch (e) {
         setErr(`${i.pattern.title}: ${errText(e)}`);
         setBusy(false);
         return;
       }
     }
-    onClose();
+    if (!unlisted) return onClose();
+    setErr(`Published, but the organization's catalog doesn't have it yet. ${unlisted}`);
+    setBusy(false);
   };
   if (!plan.items.length) {
     const review = patterns.filter((p) => p.state === "draft").length;
@@ -299,7 +304,7 @@ export function PublishDialog({ lib, view, patterns, onClose }: { lib: string; v
         {err && <div className="error-text">{err}</div>}
         <div className="np-actions">
           <button type="button" className="btn ghost" onClick={onClose}>
-            Cancel
+            {left.length ? "Cancel" : "Close"}
           </button>
           <button type="button" className="btn primary" disabled={busy || !left.length} onClick={() => void go()}>
             {busy ? "Publishing…" : "Publish"}

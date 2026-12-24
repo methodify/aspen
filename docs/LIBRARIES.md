@@ -271,16 +271,20 @@ isn't checked.
 
 | The catalog | An agent gets | What to do |
 |---|---|---|
-| Lists the version | The text and files | |
+| Lists the version | The text and files | If you withdrew it, select **Ask to withdraw it** on the pattern's page |
 | Doesn't list it | The reason | On the pattern's page, select **Ask to list it** |
 | Lists another hash | The reason | Publish yours as a new version |
 | Lists it as withdrawn | The reason, also on a project that uses it | Take another version |
 
 - **Who asks:** after you publish or withdraw on your own node, the node asks the controller, and
-  asks again while the controller can't be reached. It doesn't ask for someone else, so publish
-  on a node that's yours. While a library has no catalog, the request carries every version
+  asks again while the controller can't be reached. It doesn't ask for someone else. While a library has no catalog, the request carries every version
   that isn't withdrawn. If the controller refuses, for example because you aren't a steward or the
   library is archived, you get a notice with its reason, and the node doesn't ask again.
+- **On a machine of the organization's,** which belongs to nobody, your console asks: open it from
+  the organization's controller, and publish there. It sends the request with your sign-in, once,
+  so if the controller can't be reached, select **Ask to list it** or **Ask to withdraw it** on
+  the pattern's page. On someone else's machine nobody asks, because that machine could name a
+  text that isn't yours.
 - **Two people who publish one version number apart:** the one the catalog lists stands, and the
   other becomes a draft again. Without a catalog, the earlier one stands.
 - **Withdrawing** stops agents from reading the version in every project of the organization. Files
@@ -325,6 +329,7 @@ every holder fetches them, also with no agent there.
 | `POST`, `DELETE /api/boards/{id}/standards/drafts/{draft}` | Changes or deletes one |
 | `POST /api/boards/{id}/standards/drafts/{draft}/publish` `{ note }` | Publishes it as the next version |
 | `POST /api/boards/{id}/standards/mark` `{ name, version, what, note }` | `what` is `withdrawn` or `built` |
+| `POST /api/boards/{id}/standards/catalog` | Asks for what the catalog doesn't say yet: versions to list, and withdrawn ones it still lists. Its answer, and those of `publish` and `mark`, have a `catalog` field in an organization with a controller: `{ asks, org, requests? }`, where `asks` is `node`, `console`, or `nobody`. With `console`, `requests` holds the bodies for the controller's `POST /catalog/console` |
 | `POST`, `DELETE /api/boards/{project}/standards/use` `{ library, name, version? }` | Starts or stops using one |
 | `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |
 | `GET /api/boards/{id}/standards/changes?draft=` | What a draft changes in the library's newest version |
