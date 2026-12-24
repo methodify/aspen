@@ -48,6 +48,9 @@ pub const TERMS_CTX: &[u8] = b"aspen-terms-v1\0";
 pub const FLEET_CTX: &[u8] = b"aspen-fleet-v1\0";
 /// The versions an organization's library published ([`crate::catalog`]).
 pub const CATALOG_CTX: &[u8] = b"aspen-catalog-v1\0";
+/// The patterns an organization requires of its projects
+/// ([`crate::required`]).
+pub const REQUIRED_CTX: &[u8] = b"aspen-required-v1\0";
 /// An issuer statement: the root vouching for a key that signs for it.
 pub const ISSUER_CTX: &[u8] = b"aspen-issuer-v1\0";
 
@@ -60,7 +63,7 @@ pub fn use_for(ctx: &[u8]) -> Option<&'static str> {
         ROLES_CTX => Some("roles"),
         NOTICE_CTX => Some("notice"),
         TERMS_CTX | FLEET_CTX => Some("fleet"),
-        CATALOG_CTX => Some("catalog"),
+        CATALOG_CTX | REQUIRED_CTX => Some("catalog"),
         _ => None,
     }
 }
@@ -599,6 +602,12 @@ impl Issuer {
         self.draft(CATALOG_CTX, c, |s| s)
     }
 
+    /// The required patterns for a key in a key vault, as
+    /// [`Issuer::sign_required`].
+    pub fn required_draft(&self, r: &crate::required::Required) -> Result<Draft<Signed>> {
+        self.draft(REQUIRED_CTX, r, |s| s)
+    }
+
     fn draft<T, D: Serialize>(
         &self,
         ctx: &'static [u8],
@@ -688,6 +697,11 @@ impl Issuer {
     /// Sign a library's catalog.
     pub fn sign_catalog(&self, c: &crate::catalog::Catalog) -> Result<Signed> {
         Signed::make_as(self.key()?, &self.id, CATALOG_CTX, c)
+    }
+
+    /// Sign the organization's list of required patterns.
+    pub fn sign_required(&self, r: &crate::required::Required) -> Result<Signed> {
+        Signed::make_as(self.key()?, &self.id, REQUIRED_CTX, r)
     }
 }
 

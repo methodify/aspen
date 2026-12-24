@@ -23,6 +23,7 @@ pub mod envelope;
 pub mod fleet;
 pub mod identity;
 pub mod relay;
+pub mod required;
 pub mod standard;
 
 pub use envelope::SealedEnvelope;

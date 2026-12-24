@@ -1195,9 +1195,43 @@ export interface ProjectUse {
   to_review?: boolean;
   reviewed?: { version: number; word: "taken" | "later" | "differs"; note?: string; until?: number | null } | null;
 }
+/** A pattern that the organization requires of a project. */
+export interface RequiredHere {
+  org_name: string;
+  library: string;
+  name: string;
+  /** Absent when this node doesn't hold the library, or you can't read it. */
+  library_name?: string | null;
+  title?: string | null;
+  description?: string | null;
+  version?: number | null;
+  since: number;
+  using: boolean;
+  /** Why the project doesn't use it. */
+  answer?: { note: string; at: number; by: EditedBy } | null;
+}
+/** A required pattern, and how the projects on the node stand. */
+export interface RequiredPattern {
+  org: string;
+  org_name: string;
+  library: string;
+  library_name?: string | null;
+  name: string;
+  title?: string | null;
+  /** Required of every project, not of a list of them. */
+  all: boolean;
+  since: number;
+  count: { uses: number; not: number; open: number };
+  /** Projects it's required of that this node doesn't hold. */
+  away: number;
+  /** The ones you may see the names of. */
+  projects: { id: string; name: string; stand: "uses" | "not" | "open"; version?: number | null; reviewed?: { version: number; word: "taken" | "later" | "differs" } | null }[];
+}
 export interface ProjectUses {
   library: false;
   uses: ProjectUse[];
+  /** What the organization requires of it. Absent from a node before 0.80. */
+  required?: RequiredHere[];
   /** You may add and remove patterns here. */
   admin?: boolean;
 }
@@ -2901,6 +2935,10 @@ export const api = {
   workDecline: (id: string, wid: string, reason: string) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/decline`, { reason }),
   libraries: () => request<{ libraries: LibraryInfo[] }>("/api/libraries"),
+  required: () => request<{ node: string; required: RequiredPattern[] }>("/api/required"),
+  /** Why a project doesn't use a required pattern; null takes it back. */
+  requiredAnswer: (id: string, body: { library: string; name: string }, note: string | null) =>
+    request<unknown>(`/api/boards/${enc(id)}/standards/answer`, { method: note === null ? "DELETE" : "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, note: note ?? "" }) }).then(saidLibraries),
   libraryMake: (body: { name: string; about?: string; mesh?: string }) => post<{ id: string }>("/api/libraries", body).then(saidLibraries),
   library: (id: string) => request<LibraryView>(`/api/boards/${enc(id)}/standards`),
   libraryText: (id: string, w: StandardWhich) =>

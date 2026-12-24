@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type LibraryNote, type StandardChanges, type StandardFile, type StandardVersion, type StandardWhich } from "../api";
 import { passOn } from "../catalogAsk";
+import { RequiredList } from "./requiredList";
 import { relTime } from "../components";
 import { isExternal, kindOf, MarkdownBody, Numbered } from "../fileBody";
 import { bodyOf, decisionsOn, originOf, stateWord, titleOf, usableOf, type Pattern } from "../libraries";
@@ -151,7 +152,7 @@ function VersionChange({ lib, p }: { lib: string; p: Pattern }) {
 }
 
 /** A small form that opens under a button. */
-function Ask({ label, hint, action, danger, onSend, need = false }: { label: string; hint: string; action: string; danger?: boolean; need?: boolean; onSend: (text: string) => Promise<unknown> }) {
+export function Ask({ label, hint, action, danger, onSend, need = false }: { label: string; hint: string; action: string; danger?: boolean; need?: boolean; onSend: (text: string) => Promise<unknown> }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -418,6 +419,7 @@ export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, onBuild, 
           <Ask label="Decide something about it" hint="for example, use a managed identity, never a stored secret" action="Save" need onSend={(t) => api.libraryNoteAdd(lib, { what: "decision", text: t, touches: [p.name] })} />
         </section>
       )}
+      {!d && <RequiredList only={{ library: lib, name: p.name }} />}
       <Versions lib={lib} p={p} admin={admin} />
       {err && <div className="error-text">{err}</div>}
       {acts && <div className="lib-acts">{acts}</div>}

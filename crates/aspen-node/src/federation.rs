@@ -6828,11 +6828,15 @@ async fn relay_read_loop(
                 terms,
                 fleet,
                 catalogs,
+                required,
             } => {
                 let org = mesh.relay_mesh(relay_url);
                 let docs = || {
                     let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
-                    let many = roles.iter().chain(catalogs.iter());
+                    let many = roles
+                        .iter()
+                        .chain(catalogs.iter())
+                        .chain(required.as_deref());
                     many.chain(one).collect::<Vec<_>>()
                 };
                 if crate::grove::wants_statement(inner, &org, docs()) {
@@ -6841,17 +6845,26 @@ async fn relay_read_loop(
                     let inner = inner.clone();
                     tokio::spawn(async move {
                         let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
-                        let many = roles.iter().chain(catalogs.iter());
+                        let many = roles
+                            .iter()
+                            .chain(catalogs.iter())
+                            .chain(required.as_deref());
                         let docs: Vec<_> = many.chain(one).collect();
                         crate::grove::learn_issuers(&inner, &org, &docs).await;
                         take_documents(&inner, &org, &roles, revocations.as_ref());
                         take_org_wishes(&inner, &org, terms.as_ref(), fleet.as_ref());
                         crate::catalog::take_in(&inner, &org, &catalogs);
+                        if let Some(r) = &required {
+                            crate::required::take_in(&inner, &org, r);
+                        }
                     });
                 } else {
                     take_documents(inner, &org, &roles, revocations.as_ref());
                     take_org_wishes(inner, &org, terms.as_ref(), fleet.as_ref());
                     crate::catalog::take_in(inner, &org, &catalogs);
+                    if let Some(r) = &required {
+                        crate::required::take_in(inner, &org, r);
+                    }
                 }
             }
             RelayFrame::Mail { from, id, data } => {

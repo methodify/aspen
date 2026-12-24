@@ -16,6 +16,7 @@ import { scoped } from "../profiles";
 import { MenuRow, SessionMenu } from "../sessionBar";
 import { SessionView } from "./Session";
 import { Chip, PatternView } from "./libraryPattern";
+import { RequiredList } from "./requiredList";
 import "./libraries.css";
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -70,6 +71,7 @@ export function LibrariesPage() {
             </Link>
           );
         })}
+        <RequiredList />
       </div>
       {making && <NewLibrary onClose={() => setMaking(false)} onMade={(id) => nav(`/library/${encodeURIComponent(id)}?harvest=1`)} />}
     </>

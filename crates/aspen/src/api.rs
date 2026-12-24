@@ -358,6 +358,7 @@ pub async fn serve(
         .route("/work", get(get_work))
         .route("/work/finished", get(get_work_finished))
         .route("/libraries", get(get_libraries).post(post_library))
+        .route("/required", get(get_required))
         .route("/boards/{id}/standards", get(get_standards))
         .route("/boards/{id}/standards/one", get(get_standard))
         .route("/boards/{id}/standards/file", get(get_standard_file))
@@ -376,6 +377,10 @@ pub async fn serve(
         .route(
             "/boards/{id}/standards/use",
             post(use_standard).delete(drop_standard),
+        )
+        .route(
+            "/boards/{id}/standards/answer",
+            post(answer_required).delete(unanswer_required),
         )
         .route("/boards/{id}/standards/review", post(review_standard))
         .route("/boards/{id}/standards/harvest", post(post_harvest))
@@ -4476,6 +4481,48 @@ async fn drop_source(
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
         aspen_node::library::drop_source(n, &id, &b.project)?;
+        Ok(json!({ "ok": true }))
+    })
+    .await
+}
+
+/// GET /api/required: the patterns an organization requires, and how the
+/// projects this node holds stand.
+async fn get_required(State(s): S) -> impl IntoResponse {
+    library_call(&s, |n| {
+        Ok(json!({ "node": n.node_name(), "required": aspen_node::required::overview(n) }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct AnswerBody {
+    library: String,
+    name: String,
+    /// Why the project doesn't use it.
+    #[serde(default)]
+    note: String,
+}
+
+async fn answer_required(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<AnswerBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::answer(n, &id, &b.library, &b.name, Some(&b.note))?;
+        Ok(json!({ "ok": true }))
+    })
+    .await
+}
+
+async fn unanswer_required(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<AnswerBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::answer(n, &id, &b.library, &b.name, None)?;
         Ok(json!({ "ok": true }))
     })
     .await

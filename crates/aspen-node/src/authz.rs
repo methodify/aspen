@@ -106,7 +106,8 @@ pub enum Rule {
     /// Reading and updating this machine's Aspen and runtimes: the node's
     /// owner, or an administrator's console on a machine of the
     /// organization's ([`Caller::admin`], w-19a1). The entries with this
-    /// rule are all that such a console may do beyond its person's roles.
+    /// rule are all that such a console may do beyond its person's roles,
+    /// besides what [`org_administrator`] lets it read.
     Updates,
     /// Anyone this mesh admits.
     MeshMember,
@@ -424,6 +425,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     // Libraries (library.rs). A list shows what the caller may read; each
     // write checks again what it needs.
     ("GET", "/libraries", MR),
+    // What an organization requires, and how its projects stand: each part
+    // by the caller (required.rs).
+    ("GET", "/required", MR),
     ("POST", "/libraries", NW),
     ("GET", "/boards/{id}/standards", PR),
     ("GET", "/boards/{id}/standards/one", PR),
@@ -437,6 +441,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/standards/catalog", PA),
     ("POST", "/boards/{id}/standards/import", NW),
     ("POST", "/boards/{id}/standards/use", PA),
+    ("POST", "/boards/{id}/standards/answer", PA),
+    ("DELETE", "/boards/{id}/standards/answer", PA),
     ("DELETE", "/boards/{id}/standards/use", PA),
     ("POST", "/boards/{id}/standards/review", WW),
     ("POST", "/boards/{id}/standards/sources", PA),
@@ -1074,6 +1080,21 @@ pub fn may_see_agent(inner: &Arc<NodeInner>, agent: &str) -> bool {
                 && allowed_about(inner, need, &c, &about).is_ok()
         }
     }
+}
+
+/// Whether the request comes from the console of an administrator of `org`,
+/// on a machine of the organization's ([`Caller::admin`]). Besides
+/// [`Rule::Updates`], such a console may read one thing beyond its person's
+/// roles: which projects use a pattern the organization requires, with
+/// their names (w-f028; the operator agreed on 2026-12-24).
+pub fn org_administrator(inner: &NodeInner, org: &str) -> bool {
+    let Some(c) = crate::caller::current().filter(|c| c.admin) else {
+        return false;
+    };
+    let mesh = |m: &Arc<crate::federation::MeshState>| {
+        c.console.as_deref().and_then(|p| m.mesh_of_peer(p))
+    };
+    inner.mesh().as_ref().and_then(mesh).as_deref() == Some(org)
 }
 
 /// How far ahead of this node's clock a replicated stamp may be: further

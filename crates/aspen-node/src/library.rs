@@ -244,6 +244,22 @@ pub struct Origin {
     pub by: By,
 }
 
+/// A project's answer to a pattern its organization requires, when it
+/// doesn't use it (required.rs).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WhyNot {
+    pub project: String,
+    pub library: String,
+    pub name: String,
+    /// Why not. It stays in the project: a library's page shows that there
+    /// is an answer, and not what it says.
+    pub note: String,
+    pub edited: f64,
+    pub edited_by: By,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
 /// A row of `project_standards`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -254,6 +270,7 @@ pub enum Row {
     Source(Source),
     Note(Note),
     Origin(Origin),
+    WhyNot(WhyNot),
 }
 
 impl Row {
@@ -266,6 +283,7 @@ impl Row {
             Row::Source(s) => &s.library,
             Row::Note(n) => &n.library,
             Row::Origin(o) => &o.library,
+            Row::WhyNot(a) => &a.project,
         }
     }
     pub fn id(&self) -> String {
@@ -276,6 +294,7 @@ impl Row {
             Row::Source(s) => source_id(&s.project),
             Row::Note(n) => format!("n/{}", n.id),
             Row::Origin(o) => format!("o/{}", version_id(&o.name, o.version)),
+            Row::WhyNot(a) => answer_id(&a.library, &a.name),
         }
     }
     pub fn files(&self) -> &[FileRef] {
@@ -298,6 +317,7 @@ impl Row {
             Row::Source(s) => s.edited.max(s.read_at.unwrap_or(0.0)),
             Row::Note(n) => n.edited.max(n.answer.as_ref().map_or(0.0, |a| a.at)),
             Row::Origin(o) => o.at,
+            Row::WhyNot(a) => a.edited,
         }
     }
     /// The node its latest version was made on.
@@ -309,6 +329,7 @@ impl Row {
             Row::Source(s) => &s.edited_by.node,
             Row::Note(n) => &n.edited_by.node,
             Row::Origin(o) => &o.by.node,
+            Row::WhyNot(a) => &a.edited_by.node,
         }
     }
     /// Whether what it says about its files holds together. A row from a
@@ -350,6 +371,7 @@ impl Row {
                     && n.touches.len().max(n.looked.len()) <= standard::FILES_MAX
             }
             Row::Origin(o) => standard::name_ok(&o.name) && o.from.len() <= standard::FILES_MAX,
+            Row::WhyNot(a) => standard::name_ok(&a.name) && a.note.len() <= NOTE_MAX,
         }
     }
 }
@@ -363,6 +385,9 @@ fn version_id(name: &str, version: u32) -> String {
 }
 fn use_id(library: &str, name: &str) -> String {
     format!("u/{library}/{name}")
+}
+fn answer_id(library: &str, name: &str) -> String {
+    format!("a/{library}/{name}")
 }
 fn source_id(project: &str) -> String {
     format!("s/{project}")
@@ -476,7 +501,9 @@ pub fn may_write(gate: &MergeGate, cur: Option<&Row>, inc: &Row) -> bool {
     let p = inc.project();
     let admin = || gate.may(p, Cap::ProjectAdmin);
     match inc {
-        Row::Version(_) | Row::Source(_) | Row::Note(_) | Row::Origin(_) => admin(),
+        Row::Version(_) | Row::Source(_) | Row::Note(_) | Row::Origin(_) | Row::WhyNot(_) => {
+            admin()
+        }
         Row::Draft(d) => {
             let author = match cur {
                 Some(Row::Draft(c)) => &c.by,
@@ -705,7 +732,7 @@ pub(crate) fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
     let mut rows = inner.store.standard_rows(Some(project)).unwrap_or_default();
     if rows
         .iter()
-        .any(|r| !matches!(r, Row::Version(_) | Row::Use(_)))
+        .any(|r| !matches!(r, Row::Version(_) | Row::Use(_) | Row::WhyNot(_)))
     {
         let me = crate::caller::by(inner);
         let admin = may(inner, project, Cap::ProjectAdmin).is_ok();
@@ -731,7 +758,7 @@ pub(crate) fn may(inner: &NodeInner, project: &str, cap: Cap) -> Result<()> {
     .map_err(|e| anyhow!("{e}"))
 }
 
-fn board(inner: &NodeInner, id: &str) -> Result<Board> {
+pub(crate) fn board(inner: &NodeInner, id: &str) -> Result<Board> {
     inner
         .store
         .boards(false)?
@@ -836,7 +863,7 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "library": false, "uses": uses,
+        "library": false, "uses": uses, "required": crate::required::of_project(inner, &b, &rows),
         "admin": may(inner, project, Cap::ProjectAdmin).is_ok(),
     }))
 }
@@ -1365,7 +1392,60 @@ fn choose_because(
         removed: false,
     };
     put(inner, Row::Use(u.clone()))?;
+    // It uses the pattern now, whatever it said before.
+    if answered(inner, project, lib, name)?.is_some() {
+        answer(inner, project, lib, name, None)?;
+    }
     Ok(u)
+}
+
+/// The project's answer about a required pattern it doesn't use.
+fn answered(inner: &NodeInner, project: &str, lib: &str, name: &str) -> Result<Option<WhyNot>> {
+    Ok(
+        match inner.store.standard_row(project, &answer_id(lib, name))? {
+            Some(Row::WhyNot(a)) if !a.removed => Some(a),
+            _ => None,
+        },
+    )
+}
+
+/// Say why the project doesn't use a pattern its organization requires, or
+/// take that back with `None`.
+pub fn answer(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    why: Option<&str>,
+) -> Result<()> {
+    may(inner, project, Cap::ProjectAdmin)?;
+    let note = match why.map(cut) {
+        None => String::new(),
+        Some(n) if n.is_empty() => bail!("say why the project doesn't use it"),
+        Some(n) => {
+            let b = board(inner, project)?;
+            if !crate::required::covers(inner, &b, lib, name) {
+                bail!("nobody requires {name:?} of this project");
+            }
+            if used(inner, project, lib, name).is_ok() {
+                bail!("the project uses {name:?}; remove it first");
+            }
+            n
+        }
+    };
+    put(
+        inner,
+        Row::WhyNot(WhyNot {
+            project: project.to_owned(),
+            library: lib.to_owned(),
+            name: name.to_owned(),
+            note,
+            edited: inner.store.hlc_now(),
+            edited_by: crate::caller::by(inner),
+            removed: why.is_none(),
+        }),
+    )?;
+    Ok(())
 }
 
 fn used(inner: &NodeInner, project: &str, lib: &str, name: &str) -> Result<Use> {

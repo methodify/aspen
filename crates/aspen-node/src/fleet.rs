@@ -265,6 +265,9 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
                     crate::fleet_notice::take_in(inner, &org, n);
                 }
                 crate::catalog::take_in(inner, &org, &answer.catalogs);
+                if let Some(r) = &answer.required {
+                    crate::required::take_in(inner, &org, r);
+                }
             }
             Err(e) => {
                 let wait = wait_after(&e);

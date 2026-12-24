@@ -102,6 +102,10 @@ pub enum RelayFrame {
         /// ([`crate::catalog`]): all of them, or the ones that changed.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         catalogs: Vec<crate::identity::Signed>,
+        /// The patterns the organization requires of its projects
+        /// ([`crate::required`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        required: Option<Box<crate::identity::Signed>>,
     },
 
     // ---- the mailbox (bounded, TTL'd spool at the BUS layer) ----

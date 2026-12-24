@@ -298,6 +298,32 @@ isn't checked.
 The document is `aspen_wire::catalog::Catalog`, signed with the context `aspen-catalog-v1\0` by an
 issuer key whose statement lists the use `catalog`.
 
+## Patterns an organization requires
+
+An organization's controller can require a pattern of every project, or of the projects a workgroup
+is on. It signs one list for the organization, and each node gets it the way it gets the catalogs.
+**Nothing enforces it.** A project that goes another way keeps working.
+
+**In the project's Brief,** a required pattern shows under **Patterns** until the project uses it.
+Whoever has `project.admin` there can select **use it**, or **say why not**. The reason stays in the
+project.
+
+**On the Library page,** you see how the projects stand: how many use the pattern, how many said why
+not, and how many haven't answered. A project whose version was withdrawn counts as not answered.
+
+| Who | Sees |
+|---|---|
+| Whoever may publish in the library | The numbers, and the names of the projects they may read |
+| An administrator's console, on a machine of the organization's | The numbers and every name |
+| Anyone else | Nothing here. In a project they're on, its own Brief |
+
+The numbers are about the projects that the node holds. A project home holds every project, so read
+them there. A node also says how many of the listed projects it doesn't hold.
+
+Every machine of the organization gets the list: which patterns are required, and the ids of the
+projects, without their names. The document is `aspen_wire::required::Required`, signed with the
+context `aspen-required-v1\0` by an issuer key whose statement lists the use `catalog`.
+
 ## Syncing
 
 The records are in `project_standards`, a part of a project beside its record,
@@ -329,6 +355,8 @@ every holder fetches them, also with no agent there.
 | `POST`, `DELETE /api/boards/{id}/standards/drafts/{draft}` | Changes or deletes one |
 | `POST /api/boards/{id}/standards/drafts/{draft}/publish` `{ note }` | Publishes it as the next version |
 | `POST /api/boards/{id}/standards/mark` `{ name, version, what, note }` | `what` is `withdrawn` or `built` |
+| `GET /api/required` | `{ node, required }`: the patterns an organization requires, with `count` (`uses`, `not`, `open`), `away`, and the `projects` you may see the names of |
+| `POST /api/boards/{id}/standards/answer` `{ library, name, note }` | Says why the project doesn't use a required pattern. `DELETE` takes it back |
 | `POST /api/boards/{id}/standards/catalog` | Asks for what the catalog doesn't say yet: versions to list, and withdrawn ones it still lists. Its answer, and those of `publish` and `mark`, have a `catalog` field in an organization with a controller: `{ asks, org, requests? }`, where `asks` is `node`, `console`, or `nobody`. With `console`, `requests` holds the bodies for the controller's `POST /catalog/console` |
 | `POST`, `DELETE /api/boards/{project}/standards/use` `{ library, name, version? }` | Starts or stops using one |
 | `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |

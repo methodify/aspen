@@ -142,6 +142,9 @@ pub struct Bundle {
     pub terms: Option<Signed>,
     #[serde(default)]
     pub fleet: Option<Signed>,
+    /// The patterns the organization requires of its projects.
+    #[serde(default)]
+    pub required: Option<Signed>,
     /// The catalogs of the organization's libraries.
     #[serde(default)]
     pub catalogs: Vec<Signed>,
@@ -452,6 +455,7 @@ pub fn machine_report(
         fleet: serde_json::from_value(v["fleet"].clone()).unwrap_or_default(),
         issuers: serde_json::from_value(v["issuers"].clone()).unwrap_or_default(),
         catalogs: serde_json::from_value(v["catalogs"].clone()).unwrap_or_default(),
+        required: serde_json::from_value(v["required"].clone()).unwrap_or_default(),
     })
 }
 
@@ -462,6 +466,7 @@ pub struct ReportAnswer {
     pub fleet: Option<Signed>,
     pub issuers: Vec<Signed>,
     pub catalogs: Vec<Signed>,
+    pub required: Option<Signed>,
 }
 
 /// `POST <api>/catalog`: what this machine's person published in a library,
@@ -773,6 +778,12 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
         let took = crate::catalog::take(&files.data_dir, &org, &m.root_public, &m.issuers, c);
         if let Err(e) = took {
             tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring a library's catalog in the bundle: it doesn't verify");
+        }
+    }
+    if let Some(r) = &b.required {
+        let took = crate::required::take(&files.data_dir, &org, &m.root_public, &m.issuers, r);
+        if let Err(e) = took {
+            tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring the organization's required patterns in the bundle: they don't verify");
         }
     }
     if crate::terms::is_own(&cert.kind()) {
@@ -1235,6 +1246,7 @@ mod tests {
             terms: None,
             fleet: None,
             catalogs: vec![],
+            required: None,
             roles: vec![iss
                 .sign_roles(&aspen_wire::identity::RoleList {
                     v: 1,
