@@ -3,10 +3,10 @@
 A library holds standards: the patterns that your projects start from.
 [STANDARDS.md](STANDARDS.md) says what a standard is. This page says how a node
 keeps libraries and the record of who uses what. The code is
-`crates/aspen-node/src/library.rs`.
+`crates/aspen-node/src/library.rs`, and `standards.rs` for what agents get.
 
-The console has no page for libraries yet, and agents don't get standards yet.
-What's here works through the API.
+The console has no page for libraries yet. Until it does, you make and publish
+standards through the API.
 
 ## A library is a project
 
@@ -42,14 +42,53 @@ from a peer.
 publish in the library, of its author, and to a project home, because it holds
 real files that nobody has looked at yet.
 
+## What an agent gets
+
+An agent's start instructions name the standards its project uses, in one line, and
+nothing more. When it needs one, it has three tools:
+
+| Tool | Does |
+|---|---|
+| `standards_list` | The standards the project uses, with the version, when each one helps, and whether a later one is out |
+| `standards_get` | One standard's text. Its files are written to `.aspen/standards/<name>-v<version>/` in the agent's repo, as published, and a file that starts with `#!` is executable. With `changes`, it gives the difference between the project's version and the newest instead |
+| `standards_review` | The answer about a new version |
+
+**The files stay out of your source.** Git leaves `.aspen/` out. Aspen's tools don't
+ask for permission, so they never write to the rest of the repo: the agent copies
+what it needs with its own tools, under the permissions you gave it.
+
+When a project starts using a standard, stops, or takes a new version, its members
+get a notice. A stopped member gets it at its next start.
+
 ## A new version
 
-When the library has a later version than the project uses, the project's record
-says so (`to_review`). The answer is one word, with a note if you like:
+When the library has a later version than the project uses, the project gets one work
+item for it. The item says which standard, what the publisher wrote about each version
+since the project's own, and which files changed. It gives no advice on what to do.
+On the item, **show the changes** shows every line. If the project has work items off,
+the agent's start line says that a version is out.
+
+The item closes with an answer, and not in any other way. The answer is one word, with
+a note if you like:
 
 - `taken`: the project now has the new version.
 - `later`: it stays on its version. With a date, the question comes back then.
 - `differs`: it goes another way.
+
+An agent can answer `later` or `differs`. When it answers `taken`, it asks: the item
+goes to a person who administers the project, with the agent's note, and the project
+stays on its version until they take the new one.
+
+If a later version comes before the answer, its item replaces the first one. If a
+version is withdrawn, its item closes, and the question about the one before it opens
+again.
+
+**Every node that holds both the project and the library makes the item,** with the same
+id, so the project gets one. A project whose members can't read the library isn't told,
+because none of their nodes knows of the version.
+
+The names of the changed files and the publisher's notes are in the item, so everyone on
+the project can read them. The changed lines are only for those who can read the library.
 
 Whoever can read the library sees the projects they can also read, with the
 version and the word. The note stays in the project.
@@ -84,6 +123,7 @@ every holder fetches them, also with no agent there.
 | `POST /api/boards/{id}/standards/drafts/{draft}/publish` `{ note }` | Publishes it as the next version |
 | `POST /api/boards/{id}/standards/mark` `{ name, version, what, note }` | `what` is `withdrawn` or `built` |
 | `POST`, `DELETE /api/boards/{project}/standards/use` `{ library, name, version? }` | Starts or stops using one |
+| `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |
 | `POST /api/boards/{project}/standards/review` `{ library, name, word, note?, until? }` | Answers about the newest version |
 
 An import adds `aspen-goes-with` to a header that has none, from the names listed
@@ -99,6 +139,10 @@ they tried to publish and to withdraw. A project used a standard, was asked abou
 version 2, and took it on the other node. Nodes that see different drafts pulled
 once and then stopped. A node of an earlier version renamed the library, and it
 stayed one.
+
+Then with agents: version 2, published on one node, made one item on two nodes. An idle
+agent took the item, read the difference, and asked for the new version. The person took
+it in the console. The agent got the standard's script and copied it with its own tools.
 
 Not run: a project home, two meshes, and two versions published apart between real
 nodes (the unit tests cover how they merge).

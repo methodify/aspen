@@ -741,6 +741,7 @@ fn briefing(inner: &Arc<NodeInner>, b: &Board, agent: &str) -> String {
         }
     }
     out.push_str(&crate::project_memory::instructions(b));
+    out.push_str(&crate::standards::line(inner, b));
     let files = crate::projfiles::listing(inner, &b.id);
     let folder = crate::projfiles::folder_for(inner, agent, b);
     if !files.is_empty() || folder.is_some() {

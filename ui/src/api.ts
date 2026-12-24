@@ -1019,7 +1019,24 @@ export interface WorkItem {
   edited_by?: EditedBy | null;
   /** The peer this version came through, when that peer didn't make it. */
   via?: string;
-  metadata?: { request?: WorkRequestInfo } & Record<string, unknown>;
+  metadata?: { request?: WorkRequestInfo; standard?: StandardAbout } & Record<string, unknown>;
+}
+/** The version of a standard that a work item asks about. */
+export interface StandardAbout {
+  library: string;
+  name: string;
+  version: number;
+}
+/** From the version a project uses to the newest. */
+export interface StandardChanges {
+  from: number;
+  to: number;
+  library_name: string;
+  notes: [number, string][];
+  files: { path: string; how: "added" | "removed" | "changed" }[];
+  diff: string;
+  /** Some files were too long to show. */
+  cut: boolean;
 }
 export type MemoryType = "project" | "feedback" | "reference";
 export interface MemoryNote {
@@ -2693,6 +2710,10 @@ export const api = {
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/accept`, opts),
   workDecline: (id: string, wid: string, reason: string) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/decline`, { reason }),
+  standardChanges: (id: string, library: string, name: string) =>
+    request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
+  standardReview: (id: string, body: { library: string; name: string; word: "taken" | "later" | "differs"; note?: string; until?: number }) =>
+    post<unknown>(`/api/boards/${enc(id)}/standards/review`, body),
   projectWorkImport: (id: string, jsonl: string) =>
     post<{ ok: boolean; added: number; updated: number }>(`/api/boards/${enc(id)}/work/import`, { jsonl }),
   projectMemory: (id: string) =>

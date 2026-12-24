@@ -371,6 +371,7 @@ pub async fn serve(
             post(use_standard).delete(drop_standard),
         )
         .route("/boards/{id}/standards/review", post(review_standard))
+        .route("/boards/{id}/standards/changes", get(standard_changes))
         // Requests between projects (PROPOSALS-2026-12-I §I3).
         .route("/boards/{id}/work/request", post(post_work_request))
         .route("/boards/{id}/work/sent", get(get_work_sent))
@@ -4369,6 +4370,20 @@ async fn drop_standard(
     library_call(&s, move |n| {
         aspen_node::library::drop_use(n, &id, &b.library, &b.name)?;
         Ok(json!({ "ok": true }))
+    })
+    .await
+}
+
+/// GET /api/boards/{id}/standards/changes?library=&name=: from the version
+/// a project uses to the newest.
+async fn standard_changes(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<aspen_node::library::Which>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        let lib = q.library.as_deref().unwrap_or("");
+        aspen_node::standards::changes(n, &id, lib, &q.name)
     })
     .await
 }

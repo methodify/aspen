@@ -117,6 +117,10 @@ fn message(b: &Board, w: &crate::work::WorkItem) -> String {
         out.push_str("\n\n");
         out.push_str(w.body.trim());
     }
+    if crate::standards::about(w).is_some() {
+        out.push_str("\n\nIt is now in progress and assigned to you. It closes when you answer with standards_review.");
+        return out;
+    }
     out.push_str(
         "\n\nIt is now in progress and assigned to you. When it is done, close it with work_close and a short reason. If you can't finish it, say why with work_update (a note) and set it back to open or blocked.",
     );

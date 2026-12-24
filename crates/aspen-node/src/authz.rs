@@ -425,6 +425,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/boards/{id}/standards", PR),
     ("GET", "/boards/{id}/standards/one", PR),
     ("GET", "/boards/{id}/standards/file", PR),
+    ("GET", "/boards/{id}/standards/changes", PR),
     ("POST", "/boards/{id}/standards/drafts", MW),
     ("POST", "/boards/{id}/standards/drafts/{did}", MW),
     ("DELETE", "/boards/{id}/standards/drafts/{did}", MW),
@@ -612,10 +613,12 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         "agent_consult" => NW,
         "work_request" => ctl(Project(WorkRequest)),
         "project_list" | "project_get" | "project_files" | "project_read" | "work_list"
-        | "work_get" | "project_recall" | "project_search" => PR,
+        | "work_get" | "project_recall" | "project_search" | "standards_list" | "standards_get" => {
+            PR
+        }
         "project_write" | "project_pin" | "project_unpin" | "project_delete" => FW,
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
-        | "work_decline" => WW,
+        | "work_decline" | "standards_review" => WW,
         "project_remember" | "project_forget" => MW,
         _ => return None,
     })
@@ -2362,6 +2365,9 @@ mod tests {
             "project_search",
             "project_forget",
             "project_delete",
+            "standards_list",
+            "standards_get",
+            "standards_review",
         ] {
             assert!(tool_need(t).is_some(), "{t}");
         }

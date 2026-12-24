@@ -372,6 +372,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     }
     match inner.store.put_standard_row(&next) {
         Ok(()) => {
+            crate::standards::tell(inner, cur.as_ref(), &next);
             projfiles::wake();
             Some(true)
         }
@@ -496,7 +497,7 @@ fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
     rows
 }
 
-fn may(inner: &NodeInner, project: &str, cap: Cap) -> Result<()> {
+pub(crate) fn may(inner: &NodeInner, project: &str, cap: Cap) -> Result<()> {
     let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
     crate::authz::allowed_about(
         inner,
@@ -650,7 +651,12 @@ pub fn file(inner: &Arc<NodeInner>, project: &str, w: &Which) -> Result<Vec<u8>>
     bytes(inner, project, r.files(), path)
 }
 
-fn bytes(inner: &NodeInner, project: &str, files: &[FileRef], path: &str) -> Result<Vec<u8>> {
+pub(crate) fn bytes(
+    inner: &NodeInner,
+    project: &str,
+    files: &[FileRef],
+    path: &str,
+) -> Result<Vec<u8>> {
     let f = files
         .iter()
         .find(|f| f.path == path)
@@ -737,7 +743,11 @@ fn put(inner: &Arc<NodeInner>, r: Row) -> Result<Row> {
     if !r.sound() {
         bail!("that isn't a standard's record");
     }
+    let before = inner.store.standard_row(r.project(), &r.id())?;
     inner.store.put_standard_row(&r)?;
+    crate::standards::tell(inner, before.as_ref(), &r);
+    // Its item, now and not at the next tick.
+    crate::standards::tend(inner);
     crate::federation::broadcast_roster(inner);
     Ok(r)
 }
@@ -957,6 +967,18 @@ pub fn choose(
     name: &str,
     version: Option<u32>,
 ) -> Result<Use> {
+    choose_because(inner, project, lib, name, version, "")
+}
+
+/// [`choose`], with why, when it answers a new version.
+fn choose_because(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    version: Option<u32>,
+    note: &str,
+) -> Result<Use> {
     let b = board(inner, project)?;
     if is_library(&b) {
         bail!("a library doesn't use standards; it holds them");
@@ -1031,7 +1053,7 @@ pub fn choose(
             word: "taken".into(),
             at: now,
             by: me.clone(),
-            note: String::new(),
+            note: cut(note),
             until: None,
         }),
         edited_by: me,
@@ -1078,13 +1100,9 @@ pub fn review(
         bail!("there is no newer version of {name} to review");
     };
     if word == "taken" {
-        u = choose(inner, project, lib, name, Some(n.version))?;
-        if note.trim().is_empty() {
-            return Ok(u);
-        }
-    } else {
-        may(inner, project, Cap::WorkWrite)?;
+        return choose_because(inner, project, lib, name, Some(n.version), note);
     }
+    may(inner, project, Cap::WorkWrite)?;
     let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
     u.reviewed = Some(Review {
         version: n.version,
@@ -1092,7 +1110,8 @@ pub fn review(
         at: now,
         by: me.clone(),
         note: cut(note),
-        until: until.filter(|_| word == "later"),
+        // Whole seconds: it's compared after it was stored and read again.
+        until: until.filter(|_| word == "later").map(f64::round),
     });
     u.edited = now;
     u.edited_by = me;

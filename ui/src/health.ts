@@ -166,7 +166,7 @@ export const FEATURES: Record<string, string> = {
   branch: "Going back in a conversation", channel: "Channels", decision: "Decisions", goal: "Goals", linked_folder: "Linked folders",
   mention_file: "^ for a file", mention_name: "@ and # for a name", mention_work: "% for a work item", pin: "Pins", plugin: "Plugins",
   project_file: "Writing a project file", project_memory: "Project memory", project_post: "Posts to a project", push: "Push notifications",
-  repo_copy: "Copying a repo", search: "Search", skill: "Skills", template: "Templates", upload: "Uploads", work_item: "Work items",
+  repo_copy: "Copying a repo", search: "Search", skill: "Skills", standard: "Standards", template: "Templates", upload: "Uploads", work_item: "Work items",
   work_request: "Work for another project",
 };
 /** What a row of a timed measurement is, for people. */

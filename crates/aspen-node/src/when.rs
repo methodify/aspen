@@ -9,6 +9,15 @@ pub fn day(secs: i64) -> Option<String> {
     Some(t.strftime("%Y-%m-%d").to_string())
 }
 
+/// The start of a day like `2026-12-23`, in UTC.
+pub fn day_start(day: &str) -> Option<i64> {
+    if day.len() != 10 {
+        return None;
+    }
+    let t: Timestamp = format!("{day}T00:00:00Z").parse().ok()?;
+    Some(t.as_second())
+}
+
 /// `2026-W52`, the ISO week, in UTC.
 pub fn week(secs: i64) -> Option<String> {
     let t = Timestamp::from_second(secs).ok()?;
@@ -50,6 +59,10 @@ mod tests {
     fn times_read_and_write_as_expected() {
         assert_eq!(day(1_798_000_000).as_deref(), Some("2026-12-23"));
         assert_eq!(day(i64::MAX), None);
+        assert_eq!(day_start("2026-12-23"), Some(1_797_984_000));
+        for bad in ["2026-13-01", "23/12/2026", "tomorrow", "2026-12-23T01"] {
+            assert_eq!(day_start(bad), None, "{bad}");
+        }
         assert_eq!(week(1_798_000_000).as_deref(), Some("2026-W52"));
         // 2027-01-01 is in the last week of 2026.
         assert_eq!(week(1_798_800_000).as_deref(), Some("2026-W53"));

@@ -296,6 +296,12 @@ pub fn new_id(taken: &dyn Fn(&str) -> bool, seed: &str) -> String {
     format!("w-{h}")
 }
 
+/// An item with every field stamped `t`.
+pub(crate) fn stamped(mut item: WorkItem, t: f64) -> WorkItem {
+    stamp_all(&mut item, t);
+    item
+}
+
 fn stamp_all(item: &mut WorkItem, t: f64) {
     for f in FIELDS {
         item.stamps.insert((*f).to_owned(), t);
@@ -303,7 +309,7 @@ fn stamp_all(item: &mut WorkItem, t: f64) {
     item.edited = t;
 }
 
-fn touch(item: &mut WorkItem, fields: &[&str], t: f64) {
+pub(crate) fn touch(item: &mut WorkItem, fields: &[&str], t: f64) {
     for f in fields {
         item.stamps.insert((*f).to_owned(), t);
     }
@@ -371,7 +377,7 @@ pub fn next_for(
 
 // ----------------------------------------------------------------- writes
 
-fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
+pub(crate) fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
     let mut stamped = item.clone();
     stamped.edited_by = Some(crate::caller::by(inner));
     inner.store.put_work(&stamped)?;
@@ -389,7 +395,7 @@ fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
 }
 
 /// Tell a local agent about an item, as an ambient notice.
-fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
+pub(crate) fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
     // A person: a notice for them; the item is in their Needs you (§5.6).
     if agent.starts_with("person:") {
         // In their words: names, not `@person:<id>` or `@operator`.
@@ -570,6 +576,15 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
     if item.kind == REQUEST && (p.kind.is_some() || p.status.is_some() || p.assignee.is_some()) {
         bail!(
             "{} is a request from another project: accept it (work_accept) or decline it (work_decline) first",
+            item.id
+        );
+    }
+    if p.status.as_deref() == Some("done")
+        && item.status != "done"
+        && crate::standards::about(&item).is_some()
+    {
+        bail!(
+            "{} closes with an answer about the new version: taken, later, or differs. An agent answers with standards_review, and you answer on the item",
             item.id
         );
     }

@@ -58,6 +58,7 @@ pub mod sidecopy;
 pub mod signin;
 pub mod skilllib;
 pub mod skills;
+pub mod standards;
 pub mod store;
 pub mod take;
 pub mod terms;

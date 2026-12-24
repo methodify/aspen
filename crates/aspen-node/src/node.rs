@@ -2308,6 +2308,8 @@ impl Node {
         }
         // The memory of each project it is on (PROPOSALS-2026-12-G §G2).
         charter.push_str(&crate::project_memory::for_agent(&self.inner, name));
+        // The names of the standards they use, and nothing more (w-82e4).
+        charter.push_str(&crate::standards::for_agent(&self.inner, name));
         // Harness defaults (PROPOSALS-MCP.md §5): this node's synced row,
         // else the mesh row, else the legacy settings.json — then this
         // session's args.

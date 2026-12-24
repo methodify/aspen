@@ -54,6 +54,17 @@ const PROJECT_PIN_DESC: &str = "Pin a file or folder in your own repo to a proje
 operator finds it in the project's Files tab and every member can read it with project_read \
 'pin:<id>' from any node. Pin what the team keeps coming back to (a spec, a backlog, an API \
 reference), not every file you write. The file stays in your repo; nothing is copied.";
+const STANDARDS_LIST_DESC: &str = "The standards your project builds on: technical patterns taken \
+from earlier projects, each with the version you use, one line on when it helps, and whether a \
+later version is out.";
+const STANDARDS_GET_DESC: &str = "Read one of your project's standards: the approach, the reason \
+for it, and what to change. Its files are written under .aspen/standards/ in your repo, which Git \
+leaves out; copy the ones you need into place with your own tools. With `changes` true, you get \
+the difference between the version you use and the newest one instead.";
+const STANDARDS_REVIEW_DESC: &str = "Answer about a new version of a standard your project uses, \
+which closes its work item. `later`: the project stays on its version; with `until`, the question \
+comes back on that date. `differs`: the project goes another way. `taken`: you ask the person who \
+administers the project to take the new version, and the item goes to them.";
 const PROJECT_UNPIN_DESC: &str = "Remove a pin from a project (project_get lists the pins).";
 const PROJECT_WRITE_DESC: &str = "Write (create or replace) a project's shared file, text. Every \
 member's node gets it, and the others are told (without being woken). Two writes to one path \
@@ -416,6 +427,42 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "standards_list",
+                description: STANDARDS_LIST_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "project": project_arg() }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "standards_get",
+                description: STANDARDS_GET_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "name": { "type": "string" },
+                        "changes": { "type": "boolean", "description": "What a newer version changes, instead of the text." }
+                    },
+                    "required": ["name"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "standards_review",
+                description: STANDARDS_REVIEW_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "name": { "type": "string" },
+                        "word": { "type": "string", "enum": ["taken", "later", "differs"] },
+                        "note": { "type": "string", "description": "Why, if it helps whoever reads it later." },
+                        "until": { "type": "string", "description": "With later: the date to ask again, such as 2027-01-15." }
+                    },
+                    "required": ["name", "word"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -567,6 +614,11 @@ impl BusTools {
             | "work_accept" | "work_decline" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 work_tool(&self.inner, &self.me, &b, name, &args)
+            }
+            "standards_list" | "standards_get" | "standards_review" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                crate::standards::tool(&self.inner, &self.me, &b, name, &args)
+                    .map_err(|e| format!("{e:#}"))
             }
             "work_request" => work_request_tool(&self.inner, &self.me, &args),
             other => Err(format!("unknown tool {other:?}")),

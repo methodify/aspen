@@ -503,6 +503,10 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
                 tell(&inner, found);
             }
             look_projects(&inner, t);
+            {
+                let inner = inner.clone();
+                let _ = tokio::task::spawn_blocking(move || crate::standards::tend(&inner)).await;
+            }
             crate::take::sweep(&inner, t);
         }
     });

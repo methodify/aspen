@@ -1861,7 +1861,7 @@ fn git_common_dir(repo: &Path) -> Option<PathBuf> {
 }
 
 /// Keep `.aspen/` out of git, locally (no tracked file is touched).
-fn exclude_aspen(repo: &Path) {
+pub(crate) fn exclude_aspen(repo: &Path) {
     let Some(gd) = git_common_dir(repo) else {
         return;
     };

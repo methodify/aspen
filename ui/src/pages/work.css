@@ -85,3 +85,8 @@
 .work-tl-bar.blocked rect, .work-tl-bar.blocked path { stroke: var(--sig-normal); stroke-width: 1.5; }
 .work-tl-bar.blocked text { fill: var(--sig-normal); }
 .work-tl-bar:hover rect, .work-tl-bar:hover path, .work-tl-bar:focus-visible rect, .work-tl-bar:focus-visible path { stroke: var(--focus, var(--accent)); stroke-width: 2; }
+/* The answer about a new version of a standard. */
+.std-answer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md, 6px); }
+.std-diff { max-height: 50vh; overflow: auto; margin: 0; font-size: 12.5px; }
+.std-diff .diff-file { color: var(--text-hi); font-weight: 600; }
+.std-until { display: inline-flex; align-items: center; gap: 6px; }

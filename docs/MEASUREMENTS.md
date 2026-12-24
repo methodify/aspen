@@ -267,5 +267,5 @@ Which actions in the console end in an error? `none` means that no answer came. 
 Which features do people and agents use? Counts what worked. A page is in `page.open` instead, and a goal counts when it ends.
 
 - **Keeps:** how many times.
-- **By** `feature`: `agent_message`, `agent_move`, `agent_start`, `bookmark`, `branch`, `channel`, `decision`, `goal`, `linked_folder`, `mention_file`, `mention_name`, `mention_work`, `pin`, `plugin`, `project_file`, `project_memory`, `project_post`, `push`, `repo_copy`, `search`, `skill`, `template`, `upload`, `work_item`, `work_request`.
+- **By** `feature`: `agent_message`, `agent_move`, `agent_start`, `bookmark`, `branch`, `channel`, `decision`, `goal`, `linked_folder`, `mention_file`, `mention_name`, `mention_work`, `pin`, `plugin`, `project_file`, `project_memory`, `project_post`, `push`, `repo_copy`, `search`, `skill`, `standard`, `template`, `upload`, `work_item`, `work_request`.
 - **By** `by`: `person`, `agent`.

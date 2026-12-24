@@ -225,6 +225,7 @@ const FEATURES: &[&str] = &[
     "repo_copy",
     "search",
     "skill",
+    "standard",
     "template",
     "upload",
     "work_item",
@@ -252,6 +253,12 @@ pub fn feature_of_route(method: &str, template: &str) -> Option<&'static str> {
         ("POST", "/repos/export" | "/repos/import" | "/repos/transfers") => "repo_copy",
         ("GET", "/search" | "/boards/{id}/search") => "search",
         ("PUT", "/library/skills/{id}" | "/repo/skill") => "skill",
+        (
+            "POST",
+            "/boards/{id}/standards/use"
+            | "/boards/{id}/standards/review"
+            | "/boards/{id}/standards/drafts/{did}/publish",
+        ) => "standard",
         ("PUT", "/templates/{id}") | ("POST", "/templates/{id}/spawn") => "template",
         ("POST", "/boards/{id}/files/upload") => "upload",
         (
@@ -276,6 +283,7 @@ pub fn feature_of_tool(tool: &str) -> Option<&'static str> {
         "project_write" => "project_file",
         "project_remember" | "project_forget" | "project_recall" => "project_memory",
         "project_search" => "search",
+        "standards_get" | "standards_review" => "standard",
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
         | "work_decline" => "work_item",
         "work_request" => "work_request",
@@ -1185,8 +1193,14 @@ mod tests {
         }
         // Each route named in `feature_of_route`, so one that is renamed
         // doesn't stop counting without a word.
-        assert_eq!(routes, 32);
-        for t in ["bus_send", "project_pin", "work_close", "project_recall"] {
+        assert_eq!(routes, 35);
+        for t in [
+            "bus_send",
+            "project_pin",
+            "work_close",
+            "project_recall",
+            "standards_get",
+        ] {
             assert!(FEATURES.contains(&feature_of_tool(t).unwrap()));
             assert!(crate::authz::tool_need(t).is_some());
         }

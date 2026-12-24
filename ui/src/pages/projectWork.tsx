@@ -12,6 +12,7 @@ import { MarkdownBody } from "../fileBody";
 import { Segmented } from "../pageHead";
 import { relTime } from "../components";
 import { MentionField } from "../mentions";
+import { StandardAnswer } from "./standardAnswer";
 import { NOBODY, WorkTimeline } from "./workTimeline";
 
 type Filter = "ready" | "progress" | "blocked" | "open" | "done" | "all";
@@ -29,7 +30,7 @@ const STATUS_LABEL: Record<WorkStatus, string> = {
   done: "done",
 };
 
-const bare = (n: string) => (n === "operator" ? "you" : `@${n.split("@")[0]}`);
+const bare = (n: string) => (n === "operator" ? "you" : n === "aspen" ? "Aspen" : `@${n.split("@")[0]}`);
 /** An agent as the ledger names it: name@repo, without the node. */
 export const agentKey = (n: string) => n.split("@").slice(0, 2).join("@");
 
@@ -366,6 +367,7 @@ export function WorkView({
                 setOpen(id);
               }}
               onSave={(p) => save(w, p)}
+              onAnswered={load}
             />
           ))}
         </div>
@@ -408,6 +410,7 @@ function WorkRow({
   onToggle,
   onJump,
   onSave,
+  onAnswered,
 }: {
   w: WorkItem;
   all: WorkItem[];
@@ -417,6 +420,7 @@ function WorkRow({
   onToggle: () => void;
   onJump: (id: string) => void;
   onSave: (p: Parameters<typeof api.projectWorkUpdate>[2]) => Promise<void>;
+  onAnswered: () => void;
 }) {
   const waits = waitingOn(w, all);
   const people = usePeople();
@@ -488,7 +492,10 @@ function WorkRow({
               value={w.status}
               onChange={(e) => {
                 const s = e.target.value as WorkStatus;
-                if (s === "done") setClosing("");
+                // One about a new version closes with an answer, in its details.
+                if (s === "done" && w.metadata?.standard) {
+                  if (!open) onToggle();
+                } else if (s === "done") setClosing("");
                 else void onSave({ status: s });
               }}
               aria-label="status"
@@ -527,6 +534,7 @@ function WorkRow({
             {w.via ? `, via ${w.via}` : ""}
             {w.parent ? ` · part of ${w.parent}` : ""}
             {w.found_from ? ` · found from ${w.found_from}` : ""}
+            {!done && w.defer_until && w.defer_until * 1000 > Date.now() ? ` · put off until ${new Date(w.defer_until * 1000).toISOString().slice(0, 10)}` : ""}
             {w.labels && w.labels.length > 0 ? ` · ${w.labels.join(", ")}` : ""}
             {w.metadata?.request ? ` · requested by ${senderText(w.metadata.request)}${w.metadata.request.decided_by ? `, ${w.metadata.request.state} by ${bare(w.metadata.request.decided_by)}` : ""}` : ""}
           </div>
@@ -574,6 +582,7 @@ function WorkRow({
                     </a>
                   )}
                 /> : <div className="work-empty-body">No details.</div>}
+              {!readOnly && !done && w.metadata?.standard && <StandardAnswer key={w.metadata.standard.version} project={w.project} about={w.metadata.standard} onDone={onAnswered} />}
               {!readOnly && (
                 <div className="work-actions">
                   <select value={String(w.priority)} onChange={(e) => void onSave({ priority: Number(e.target.value) })} aria-label="priority">
