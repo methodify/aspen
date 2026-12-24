@@ -290,6 +290,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/agents/{name}/mcp", AR),
     ("POST", "/agents/{name}/mcp", NW),
     ("POST", "/agents/{name}/recap", AM),
+    ("POST", "/agents/{name}/consults", NW),
     ("POST", "/agents/{name}/glance", AM),
     ("POST", "/agents/{name}/take", AW),
     ("GET", "/search", NR),
@@ -557,7 +558,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
         | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen"
-        | "runtime_again" | "runtime_dismiss" => NW,
+        | "consult" | "set_consults" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" => UR,
         "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"
         | "runtime_update" => UW,
@@ -589,6 +590,9 @@ pub fn tool_need(tool: &str) -> Option<Need> {
     Some(match tool {
         "bus_status" | "bus_inbox" => MR,
         "bus_send" | "project_post" => PM,
+        // A side copy can repeat anything its agent has seen, so only the
+        // node's owner's agents may ask one (consult.rs).
+        "agent_consult" => NW,
         "work_request" => ctl(Project(WorkRequest)),
         "project_list" | "project_get" | "project_files" | "project_read" | "work_list"
         | "work_get" | "project_recall" | "project_search" => PR,
@@ -2229,6 +2233,7 @@ mod tests {
             "bus_send",
             "bus_status",
             "bus_inbox",
+            "agent_consult",
             "project_list",
             "project_get",
             "project_post",

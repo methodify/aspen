@@ -15,6 +15,7 @@ pub mod authz;
 pub mod boards;
 pub mod caller;
 pub mod changes;
+pub mod consult;
 pub mod delivery;
 pub mod federation;
 pub mod fleet;

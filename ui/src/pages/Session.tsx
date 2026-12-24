@@ -3505,6 +3505,28 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
               </select>
             </MenuField>
           )}
+          <MenuField
+            label="consult"
+            hint="lets it ask read-only side copies of your other agents, which don't see it; each first question rereads that agent's context on your plan"
+          >
+            <div className="seg" role="group" aria-label="may consult other agents">
+              {([false, true] as const).map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  aria-pressed={!!agent?.consults === on}
+                  onClick={() =>
+                    void api
+                      .setConsults(name, on)
+                      .then(() => refreshAgents())
+                      .catch((err) => setActionError(errText(err)))
+                  }
+                >
+                  {on ? "on" : "off"}
+                </button>
+              ))}
+            </div>
+          </MenuField>
           <MenuField label="mode" hint="permission mode">
           <select
             className="ctl-select"

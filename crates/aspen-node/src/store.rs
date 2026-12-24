@@ -980,6 +980,7 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN rail TEXT",
         "ALTER TABLE boards ADD COLUMN stamps TEXT",
         "ALTER TABLE agents ADD COLUMN effort TEXT",
+        "ALTER TABLE agents ADD COLUMN consults INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE boards ADD COLUMN decisions TEXT",
         "ALTER TABLE boards ADD COLUMN roots TEXT",
         "ALTER TABLE boards ADD COLUMN links TEXT",
@@ -1601,6 +1602,27 @@ impl BusStore {
             params![name, effort],
         )?;
         Ok(())
+    }
+
+    /// Whether the operator allowed this agent to ask side copies of other
+    /// agents (consult.rs).
+    pub fn agent_consults(&self, name: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT consults FROM agents WHERE name=?1",
+            params![name],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|v| v != 0)
+    }
+
+    /// False when there is no such agent.
+    pub fn set_agent_consults(&self, name: &str, on: bool) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE agents SET consults=?2 WHERE name=?1",
+            params![name, on as i64],
+        )? > 0)
     }
 
     pub fn set_fork_pending(&self, name: &str, pending: bool) -> Result<()> {

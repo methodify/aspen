@@ -106,6 +106,14 @@ brief, decision, memory, work, message.";
 const FORGET_DESC: &str = "Remove a note from the project's memory, by its key, when it is wrong \
 or no longer true.";
 
+const CONSULT_DESC: &str = "Ask a side copy of another agent, on any linked node, a question and get \
+its answer: why something was done, what it thinks of a draft, where something is. The copy knows what \
+that agent knows and can read its repository, and nothing else. The agent itself isn't interrupted and \
+never sees it, and it can be stopped. Go on with the same copy by passing its id as `copy`. The first \
+question rereads that agent's whole context on the operator's plan, so put your questions together, and \
+close the copy when you're done. An answer is what a copy remembers or infers, not a ruling: check what \
+matters. To ask for work, or to reach the agent itself, use bus_send.";
+
 fn project_arg() -> Value {
     json!({ "type": "string", "description": "The project's name or id; leave it out when you are on just one." })
 }
@@ -153,6 +161,20 @@ impl aspen_core::ToolProvider for BusTools {
                 name: "bus_inbox",
                 description: BUS_INBOX_DESC.into(),
                 input_schema: json!({ "type": "object", "properties": {} }),
+            },
+            aspen_core::ToolDef {
+                name: "agent_consult",
+                description: CONSULT_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "agent": { "type": "string", "description": "'@name', '@name@repo', or '@name@repo@node'. Not needed with `copy`." },
+                        "question": { "type": "string", "description": "The question, with what the copy needs to answer it. Paste a draft in full." },
+                        "copy": { "type": "string", "description": "The id of an open side copy, to go on with it." },
+                        "close": { "type": "boolean", "description": "With `copy`: close it. No question is asked." },
+                        "large_ok": { "type": "boolean", "description": "Set it after you were told that this agent holds a lot of context, when the answer is worth the cost." }
+                    }
+                }),
             },
             aspen_core::ToolDef {
                 name: "project_list",
@@ -446,6 +468,7 @@ impl BusTools {
             "bus_send" => bus_send(&self.inner, &self.me, args),
             "bus_status" => bus_status(&self.inner, &self.me),
             "bus_inbox" => bus_inbox(&self.inner, &self.me),
+            "agent_consult" => crate::consult::tool(&self.inner, &self.me, &args),
             "project_list" => project_list(&self.inner, &self.me),
             "project_get" => project_get(&self.inner, &self.me, &args),
             "project_post" => {
@@ -1584,6 +1607,7 @@ fn delivery_note(inner: &Arc<NodeInner>, recipient: &str, urgency: &str) -> Stri
                                 plugin_updates: None,
                                 last_active: None,
                                 effort: None,
+                                consults: false,
                                 role: None,
                                 hosted: false,
                             }),

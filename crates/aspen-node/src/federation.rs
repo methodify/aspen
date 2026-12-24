@@ -63,6 +63,9 @@ pub struct RemoteAgent {
     /// The effort the operator chose (A-10); None is the model's default.
     #[serde(default)]
     pub effort: Option<String>,
+    /// The operator allowed it to ask side copies of other agents.
+    #[serde(default)]
+    pub consults: bool,
     /// It runs under an agent host (PROPOSALS-2026-12-A), so it keeps
     /// running when its node stops or loses the link.
     #[serde(default)]
@@ -326,6 +329,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "mcp_list"
         | "recap"
         | "glance"
+        | "consult"
+        | "set_consults"
         | "take"
         | "mcp_reconnect"
         | "mcp_toggle"
@@ -1973,6 +1978,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
                 "harness": a.harness,
                 "last_active": inner.last_active(a),
                 "effort": inner.store.agent_effort(&a.name),
+                "consults": inner.store.agent_consults(&a.name),
                 "role": a.charter.as_deref().map(crate::projects::role_line).filter(|r| !r.is_empty()),
                 "mcp": live.as_ref().map(|m| crate::node::mcp_summary(m)),
                 "plugins": live.as_ref().map(|m| json!(m.plugins)),
@@ -4097,6 +4103,11 @@ async fn serve_api_req(
         }
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
+        "consult" => crate::consult::serve(&node.inner, agent, &body).await,
+        "set_consults" => {
+            let on = body.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            crate::consult::allow(&node.inner, agent, on)
+        }
         "take" => {
             let choice = body.get("choice").and_then(|v| v.as_str()).unwrap_or("");
             let n = crate::take::set_choice(&node.inner, agent, choice)?;

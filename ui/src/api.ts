@@ -392,6 +392,8 @@ export interface Agent {
   role?: string | null;
   /** The effort the operator chose (low … max); absent is the model's default. */
   effort?: string | null;
+  /** The operator allowed it to ask side copies of other agents. */
+  consults?: boolean;
 }
 
 export type Urgency = "gating" | "normal" | "notice";
@@ -2722,6 +2724,7 @@ export const api = {
   projectFileRestore: (id: string, path: string, sha: string) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/files/restore`, { path, sha }),
   projectSearch: (id: string, q: string) => request<ProjectSearch>(`/api/boards/${enc(id)}/search?q=${enc(q)}`),
+  setConsults: (name: string, on: boolean) => post<{ ok: boolean }>(`/api/agents/${enc(name)}/consults`, { on }),
   setEffort: (name: string, effort: string | null) => post<{ ok: boolean }>(`/api/agents/${enc(name)}/effort`, { effort }),
   deleteBoard: async (id: string) => {
     const r = await request<{ ok: boolean }>(`/api/boards/${enc(id)}`, { method: "DELETE" });

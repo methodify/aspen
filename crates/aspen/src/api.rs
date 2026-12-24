@@ -225,6 +225,7 @@ pub async fn serve(
         .route("/agents/{name}/mcp", get(get_mcp).post(post_mcp_add))
         .route("/agents/{name}/recap", post(post_recap))
         .route("/agents/{name}/glance", post(post_glance))
+        .route("/agents/{name}/consults", post(post_consults))
         .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
         .route(
@@ -2934,6 +2935,7 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
         "last_tool": last_tool,
         "last_active": s.node.inner.last_active(a),
         "effort": s.node.inner.store.agent_effort(&a.name),
+        "consults": s.node.inner.store.agent_consults(&a.name),
         "repo": a.repo.to_string_lossy(),
         "channel": a.channel,
         "session_id": a.session_id,
@@ -3008,6 +3010,7 @@ async fn get_agents(State(s): S) -> impl IntoResponse {
                             "harness": a.harness,
                             "last_active": a.last_active,
                             "effort": a.effort,
+                            "consults": a.consults,
                             "role": a.role,
                             "mcp": if reachable { a.mcp.clone() } else { None },
                             "plugins": if reachable { a.plugins.clone().unwrap_or_else(|| json!([])) } else { json!([]) },
@@ -10206,6 +10209,27 @@ async fn post_glance(State(s): S, AgentName(name): AgentName) -> impl IntoRespon
     match aspen_node::watchdog::glance(&s.node.inner, &name).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ConsultsBody {
+    on: bool,
+}
+
+/// POST /api/agents/{name}/consults `{on}`: whether the agent may ask side
+/// copies of other agents (aspen_node::consult).
+async fn post_consults(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(b): Json<ConsultsBody>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy_agent(&s, &node, "set_consults", &bare, json!({ "on": b.on })).await;
+    }
+    match aspen_node::consult::allow(&s.node.inner, &name, b.on) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
 }
 
