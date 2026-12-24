@@ -1,0 +1,76 @@
+// Patterns to start a project from, in the New project dialog
+// (docs/LIBRARIES.md).
+import { useEffect, useState } from "react";
+import { api, type StandardVersion } from "./api";
+import { missingFriends, titleOf, useLibraries, type PickedStandard } from "./libraries";
+import { errText } from "./libraryDialogs";
+
+export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: string; first?: string; value: PickedStandard[]; test?: boolean; onChange: (v: PickedStandard[]) => void }) {
+  const { libraries } = useLibraries();
+  const usable = libraries.filter((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh)).sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.name.localeCompare(b.name));
+  const [open, setOpen] = useState<string | null>(first ?? null);
+  const [held, setHeld] = useState<Record<string, StandardVersion[]>>({});
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || held[open]) return;
+    let live = true;
+    api
+      .library(open)
+      .then((v) => {
+        const latest = v.standards.flatMap((s) => (s.latest ? [s.latest] : [])).sort((a, b) => titleOf(a.title, a.name).localeCompare(titleOf(b.title, b.name)));
+        if (live) setHeld((h) => ({ ...h, [open]: latest }));
+      })
+      .catch((e) => live && setErr(errText(e)));
+    return () => {
+      live = false;
+    };
+  }, [open, held]);
+  if (!usable.length) return null;
+  const has = (lib: string, name: string) => value.some((x) => x.library === lib && x.name === name);
+  const pick = (lib: string, v: StandardVersion): PickedStandard => ({ library: lib, name: v.name, version: v.version });
+  const friends = missingFriends(value, held);
+  return (
+    <div className="np-field">
+      <span className="label">Start from</span>
+      <div className="lib-files" role="group" aria-label="libraries">
+        {usable.map((l) => {
+          const n = value.filter((x) => x.library === l.id).length;
+          return (
+            <button key={l.id} type="button" className={`btn ghost sm${open === l.id ? " on" : ""}`} aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)}>
+              {l.name}
+              {n > 0 ? ` · ${n}` : ""}
+            </button>
+          );
+        })}
+      </div>
+      {open && usable.some((l) => l.id === open) && (
+        <div className="lib-pick">
+          {!held[open] && !err && <span className="mono-meta">reading the library…</span>}
+          {(held[open] ?? []).map((v) => (
+            <label key={v.name} className="lib-check">
+              <input type="checkbox" checked={has(open, v.name)} onChange={() => onChange(has(open, v.name) ? value.filter((x) => !(x.library === open && x.name === v.name)) : [...value, pick(open, v)])} />
+              <span>
+                {titleOf(v.title, v.name)}
+                <span className="np-hint">{v.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
+      {friends.length > 0 && (
+        <div className="lib-files">
+          <span className="np-hint">What you picked goes with {friends.map((f) => titleOf(f.v.title, f.v.name)).join(", ")}.</span>
+          <button type="button" className="btn sm" onClick={() => onChange([...value, ...friends.map((f) => pick(f.library, f.v))])}>
+            Add {friends.length === 1 ? "it" : "them"}
+          </button>
+        </div>
+      )}
+      {err && <div className="error-text">{err}</div>}
+      <span className="np-hint">
+        {test
+          ? "The agent builds the smallest project that shows whether the pattern works, and reports what was missing or wrong. It runs on your plan, and asks before it runs commands as any agent does."
+          : "The first agent reads the patterns you pick, and asks you what they leave to the project. Leave them out for a project that starts from nothing."}
+      </span>
+    </div>
+  );
+}

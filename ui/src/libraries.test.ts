@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, openFaults, openQuestions, originOf, patternsOf, publishPlan, stateWord, titleOf, usersOf } from "./libraries";
+import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, starterFor, stateWord, testBuildPrompt, titleOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -88,5 +88,22 @@ describe("what can be harvested", () => {
       ["app", ["far"]],
       ["old", ["far"]],
     ]);
+  });
+});
+
+describe("starting a project", () => {
+  const held = { l: [version("a", 1, { goes_with: ["b", "gone"] }), version("b", 2, { goes_with: ["c", "a"] }), version("c", 1), version("d", 1)] };
+  it("names what goes with the picked patterns, also through another", () => {
+    expect(missingFriends([{ library: "l", name: "a", version: 1 }], held).map((f) => f.v.name)).toEqual(["b", "c"]);
+    expect(missingFriends([{ library: "l", name: "d", version: 1 }], held)).toEqual([]);
+  });
+  it("keeps your own words first, and asks nothing without patterns", () => {
+    expect(starterFor("Hello", [])).toBe("Hello");
+    expect(starterFor(undefined, [])).toBeUndefined();
+    expect(starterFor(" Hello ", [{ library: "l", name: "a", version: 1 }])).toMatch(/^Hello\n\nThis project starts from standards/);
+  });
+  it("sends a test build's report to the librarian when there is one", () => {
+    expect(testBuildPrompt("Sign-in", "sign-in", 3, "Apps", "librarian@apps@j3")).toContain("@librarian@apps@j3 with bus_send");
+    expect(testBuildPrompt("Sign-in", "sign-in", 3, "Apps", null)).not.toContain("bus_send");
   });
 });

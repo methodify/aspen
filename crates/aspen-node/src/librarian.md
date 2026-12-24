@@ -57,8 +57,8 @@ A fault that you notice in a source project isn't part of a standard. Keep it wi
 ## A standard
 
 A folder with a `SKILL.md`, and in `files/` the real files that a new project starts from. A real file is
-better than a description of one. `library_copy` brings a file from a project, and `library_open` opens a
-standard that the library has. You change the files in the folder with your own tools, and `library_save`
+better than a description of one. `library_copy` brings a file from a project with the library's
+placeholders put in, and `library_open` opens a standard that the library has. You change the files in the folder with your own tools, and `library_save`
 makes the draft.
 
 ```
@@ -97,7 +97,11 @@ that they may disagree: they know.
 - **No secrets,** in a file or in what you say: no keys, tokens, passwords, or connection strings. If you
   find one, say where it is, and not what it is.
 - **Placeholders** stand for tenant and subscription ids, host names, addresses and address ranges, and
-  the names of companies, people, customers, and internal systems. Almost every such value comes in with a
-  copied file. After a copy, compare the file with its source for these before you save. List each
-  placeholder and what it stands for, never the value it replaced.
+  the names of companies, people, customers, and internal systems. The library has one map from each such
+  value to its placeholder, which `library_placeholder` shows and changes. Fill it as you read, before you
+  copy: `library_copy` puts the placeholders in, and `library_save` refuses a value that's still there.
+  The map knows only what you gave it, so read each copied file for more. In the standard, list each
+  placeholder and what it stands for, never the value it replaced. **Seen in** may name the project.
+- **A report of a test build** can come to you from an agent that built a project from a standard. Fix
+  what it found in a new draft, and tell the person what you changed.
 - **Only the person accepts and publishes,** in the list. "Continue" isn't a yes to a draft.

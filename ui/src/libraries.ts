@@ -173,3 +173,49 @@ export function useOnLibraries(refresh: () => unknown) {
     return () => window.removeEventListener("aspen:libraries", on);
   }, [refresh]);
 }
+
+/** A pattern that a new project starts from. */
+export interface PickedStandard {
+  library: string;
+  name: string;
+  version: number;
+}
+
+/** The patterns that go with the picked ones, directly or through another,
+ *  and aren't picked. */
+export function missingFriends(picked: PickedStandard[], held: Record<string, StandardVersion[]>): { library: string; v: StandardVersion }[] {
+  const seen = new Set(picked.map((p) => `${p.library} ${p.name}`));
+  const todo = picked.map((p) => ({ library: p.library, name: p.name }));
+  const out: { library: string; v: StandardVersion }[] = [];
+  for (let at = todo.shift(); at; at = todo.shift()) {
+    const { library, name } = at;
+    for (const g of held[library]?.find((v) => v.name === name)?.goes_with ?? []) {
+      const v = held[library].find((x) => x.name === g);
+      if (!v || seen.has(`${library} ${g}`)) continue;
+      seen.add(`${library} ${g}`);
+      out.push({ library, v });
+      todo.push({ library, name: g });
+    }
+  }
+  return out;
+}
+
+/** What the first agent of a project is asked, when the project starts from
+ *  patterns. The person's own words come first. */
+export function starterFor(own: string | undefined, picked: PickedStandard[]): string | undefined {
+  if (!picked.length) return own;
+  const ask =
+    "This project starts from standards. Read each one with standards_get before you build anything. Then ask me, all at once, what they leave to the project, and say where what I'm building needs something that they don't cover. When I've answered, propose how to begin.";
+  return own?.trim() ? `${own.trim()}\n\n${ask}` : ask;
+}
+
+/** The starter prompt of a test build. */
+export function testBuildPrompt(title: string, name: string, version: number, library: string, librarian: string | null | undefined): string {
+  return [
+    `This is a test build of the standard ${name}, version ${version} (${title}), from the library “${library}”. Nobody has built a project from it yet. The point is to find what's wrong with the standard, not to make a product.`,
+    "1. Read it with standards_get.\n2. Build the smallest project that shows whether it works, in this folder. Start from the standard's files, and follow its text as it's written. Where it leaves a choice to the project, take the plainest one.\n3. Compile and run what can run on this machine. Don't deploy anything, and don't sign in to anything.\n4. Keep a list as you go: what was missing, what was wrong, what you had to guess, and what you couldn't check here.",
+    librarian
+      ? `When you're done, send the list to @${librarian} with bus_send. Start it with “Test build of ${name}, version ${version}. Fix what it found in a new draft:”. Then give me a short summary.`
+      : "When you're done, give me the list.",
+  ].join("\n\n");
+}

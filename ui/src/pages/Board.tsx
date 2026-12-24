@@ -1889,7 +1889,7 @@ export function BoardsPage() {
                 Removed projects ({removedCount})
               </Link>
             )}
-            <button className="btn primary" onClick={openNewProject}>
+            <button className="btn primary" onClick={() => openNewProject()}>
               <Icon name="plus" size={15} />
               New project
             </button>

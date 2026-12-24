@@ -87,8 +87,13 @@ that wait for the person; and what they decided, with the standards to look at a
 Read it first, and after your conversation was compacted: the records are what counts.";
 const LIBRARY_OPEN_DESC: &str = "For an agent on a library: put a draft's files, or a published \
 standard's, in a folder of yours, to change with your own tools. library_save then makes the draft.";
-const LIBRARY_COPY_DESC: &str = "For an agent on a library: copy a whole file, as it is, from a source \
-project's repository into a standard's folder. It keeps where the file came from, so the person reviews \
+const LIBRARY_PLACEHOLDER_DESC: &str = "For an agent on a library: the library's map from real values to \
+the placeholders that stand for them, such as a host name to 'api.example.com'. library_copy puts the \
+placeholders into each file it copies, and library_save refuses a draft that still has a value. The map \
+stays on this machine. With 'value' and 'placeholder', add one or change it; with 'value' and 'drop', take \
+it out; with neither, see the map. Never put a secret in it.";
+const LIBRARY_COPY_DESC: &str = "For an agent on a library: copy a whole file from a source project's \
+repository into a standard's folder, with the library's placeholders put in. It keeps where the file came from, so the person reviews \
 what you changed in it and not every line. Use it for each file that you take from a project; don't \
 retype one.";
 const LIBRARY_SAVE_DESC: &str = "For an agent on a library: make the draft of what's in the standard's \
@@ -599,6 +604,19 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "library_placeholder",
+                description: LIBRARY_PLACEHOLDER_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "value": { "type": "string", "description": "The real value, as it's written in the projects." },
+                        "placeholder": { "type": "string", "description": "What goes in its place." },
+                        "drop": { "type": "boolean" }
+                    }
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "library_save",
                 description: LIBRARY_SAVE_DESC.into(),
                 input_schema: json!({
@@ -807,8 +825,13 @@ impl BusTools {
                 crate::sources::tool(&self.inner, &self.me, name, &args)
                     .map_err(|e| format!("{e:#}"))
             }
-            "library_guide" | "library_list" | "library_open" | "library_copy" | "library_save"
-            | "library_note" => crate::librarian::tool(&self.inner, &self.me, name, &args)
+            "library_guide"
+            | "library_list"
+            | "library_open"
+            | "library_copy"
+            | "library_save"
+            | "library_note"
+            | "library_placeholder" => crate::librarian::tool(&self.inner, &self.me, name, &args)
                 .map_err(|e| format!("{e:#}")),
             "work_request" => work_request_tool(&self.inner, &self.me, &args),
             other => Err(format!("unknown tool {other:?}")),

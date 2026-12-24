@@ -2863,6 +2863,8 @@ export const api = {
     post<{ librarian: string; started: boolean }>(`/api/boards/${enc(id)}/standards/harvest`, ask).then(saidLibraries),
   standardChanges: (id: string, library: string, name: string) =>
     request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
+  /** The project uses a version of a standard from now on. */
+  standardUse: (id: string, body: { library: string; name: string; version?: number }) => post<unknown>(`/api/boards/${enc(id)}/standards/use`, body),
   standardReview: (id: string, body: { library: string; name: string; word: "taken" | "later" | "differs"; note?: string; until?: number }) =>
     post<unknown>(`/api/boards/${enc(id)}/standards/review`, body),
   projectWorkImport: (id: string, jsonl: string) =>

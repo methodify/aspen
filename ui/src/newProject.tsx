@@ -10,6 +10,8 @@ import { agentPath } from "./agentRoutes";
 import { api } from "./api";
 import { useAppData } from "./App";
 import { Modal } from "./channels";
+import { starterFor, type PickedStandard } from "./libraries";
+import { PatternPick } from "./libraryPick";
 import { controller } from "./orgConsole";
 import { Segmented } from "./pageHead";
 import { MenuRow, SessionMenu } from "./sessionBar";
@@ -20,19 +22,31 @@ import { useTrustedStart } from "./trust";
 
 const EVENT = "aspen:new-project";
 
-export function openNewProject() {
-  window.dispatchEvent(new Event(EVENT));
+/** What the dialog opens with. */
+export interface NewProjectStart {
+  name?: string;
+  what?: string;
+  mesh?: string;
+  /** The library that's open under Start from, and what's picked. */
+  library?: string;
+  standards?: PickedStandard[];
+  /** The first agent's starter prompt, in place of the usual one. */
+  prompt?: string;
+}
+
+export function openNewProject(start?: NewProjectStart) {
+  window.dispatchEvent(new CustomEvent(EVENT, { detail: start }));
 }
 
 /** Mounted once (App): listens for `openNewProject` and shows the dialog. */
 export function NewProjectHost() {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<NewProjectStart | null>(null);
   useEffect(() => {
-    const on = () => setOpen(true);
+    const on = (e: Event) => setOpen((e as CustomEvent<NewProjectStart | undefined>).detail ?? {});
     window.addEventListener(EVENT, on);
     return () => window.removeEventListener(EVENT, on);
   }, []);
-  return open ? <NewProjectDialog onClose={() => setOpen(false)} /> : null;
+  return open ? <NewProjectDialog init={open} onClose={() => setOpen(null)} /> : null;
 }
 
 /** What + offers. */
@@ -44,21 +58,22 @@ export function NewMenu({ open, anchor, onClose }: { open: boolean; anchor: { to
   };
   return (
     <SessionMenu open onClose={onClose} anchor={anchor}>
-      <MenuRow label="New project" hint="a place for work, with its first agent" onClick={go(openNewProject)} />
+      <MenuRow label="New project" hint="a place for work, with its first agent" onClick={go(() => openNewProject())} />
       <MenuRow label="New agent" hint="in a project you have" onClick={go(() => openNewSession())} />
     </SessionMenu>
   );
 }
 
-function NewProjectDialog({ onClose }: { onClose: () => void }) {
+function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: () => void }) {
   const nav = useNavigate();
   const { refreshAgents } = useAppData();
   const trust = useTrustedStart();
-  const [name, setName] = useState("");
-  const [what, setWhat] = useState("");
+  const [name, setName] = useState(init.name ?? "");
+  const [what, setWhat] = useState(init.what ?? "");
+  const [picked, setPicked] = useState<PickedStandard[]>(init.standards ?? []);
   const [first, setFirst] = useState<"now" | "later">("now");
   const [meshes, setMeshes] = useState<string[]>([]);
-  const [mesh, setMesh] = useState("");
+  const [mesh, setMesh] = useState(init.mesh ?? "");
   const [place, setPlace] = useState<StartPlace | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -75,7 +90,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
       })
       .catch(() => setMeshes([]));
   }, []);
-  const project = { name, charter: what, mesh: meshes.length > 1 ? mesh : undefined };
+  const project = { name, charter: what, mesh: meshes.length > 1 ? mesh : undefined, standards: picked };
   const alone = async () => {
     setErr(null);
     try {
@@ -128,7 +143,14 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
         {meshes.length > 1 && (
           <label className="np-field">
             <span className="label">The mesh it belongs to</span>
-            <select value={mesh} onChange={(e) => setMesh(e.target.value)}>
+            <select
+              value={mesh}
+              onChange={(e) => {
+                setMesh(e.target.value);
+                // A project uses only what its own mesh holds.
+                setPicked([]);
+              }}
+            >
               {meshes.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -138,6 +160,7 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
             <span className="np-hint">Its work, files, and roles go only to this mesh's nodes. You can't change it later.</span>
           </label>
         )}
+        <PatternPick key={mesh} mesh={mesh} first={init.library} value={picked} test={!!init.prompt} onChange={setPicked} />
         <div className="np-field">
           <span className="label">First agent</span>
           <Segmented
@@ -159,14 +182,14 @@ function NewProjectDialog({ onClose }: { onClose: () => void }) {
                 node={place.node}
                 self={place.self}
                 repo={{ path: place.path, handle: place.handle ?? undefined }}
-                makes={{ ...project, made, other: more }}
+                makes={{ ...project, made, other: more, prompt: init.prompt }}
                 initialName="main"
                 onCancel={onClose}
                 onStart={(c) => {
                   setBusy(`starting @${c.name}…`);
                   setErr(null);
                   trust
-                    .start({ repo: place.path, node: place.self ? undefined : place.node, ...startFields(c) })
+                    .start({ repo: place.path, node: place.self ? undefined : place.node, ...startFields({ ...c, prompt: init.prompt ? c.prompt : starterFor(c.prompt, picked) }) })
                     .then(async (a) => {
                       setBusy(null);
                       if (!a) return;

@@ -3,6 +3,7 @@
 // to join; under "more", runtime, effort, charter, model, args and
 // permissions. Used everywhere an agent starts: the Mesh view's repo rows,
 // a project's add-a-member picker, and the new-session dialog.
+import type { PickedStandard } from "./libraries";
 import { RuntimeOptions } from "./runtimeOptions";
 import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
@@ -53,6 +54,8 @@ export interface ProjectToMake {
   name: string;
   charter?: string;
   mesh?: string;
+  /** The patterns it starts from (docs/LIBRARIES.md). */
+  standards?: PickedStandard[];
 }
 
 /** Make the project, an empty desk the first agent lands on. `made` keeps
@@ -62,15 +65,20 @@ export async function saveProject(p: ProjectToMake, made: { current: string | nu
   const name = p.name.trim();
   if (!name) throw new Error("the project needs a name");
   const charter = p.charter?.trim() ?? "";
+  // Before its first agent starts, so that its start instructions name them.
+  const use = async (id: string) => {
+    for (const s of p.standards ?? []) await api.standardUse(id, s);
+    return id;
+  };
   if (made.current) {
     await api.patchBoard(made.current, { name, charter });
-    return made.current;
+    return use(made.current);
   }
   const id = crypto.randomUUID().slice(0, 8);
   await api.putBoard({ id, name, layout: { kind: "empty", id: "e1" }, updated_at: Date.now() / 1000, ...(p.mesh ? { mesh: p.mesh } : {}) });
   made.current = id;
   if (charter) await api.patchBoard(id, { charter });
-  return id;
+  return use(id);
 }
 
 export function StartDialog({
@@ -97,6 +105,8 @@ export function StartDialog({
     made: { current: string | null };
     /** Beside Cancel and Create, at the start of the row. */
     other?: ReactNode;
+    /** The starter prompt it opens with. */
+    prompt?: string;
   };
   /** Preselect a template (id or name), when it fits here. */
   initialTemplate?: string;
@@ -109,7 +119,7 @@ export function StartDialog({
   const [projects, setProjects] = useState<Board[]>([]);
   const [name, setName] = useState(initialName ?? "");
   const [tid, setTid] = useState("");
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(makes?.prompt ?? "");
   const [project, setProject] = useState("");
   const [newProject, setNewProject] = useState("");
   const [newCharter, setNewCharter] = useState("");

@@ -157,9 +157,10 @@ nothing.
 | `library_guide` | How to harvest, what belongs in a standard, and how one is written |
 | `library_list` | Everything the library holds, by state, with the open questions and what you decided. With a name: one standard, its files, and every decision about it |
 | `library_open` | Puts a draft, or a published standard, in a folder under `.aspen/library/` in the agent's repo |
-| `library_copy` | Copies a file from a source's repository into that folder, and keeps where it came from |
+| `library_copy` | Copies a file from a source's repository into that folder, puts the placeholders in, and keeps where it came from |
 | `library_save` | Makes the draft of what's in the folder, and says what keeps it from being published |
 | `library_note` | Keeps a question, a decision, or a fault |
+| `library_placeholder` | Shows and changes the library's map of placeholders |
 
 - **Only a person accepts, publishes, and withdraws.** No tool does. When the agent changes
   an accepted draft, the draft waits for you again.
@@ -175,6 +176,47 @@ nothing.
   commit it was copied from, and shows the difference. The library keeps no copy of the
   original, because that can hold names and addresses that no standard may. When its machine
   is off, or the file wasn't committed, Aspen says so.
+
+## Placeholders
+
+A standard's files are real ones, with a placeholder in place of each name, address, and id that
+belongs to one project. Each library has one map from such a value to its placeholder. The librarian
+fills it as it reads.
+
+- **On the way in,** `library_copy` puts the placeholders into the file. When one value is part of a
+  longer one, the longer one is replaced.
+- **On each save,** Aspen looks for every value again, in any case, in the files and in their names.
+  A draft that still has one isn't saved. The answer names the file, the line, and the placeholder,
+  and not the value. The part **Seen in** is left out, because it names projects on purpose.
+- **When a value is added later,** the answer names the drafts and the published standards that have
+  it already. Publishing on the librarian's node looks again too.
+- **The map stays on the librarian's node,** in `placeholders/<library>.json` in its data folder,
+  which only your user can read. No API returns it, and it doesn't sync, so publishing from another
+  node doesn't check it. In an organization's library, each steward's librarian has its own.
+
+The map knows the values that the librarian gave it, and no others. A new name in a new file still
+gets in, so the review matters. A value has four characters or more.
+
+## Starting a project
+
+In the **New project** dialog, under **Start from**, pick patterns from your libraries. **Start a
+project** in a library's **⋯** menu opens the dialog with that library. The project uses the
+newest version of each pattern. When a pattern goes with others that you didn't pick, the dialog says
+so and offers to add them. The first agent's starter prompt asks it to read the patterns, and to ask
+you what they leave to the project before it builds.
+
+You see the libraries of the project's mesh.
+
+## A test build
+
+Nobody has compiled a pattern that was only copied. On a published pattern, **Build a test project**
+opens the **New project** dialog with the pattern chosen, and with a starter prompt: build the
+smallest project that shows it works, and note what was missing, wrong, or unclear. The agent works
+under the permissions you give it, in a folder of its own. At the end it sends its report to your
+librarian, which fixes the pattern in a new draft.
+
+When you're satisfied, select **It was built** on the version. The pattern then says so in place of
+"copied, not built".
 
 ## A new version
 

@@ -399,7 +399,7 @@ export default function Palette() {
     }
 
     for (const [label, sub, run] of [
-      ["new project", "a place for work, with its first agent", openNewProject],
+      ["new project", "a place for work, with its first agent", () => openNewProject()],
       ["new agent", "in a project you have", () => openNewSession()],
     ] as const) {
       const s = score(t, label);

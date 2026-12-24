@@ -3,13 +3,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type LibraryNote, type LibrarySource, type LibraryView } from "../api";
-import { findAgent } from "../agentAddr";
+import { addressOf, findAgent } from "../agentAddr";
 import { useAppData } from "../App";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
-import { inFilter, openFaults, openQuestions, patternsOf, titleOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter } from "../libraries";
+import { inFilter, openFaults, openQuestions, patternsOf, testBuildPrompt, titleOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter } from "../libraries";
 import { errText, HarvestDialog, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
+import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
 import { scoped } from "../profiles";
 import { MenuRow, SessionMenu } from "../sessionBar";
@@ -31,9 +32,16 @@ export function LibrariesPage() {
         title="Library"
         meta="what you've worked out once, ready for the next project"
         actions={
-          <button type="button" className="btn primary" onClick={() => setMaking(true)}>
-            New library
-          </button>
+          <>
+            {libraries.some((l) => l.standards > 0) && (
+              <button type="button" className="btn" onClick={() => openNewProject()}>
+                Start a project
+              </button>
+            )}
+            <button type="button" className="btn primary" onClick={() => setMaking(true)}>
+              New library
+            </button>
+          </>
         }
       />
       <div className="stage-body libs">
@@ -134,6 +142,19 @@ function OneLibrary({ id }: { id: string }) {
     }, 300);
   };
 
+  const start = () => openNewProject({ library: id, mesh: info?.mesh ?? undefined });
+  const build = (p: Pattern) => {
+    const v = p.latest!;
+    openNewProject({
+      name: `Try ${p.name}`,
+      what: `A test build of the standard ${p.name} from the library “${info?.name ?? ""}”.`,
+      mesh: info?.mesh ?? undefined,
+      library: id,
+      standards: [{ library: id, name: v.name, version: v.version }],
+      prompt: testBuildPrompt(p.title, v.name, v.version, info?.name ?? "", librarian ? addressOf(librarian) : data?.librarian),
+    });
+  };
+
   if (data && !data.library) {
     return (
       <>
@@ -198,7 +219,7 @@ function OneLibrary({ id }: { id: string }) {
                 Publish{accepted ? ` ${accepted}` : ""}
               </button>
             )}
-            <More id={id} />
+            <More id={id} onStart={data?.standards.some((s) => s.latest) ? start : undefined} />
           </>
         }
       />
@@ -208,7 +229,7 @@ function OneLibrary({ id }: { id: string }) {
       ) : tab === "learns" ? (
         <Learns lib={id} view={data} admin={admin} onHarvest={() => put("harvest", "1")} />
       ) : tab === "uses" ? (
-        <Uses view={data} />
+        <Uses view={data} onStart={data.standards.some((s) => s.latest) ? start : undefined} />
       ) : (
         <div className={`lib-work ${layout}`}>
           {layout !== "list" && (
@@ -239,6 +260,7 @@ function OneLibrary({ id }: { id: string }) {
                   notes={data.notes}
                   admin={admin}
                   onBack={() => put("pattern", null)}
+                  onBuild={admin ? () => build(open) : undefined}
                   onDiscuss={librarian ? () => discuss(`About ${open.title} (${open.name}): `) : undefined}
                 />
               ) : (
@@ -267,7 +289,7 @@ function OneLibrary({ id }: { id: string }) {
 }
 
 /** The page's ⋯: a library is a project, so its people and settings are where a project's are. */
-function More({ id }: { id: string }) {
+function More({ id, onStart }: { id: string; onStart?: () => void }) {
   const nav = useNavigate();
   const btn = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ top: number; left: number; right: number } | null>(null);
@@ -288,6 +310,16 @@ function More({ id }: { id: string }) {
         <Icon name="more" size={18} />
       </button>
       <SessionMenu open={!!at} anchor={at} onClose={() => setAt(null)}>
+        {onStart && (
+          <MenuRow
+            label="Start a project"
+            hint="from this library's patterns"
+            onClick={() => {
+              setAt(null);
+              onStart();
+            }}
+          />
+        )}
         <MenuRow label="People and settings" hint="who is on the library, its settings, and deleting it" onClick={() => nav(`/project/${encodeURIComponent(id)}`)} />
       </SessionMenu>
     </>
@@ -581,13 +613,18 @@ function Learns({ lib, view, admin, onHarvest }: { lib: string; view: LibraryVie
   );
 }
 
-function Uses({ view }: { view: LibraryView }) {
+function Uses({ view, onStart }: { view: LibraryView; onStart?: () => void }) {
   const users = usersOf(view.uses);
   if (!users.length)
     return (
       <div className="stage-body">
         <Empty>
           <p>No project that you can see uses this library yet.</p>
+          {onStart && (
+            <button type="button" className="btn primary" onClick={onStart}>
+              Start a project
+            </button>
+          )}
         </Empty>
       </div>
     );

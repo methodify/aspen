@@ -877,7 +877,7 @@ fn all_here(inner: &NodeInner, project: &str, files: &[FileRef]) -> bool {
         .all(|f| projfiles::project_has_blob(inner, project, &f.sha))
 }
 
-fn load(inner: &NodeInner, project: &str, files: &[FileRef]) -> Result<Files> {
+pub(crate) fn load(inner: &NodeInner, project: &str, files: &[FileRef]) -> Result<Files> {
     files
         .iter()
         .map(|f| Ok((f.path.clone(), bytes(inner, project, files, &f.path)?)))
@@ -1088,8 +1088,16 @@ pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Resul
     if d.deleted {
         bail!("no draft {id:?} here");
     }
-    let s = standard::read(&load(inner, lib, &d.files)?)
-        .map_err(|e| anyhow!("it can't be published yet: {e}"))?;
+    let files = load(inner, lib, &d.files)?;
+    let s = standard::read(&files).map_err(|e| anyhow!("it can't be published yet: {e}"))?;
+    // On the librarian's node. The map can have grown since it was saved.
+    let left = crate::placeholders::left(&crate::placeholders::map(inner, lib)?, &files);
+    if !left.is_empty() {
+        bail!(
+            "it still has values that the library replaces: {}",
+            left.join("; ")
+        );
+    }
     if s.header.name != d.name {
         bail!(
             "its SKILL.md says {:?}, and the draft is of {:?}",

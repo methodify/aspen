@@ -202,7 +202,9 @@ function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }
               {v.built && <span className="chip busy">a project was built from it</span>}
             </div>
             {v.note && <p>{v.note}</p>}
+            {v.built?.note && <p className="np-hint">Built: {v.built.note}</p>}
             {v.withdrawn?.note && <p className="np-hint">Withdrawn: {v.withdrawn.note}</p>}
+            {admin && !v.withdrawn && !v.built && <Ask label="It was built" hint="Which project, if it helps" action="Save" onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "built", note })} />}
             {admin && !v.withdrawn && (
               <Ask
                 label="Withdraw"
@@ -219,7 +221,7 @@ function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }
   );
 }
 
-export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, back = "All patterns" }: { lib: string; p: Pattern; notes: LibraryNote[]; admin: boolean; onBack: () => void; onDiscuss?: () => void; back?: string }) {
+export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, onBuild, back = "All patterns" }: { lib: string; p: Pattern; notes: LibraryNote[]; admin: boolean; onBack: () => void; onDiscuss?: () => void; onBuild?: () => void; back?: string }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const d = p.draft;
@@ -292,12 +294,24 @@ export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, back = "A
         </button>
       ),
     }[d.state];
-  } else if (onDiscuss) {
-    acts = (
+  } else {
+    const build = onBuild && p.latest && (
+      <button type="button" className="btn" onClick={onBuild} title="An agent builds a small project from it in a new folder, and reports what didn't work.">
+        Build a test project
+      </button>
+    );
+    const discuss = onDiscuss && (
       <button type="button" className="btn" onClick={onDiscuss}>
         Ask for a change
       </button>
     );
+    if (build || discuss)
+      acts = (
+        <>
+          {build}
+          {discuss}
+        </>
+      );
   }
   return (
     <div className="lib-pattern">

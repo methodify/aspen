@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 
 use crate::library::{self, Draft, DraftPatch, Note, NotePatch, Row, Version, Which};
 use crate::node::{Node, NodeInner};
+use crate::placeholders;
 use crate::sources;
 use crate::store::Board;
 
@@ -400,6 +401,15 @@ fn copy(
     }
     let (bytes, from) = sources::copy(inner, me, repo, path)?;
     let size = bytes.len();
+    let map = placeholders::map(inner, &lib.id)?;
+    let (bytes, put) = match crate::projfiles::as_text(&bytes) {
+        Some(t) => {
+            let (t, put) = placeholders::apply(&map, t);
+            (t.into_bytes(), put)
+        }
+        None => (bytes, BTreeMap::new()),
+    };
+    let left = placeholders::left(&map, &Files::from([(to.clone(), bytes.clone())]));
     crate::standards::place(&f.repo, &f.dir, vec![(to.as_str(), bytes)])?;
     let mut desk = match f.desk() {
         Some(d) => d,
@@ -407,11 +417,101 @@ fn copy(
     };
     desk.from.insert(to.clone(), from.clone());
     f.keep(&desk)?;
-    Ok(format!(
-        "Copied {from} ({size} bytes) to {}. Replace what is that project's own, such as names, \
-         addresses, and ids, before you call library_save.",
+    let mut out = format!(
+        "Copied {from} ({size} bytes) to {}.",
         f.dir.join(&to).display()
-    ))
+    );
+    if !put.is_empty() {
+        let l: Vec<String> = put.iter().map(|(p, n)| format!("{p} ({n})")).collect();
+        out.push_str(&format!(" Placeholders put in: {}.", l.join(", ")));
+    }
+    if !left.is_empty() {
+        out.push_str(&format!(
+            " Still there, because it's in another case or in a name: {}.",
+            left.join("; ")
+        ));
+    }
+    out.push_str(
+        " Look for what else is that project's own, such as names, addresses, and ids. Add each to the \
+         map with library_placeholder, and change it in the file, before you call library_save.",
+    );
+    Ok(out)
+}
+
+/// `library_placeholder`: see the map, or change it.
+fn placeholder(inner: &Arc<NodeInner>, lib: &Board, args: &Value) -> Result<String> {
+    // Who may write in the library may say what stays out of it.
+    library::may(inner, &lib.id, crate::authz::Cap::MemoryWrite)?;
+    let s = |k: &str| {
+        args.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let drop = args.get("drop").and_then(|v| v.as_bool()) == Some(true);
+    let (value, to) = match (s("value"), s("placeholder")) {
+        (None, None) if !drop => {
+            let m = placeholders::map(inner, &lib.id)?;
+            if m.is_empty() {
+                return Ok("The map is empty.".into());
+            }
+            let l: Vec<String> = m
+                .iter()
+                .map(|(v, p)| format!("- {v} \u{2192} {p}"))
+                .collect();
+            return Ok(format!(
+                "Value \u{2192} placeholder. The values stay on this machine: don't write one in a \
+                 standard, a note, or a message.\n{}",
+                l.join("\n")
+            ));
+        }
+        (Some(v), Some(p)) if !drop => (v, Some(p)),
+        (Some(v), None) if drop => (v, None),
+        _ => bail!("pass 'value' and 'placeholder', or 'value' and drop: true"),
+    };
+    let m = placeholders::set(inner, &lib.id, value, to)?;
+    let Some(to) = to else {
+        return Ok(format!("Taken out. The map has {} now.", m.len()));
+    };
+    // What was written before it was in the map.
+    let one = placeholders::Map::from([(value.to_owned(), to.to_owned())]);
+    let rows = library::shown(inner, &lib.id);
+    let mut at = Vec::new();
+    for r in &rows {
+        if let Row::Draft(d) = r {
+            if held(inner, &lib.id, &one, &d.files) {
+                at.push(format!("the draft of {}", d.name));
+            }
+        }
+    }
+    for (name, vs) in library::versions(&rows) {
+        if let Some(v) = vs.iter().find(|v| v.withdrawn.is_none()) {
+            if held(inner, &lib.id, &one, &v.files) {
+                at.push(format!(
+                    "version {} of {name}, which is published",
+                    v.version
+                ));
+            }
+        }
+    }
+    let mut out = format!("In the map, which has {} now.", m.len());
+    if !at.is_empty() {
+        out.push_str(&format!(
+            " The value is already in {}. Open each one, put {to} in, and save it. Tell the person \
+             about a published one: they decide whether to withdraw it.",
+            at.join(", and in ")
+        ));
+    }
+    Ok(out)
+}
+
+fn held(
+    inner: &NodeInner,
+    lib: &str,
+    m: &placeholders::Map,
+    files: &[crate::library::FileRef],
+) -> bool {
+    library::load(inner, lib, files).is_ok_and(|f| !placeholders::left(m, &f).is_empty())
 }
 
 /// The record beside a folder that the agent started by itself.
@@ -514,6 +614,17 @@ fn save(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
             ));
         }
     }
+    let map = placeholders::map(inner, &lib.id)?;
+    let left = placeholders::left(&map, &files);
+    if !left.is_empty() {
+        bail!(
+            "{name} still has values from the library's map, so it isn't saved:\n- {}\nPut the \
+             placeholder in each place. If a word there is meant as itself, take it out of the map with \
+             library_placeholder.",
+            left.join("\n- ")
+        );
+    }
+    let unsaid = unsaid(&map, &files);
     desk.from.retain(|p, _| files.contains_key(p));
     let hash = standard::hash(&f.files()?);
     let d = library::save_draft(
@@ -558,7 +669,24 @@ fn save(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
     for n in c["notes"].as_array().into_iter().flatten() {
         out.push_str(&format!("\n- Note: {}", n.as_str().unwrap_or("")));
     }
+    if !unsaid.is_empty() {
+        out.push_str(&format!(
+            "\n- Note: SKILL.md doesn't say what these stand for: {}",
+            unsaid.join(", ")
+        ));
+    }
     Ok(out)
+}
+
+/// Placeholders of the map that are in the files, and not in the text.
+fn unsaid(map: &placeholders::Map, files: &Files) -> Vec<String> {
+    let has = |b: &[u8], p: &str| String::from_utf8_lossy(b).contains(p);
+    let main = files.get(standard::MAIN).map_or(&[][..], |b| b.as_slice());
+    let all: BTreeSet<&String> = map.values().collect();
+    all.into_iter()
+        .filter(|p| !has(main, p) && files.iter().any(|(n, b)| n != standard::MAIN && has(b, p)))
+        .cloned()
+        .collect()
 }
 
 fn looked(inner: &Arc<NodeInner>, me: &str, lib: &str, id: &str, names: Vec<String>) -> Result<()> {
@@ -616,8 +744,8 @@ fn note(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
     Ok(out)
 }
 
-/// `library_guide`, `library_list`, `library_open`, `library_copy`, `library_save`, and
-/// `library_note`, for agent `me`.
+/// `library_guide`, `library_list`, `library_open`, `library_copy`, `library_save`,
+/// `library_note`, and `library_placeholder`, for agent `me`.
 pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Result<String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
     let need = |k: &str| match s(k) {
@@ -646,6 +774,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Resul
         ),
         "library_save" => save(inner, me, &lib, args),
         "library_note" => note(inner, me, &lib, args),
+        "library_placeholder" => placeholder(inner, &lib, args),
         other => bail!("unknown tool {other:?}"),
     }
 }
@@ -1216,7 +1345,31 @@ mod tests {
         .unwrap();
         let dir = r.desk.join("sign-in");
         std::fs::write(dir.join("SKILL.md"), TEXT).unwrap();
-        std::fs::write(dir.join("files/app.yml"), "name: myapp\nport: 1\n").unwrap();
+        // The map is empty, so the file came in as it is. With the value in
+        // the map, it isn't saved, and copied again it has the placeholder.
+        let say = |v: Value| r.call("library_placeholder", v);
+        say(json!({ "value": "orders", "placeholder": "myapp" })).unwrap();
+        let e = r
+            .call("library_save", json!({ "name": "sign-in" }))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("files/app.yml, line 1") && !e.contains("orders"),
+            "{e}"
+        );
+        let c = r
+            .call(
+                "library_copy",
+                json!({ "name": "sign-in", "repo": "app", "path": "app.yml" }),
+            )
+            .unwrap();
+        assert!(c.contains("myapp (1)"), "{c}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("files/app.yml")).unwrap(),
+            "name: myapp\nport: 1\n"
+        );
+        assert!(say(json!({})).unwrap().contains("orders"));
+        assert!(say(json!({ "value": "orders" })).is_err());
         r.call("library_save", json!({ "name": "sign-in" }))
             .unwrap();
         let d = r.draft();
