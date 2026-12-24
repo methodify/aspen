@@ -43,6 +43,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: patterns an organization requires, and consoles that stop when the person changes (v0.80.0)
+
+- **A console checks who is signed in (w-2cf2).** In an organization's console, a page went on acting for one person after another signed in at the controller. It now checks when you come back to the page and every 5 minutes. When someone else is signed in, it starts over as them, and when nobody is, it goes to the sign-in page.
+- **Patterns an organization requires (w-f028).** An organization can require a pattern of all its projects or of some. A project's Brief shows each one and whether the project uses it, and an owner can say why it doesn't. The library lists the projects that don't use a required pattern, and an organization's administrators see their names too. LIBRARIES.md.
+- **Publishing from a steward's console (w-6d9d).** When you publish or withdraw a pattern in an organization's console, the console asks the controller to sign it into the catalog, as you. LIBRARIES.md.
+- **A notice when the catalog refuses a pattern (w-8681),** with the reason. NOTIFICATIONS.md.
+- **Console tabs that agree (w-044c).** Tabs of one browser share one link, and a tab could name one node while it showed another's data. Every tab now shows the node the link goes to, and when you attach to another node in one tab, they all go there. RELAY.md.
+
 ## Shipped — 2026-12-24: work across projects, and an organization's signed catalog of patterns (v0.79.0)
 
 - **Work across projects (w-807a).** A **Work** page (`W`) lists every open item you can see by whose turn it is: for you, nobody on it, under way, up next, or waiting, with the reason under each title. **Finished** shows what was closed by day, and what is new since you looked. Each project shows its shape beside the list. WORK.md.
