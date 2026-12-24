@@ -809,7 +809,7 @@ pub fn check_about(
                 Ok(())
             } else {
                 Err(format!(
-                    "forbidden: {who}'s role on that project doesn't allow {}; the mesh's owner gives roles with `aspen roles set`",
+                    "forbidden: {who}'s role on that project doesn't allow {}; {OWNER_GIVES}",
                     cap.name()
                 ))
             }
@@ -856,13 +856,7 @@ pub fn allowed_about(
     // person its certificate there names, under that mesh's policy, as its
     // peers judge it. Otherwise the console shows a write no peer takes.
     if let Some((c, policy, ctl)) = local_in_other_mesh(inner, caller, about) {
-        let hint = |e: String| match &ctl {
-            Some(ctl) => e.replace(
-                "the mesh's owner gives roles with `aspen roles set`",
-                &format!("roles change in {}'s controller ({})", ctl.name, ctl.url),
-            ),
-            None => e,
-        };
+        let hint = |e: String| who_gives_roles(e, ctl.as_ref());
         return match inner.mesh() {
             Some(m) => check_about(
                 need,
@@ -891,9 +885,52 @@ pub fn allowed_about(
                 mesh: m.as_ref(),
             },
             now(),
-        ),
+        )
+        .map_err(|e| who_gives_roles(e, controller_of(inner, about).as_ref())),
         None => check_about(need, caller, &policy, about, &NoRoles, now()),
     }
+}
+
+/// How a refusal ends on a mesh whose owner signs the role lists.
+const OWNER_GIVES: &str = "the mesh's owner gives roles with `aspen roles set`";
+
+/// A refusal that says where roles change: in an organization, at its
+/// controller.
+fn who_gives_roles(e: String, ctl: Option<&crate::grove::Controller>) -> String {
+    match ctl {
+        Some(c) => e.replace(
+            OWNER_GIVES,
+            &format!("roles change in {}'s controller ({})", c.name, c.url),
+        ),
+        None => e,
+    }
+}
+
+/// The controller of the mesh that `about`'s projects are in: the primary
+/// one for a project this node has no record of.
+fn controller_of(inner: &NodeInner, about: &About) -> Option<crate::grove::Controller> {
+    let st = inner.mesh()?;
+    let mesh = about
+        .projects
+        .iter()
+        .find_map(|p| crate::boards::project_mesh(inner, p))
+        .unwrap_or_else(|| st.mesh_name());
+    controller_named(&st, &mesh)
+}
+
+fn controller_named(
+    st: &crate::federation::MeshState,
+    mesh: &str,
+) -> Option<crate::grove::Controller> {
+    let mut ctl = st
+        .configs()
+        .into_iter()
+        .find(|m| m.mesh == mesh)?
+        .controller?;
+    if ctl.name.is_empty() {
+        ctl.name = mesh.to_owned();
+    }
+    Some(ctl)
 }
 
 /// The caller, policy, and controller (an organization's) for this node's
@@ -925,17 +962,7 @@ fn local_in_other_mesh(
     c.mesh_owner = false;
     c.name = person.name.clone();
     c.person = Some(person);
-    let ctl = st
-        .configs()
-        .into_iter()
-        .find(|m| m.mesh == mesh)
-        .and_then(|m| m.controller)
-        .map(|mut ctl| {
-            if ctl.name.is_empty() {
-                ctl.name = mesh.clone();
-            }
-            ctl
-        });
+    let ctl = controller_named(&st, &mesh);
     Some((c, st.policy_of(&mesh), ctl))
 }
 

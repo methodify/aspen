@@ -177,7 +177,9 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     // A desk is its person's own; each shared field needs its capability
     // (the route needs only `project.read`), and a new project
     // `project.admin` as before.
-    if let Some(c) = crate::caller::current().filter(|c| !c.local) {
+    // On this node's own console too, unless its person owns the mesh: a
+    // change that no other node takes would only look made.
+    if let Some(c) = crate::caller::current().filter(|c| !c.local || (held && !c.mesh_owner)) {
         let about = crate::authz::About::project(&id);
         let check = |cap: crate::authz::Cap| {
             crate::authz::allowed_about(inner, crate::authz::ctl_need(cap), &c, &about)
@@ -222,13 +224,22 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
 }
 
 /// A project record made from an organization's signed role list
-/// (holders::adopt_listed): its id, name, and mesh, the rest to come from
-/// the project's other holders.
-pub fn listed_board(id: &str, name: &str, mesh: &str) -> Board {
+/// (holders::adopt_listed): its id, name, mesh, and kind, the rest to come
+/// from the project's other holders. Work items and memory are on, as for
+/// any new project.
+///
+/// Its fields are as old as can be: whatever someone set on the project,
+/// also before this node was on it, is newer.
+pub fn listed_board(id: &str, name: &str, mesh: &str, kind: Option<&str>) -> Board {
     let mut b = empty_board(id);
     b.name = name.to_owned();
     b.mesh = Some(mesh.to_owned());
-    b.updated_at = crate::store::now_epoch();
+    let mut settings = json!({ "work": true, "memory": true });
+    if let Some(k) = kind {
+        settings["kind"] = json!(k);
+    }
+    b.settings = Some(settings);
+    b.updated_at = 1.0;
     b
 }
 

@@ -12,7 +12,7 @@ import { useAppData } from "./App";
 import { Modal } from "./channels";
 import { starterFor, type PickedStandard } from "./libraries";
 import { PatternPick } from "./libraryPick";
-import { controller } from "./orgConsole";
+import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
 import { Segmented } from "./pageHead";
 import { MenuRow, SessionMenu } from "./sessionBar";
 import { openNewSession } from "./sessionStart";
@@ -73,6 +73,7 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
   const [picked, setPicked] = useState<PickedStandard[]>(init.standards ?? []);
   const [first, setFirst] = useState<"now" | "later">("now");
   const [meshes, setMeshes] = useState<string[]>([]);
+  const [orgs, setOrgs] = useState<OrgPlace[]>(servedBy);
   const [mesh, setMesh] = useState(init.mesh ?? "");
   const [place, setPlace] = useState<StartPlace | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -81,16 +82,18 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
   // with it.
   const made = useRef<string | null>(null);
   useEffect(() => {
+    if (servedBy().length) return;
     api
       .mesh()
       .then((m) => {
-        const names = (m.meshes ?? []).map((x) => x.mesh);
-        setMeshes(names);
-        setMesh((cur) => cur || names[0] || "");
+        const { here, orgs } = placesToMake(m.meshes ?? []);
+        setMeshes(here);
+        setOrgs(orgs);
+        setMesh((cur) => cur || here[0] || "");
       })
       .catch(() => setMeshes([]));
   }, []);
-  const project = { name, charter: what, mesh: meshes.length > 1 ? mesh : undefined, standards: picked };
+  const project = { name, charter: what, mesh: meshes.length + orgs.length > 1 ? mesh : undefined, standards: picked };
   const alone = async () => {
     setErr(null);
     try {
@@ -113,18 +116,13 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
       From a saved team, dynamic, or import…
     </button>
   );
-  if (controller) {
-    // An organization's projects are made at its controller, which gives
-    // the roles on them: a node refuses one made here.
+  // An organization's library starts projects of the same organization.
+  const asked = orgs.filter((o) => o.mesh === init.mesh);
+  if (orgs.length && (!meshes.length || asked.length)) {
     return (
       <Modal title="New project" onClose={onClose}>
         <div className="np-dialog np-form">
-          <p className="np-hint">Your organization's projects are made on its own page. A new one shows here a moment later.</p>
-          <div className="np-actions">
-            <a className="btn primary" href={`${controller.api}/projects`} target="_blank" rel="noreferrer">
-              Open the projects page
-            </a>
-          </div>
+          <OrgMakes orgs={asked.length ? asked : orgs} what="project" />
         </div>
       </Modal>
     );
@@ -160,6 +158,7 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
             <span className="np-hint">Its work, files, and roles go only to this mesh's nodes. You can't change it later.</span>
           </label>
         )}
+        <OrgHint orgs={orgs} what="project" />
         <PatternPick key={mesh} mesh={mesh} first={init.library} value={picked} test={!!init.prompt} onChange={setPicked} />
         <div className="np-field">
           <span className="label">First agent</span>

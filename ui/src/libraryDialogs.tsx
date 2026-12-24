@@ -7,7 +7,7 @@ import { useBoards } from "./boardStatus";
 import { Modal } from "./channels";
 import { relTime } from "./components";
 import { harvestable, publishPlan, type Pattern } from "./libraries";
-import { controller } from "./orgConsole";
+import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
 import { RuntimeOptions } from "./runtimeOptions";
 import { EFFORTS } from "./startDialog";
 
@@ -17,26 +17,27 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
   const [name, setName] = useState("");
   const [about, setAbout] = useState("");
   const [meshes, setMeshes] = useState<string[]>([]);
+  const [orgs, setOrgs] = useState<OrgPlace[]>(servedBy);
   const [mesh, setMesh] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
+    if (servedBy().length) return;
     api
       .mesh()
       .then((m) => {
-        const names = (m.meshes ?? []).map((x) => x.mesh);
-        setMeshes(names);
-        setMesh((cur) => cur || names[0] || "");
+        const { here, orgs } = placesToMake(m.meshes ?? []);
+        setMeshes(here);
+        setOrgs(orgs);
+        setMesh((cur) => cur || here[0] || "");
       })
       .catch(() => setMeshes([]));
   }, []);
-  if (controller) {
-    // An organization's projects, libraries among them, are made at its
-    // controller: a node refuses one made here.
+  if (!meshes.length && orgs.length) {
     return (
       <Modal title="New library" onClose={onClose}>
         <div className="np-dialog np-form">
-          <p className="np-hint">Your organization makes its projects and libraries on its own page. To get a library, ask someone who manages them.</p>
+          <OrgMakes orgs={orgs} what="library" />
         </div>
       </Modal>
     );
@@ -45,7 +46,7 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.libraryMake({ name: name.trim(), about: about.trim() || undefined, mesh: meshes.length > 1 ? mesh : undefined });
+      const r = await api.libraryMake({ name: name.trim(), about: about.trim() || undefined, mesh: meshes.length + orgs.length > 1 ? mesh : undefined });
       window.dispatchEvent(new Event("aspen:boards"));
       onMade(r.id);
     } catch (e) {
@@ -77,6 +78,7 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
             <span className="np-hint">It learns from this mesh's projects, and only they can use it. You can't change it later.</span>
           </label>
         )}
+        <OrgHint orgs={orgs} what="library" />
         <p className="np-hint">It gets its own librarian. You can harvest one project into several libraries.</p>
         {err && <div className="error-text">{err}</div>}
         <div className="np-actions">

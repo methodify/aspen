@@ -39,6 +39,9 @@ it, open the page's **⋯** menu, and then select **People and settings**.
 Its settings say `kind: "library"`. So it syncs to the nodes of its members, it
 has roles, and it stays in its mesh, as any project does.
 
+An organization makes its libraries at its controller, as it makes its projects. The controller
+says in the role list that the project is a library.
+
 | Record | Is on | Holds |
 |---|---|---|
 | Draft | the library | A standard being written: its state, and its files if it has some |

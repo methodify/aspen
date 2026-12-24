@@ -655,8 +655,19 @@ pub fn merge_board_json(
     for &f in BOARD_FIELDS {
         let cv = cur.and_then(|c| c.get(f)).unwrap_or(&null);
         let cs = cur.and_then(|c| stamp_of(c, f)).unwrap_or(cur_t);
-        let present = inc.get(f).is_some();
         let iv = inc.get(f).unwrap_or(&null);
+        // Nobody clears one of these to nothing at all (the charter becomes
+        // an empty text), so nothing there means that nobody wrote it,
+        // whatever its stamp says. Up to v0.78.0 a node that joined an
+        // organization's project stamped them when it made its record, which
+        // hid what others had written before.
+        let unwritten = |v: &Value| v.is_null() && matches!(f, "settings" | "charter" | "notes");
+        let cs = if unwritten(cv) && !iv.is_null() {
+            0.0
+        } else {
+            cs
+        };
+        let present = inc.get(f).is_some();
         let (v, t) = if matches!(f, "decisions" | "pins" | "memory" | "agents") && cur.is_some() {
             // A set: whoever sends it adds to it.
             let v = merge_decisions(cv, iv);
@@ -686,7 +697,7 @@ pub fn merge_board_json(
         } else if inc_has_stamps {
             // A tie (two edits stamped at the same instant) goes to the
             // larger value (never to an absent one), so both sides pick the same.
-            match stamp_of(inc, f) {
+            match stamp_of(inc, f).filter(|_| !unwritten(iv) || cv.is_null()) {
                 Some(t)
                     if t > cs
                         || (t == cs
@@ -5702,6 +5713,41 @@ mod plugin_library_tests {
         let m4 = merge_board_json(Some(&m3), &old_node, false, 0.0);
         assert_eq!(m4["name"], "from old");
         assert_eq!(m4["charter"], "new charter");
+    }
+
+    /// w-39cb: a node added to an organization's library after it was made
+    /// took it for a project.
+    #[test]
+    fn a_record_made_from_a_role_list_takes_what_was_set_before() {
+        use serde_json::json;
+        let made = |kind| {
+            serde_json::to_value(crate::boards::listed_board("p", "P", "contoso", kind)).unwrap()
+        };
+        let owners = json!({ "id": "p", "name": "Patterns", "charter": "c",
+            "settings": { "kind": "library", "work": false },
+            "stamps": { "name": 100.0, "charter": 100.0, "settings": 100.0 }, "updated_at": 100.0 });
+        let joined = merge_board_json(None, &made(None), false, 200.0);
+        assert_eq!(joined["settings"], json!({ "work": true, "memory": true }));
+        for (a, b) in [(&joined, &owners), (&owners, &joined)] {
+            let m = merge_board_json(Some(a), b, false, 200.0);
+            for f in ["name", "charter", "settings"] {
+                assert_eq!(m[f], owners[f], "{f}");
+            }
+        }
+        // A record that v0.78.0 made: nothing set, and stamped later.
+        let empty = json!({ "id": "p", "name": "P",
+            "stamps": { "charter": 200.0, "settings": 200.0 }, "updated_at": 200.0 });
+        for (a, b) in [(&empty, &owners), (&owners, &empty)] {
+            let m = merge_board_json(Some(a), b, false, 300.0);
+            assert_eq!(m["settings"], owners["settings"]);
+            assert_eq!(m["charter"], "c");
+        }
+        // Two such records agree, so they stop asking each other.
+        let m = merge_board_json(Some(&empty), &empty, false, 300.0);
+        assert_eq!(m["stamps"]["settings"], 200.0);
+        // The list may say that it's a library.
+        let lib: Board = serde_json::from_value(made(Some("library"))).unwrap();
+        assert!(crate::library::is_library(&lib));
     }
 
     #[test]

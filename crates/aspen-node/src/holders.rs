@@ -316,18 +316,18 @@ pub fn adopt_listed(inner: &Arc<NodeInner>) -> usize {
             if crate::boards::find(inner, &list.project).is_some_and(|b| !b.deleted) {
                 continue;
             }
-            let name = list
-                .settings
-                .other
-                .get("name")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&list.project)
-                .to_owned();
-            let b = crate::boards::listed_board(&list.project, &name, &cfg.mesh);
+            let said = |k: &str| {
+                let v = list.settings.other.get(k)?.as_str()?.trim();
+                (!v.is_empty()).then(|| v.to_owned())
+            };
+            let name = said("name").unwrap_or_else(|| list.project.clone());
+            // `library`, or nothing: an ordinary project.
+            let kind = said("kind").filter(|k| k == crate::library::KIND);
+            let b = crate::boards::listed_board(&list.project, &name, &cfg.mesh, kind.as_deref());
             match crate::boards::upsert_and_notify(inner, &b) {
-                Ok(_) => {
+                // Held as deleted, by someone who may: it stays so.
+                Ok(false) => {}
+                Ok(true) => {
                     tracing::info!(project = %list.project, name = %name, mesh = %cfg.mesh, "on a project of the organization's: made its record from the role list");
                     n += 1;
                 }

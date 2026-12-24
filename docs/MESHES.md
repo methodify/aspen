@@ -519,7 +519,10 @@ signed bytes. `service: [{name, service}]` names the `service` nodes that
 hold the project, such as a project home. `settings` carries what the
 signer decided: `on_removal` (`hide` or `delete`) and
 `transcript_retention_days`. A personal mesh's root writes
-`on_removal: "hide"` into every list it signs. Roles are
+`on_removal: "hide"` into every list it signs. A controller also writes
+`name`, and `kind: "library"` for a library: a node that has no record of the
+project makes one from them, with work items and memory on. Whatever someone
+set on the project wins over that record, also when they set it earlier. Roles are
 data: a role names a set of capabilities from the vocabulary in
 `aspen-wire/src/identity.rs` (`project.read`, `project.admin`,
 `files.write`, `memory.write`, `work.write`, `work.request`,
