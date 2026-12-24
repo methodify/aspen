@@ -1652,6 +1652,22 @@ impl SessionHandle for CodexSession {
         }
     }
 
+    /// A developer message in the thread's history: Codex ranks it with the
+    /// instructions the thread started with, and above any user message.
+    async fn add_instructions(&self, text: &str) -> Result<()> {
+        self.rpc
+            .call(
+                "thread/inject_items",
+                json!({ "threadId": self.thread(), "items": [{
+                    "type": "message", "role": "developer",
+                    "content": [{ "type": "input_text", "text": text }],
+                }] }),
+                CALL_TIMEOUT,
+            )
+            .await?;
+        Ok(())
+    }
+
     fn host_memo(&self, key: &str, value: Value) {
         if let Some(h) = &self.rpc.host {
             h.memo(key, value);

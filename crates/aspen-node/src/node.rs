@@ -2422,7 +2422,7 @@ impl Node {
             mode: opts.permission_mode.clone(),
             posture,
             policy,
-            charter: Some(charter),
+            charter: Some(charter.clone()),
             extra_args,
             plugin_dirs,
             tools: Some(tools),
@@ -2501,6 +2501,22 @@ impl Node {
             opts.extra_args.as_deref(),
             harness,
         )?;
+        let changed = crate::instructions::started(
+            &self.inner,
+            name,
+            harness,
+            opts.resume.as_deref(),
+            &effective_session_id,
+            opts.fork,
+            &charter,
+        );
+        let told = match changed {
+            Ok(Some(d)) => crate::instructions::tell(&self.inner, name, handle.as_ref(), &d).await,
+            r => r.map(|_| ()),
+        };
+        if let Err(e) = told {
+            tracing::warn!(agent = name, err = %e, "start instructions not compared with the session's");
+        }
         let _ = self.inner.store.set_agent_live(name, true);
         // A fork's own id arrives with the runtime's first turn; until
         // then the row points at the parent, and a revive must fork again.

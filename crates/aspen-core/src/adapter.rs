@@ -171,6 +171,17 @@ pub trait SessionHandle: Send + Sync {
         anyhow::bail!("this runtime does not accept structured user content")
     }
 
+    /// Add to a resumed session's own instructions, without a turn. Default:
+    /// not supported.
+    async fn add_instructions(&self, text: &str) -> Result<()> {
+        let _ = text;
+        Err(Unsupported {
+            harness: self.harness(),
+            what: "adding instructions",
+        }
+        .into())
+    }
+
     /// Abort the in-flight turn (if the runtime supports it).
     async fn interrupt(&self) -> Result<()>;
 
