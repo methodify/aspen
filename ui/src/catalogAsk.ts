@@ -6,7 +6,7 @@
 import type { CatalogAsk } from "./api";
 import { askCatalog, Refusal, type CatalogRefusal } from "./grove";
 import { asPerson, controller } from "./orgConsole";
-import { certBody, loadIdentity, tunnel, type CertBody } from "./tunnel";
+import { certBody, tunnel, type CertBody } from "./tunnel";
 
 /** Why this console can't hand the request over, or null when it can.
  *  `node` is the certificate of the node that wrote the request, as this
@@ -44,7 +44,7 @@ export async function passOn(ask: CatalogAsk | null | undefined): Promise<void> 
   const node = tunnel.nodeCert();
   const why = cantAsk(ask, controller?.org ?? null, certBody(node), node?.node ?? "The node");
   if (why) throw new Error(why);
-  const me = certBody(loadIdentity()?.cert)?.person;
+  const me = tunnel.actsFor(ask.org);
   const refused: CatalogRefusal[] = [];
   try {
     await asPerson(async (api, csrf, person) => {

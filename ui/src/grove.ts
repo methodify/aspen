@@ -267,6 +267,15 @@ export async function session(api: string): Promise<Session | null> {
   return (await r.json()) as Session;
 }
 
+/** What a console does about who is signed in at the controller. It acts for
+ *  `acts`, by its certificate. `now` is the session: null when signed out,
+ *  undefined when the controller didn't say, which stops nothing. */
+export function standsWith(acts: { id: string } | null, now: Pick<Session, "person"> | null | undefined): "keep" | "sign_in" | "change" {
+  if (!acts || now === undefined) return "keep";
+  if (now === null) return "sign_in";
+  return now.person.id === acts.id ? "keep" : "change";
+}
+
 /** The bundle `POST /cert/console` answers with. */
 export interface ConsoleBundle {
   cert: CertLike & { root_public: string; root_sig: string };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { halfLife, lookAgainIn, session } from "./grove";
+import { halfLife, lookAgainIn, session, standsWith } from "./grove";
 
 // As the controller signs one: `not_before` is set back 300 seconds.
 const cert = (at: number, life: number) => ({ not_before: at - 300, not_after: at + life });
@@ -18,6 +18,20 @@ describe("when an open console renews its certificate", () => {
   it("waits for the end of one that a renewal can't make longer", () => {
     expect(lookAgainIn(cert(1000, 400), 1250, true)).toBe(150);
     expect(lookAgainIn(cert(1000, 400), 1400, true)).toBe(5);
+  });
+});
+
+describe("a console and who is signed in", () => {
+  const ana = { id: "p-ana" };
+  const as = (id: string) => ({ person: { id, name: id } });
+  it("acts only for the person who is signed in", () => {
+    expect(standsWith(ana, as("p-ana"))).toBe("keep");
+    expect(standsWith(ana, as("p-bo"))).toBe("change");
+    expect(standsWith(ana, null)).toBe("sign_in");
+  });
+  it("goes on while the controller doesn't say", () => {
+    expect(standsWith(ana, undefined)).toBe("keep");
+    expect(standsWith(null, as("p-bo"))).toBe("keep");
   });
 });
 

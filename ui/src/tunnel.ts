@@ -454,6 +454,11 @@ export class Tunnel {
   }
 
   /** Nodes reached directly right now (for the bar and the Meshes page). */
+  /** Whom this console acts for in organization `org`, by the identity it
+   *  runs with. Another tab may have stored a newer one. */
+  actsFor(org: string): { id: string; name: string } | null {
+    return this.id?.org?.id === org ? (certBody(this.id.cert)?.person ?? null) : null;
+  }
   /** The certificate of the node this console works through, when it's one
    *  this console trusts. Another tab can hold the link, so it falls back
    *  to the certificate kept from it. */

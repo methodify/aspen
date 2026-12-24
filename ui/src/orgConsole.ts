@@ -3,7 +3,7 @@
 // up through the organization's relay. See grove.ts for the controller's
 // calls and the checks on what it sends.
 
-import { certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, verifyIssued, type OrgTrust, type Session, type WellKnown } from "./grove";
+import { certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, standsWith, verifyIssued, type OrgTrust, type Session, type WellKnown } from "./grove";
 import { setProfileMesh } from "./profiles";
 import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, type ConsoleIdentity, type NodeCert } from "./tunnel";
 
@@ -33,14 +33,16 @@ export async function asPerson<T>(f: (api: string, csrf: string, person: Session
 }
 
 /** A certificate from the controller for this browser's console identity
- *  (a new identity when it has none for this organization, or when the
- *  controller says the name is taken). Sends the browser to sign in when
+ *  (a new identity when it has none for this organization, when its own is
+ *  another person's, or when the controller says the name is taken). Sends the browser to sign in when
  *  the person isn't signed in. */
 export async function renewAtController(w: WellKnown): Promise<ConsoleIdentity> {
   const s = await session(w.api);
   if (!s) return toSignIn(w);
   let id = loadIdentity();
   if (!id || (id.org && id.org.id !== w.org) || (!id.org && id.cert)) id = createIdentity();
+  // A key that acted for someone else never acts for this person.
+  if (standsWith(certBody(id.cert)?.person ?? null, s) === "change") id = createIdentity();
   for (let attempt = 0; ; attempt++) {
     try {
       const b = await certConsole(w.api, s.csrf, renewRequest(id, undefined, w.org), signedCall(id, w.org, w.api, "/cert/console"));
@@ -86,6 +88,56 @@ function due(c: NodeCert): boolean {
   return !b || Date.now() / 1000 >= halfLife(b);
 }
 
+/** The session at the controller; undefined when it didn't say. */
+const whoIsThere = (w: WellKnown) => session(w.api).catch(() => undefined);
+
+/** This page shows, and acts for, someone who isn't signed in any more:
+ *  close the link, and start over. `start` takes it from there. */
+function startOver(): Promise<never> {
+  tunnel.stop();
+  location.reload();
+  return new Promise<never>(() => {});
+}
+
+/** Renew for an open page, which goes on only for the same person. */
+async function renewOpen(w: WellKnown): Promise<ConsoleIdentity> {
+  const before = tunnel.actsFor(w.org);
+  const id = await renewAtController(w);
+  const now = certBody(id.cert)?.person;
+  return before && now && now.id !== before.id ? startOver() : id;
+}
+
+/** Someone else can sign in, in another tab or window, while this one is
+ *  open. Look when the person comes back to it, when another tab stores
+ *  another identity, and every 5 minutes. */
+function watchPerson(w: WellKnown): void {
+  let at = 0;
+  let busy = false;
+  const look = async (least: number) => {
+    if (busy || Date.now() - at < least || !tunnel.actsFor(w.org)) return;
+    busy = true;
+    const now = await whoIsThere(w);
+    at = Date.now();
+    busy = false;
+    const does = standsWith(tunnel.actsFor(w.org), now);
+    if (does === "change") void startOver();
+    if (does === "sign_in") {
+      tunnel.stop();
+      void toSignIn(w);
+    }
+  };
+  const back = () => {
+    if (document.visibilityState === "visible") void look(2_000);
+  };
+  document.addEventListener("visibilitychange", back);
+  window.addEventListener("focus", back);
+  window.addEventListener("pageshow", back);
+  window.addEventListener("storage", (e) => {
+    if (e.key?.endsWith("console.identity")) void look(0);
+  });
+  window.setInterval(() => void look(60_000), 300_000);
+}
+
 /** Keep an open console's certificate current. A certificate ends with the
  *  person's session when that is sooner than its usual life, so it can be
  *  short: look when it is half gone, not at a fixed interval. */
@@ -98,7 +150,7 @@ function keepRenewed(w: WellKnown): void {
     const now = Date.now() / 1000;
     if (cur && b && due(cur) && (b.not_after !== ends || now >= ends)) {
       try {
-        const next = certBody((await renewAtController(w)).cert);
+        const next = certBody((await renewOpen(w)).cert);
         // Link again only for a certificate that lasts longer.
         if (next && next.not_after > b.not_after) void tunnel.start();
         else ends = next?.not_after ?? 0;
@@ -126,11 +178,17 @@ export async function start(): Promise<boolean> {
   setProfileMesh(w.org);
   let id = loadIdentity();
   if (!id?.org || id.org.id !== w.org || !id.cert || expired(id.cert) || due(id.cert)) id = await renewAtController(w);
+  else {
+    const does = standsWith(certBody(id.cert)?.person ?? null, await whoIsThere(w));
+    if (does === "sign_in") return toSignIn(w);
+    if (does === "change") id = await renewAtController(w);
+  }
   const relay = id.org?.relays[0];
   if (!relay) throw new Error(`${w.name || w.org}'s controller names no relay`);
   const cfg = loadConfig();
   saveConfig({ enabled: true, relay: relayFor(relay), node: cfg.node || "", auto: cfg.auto ?? true });
-  tunnel.orgRenew = () => renewAtController(w);
+  tunnel.orgRenew = () => renewOpen(w);
   keepRenewed(w);
+  watchPerson(w);
   return true;
 }
