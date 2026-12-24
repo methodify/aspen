@@ -29,6 +29,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "org_update", label: "organization's updates", hint: "an organization updated Aspen or a runtime on your node, by the terms you accepted" },
   { kind: "trust_op", label: "console actions", hint: "a console signed a node in, moved an agent to another repo, added a repo, or did another trust-class action" },
   { kind: "work_request", label: "work requests", hint: "a project asked another for work, or a request you sent was answered or closed" },
+  { kind: "catalog", label: "pattern catalog", hint: "an organization's catalog didn't take a pattern you published or withdrew" },
   { kind: "watch", label: "watchdog", hint: "an agent has been quiet, a tool has run long, the runtime keeps retrying, an agent exited mid-turn, or an agent stopped again with an item in progress" },
   { kind: "project_quiet", label: "project went quiet", hint: "the last agent at work on a project stopped, with nothing left in the background" },
   { kind: "inbox", label: "operator mail", hint: "an agent wrote to @operator on the bus" },
@@ -230,6 +231,8 @@ function kindGlyph(kind: string): string {
       return "↥";
     case "trust_op":
       return "⚑";
+    case "catalog":
+      return "▤";
     case "work_request":
       return "⇄";
     case "watch":

@@ -279,7 +279,8 @@ isn't checked.
 - **Who asks:** after you publish or withdraw on your own node, the node asks the controller, and
   asks again while the controller can't be reached. It doesn't ask for someone else, so publish
   on a node that's yours. While a library has no catalog, the request carries every version
-  that isn't withdrawn.
+  that isn't withdrawn. If the controller refuses, for example because you aren't a steward or the
+  library is archived, you get a notice with its reason, and the node doesn't ask again.
 - **Two people who publish one version number apart:** the one the catalog lists stands, and the
   other becomes a draft again. Without a catalog, the earlier one stands.
 - **Withdrawing** stops agents from reading the version in every project of the organization. Files

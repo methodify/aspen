@@ -440,6 +440,11 @@ pub async fn ask_due(inner: &Arc<NodeInner>) {
         let Some(ctl) = cfg.controller.filter(|c| c.stopped.is_none()) else {
             continue;
         };
+        let who = if ctl.name.is_empty() {
+            a.org.clone()
+        } else {
+            ctl.name.clone()
+        };
         let wait = not_before().lock().unwrap().get(&a.org).copied();
         if wait.is_some_and(|t| now_secs() < t) {
             continue;
@@ -475,9 +480,9 @@ pub async fn ask_due(inner: &Arc<NodeInner>) {
                 .await
                 .unwrap_or_else(|e| Err(anyhow!("the request for the catalog failed: {e}")));
                 match got {
-                    Ok(r) => answered(inner, &a, r).await,
+                    Ok(r) => answered(inner, &p, &who, r).await,
                     Err(e) => {
-                        failed(inner, &dir, &a, &e);
+                        failed(inner, &dir, &a, &who, &e);
                         break;
                     }
                 }
@@ -490,7 +495,7 @@ pub async fn ask_due(inner: &Arc<NodeInner>) {
     }
 }
 
-async fn answered(inner: &Arc<NodeInner>, a: &Ask, r: grove::CatalogAnswer) {
+async fn answered(inner: &Arc<NodeInner>, a: &Ask, who: &str, r: grove::CatalogAnswer) {
     grove::learn_issuers(inner, &a.org, &[&r.catalog]).await;
     take_in(inner, &a.org, std::slice::from_ref(&r.catalog));
     if r.refused.is_empty() {
@@ -506,9 +511,59 @@ async fn answered(inner: &Arc<NodeInner>, a: &Ask, r: grove::CatalogAnswer) {
         "catalog_refused",
         json!({ "mesh": a.org, "library": a.library, "refused": l }),
     );
+    let l: Vec<_> = r
+        .refused
+        .iter()
+        .map(|x| (x.name.as_str(), x.version, x.error.as_str()))
+        .collect();
+    if let Some(body) = entries_said(&l) {
+        tell(inner, a, who, &body);
+    }
 }
 
-fn failed(inner: &NodeInner, dir: &Path, a: &Ask, e: &anyhow::Error) {
+/// What a person reads about versions the catalog didn't take. A withdrawal
+/// of a version it never listed needs nothing from them: agents don't get
+/// that version anyway.
+fn entries_said(l: &[(&str, u32, &str)]) -> Option<String> {
+    let mut said: Vec<String> = l
+        .iter()
+        .filter(|x| x.2 != "unknown_version")
+        .map(|(name, version, error)| match *error {
+            "other_hash" => format!(
+                "The catalog already lists another text as {name} version {version}. Publish yours as a new version."
+            ),
+            "bad_entry" => format!("The controller can't read the entry for {name} version {version}."),
+            e => format!("{name} version {version}: {e}."),
+        })
+        .collect();
+    let more = said.len().saturating_sub(3);
+    said.truncate(3);
+    if more > 0 {
+        said.push(format!("And {more} more."));
+    }
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+/// Tell the node's owner that the organization didn't take what they
+/// published or withdrew here.
+fn tell(inner: &Arc<NodeInner>, a: &Ask, who: &str, body: &str) {
+    let name = inner
+        .store
+        .boards(false)
+        .ok()
+        .and_then(|l| l.into_iter().find(|b| b.id == a.library))
+        .map_or_else(|| "a library".into(), |b| b.name);
+    crate::notify::raise(
+        inner,
+        "",
+        "catalog",
+        &format!("{who} didn't take a change to {name}"),
+        Some(body),
+        Some(&format!("/library/{}", a.library)),
+    );
+}
+
+fn failed(inner: &Arc<NodeInner>, dir: &Path, a: &Ask, who: &str, e: &anyhow::Error) {
     let text = format!("{e:#}");
     if let Some(s) = again_after(e) {
         tracing::warn!(mesh = %a.org, library = %a.library, error = %text, wait = s, "couldn't ask for the catalog; trying again");
@@ -533,6 +588,7 @@ fn failed(inner: &NodeInner, dir: &Path, a: &Ask, e: &anyhow::Error) {
         "catalog_refused",
         json!({ "mesh": a.org, "library": a.library, "message": text }),
     );
+    tell(inner, a, who, &text);
 }
 
 fn settle(dir: &Path, a: &Ask) {
@@ -634,6 +690,19 @@ mod tests {
             take_from(&mut l, &p);
         }
         assert_eq!(sizes, [100, 100, 50]);
+    }
+
+    #[test]
+    fn a_person_hears_of_the_versions_they_can_do_something_about() {
+        assert_eq!(entries_said(&[("a", 1, "unknown_version")]), None);
+        let one = entries_said(&[("a", 1, "unknown_version"), ("b", 2, "other_hash")]).unwrap();
+        assert!(
+            one.contains("b version 2") && !one.contains("a version 1"),
+            "{one}"
+        );
+        let l: Vec<_> = (1..=5).map(|v| ("a", v, "bad_entry")).collect();
+        let many = entries_said(&l).unwrap();
+        assert!(many.ends_with("And 2 more."), "{many}");
     }
 
     #[test]
