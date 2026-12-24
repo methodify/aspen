@@ -228,3 +228,45 @@ async fn a_host_on_its_way_out_leaves_the_next_ones_file() {
         assert!(gone(second, 10_000).await);
     }
 }
+
+/// A node that goes away after the exit, without a word that it saw it (it
+/// crashed, or the connection was reset): the host goes at once, and its
+/// file tells the next node.
+#[tokio::test]
+async fn a_host_does_not_wait_for_a_node_that_left() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let t = tempfile::tempdir().unwrap();
+    let _stop = StopHost(t.path().to_path_buf());
+    let c = host::launch(&exe(), &spec(t.path())).await.unwrap();
+    let reg = registry(t.path());
+    c.control.detach();
+    drop(c);
+    let s = tokio::net::TcpStream::connect(("127.0.0.1", reg.port))
+        .await
+        .unwrap();
+    let (r, mut w) = s.into_split();
+    let hello = json!({ "hello": reg.protocol, "secret": reg.secret });
+    w.write_all(format!("{hello}\n").as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    assert!(lines
+        .next_line()
+        .await
+        .unwrap()
+        .unwrap()
+        .contains("welcome"));
+    w.write_all(b"{\"k\":1}\n").await.unwrap();
+    while !lines
+        .next_line()
+        .await
+        .unwrap()
+        .unwrap()
+        .starts_with("{\"x\"")
+    {}
+    drop((lines, w));
+    assert!(
+        gone(reg.host_pid, 5_000).await,
+        "the host goes when its node has; it is {}",
+        state(reg.host_pid)
+    );
+    assert!(registry(t.path()).exited.is_some(), "its file has the exit");
+}

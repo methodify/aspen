@@ -546,7 +546,12 @@ async fn start(spec: HostSpec, secret: String) -> Result<(u16, Option<u32>, Run)
         if connected {
             // A node is here: wait (a little) for it to say it saw the exit.
             for _ in 0..150 {
-                if shared.lock().unwrap().exit_seen {
+                let done = {
+                    let s = shared.lock().unwrap();
+                    // Or it left without a word: the file has the exit.
+                    s.exit_seen || s.client.is_none()
+                };
+                if done {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
