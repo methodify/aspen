@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api, type LibraryNote, type StandardChanges, type StandardFile, type StandardVersion, type StandardWhich } from "../api";
 import { relTime } from "../components";
 import { isExternal, kindOf, MarkdownBody, Numbered } from "../fileBody";
-import { bodyOf, decisionsOn, originOf, stateWord, titleOf, type Pattern } from "../libraries";
+import { bodyOf, decisionsOn, originOf, stateWord, titleOf, usableOf, type Pattern } from "../libraries";
 import { errText, lookWord } from "../libraryDialogs";
 import { Segmented } from "../pageHead";
 import { diffClass } from "./standardAnswer";
@@ -189,6 +189,38 @@ function Ask({ label, hint, action, danger, onSend, need = false }: { label: str
   );
 }
 
+/** What an organization's catalog says, when agents don't get the version. */
+const CATALOG: Partial<Record<NonNullable<StandardVersion["catalog"]>, string>> = {
+  missing: "The organization's catalog doesn't list it yet, so agents don't get it.",
+  other_hash: "The organization's catalog lists another text for this version, so agents don't get this one. To publish yours, publish it as a new version.",
+  withdrawn: "The organization withdrew it, so agents don't get it.",
+};
+
+function AskCatalog({ lib }: { lib: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn ghost sm"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          api
+            .libraryAskCatalog(lib)
+            .then(() => setSaid("Asked. It's listed when the organization's controller answers."))
+            .catch((e) => setSaid(errText(e)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        Ask to list it
+      </button>
+      {said && <span className="np-hint">{said}</span>}
+    </>
+  );
+}
+
 function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }) {
   if (!p.versions.length) return null;
   return (
@@ -204,11 +236,13 @@ function Versions({ lib, p, admin }: { lib: string; p: Pattern; admin: boolean }
             {v.note && <p>{v.note}</p>}
             {v.built?.note && <p className="np-hint">Built: {v.built.note}</p>}
             {v.withdrawn?.note && <p className="np-hint">Withdrawn: {v.withdrawn.note}</p>}
+            {v.catalog && CATALOG[v.catalog] && <p className="np-hint">{CATALOG[v.catalog]}</p>}
+            {admin && v.catalog === "missing" && !v.withdrawn && <AskCatalog lib={lib} />}
             {admin && !v.withdrawn && !v.built && <Ask label="It was built" hint="Which project, if it helps" action="Save" onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "built", note })} />}
             {admin && !v.withdrawn && (
               <Ask
                 label="Withdraw"
-                hint="Why? No project starts from it after this, and one that has it keeps it."
+                hint={v.catalog ? "Why? No project starts from it after this, and agents stop getting it." : "Why? No project starts from it after this, and one that has it keeps it."}
                 action="Withdraw it"
                 danger
                 onSend={(note) => api.libraryMark(lib, { name: v.name, version: v.version, what: "withdrawn", note })}
@@ -295,7 +329,7 @@ export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, onBuild, 
       ),
     }[d.state];
   } else {
-    const build = onBuild && p.latest && (
+    const build = onBuild && usableOf(p.versions) && (
       <button type="button" className="btn" onClick={onBuild} title="An agent builds a small project from it in a new folder, and reports what didn't work.">
         Build a test project
       </button>

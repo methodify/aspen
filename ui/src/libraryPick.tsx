@@ -2,7 +2,7 @@
 // (docs/LIBRARIES.md).
 import { useEffect, useState } from "react";
 import { api, type StandardVersion } from "./api";
-import { missingFriends, titleOf, useLibraries, type PickedStandard } from "./libraries";
+import { missingFriends, titleOf, usableOf, useLibraries, type PickedStandard } from "./libraries";
 import { errText } from "./libraryDialogs";
 
 export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: string; first?: string; value: PickedStandard[]; test?: boolean; onChange: (v: PickedStandard[]) => void }) {
@@ -17,7 +17,7 @@ export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: str
     api
       .library(open)
       .then((v) => {
-        const latest = v.standards.flatMap((s) => (s.latest ? [s.latest] : [])).sort((a, b) => titleOf(a.title, a.name).localeCompare(titleOf(b.title, b.name)));
+        const latest = v.standards.flatMap((s) => usableOf(s.versions) ?? []).sort((a, b) => titleOf(a.title, a.name).localeCompare(titleOf(b.title, b.name)));
         if (live) setHeld((h) => ({ ...h, [open]: latest }));
       })
       .catch((e) => live && setErr(errText(e)));
@@ -46,6 +46,7 @@ export function PatternPick({ mesh, first, value, test, onChange }: { mesh?: str
       {open && usable.some((l) => l.id === open) && (
         <div className="lib-pick">
           {!held[open] && !err && <span className="mono-meta">reading the library…</span>}
+          {held[open]?.length === 0 && <span className="np-hint">No project can start from this library yet. An organization's library offers only the versions that its catalog lists.</span>}
           {(held[open] ?? []).map((v) => (
             <label key={v.name} className="lib-check">
               <input type="checkbox" checked={has(open, v.name)} onChange={() => onChange(has(open, v.name) ? value.filter((x) => !(x.library === open && x.name === v.name)) : [...value, pick(open, v)])} />

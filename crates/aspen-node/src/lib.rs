@@ -14,6 +14,7 @@ pub mod attention;
 pub mod authz;
 pub mod boards;
 pub mod caller;
+pub mod catalog;
 pub mod changes;
 pub mod consult;
 pub mod delivery;

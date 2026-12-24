@@ -24,6 +24,12 @@ export interface Pattern {
   look: boolean;
 }
 
+/** The newest version that a project can start from: not withdrawn and, when an
+ * organization keeps a catalog of the library, listed in it. Newest first. */
+export function usableOf(versions: StandardVersion[]): StandardVersion | undefined {
+  return versions.find((v) => !v.withdrawn && (!v.catalog || v.catalog === "listed"));
+}
+
 /** What waits for you comes first. */
 const ORDER: PatternState[] = ["draft", "accepted", "wanted", "found", "published", "withdrawn", "skipped"];
 

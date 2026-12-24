@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, starterFor, stateWord, testBuildPrompt, titleOf, usersOf } from "./libraries";
+import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -92,6 +92,13 @@ describe("what can be harvested", () => {
 });
 
 describe("starting a project", () => {
+  it("offers the newest version that isn't withdrawn and that a catalog, if there is one, lists", () => {
+    const w = { by, at: 1 } as StandardVersion["withdrawn"];
+    const n = (...l: StandardVersion[]) => usableOf(l)?.version;
+    expect(n(version("a", 2, { withdrawn: w }), version("a", 1))).toBe(1);
+    expect(n(version("a", 3, { catalog: "missing" }), version("a", 2, { catalog: "other_hash" }), version("a", 1, { catalog: "listed" }))).toBe(1);
+    expect(n(version("a", 1, { catalog: "missing" }))).toBeUndefined();
+  });
   const held = { l: [version("a", 1, { goes_with: ["b", "gone"] }), version("b", 2, { goes_with: ["c", "a"] }), version("c", 1), version("d", 1)] };
   it("names what goes with the picked patterns, also through another", () => {
     expect(missingFriends([{ library: "l", name: "a", version: 1 }], held).map((f) => f.v.name)).toEqual(["b", "c"]);

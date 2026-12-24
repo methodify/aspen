@@ -365,6 +365,7 @@ pub async fn serve(
             post(publish_draft),
         )
         .route("/boards/{id}/standards/mark", post(mark_standard))
+        .route("/boards/{id}/standards/catalog", post(ask_catalog))
         .route("/boards/{id}/standards/import", post(import_standards))
         .route(
             "/boards/{id}/standards/use",
@@ -4331,6 +4332,15 @@ async fn mark_standard(
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
         aspen_node::library::mark(n, &id, &b.name, b.version, &b.what, &b.note)
+    })
+    .await
+}
+
+/// Ask the organization to list every version of a library that its catalog
+/// doesn't have.
+async fn ask_catalog(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        Ok(json!({ "asked": aspen_node::catalog::ask_all(n, &id)? }))
     })
     .await
 }

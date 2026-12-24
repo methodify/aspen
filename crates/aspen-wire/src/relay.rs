@@ -98,6 +98,10 @@ pub enum RelayFrame {
         terms: Option<crate::identity::Signed>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fleet: Option<crate::identity::Signed>,
+        /// The catalogs of the organization's libraries
+        /// ([`crate::catalog`]): all of them, or the ones that changed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        catalogs: Vec<crate::identity::Signed>,
     },
 
     // ---- the mailbox (bounded, TTL'd spool at the BUS layer) ----

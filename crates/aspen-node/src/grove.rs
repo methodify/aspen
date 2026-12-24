@@ -142,6 +142,9 @@ pub struct Bundle {
     pub terms: Option<Signed>,
     #[serde(default)]
     pub fleet: Option<Signed>,
+    /// The catalogs of the organization's libraries.
+    #[serde(default)]
+    pub catalogs: Vec<Signed>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -448,6 +451,7 @@ pub fn machine_report(
         terms: serde_json::from_value(v["terms"].clone()).unwrap_or_default(),
         fleet: serde_json::from_value(v["fleet"].clone()).unwrap_or_default(),
         issuers: serde_json::from_value(v["issuers"].clone()).unwrap_or_default(),
+        catalogs: serde_json::from_value(v["catalogs"].clone()).unwrap_or_default(),
     })
 }
 
@@ -457,6 +461,45 @@ pub struct ReportAnswer {
     pub terms: Option<Signed>,
     pub fleet: Option<Signed>,
     pub issuers: Vec<Signed>,
+    pub catalogs: Vec<Signed>,
+}
+
+/// `POST <api>/catalog`: what this machine's person published in a library,
+/// or withdrew. The answer has the library's catalog, and the versions the
+/// controller didn't take.
+pub fn catalog_ask(
+    api: &str,
+    id: &NodeIdentity,
+    org: &str,
+    library: &str,
+    add: Value,
+    withdraw: Value,
+) -> Result<CatalogAnswer> {
+    let fields = [
+        ("collection".to_owned(), json!(library)),
+        ("add".to_owned(), add),
+        ("withdraw".to_owned(), withdraw),
+    ]
+    .into_iter()
+    .collect();
+    Ok(serde_json::from_value(ask(
+        api, "/catalog", id, org, fields,
+    )?)?)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CatalogAnswer {
+    pub catalog: Signed,
+    #[serde(default)]
+    pub refused: Vec<NotTaken>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NotTaken {
+    pub name: String,
+    pub version: u32,
+    #[serde(default)]
+    pub error: String,
 }
 
 /// `POST <api>/roles`: the role lists of the projects this machine's
@@ -724,6 +767,12 @@ pub fn install(files: &MeshFiles, cert: NodeCert, b: &Bundle, ctl: Controller) -
         let took = crate::terms::take_fleet(&files.data_dir, &org, &m.root_public, &m.issuers, n);
         if let Err(e) = took {
             tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring the organization's fleet notice in the bundle: it doesn't verify");
+        }
+    }
+    for c in &b.catalogs {
+        let took = crate::catalog::take(&files.data_dir, &org, &m.root_public, &m.issuers, c);
+        if let Err(e) = took {
+            tracing::warn!(mesh = %org, error = %format!("{e:#}"), "ignoring a library's catalog in the bundle: it doesn't verify");
         }
     }
     if crate::terms::is_own(&cert.kind()) {
@@ -1185,6 +1234,7 @@ mod tests {
             ),
             terms: None,
             fleet: None,
+            catalogs: vec![],
             roles: vec![iss
                 .sign_roles(&aspen_wire::identity::RoleList {
                     v: 1,

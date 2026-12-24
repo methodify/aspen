@@ -431,6 +431,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/boards/{id}/standards/drafts/{did}", MW),
     ("POST", "/boards/{id}/standards/drafts/{did}/publish", PA),
     ("POST", "/boards/{id}/standards/mark", PA),
+    ("POST", "/boards/{id}/standards/catalog", PA),
     ("POST", "/boards/{id}/standards/import", NW),
     ("POST", "/boards/{id}/standards/use", PA),
     ("DELETE", "/boards/{id}/standards/use", PA),

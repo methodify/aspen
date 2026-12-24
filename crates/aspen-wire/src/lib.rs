@@ -18,6 +18,7 @@ pub fn random<const N: usize>() -> [u8; N] {
     b
 }
 
+pub mod catalog;
 pub mod envelope;
 pub mod fleet;
 pub mod identity;

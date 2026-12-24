@@ -179,7 +179,18 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_fleet(&n)?)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin|short] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note]"),
+        // catalog <issuer.json> <file>: sign a catalog, given as JSON.
+        Some("catalog") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let c: aspen_wire::catalog::Catalog = serde_json::from_slice(&std::fs::read(
+                args.get(2).ok_or_else(|| anyhow!("catalog.json path"))?,
+            )?)?;
+            let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            println!("{}", serde_json::to_string(&iss.sign_catalog(&c)?)?);
+        }
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin|short] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note] | catalog <issuer.json> <catalog.json>"),
     }
     Ok(())
 }

@@ -254,6 +254,40 @@ the project can read them. The changed lines are only for those who can read the
 Whoever can read the library sees the projects they can also read, with the
 version and the word. The note stays in the project.
 
+## An organization's catalog
+
+An organization's controller signs a catalog of each library: the name, version, and hash of
+everything its stewards published. The controller never sees a text.
+
+**While a node holds a library's catalog,** it gives an agent only what the catalog lists. For
+anything else, `standards_get` answers with the reason, a project can't start using it, and a new
+version makes no work item until it's listed. A library without a catalog, as every personal one,
+isn't checked.
+
+| The catalog | An agent gets | What to do |
+|---|---|---|
+| Lists the version | The text and files | |
+| Doesn't list it | The reason | On the pattern's page, select **Ask to list it** |
+| Lists another hash | The reason | Publish yours as a new version |
+| Lists it as withdrawn | The reason, also on a project that uses it | Take another version |
+
+- **Who asks:** after you publish or withdraw on your own node, the node asks the controller, and
+  asks again while the controller can't be reached. It doesn't ask for someone else, so publish
+  on a node that's yours. While a library has no catalog, the request carries every version
+  that isn't withdrawn.
+- **Two people who publish one version number apart:** the one the catalog lists stands, and the
+  other becomes a draft again. Without a catalog, the earlier one stands.
+- **Withdrawing** stops agents from reading the version in every project of the organization. Files
+  that an agent already copied stay where they are.
+- **How it arrives:** from the relay, with a renewal, and in the answer to a machine's report. The
+  highest serial counts, and it doesn't expire.
+- **Everyone in the organization gets every catalog,** because a project that uses a pattern has to
+  hear that it was withdrawn. So every machine learns each library's id and the names and version
+  numbers of its patterns. Don't name a pattern after something private.
+
+The document is `aspen_wire::catalog::Catalog`, signed with the context `aspen-catalog-v1\0` by an
+issuer key whose statement lists the use `catalog`.
+
 ## Syncing
 
 The records are in `project_standards`, a part of a project beside its record,

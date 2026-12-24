@@ -46,6 +46,8 @@ pub const ROLES_CTX: &[u8] = b"aspen-roles-v1\0";
 /// An organization's terms and its fleet notice ([`crate::fleet`]).
 pub const TERMS_CTX: &[u8] = b"aspen-terms-v1\0";
 pub const FLEET_CTX: &[u8] = b"aspen-fleet-v1\0";
+/// The versions an organization's library published ([`crate::catalog`]).
+pub const CATALOG_CTX: &[u8] = b"aspen-catalog-v1\0";
 /// An issuer statement: the root vouching for a key that signs for it.
 pub const ISSUER_CTX: &[u8] = b"aspen-issuer-v1\0";
 
@@ -58,12 +60,13 @@ pub fn use_for(ctx: &[u8]) -> Option<&'static str> {
         ROLES_CTX => Some("roles"),
         NOTICE_CTX => Some("notice"),
         TERMS_CTX | FLEET_CTX => Some("fleet"),
+        CATALOG_CTX => Some("catalog"),
         _ => None,
     }
 }
 
 /// The uses an issuer statement may list.
-pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice", "fleet"];
+pub const ISSUER_USES: &[&str] = &["cert", "roles", "notice", "fleet", "catalog"];
 
 /// The algorithms of issuer keys this release verifies. A node on an older
 /// release refuses a document from an issuer of another one, naming it.
@@ -318,7 +321,7 @@ impl IssuerStatement {
     pub fn ed25519(public: &[u8], uses: &[&str], not_before: u64, not_after: u64) -> Result<Self> {
         for u in uses {
             if !ISSUER_USES.contains(u) {
-                bail!("an issuer may sign cert, roles, notice, or fleet, not {u:?}");
+                bail!("an issuer may sign cert, roles, notice, fleet, or catalog, not {u:?}");
             }
         }
         if uses.is_empty() {
@@ -590,6 +593,12 @@ impl Issuer {
         self.draft(FLEET_CTX, n, |s| s)
     }
 
+    /// A library's catalog for a key in a key vault, as
+    /// [`Issuer::sign_catalog`].
+    pub fn catalog_draft(&self, c: &crate::catalog::Catalog) -> Result<Draft<Signed>> {
+        self.draft(CATALOG_CTX, c, |s| s)
+    }
+
     fn draft<T, D: Serialize>(
         &self,
         ctx: &'static [u8],
@@ -674,6 +683,11 @@ impl Issuer {
     /// Sign a fleet notice.
     pub fn sign_fleet(&self, n: &crate::fleet::FleetNotice) -> Result<Signed> {
         Signed::make_as(self.key()?, &self.id, FLEET_CTX, n)
+    }
+
+    /// Sign a library's catalog.
+    pub fn sign_catalog(&self, c: &crate::catalog::Catalog) -> Result<Signed> {
+        Signed::make_as(self.key()?, &self.id, CATALOG_CTX, c)
     }
 }
 

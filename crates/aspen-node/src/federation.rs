@@ -5626,6 +5626,9 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
                 // A workspace's node tells its controller whether it's at
                 // work (w-354a); nothing on any other node.
                 crate::workspace::report_due(&inner3).await;
+                // Versions this node's person published wait here for the
+                // organization's catalog when the controller was away.
+                crate::catalog::ask_due(&inner3).await;
                 if wait > 0 {
                     wait -= 1;
                     continue;
@@ -6824,11 +6827,13 @@ async fn relay_read_loop(
                 revocations,
                 terms,
                 fleet,
+                catalogs,
             } => {
                 let org = mesh.relay_mesh(relay_url);
                 let docs = || {
                     let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
-                    roles.iter().chain(one).collect::<Vec<_>>()
+                    let many = roles.iter().chain(catalogs.iter());
+                    many.chain(one).collect::<Vec<_>>()
                 };
                 if crate::grove::wants_statement(inner, &org, docs()) {
                     // Reading the controller's statements can take seconds;
@@ -6836,14 +6841,17 @@ async fn relay_read_loop(
                     let inner = inner.clone();
                     tokio::spawn(async move {
                         let one = revocations.iter().chain(terms.iter()).chain(fleet.iter());
-                        let docs: Vec<_> = roles.iter().chain(one).collect();
+                        let many = roles.iter().chain(catalogs.iter());
+                        let docs: Vec<_> = many.chain(one).collect();
                         crate::grove::learn_issuers(&inner, &org, &docs).await;
                         take_documents(&inner, &org, &roles, revocations.as_ref());
                         take_org_wishes(&inner, &org, terms.as_ref(), fleet.as_ref());
+                        crate::catalog::take_in(&inner, &org, &catalogs);
                     });
                 } else {
                     take_documents(inner, &org, &roles, revocations.as_ref());
                     take_org_wishes(inner, &org, terms.as_ref(), fleet.as_ref());
+                    crate::catalog::take_in(inner, &org, &catalogs);
                 }
             }
             RelayFrame::Mail { from, id, data } => {

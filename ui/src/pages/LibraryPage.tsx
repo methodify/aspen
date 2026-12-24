@@ -8,7 +8,7 @@ import { useAppData } from "../App";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
-import { inFilter, openFaults, openQuestions, patternsOf, testBuildPrompt, titleOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter } from "../libraries";
+import { inFilter, openFaults, openQuestions, patternsOf, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter } from "../libraries";
 import { errText, HarvestDialog, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
@@ -144,7 +144,8 @@ function OneLibrary({ id }: { id: string }) {
 
   const start = () => openNewProject({ library: id, mesh: info?.mesh ?? undefined });
   const build = (p: Pattern) => {
-    const v = p.latest!;
+    const v = usableOf(p.versions);
+    if (!v) return;
     openNewProject({
       name: `Try ${p.name}`,
       what: `A test build of the standard ${p.name} from the library “${info?.name ?? ""}”.`,

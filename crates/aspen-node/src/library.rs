@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 
 use crate::authz::{Cap, MergeGate};
 use crate::caller::By;
+use crate::catalog::{self, Catalogs, Says};
 use crate::node::NodeInner;
 use crate::projfiles;
 use crate::store::Board;
@@ -539,7 +540,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     }
     let next = match &cur {
         None => inc.clone(),
-        Some(c) => match merge(c, inc) {
+        Some(c) => match by_catalog(inner, c, inc).unwrap_or_else(|| merge(c, inc)) {
             Some(n) => n,
             None => return Some(false),
         },
@@ -562,6 +563,25 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     }
 }
 
+/// Of two versions with one number, the one that the organization's catalog
+/// lists stands, whichever came first. `None`: no catalog decides it.
+fn by_catalog(inner: &NodeInner, cur: &Row, inc: &Row) -> Option<Option<Row>> {
+    let (Row::Version(a), Row::Version(b)) = (cur, inc) else {
+        return None;
+    };
+    if a.hash == b.hash {
+        return None;
+    }
+    let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, &a.library));
+    let says = |v: &Version| c.says(&mesh, &v.library, &v.name, v.version, &v.hash);
+    let known = |s| matches!(s, Some(Says::Listed | Says::Withdrawn));
+    match (known(says(a)), known(says(b))) {
+        (true, _) => Some(None),
+        (_, true) => Some(Some(inc.clone())),
+        _ => None,
+    }
+}
+
 /// This node published a version, and someone else had published another
 /// with its number earlier. Theirs stands; ours becomes a draft.
 fn keep_lost(inner: &Arc<NodeInner>, lost: &Version, won: &Version) {
@@ -581,7 +601,7 @@ fn keep_lost(inner: &Arc<NodeInner>, lost: &Version, won: &Version) {
         deleted: false,
     };
     let _ = inner.store.put_standard_row(&Row::Draft(d));
-    tracing::warn!(library = %lost.library, name = %lost.name, version = lost.version, "two versions were published apart; the earlier stands and ours is a draft again");
+    tracing::warn!(library = %lost.library, name = %lost.name, version = lost.version, "two versions were published apart; the other stands and ours is a draft again");
     let _ = inner.store.record_event(
         "node",
         "library_version_clash",
@@ -612,13 +632,26 @@ pub(crate) fn versions(rows: &[Row]) -> BTreeMap<String, Vec<&Version>> {
     m
 }
 
-/// The newest version that isn't withdrawn.
+/// The newest version that isn't withdrawn, whatever a catalog says: what
+/// the library itself works from.
 pub fn newest(inner: &NodeInner, library: &str, name: &str) -> Option<Version> {
     let rows = inner.store.standard_rows(Some(library)).ok()?;
     versions(&rows)
         .remove(name)?
         .into_iter()
         .find(|v| v.withdrawn.is_none())
+        .cloned()
+}
+
+/// The newest version a project may use: in an organization's library, one
+/// that its catalog lists.
+pub fn newest_for_use(inner: &NodeInner, library: &str, name: &str) -> Option<Version> {
+    let rows = inner.store.standard_rows(Some(library)).ok()?;
+    let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, library));
+    versions(&rows)
+        .remove(name)?
+        .into_iter()
+        .find(|v| v.withdrawn.is_none() && c.allows(&mesh, v))
         .cloned()
 }
 
@@ -728,10 +761,22 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             })
             .collect();
         let look = |name: &str| notes.iter().any(|n| n.asks_to_look(name));
+        let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, project));
         let standards: Vec<Value> = versions(&rows)
             .into_iter()
             .map(|(name, vs)| {
                 let latest = vs.iter().find(|v| v.withdrawn.is_none());
+                let vs: Vec<Value> = vs
+                    .iter()
+                    .map(|v| {
+                        let mut j = json!(v);
+                        let says = c.says(&mesh, project, &v.name, v.version, &v.hash);
+                        if let Some(w) = catalog::word(says) {
+                            j["catalog"] = json!(w);
+                        }
+                        j
+                    })
+                    .collect();
                 json!({ "name": name, "latest": latest, "versions": vs, "look": look(&name) })
             })
             .collect();
@@ -769,12 +814,17 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             "admin": may(inner, project, Cap::ProjectAdmin).is_ok(),
         }));
     }
+    let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, project));
     let uses: Vec<Value> = rows
         .iter()
         .filter_map(|r| match r {
             Row::Use(u) if !u.removed => {
                 let mut v = json!(u);
-                let newer = newest(inner, &u.library, &u.name).filter(|n| n.version > u.version);
+                if let Some(why) = c.blocks(&mesh, u) {
+                    v["blocked"] = json!(why);
+                }
+                let newer =
+                    newest_for_use(inner, &u.library, &u.name).filter(|n| n.version > u.version);
                 v["newer"] = json!(newer.as_ref().map(
                     |n| json!({ "version": n.version, "note": n.note, "at": n.at, "by": n.by })
                 ));
@@ -1154,6 +1204,7 @@ pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Resul
         )?;
     }
     put(inner, Row::Version(v.clone()))?;
+    catalog::ask(inner, lib, vec![(v.name.clone(), v.version)], vec![])?;
     d.deleted = true;
     d.files.clear();
     d.edited = inner.store.hlc_now();
@@ -1190,6 +1241,9 @@ pub fn mark(
         _ => bail!("a version is marked withdrawn or built"),
     }
     put(inner, Row::Version(v.clone()))?;
+    if what == "withdrawn" {
+        catalog::ask(inner, lib, vec![], vec![(v.name.clone(), v.version)])?;
+    }
     Ok(v)
 }
 
@@ -1232,7 +1286,7 @@ fn choose_because(
         );
     }
     let v = match version {
-        None => newest(inner, lib, name),
+        None => newest_for_use(inner, lib, name).or_else(|| newest(inner, lib, name)),
         Some(n) => match inner.store.standard_row(lib, &version_id(name, n))? {
             Some(Row::Version(v)) => Some(v),
             _ => None,
@@ -1241,6 +1295,11 @@ fn choose_because(
     .ok_or_else(|| anyhow!("\u{201c}{}\u{201d} has no such version of {name:?}", l.name))?;
     if let Some(w) = &v.withdrawn {
         bail!("version {} of {name} was withdrawn. {}", v.version, w.note);
+    }
+    let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, lib));
+    let says = c.says(&mesh, lib, name, v.version, &v.hash);
+    if let Some(why) = says.and_then(|s| c.why(&mesh, s, name, v.version)) {
+        bail!("{why}");
     }
     let rows = inner.store.standard_rows(Some(project))?;
     let clash = rows.iter().find_map(|r| match r {
@@ -1572,7 +1631,7 @@ pub fn review(
         bail!("say one of {}", WORDS.join(", "));
     }
     let mut u = used(inner, project, lib, name)?;
-    let Some(n) = newest(inner, lib, name).filter(|n| n.version > u.version) else {
+    let Some(n) = newest_for_use(inner, lib, name).filter(|n| n.version > u.version) else {
         bail!("there is no newer version of {name} to review");
     };
     if word == "taken" {

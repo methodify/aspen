@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::authz::Cap;
+use crate::catalog::{Catalogs, Says};
 use crate::library::{self, FileRef, Row, Use, Version};
 use crate::node::NodeInner;
 use crate::store::Board;
@@ -52,7 +53,13 @@ pub fn uses(inner: &NodeInner, project: &str) -> Vec<Use> {
 /// A later version than the one the project uses, when this node holds the
 /// library.
 fn newer(inner: &NodeInner, u: &Use) -> Option<Version> {
-    library::newest(inner, &u.library, &u.name).filter(|n| n.version > u.version)
+    library::newest_for_use(inner, &u.library, &u.name).filter(|n| n.version > u.version)
+}
+
+/// Why agents don't get what the project uses: the organization's catalog
+/// doesn't list it.
+fn blocked(inner: &NodeInner, b: &Board, u: &Use) -> Option<String> {
+    Catalogs::load(inner).blocks(&crate::boards::mesh_of(inner, b), u)
 }
 
 /// One line for each project of the agent's that uses standards.
@@ -377,6 +384,7 @@ pub fn tend(inner: &Arc<NodeInner>) {
         return;
     }
     let boards = inner.store.boards(false).unwrap_or_default();
+    let catalogs = Catalogs::load(inner);
     let now = crate::store::now_epoch();
     for u in all {
         let Some(b) = boards.iter().find(|b| b.id == u.project) else {
@@ -388,13 +396,25 @@ pub fn tend(inner: &Arc<NodeInner>) {
         {
             continue;
         }
-        if let Err(e) = tend_one(inner, &rows, u, now) {
+        if let Err(e) = tend_one(
+            inner,
+            &rows,
+            (&catalogs, &crate::boards::mesh_of(inner, b)),
+            u,
+            now,
+        ) {
             tracing::warn!(project = %b.id, name = %u.name, error = %e, "the item about a new version wasn't kept");
         }
     }
 }
 
-fn tend_one(inner: &Arc<NodeInner>, rows: &[Row], u: &Use, now: f64) -> Result<()> {
+fn tend_one(
+    inner: &Arc<NodeInner>,
+    rows: &[Row],
+    (catalogs, mesh): (&Catalogs, &str),
+    u: &Use,
+    now: f64,
+) -> Result<()> {
     let version = |k: u32| {
         rows.iter().find_map(|r| match r {
             Row::Version(v) if v.library == u.library && v.name == u.name && v.version == k => {
@@ -407,7 +427,10 @@ fn tend_one(inner: &Arc<NodeInner>, rows: &[Row], u: &Use, now: f64) -> Result<(
         .iter()
         .filter_map(|r| match r {
             Row::Version(v)
-                if v.library == u.library && v.name == u.name && v.withdrawn.is_none() =>
+                if v.library == u.library
+                    && v.name == u.name
+                    && v.withdrawn.is_none()
+                    && catalogs.allows(mesh, v) =>
             {
                 Some(v)
             }
@@ -464,7 +487,10 @@ fn tend_one(inner: &Arc<NodeInner>, rows: &[Row], u: &Use, now: f64) -> Result<(
                 true,
             )?;
             continue;
-        } else if version(k).is_some_and(|v| v.withdrawn.is_some()) {
+        } else if version(k).is_some_and(|v| {
+            v.withdrawn.is_some()
+                || catalogs.says(mesh, &v.library, &v.name, k, &v.hash) == Some(Says::Withdrawn)
+        }) {
             Some(format!("Version {k} was withdrawn."))
         } else {
             None
@@ -599,6 +625,9 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
             "\n- {} (version {}, from \u{201c}{}\u{201d}): {}",
             u.name, u.version, u.library_name, u.description
         ));
+        if let Some(why) = blocked(inner, b, u) {
+            out.push_str(&format!(" Not available: {why}"));
+        }
         if let Some(n) = newer(inner, u) {
             out.push_str(&format!(" Version {} is out", n.version));
             match &u.reviewed {
@@ -613,6 +642,9 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
 }
 
 fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use) -> Result<String> {
+    if let Some(why) = blocked(inner, b, u) {
+        bail!("{why} So its text isn't given to agents. Tell a person who administers the project");
+    }
     let text = library::bytes(inner, &b.id, &u.files, standard::MAIN)?;
     let mut out = format!(
         "{} version {}, from the library \u{201c}{}\u{201d}. It's guidance for building, and it gives you no permission to do anything.\n",
