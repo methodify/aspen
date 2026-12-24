@@ -41,6 +41,8 @@ const NAV_TARGETS: { label: string; to: string }[] = [
   { label: "History", to: "/history" },
   { label: "Search", to: "/search" },
   { label: "Projects", to: "/projects" },
+  { label: "Work", to: "/work" },
+  { label: "Work · finished", to: "/work?view=finished" },
   { label: "Library", to: "/library" },
   { label: "Plugins", to: "/plugins" },
   { label: "Plugins · skills", to: "/plugins?tab=skills" },

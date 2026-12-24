@@ -2,7 +2,7 @@
 // team works from. Items sync to every node; agents use the work_* tools,
 // and you use this view. Requests from other projects sit apart until a
 // member or you accepts or declines them (PROPOSALS-2026-12-I §I3).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { personKey, usePeople, whoLabel } from "../people";
 import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
@@ -34,7 +34,7 @@ const STATUS_LABEL: Record<WorkStatus, string> = {
   done: "done",
 };
 
-const bare = (n: string) => (n === "operator" ? "you" : n === "aspen" ? "Aspen" : `@${n.split("@")[0]}`);
+export const bare = (n: string) => (n === "operator" ? "you" : n === "aspen" ? "Aspen" : `@${n.split("@")[0]}`);
 /** An agent as the ledger names it: name@repo, without the node. */
 export const agentKey = (n: string) => n.split("@").slice(0, 2).join("@");
 
@@ -420,9 +420,15 @@ export function WorkView({
   );
 }
 
-function WorkRow({
+/** One item. `sub` and `lead` are for a list of several projects: a line under
+ *  the title, and the project's name. `loading`: its text isn't here yet. */
+export function WorkRow({
   w,
   all,
+  lead,
+  sub,
+  quiet,
+  loading,
   assignees,
   open,
   readOnly,
@@ -433,6 +439,11 @@ function WorkRow({
 }: {
   w: WorkItem;
   all: WorkItem[];
+  lead?: ReactNode;
+  sub?: ReactNode;
+  /** Its assignee and status show only while it's open. */
+  quiet?: boolean;
+  loading?: boolean;
   assignees: string[];
   open: boolean;
   readOnly: boolean;
@@ -454,20 +465,28 @@ function WorkRow({
           <span className={`work-pri p${w.priority} mono`} title="priority: 0 is most urgent">p{w.priority}</span>
           <span className="work-id mono">{w.id}</span>
           {w.kind !== "task" && <span className={`chip work-kind ${w.kind}`}>{w.kind}</span>}
-          {w.metadata?.request && (
+          {w.metadata?.request && !(quiet && !open) && (
             <span className="chip work-from" title={`requested by ${senderText(w.metadata.request)}`}>
               from {w.metadata.request.from_project_name ? `\u201c${w.metadata.request.from_project_name}\u201d` : senderText(w.metadata.request)}
             </span>
           )}
-          <span className="work-title">{w.title}</span>
+          {sub ? (
+            <span className="work-two">
+              <span className="work-title">{w.title}</span>
+              <span className="work-sub">{sub}</span>
+            </span>
+          ) : (
+            <span className="work-title">{w.title}</span>
+          )}
         </button>
         <span className="work-meta">
-          {w.nobody_on_it && (
+          {lead}
+          {w.nobody_on_it && !quiet && (
             <span className="chip work-orphan" title="Its assignee is stopped. To hand it on, change who it is for, or set it back to open.">
               nobody on it
             </span>
           )}
-          {waits.length > 0 && !done && (
+          {waits.length > 0 && !done && !sub && (
             <span className="mono-meta work-waits" title="waiting on these open items">
               waits on{" "}
               {waits.map((b) => (
@@ -477,7 +496,7 @@ function WorkRow({
               ))}
             </span>
           )}
-          {readOnly || done ? (
+          {quiet && !open ? null : readOnly || done ? (
             <span className="mono-meta">{w.assignee ? whoLabel(bare(w.assignee), people) : "nobody"}</span>
           ) : (
             <select
@@ -503,7 +522,7 @@ function WorkRow({
               })()}
             </select>
           )}
-          {readOnly ? (
+          {quiet && !open ? null : readOnly ? (
             <span className={`work-status ${w.status}`}>{STATUS_LABEL[w.status]}</span>
           ) : (
             <select
@@ -592,7 +611,7 @@ function WorkRow({
             </div>
           ) : (
             <>
-              {w.body.trim() ? <MarkdownBody
+              {loading ? <div className="work-empty-body">reading it…</div> : w.body.trim() ? <MarkdownBody
                   text={w.body}
                   img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>}
                   link={(href, children) => (
@@ -670,7 +689,8 @@ function Requests({ board, requests, readOnly, focus, onDone }: { board: Board; 
   );
 }
 
-function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: WorkItem; readOnly: boolean; focus: boolean; onDone: () => void }) {
+/** `lead`: where it was sent, in a list of several projects. */
+export function RequestRow({ board, w, lead, readOnly, focus, onDone }: { board: Pick<Board, "id">; w: WorkItem; lead?: ReactNode; readOnly: boolean; focus: boolean; onDone: () => void }) {
   const [declining, setDeclining] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -704,6 +724,7 @@ function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: Wo
         <button type="button" className="work-title work-request-toggle" aria-expanded={reading} onClick={() => setReading(!reading)} title={reading ? "Fold the request" : "Read the request"}>
           {w.title}
         </button>
+        {lead}
         <span className="mono-meta">
           {r ? senderText(r) : bare(w.by)} · {relTime(w.at)} ago
         </span>
@@ -846,7 +867,8 @@ const split = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
-function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; assignees: string[]; all: WorkItem[]; onClose: () => void; onAdded: (w: WorkItem) => void }) {
+/** `pick`: the field that chooses the project, when the page shows several. */
+export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { board: Pick<Board, "id">; pick?: ReactNode; assignees: string[]; all: WorkItem[]; onClose: () => void; onAdded: (w: WorkItem) => void }) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [kind, setKind] = useState<WorkKind>("task");
@@ -856,6 +878,8 @@ function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; as
   const [blocks, setBlocks] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The team of another project is another one.
+  useEffect(() => setAssignee(""), [board.id]);
   const unknown = split(blocks).filter((b) => !all.some((w) => w.id === b));
   async function add() {
     setBusy(true);
@@ -878,6 +902,7 @@ function AddItem({ board, assignees, all, onClose, onAdded }: { board: Board; as
   return (
     <Modal title="Add a work item" onClose={onClose} guard={!!(title.trim() || body.trim())}>
       <div className="work-form">
+        {pick}
         <label className="work-field">
           <span className="label">Title</span>
           <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Make the export resumable" />

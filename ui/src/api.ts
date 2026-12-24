@@ -1021,6 +1021,33 @@ export interface WorkItem {
   via?: string;
   metadata?: { request?: WorkRequestInfo; standard?: StandardAbout } & Record<string, unknown>;
 }
+/** Whose turn an open item is, across projects (docs/WORK.md). */
+export type WorkTurn = "you" | "nobody" | "going" | "next" | "waiting";
+export interface OpenWork extends WorkItem {
+  turn: WorkTurn;
+  /** Why it is in that group; the page puts it in words. */
+  why: string;
+  /** The open items it waits on. */
+  waits: string[];
+  /** How many open items wait on it, also through others. */
+  frees: number;
+  parts?: { done: number; total: number };
+  note?: { by: string; text: string };
+  /** Blocked, and its last note names the operator. */
+  asks_operator?: boolean;
+}
+export interface WorkShape {
+  id: string;
+  name: string;
+  writes: boolean;
+  take_work: boolean;
+  team: string[];
+  /** Finished on each of the last 28 days, oldest first. */
+  days: number[];
+  finished: number;
+  added_7d: number;
+}
+export type FinishedWork = WorkItem & { closed_at: number };
 /** The version of a standard that a work item asks about. */
 export interface StandardAbout {
   library: string;
@@ -2850,6 +2877,9 @@ export const api = {
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, { pinned }),
   projectFiles: (id: string) => request<ProjectFiles>(`/api/boards/${enc(id)}/files`),
   projectWork: (id: string) => request<{ items: WorkItem[] }>(`/api/boards/${enc(id)}/work`),
+  workOpen: () => request<{ now: number; projects: WorkShape[]; items: OpenWork[] }>("/api/work"),
+  workFinished: (days: number) => request<{ now: number; older: number; items: FinishedWork[]; projects: { id: string; name: string }[] }>(`/api/work/finished?days=${days}`),
+  workItem: (id: string, wid: string) => request<{ item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`),
   projectWorkAdd: (id: string, item: { title: string; body?: string; kind?: WorkKind; priority?: number; assignee?: string; blocks?: string[] }) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work`, item),
   projectWorkUpdate: (id: string, wid: string, patch: WorkPatch) =>

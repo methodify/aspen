@@ -350,7 +350,13 @@ pub async fn serve(
             post(post_project_memory_forget),
         )
         .route("/boards/{id}/work/export", get(get_project_work_export))
-        .route("/boards/{id}/work/{wid}", post(patch_project_work))
+        .route(
+            "/boards/{id}/work/{wid}",
+            get(get_work_item).post(patch_project_work),
+        )
+        // Across projects (docs/WORK.md).
+        .route("/work", get(get_work))
+        .route("/work/finished", get(get_work_finished))
         .route("/libraries", get(get_libraries).post(post_library))
         .route("/boards/{id}/standards", get(get_standards))
         .route("/boards/{id}/standards/one", get(get_standard))
@@ -4548,6 +4554,32 @@ async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoRespo
         })
         .collect();
     Json(json!({ "items": rows })).into_response()
+}
+
+/// GET /api/boards/{id}/work/{wid} — one item, with its body.
+async fn get_work_item(State(s): S, Path((id, wid)): Path<(String, String)>) -> impl IntoResponse {
+    match aspen_node::work::find(&s.node.inner, &id, &wid) {
+        Ok(w) => Json(json!({ "item": w })).into_response(),
+        Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/work — the open items of every project the caller may read,
+/// each with whose turn it is, and the shape of each project.
+async fn get_work(State(s): S) -> impl IntoResponse {
+    Json(aspen_node::work_overview::open(&s.node.inner))
+}
+
+#[derive(Deserialize)]
+struct FinishedQuery {
+    #[serde(default)]
+    days: Option<u32>,
+}
+
+/// GET /api/work/finished?days=7 — what was closed, newest first.
+async fn get_work_finished(State(s): S, Query(q): Query<FinishedQuery>) -> impl IntoResponse {
+    let days = q.days.unwrap_or(7);
+    Json(aspen_node::work_overview::finished(&s.node.inner, days))
 }
 
 /// POST /api/boards/{id}/work — the operator adds an item.

@@ -14,6 +14,7 @@ import Conversations from "./pages/Conversations";
 import Session from "./pages/Session";
 import View from "./pages/View";
 import Workflow from "./pages/Workflow";
+import WorkPage from "./pages/Work";
 import BoardPage, { BoardsPage } from "./pages/Board";
 import RemovedProjects from "./pages/RemovedProjects";
 import Plugins from "./pages/Plugins";
@@ -90,6 +91,7 @@ export function useAppData(): AppData {
 const NAV: { to: string; key: string; label: string; icon: IconName; hint: string; end?: boolean; phone?: boolean; low?: boolean }[] = [
   { to: "/", key: "N", label: "Now", icon: "now", hint: "what needs you, and the agents at work", end: true, phone: true },
   { to: "/projects", key: "B", label: "Projects", icon: "projects", hint: "every project, its desk and its brief", phone: true },
+  { to: "/work", key: "W", label: "Work", icon: "work", hint: "what is open and finished, across your projects" },
   { to: "/library", key: "L", label: "Library", icon: "library", hint: "the patterns your projects start from" },
   { to: "/flow", key: "F", label: "Flow", icon: "flow", hint: "the messages between agents, and yours", phone: true },
   { to: "/search", key: "S", label: "Search", icon: "search", hint: "every transcript on the mesh", phone: true },
@@ -923,6 +925,7 @@ export default function App() {
               <Route path="/projects" element={<BoardsPage />} />
               <Route path="/projects/removed" element={<RemovedProjects />} />
               <Route path="/project/:id" element={<BoardPage />} />
+              <Route path="/work" element={<WorkPage />} />
               <Route path="/library" element={<LibrariesPage />} />
               <Route path="/library/:id" element={<LibraryPage />} />
               <Route path="/plugins" element={<Plugins />} />

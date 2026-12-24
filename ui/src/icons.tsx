@@ -9,6 +9,7 @@ const PATHS = {
   history: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
   mesh: <><circle cx="12" cy="5" r="2.3" /><circle cx="5" cy="18.5" r="2.3" /><circle cx="19" cy="18.5" r="2.3" /><path d="M10.9 7.1 6.1 16.4M13.1 7.1l4.8 9.3M7.4 18.5h9.2" /></>,
   plugins: <path d="M9 3v5M15 3v5M6 8h12v3.5a6 6 0 0 1-12 0zM12 17.5V21" />,
+  work: <><path d="M10 6.5h10M10 12h10M10 17.5h10" /><path d="m3.5 6.5 1.3 1.3L7.2 5.2M3.5 12l1.3 1.3 2.4-2.6" /><circle cx="5.3" cy="17.5" r="1.4" /></>,
   library: <path d="M5 4v16M9 4v16M13 4v16M16.5 4.5l3.5 15" />,
   usage: <path d="M5 20v-8M11 20V5M17 20v-5M3 20h18" />,
   bell: <><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 6 2.5 8 2.5 8H4s2.5-2 2.5-8" /><path d="M10.3 20.5a1.9 1.9 0 0 0 3.4 0" /></>,

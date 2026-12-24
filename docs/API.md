@@ -395,6 +395,12 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     `defer_until`, `deleted`). `POST …/work/import {jsonl}` brings in Beads items
     (`{added, updated}`); `GET …/work/export` returns Beads JSONL. Mesh: in the roster's project
     map and `project_pull` (above).
+  - Work across projects ([WORK.md](WORK.md)): `GET /api/work` — `{now, projects, items}`: every
+    open item of the projects you may read, without its body, with `turn` (`you`, `nobody`, `going`,
+    `next`, `waiting`), `why`, `waits`, `frees`, `parts`, `note`, and `asks_operator`; each project
+    has `days` (finished on each of the last 28 days), `finished`, `added_7d`, `team`, and `writes`.
+    `GET /api/work/finished?days=7` — what was closed, newest first, with `closed_at`, and `older`,
+    the number before that. `GET /api/boards/{id}/work/{wid}` — `{item}`, one item with its body.
   - Requests (PROPOSALS-2026-12-I §I3): `POST /api/boards/{id}/work/request {to, title, body?}`
     asks project `to` for work on behalf of project `id`; the item lands in `to` with kind
     `request` and `metadata.request = {from, node, from_project, from_project_name, state,

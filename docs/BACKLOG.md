@@ -43,6 +43,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## On main, for the next release
+
+- **Work across projects (w-807a).** A **Work** page (`W`) lists every open item you can see by whose turn it is: for you, nobody on it, under way, up next, or waiting, with the reason under each title. **Finished** shows what was closed by day, and what is new since you looked. Each project shows its shape beside the list. WORK.md.
+- **An organization's signed catalog (w-261f).** A node gives agents only the pattern versions that the catalog lists. LIBRARIES.md.
+- **Patterns on a project that exists already (w-e044),** from its Brief. LIBRARIES.md.
+
 ## Shipped — 2026-12-24: joining an organization's library, and requests on a phone (v0.78.1)
 
 - **Joining an organization's library or project later (w-39cb).** Someone added to a library after it was made saw an ordinary project, because their node's new record hid the settings made before. Now what a person set wins, and records that v0.78.0 made repair themselves. An organization's project starts with work items and memory on. **New project** and **New library** open the organization's own page, where it makes them. MESHES.md, LIBRARIES.md.

@@ -234,6 +234,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/plugins/library/{marketplace}/{plugin}", NW),
     ("POST", "/plugins/marketplaces/{name}/library", NW),
     ("GET", "/boards", MR),
+    ("GET", "/work", MR),
+    ("GET", "/work/finished", MR),
     // Projects this node was removed from (Proposal J §4.5): its owner's.
     ("GET", "/projects/removed", NR),
     ("DELETE", "/projects/removed/{id}", NW),
@@ -403,6 +405,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/memory", MW),
     ("POST", "/boards/{id}/memory/forget", MW),
     ("GET", "/boards/{id}/work/export", PR),
+    ("GET", "/boards/{id}/work/{wid}", PR),
     ("POST", "/boards/{id}/work/{wid}", WW),
     (
         "POST",

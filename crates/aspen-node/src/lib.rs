@@ -79,6 +79,7 @@ pub mod watchdog;
 pub mod when;
 pub mod winfw;
 pub mod work;
+pub mod work_overview;
 pub mod workspace;
 pub mod worktree;
 

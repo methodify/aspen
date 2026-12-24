@@ -233,6 +233,7 @@ export function GlobalHotkeys() {
     { key: "m", description: "go to Mesh", handler: () => nav("/mesh") },
     { key: "h", description: "go to History", handler: () => nav("/history") },
     { key: "b", description: "go to Projects", handler: () => nav("/boards") },
+    { key: "w", description: "go to Work", handler: () => nav("/work") },
     { key: "l", description: "go to Library", handler: () => nav("/library") },
     { key: "p", description: "go to Plugins", handler: () => nav("/plugins") },
     { key: "u", description: "go to Usage", handler: () => nav("/usage") },
