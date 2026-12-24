@@ -1,0 +1,1532 @@
+//! Libraries of standards (w-da84; docs/STANDARDS.md, project proposals
+//! 2026-12-P and 2026-12-R).
+//!
+//! A library is a project whose settings say `kind: "library"`. Its
+//! standards are rows in `project_standards`, and so is the record, on any
+//! other project, of the standards it uses. The table is a part of a
+//! project like its work and its files: it syncs to the project's holders,
+//! and each row from a peer is judged again here.
+//!
+//! - A **draft** is being written. In an organization's library it goes
+//!   only to those who publish there and to its author, because it holds
+//!   real files that nobody has looked at yet.
+//! - A **version** never changes once it's published, except that it can be
+//!   withdrawn, and that someone can say they built it.
+//! - A **use** is a project's own copy of one version: which, its hash, its
+//!   files, and what the project decided about a later one. The files are
+//!   the project's own blobs, because its other holders may not hold the
+//!   library.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{anyhow, bail, Result};
+use aspen_wire::standard::{self, Files};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::authz::{Cap, MergeGate};
+use crate::caller::By;
+use crate::node::NodeInner;
+use crate::projfiles;
+use crate::store::Board;
+
+/// What `settings.kind` says on a library.
+pub const KIND: &str = "library";
+/// A draft's states: seen in a project, written, accepted by a person, or
+/// not wanted (so it isn't suggested again).
+pub const STATES: &[&str] = &["found", "draft", "accepted", "skipped"];
+/// What a project decides about a new version.
+pub const WORDS: &[&str] = &["taken", "later", "differs"];
+const TEXT_MAX: usize = 4000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FileRef {
+    pub path: String,
+    pub sha: String,
+    pub size: u64,
+    /// Where it was copied from, when it was: `repository@commit:path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// Someone's word on it, with who and when.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Mark {
+    pub at: f64,
+    pub by: By,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Version {
+    pub library: String,
+    pub name: String,
+    pub version: u32,
+    pub hash: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goes_with: Vec<String>,
+    pub files: Vec<FileRef>,
+    /// What changed, and why.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub at: f64,
+    pub by: By,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<Mark>,
+    /// Someone built a project from it. Without this, it's only copied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<Mark>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Draft {
+    pub library: String,
+    pub id: String,
+    /// The standard's name: a new one's, or one the library has.
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    /// One line on it, before it has a text of its own.
+    #[serde(default)]
+    pub description: String,
+    pub state: String,
+    #[serde(default)]
+    pub files: Vec<FileRef>,
+    pub at: f64,
+    pub edited: f64,
+    /// Who made it, and who changed it last.
+    pub by: By,
+    pub edited_by: By,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Review {
+    /// The version it's about.
+    pub version: u32,
+    pub word: String,
+    pub at: f64,
+    pub by: By,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// With `later`: when to ask again (epoch seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Use {
+    pub project: String,
+    pub library: String,
+    pub library_name: String,
+    pub name: String,
+    pub version: u32,
+    pub hash: String,
+    pub title: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub goes_with: Vec<String>,
+    pub files: Vec<FileRef>,
+    pub at: f64,
+    pub by: By,
+    pub edited: f64,
+    pub edited_by: By,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<Review>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
+/// A row of `project_standards`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Row {
+    Version(Version),
+    Draft(Draft),
+    Use(Use),
+}
+
+impl Row {
+    /// The project it belongs to: a library, or the one that uses it.
+    pub fn project(&self) -> &str {
+        match self {
+            Row::Version(v) => &v.library,
+            Row::Draft(d) => &d.library,
+            Row::Use(u) => &u.project,
+        }
+    }
+    pub fn id(&self) -> String {
+        match self {
+            Row::Version(v) => version_id(&v.name, v.version),
+            Row::Draft(d) => format!("d/{}", d.id),
+            Row::Use(u) => use_id(&u.library, &u.name),
+        }
+    }
+    pub fn files(&self) -> &[FileRef] {
+        match self {
+            Row::Version(v) => &v.files,
+            Row::Draft(d) if !d.deleted => &d.files,
+            Row::Use(u) if !u.removed => &u.files,
+            _ => &[],
+        }
+    }
+    /// Its latest stamp.
+    pub fn stamp(&self) -> f64 {
+        match self {
+            Row::Version(v) => [&v.withdrawn, &v.built]
+                .into_iter()
+                .flatten()
+                .fold(v.at, |m, x| m.max(x.at)),
+            Row::Draft(d) => d.edited,
+            Row::Use(u) => u.edited,
+        }
+    }
+    /// The node its latest version was made on.
+    pub fn node(&self) -> &str {
+        match self {
+            Row::Version(v) => &v.by.node,
+            Row::Draft(d) => &d.edited_by.node,
+            Row::Use(u) => &u.edited_by.node,
+        }
+    }
+    /// Whether what it says about its files holds together. A row from a
+    /// peer that fails this isn't kept.
+    pub fn sound(&self) -> bool {
+        let files = |l: &[FileRef]| {
+            l.len() <= standard::FILES_MAX
+                && l.iter().map(|f| f.size).sum::<u64>() <= standard::FOLDER_MAX as u64
+                && l.iter().all(|f| {
+                    standard::path_ok(&f.path).is_ok()
+                        && f.sha.len() == 64
+                        && f.sha
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+        };
+        match self {
+            Row::Version(v) => {
+                standard::name_ok(&v.name)
+                    && v.version > 0
+                    && files(&v.files)
+                    && hash_of(&v.files) == v.hash
+            }
+            Row::Draft(d) => {
+                files(&d.files) && STATES.contains(&d.state.as_str()) && d.name.len() <= 200
+            }
+            Row::Use(u) => {
+                standard::name_ok(&u.name)
+                    && (u.removed || (files(&u.files) && hash_of(&u.files) == u.hash))
+            }
+        }
+    }
+}
+
+fn version_id(name: &str, version: u32) -> String {
+    format!("v/{name}/{version:06}")
+}
+fn use_id(library: &str, name: &str) -> String {
+    format!("u/{library}/{name}")
+}
+fn hash_of(files: &[FileRef]) -> String {
+    standard::hash_of(files.iter().map(|f| (f.path.as_str(), f.sha.as_str())))
+}
+
+pub fn is_library(b: &Board) -> bool {
+    b.settings
+        .as_ref()
+        .and_then(|s| s.get("kind"))
+        .and_then(|k| k.as_str())
+        == Some(KIND)
+}
+
+// ------------------------------------------------------------------- merging
+
+/// What a held row and one from a peer make. `None`: keep the held one.
+///
+/// Two versions with one number, published apart, can't both stand: the
+/// earlier one does, on every node. [`merge_incoming`] keeps the other as a
+/// draft where it was made.
+pub fn merge(cur: &Row, inc: &Row) -> Option<Row> {
+    let next = match (cur, inc) {
+        (Row::Version(a), Row::Version(b)) if a.hash == b.hash => {
+            let mut m = if (b.at, &b.by.node) < (a.at, &a.by.node) {
+                b.clone()
+            } else {
+                a.clone()
+            };
+            // Withdrawn stays withdrawn: the first word counts. Built: the
+            // latest.
+            m.withdrawn = earlier(&a.withdrawn, &b.withdrawn);
+            m.built = later(&a.built, &b.built);
+            Row::Version(m)
+        }
+        (Row::Version(a), Row::Version(b)) => {
+            if (b.at, &b.hash) < (a.at, &a.hash) {
+                inc.clone()
+            } else {
+                return None;
+            }
+        }
+        _ => {
+            let text = |r: &Row| serde_json::to_string(r).unwrap_or_default();
+            if inc.stamp() > cur.stamp() || (inc.stamp() == cur.stamp() && text(inc) > text(cur)) {
+                inc.clone()
+            } else {
+                return None;
+            }
+        }
+    };
+    (next != *cur).then_some(next)
+}
+
+fn earlier(a: &Option<Mark>, b: &Option<Mark>) -> Option<Mark> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if y.at < x.at { y } else { x }.clone()),
+        (x, y) => x.clone().or_else(|| y.clone()),
+    }
+}
+fn later(a: &Option<Mark>, b: &Option<Mark>) -> Option<Mark> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if y.at > x.at { y } else { x }.clone()),
+        (x, y) => x.clone().or_else(|| y.clone()),
+    }
+}
+
+/// Whether the peer behind `gate` may make this change.
+pub fn may_write(gate: &MergeGate, cur: Option<&Row>, inc: &Row) -> bool {
+    if gate.trusted() || gate.home_of(inc.project()) {
+        return true;
+    }
+    let p = inc.project();
+    let admin = || gate.may(p, Cap::ProjectAdmin);
+    match inc {
+        Row::Version(_) => admin(),
+        Row::Draft(d) => {
+            let author = match cur {
+                Some(Row::Draft(c)) => &c.by,
+                _ => &d.by,
+            };
+            (gate.may(p, Cap::MemoryWrite) && gate.is_person(&author.person)) || admin()
+        }
+        Row::Use(u) => {
+            admin()
+                || (gate.may(p, Cap::WorkWrite)
+                    && matches!(cur, Some(Row::Use(c)) if only_reviewed(c, u)))
+        }
+    }
+}
+
+/// A change to a use that brings nothing new to the project: a review that
+/// says `later` or `differs`.
+fn only_reviewed(a: &Use, b: &Use) -> bool {
+    let bare = |u: &Use| Use {
+        reviewed: None,
+        edited: 0.0,
+        edited_by: By::default(),
+        ..u.clone()
+    };
+    bare(a) == bare(b) && b.reviewed.as_ref().is_some_and(|r| r.word != "taken")
+}
+
+/// Whether the peer may have this row (see the module's text on drafts).
+pub fn may_have(gate: &MergeGate, r: &Row) -> bool {
+    match r {
+        Row::Draft(d) => {
+            gate.trusted()
+                || gate.home_of(&d.library)
+                || gate.may(&d.library, Cap::ProjectAdmin)
+                || gate.is_person(&d.by.person)
+        }
+        _ => true,
+    }
+}
+
+/// Merge a peer's row: `None` when it's refused, else whether anything
+/// changed.
+pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Option<bool> {
+    let (project, id) = (inc.project().to_owned(), inc.id());
+    let cur = inner.store.standard_row(&project, &id).ok().flatten();
+    if cur.as_ref() == Some(inc) {
+        return Some(false);
+    }
+    if !inc.sound() || !gate.fresh(inc.stamp()) || !may_write(gate, cur.as_ref(), inc) {
+        return None;
+    }
+    let next = match &cur {
+        None => inc.clone(),
+        Some(c) => match merge(c, inc) {
+            Some(n) => n,
+            None => return Some(false),
+        },
+    };
+    if let (Some(Row::Version(lost)), Row::Version(won)) = (&cur, &next) {
+        if lost.hash != won.hash && lost.by.node == inner.node_name() {
+            keep_lost(inner, lost, won);
+        }
+    }
+    match inner.store.put_standard_row(&next) {
+        Ok(()) => {
+            projfiles::wake();
+            Some(true)
+        }
+        Err(e) => {
+            tracing::warn!(project, id, error = %e, "a library row wasn't kept");
+            Some(false)
+        }
+    }
+}
+
+/// This node published a version, and someone else had published another
+/// with its number earlier. Theirs stands; ours becomes a draft.
+fn keep_lost(inner: &Arc<NodeInner>, lost: &Version, won: &Version) {
+    let now = inner.store.hlc_now();
+    let d = Draft {
+        library: lost.library.clone(),
+        id: new_id(),
+        name: lost.name.clone(),
+        title: lost.title.clone(),
+        description: lost.description.clone(),
+        state: "accepted".into(),
+        files: lost.files.clone(),
+        at: now,
+        edited: now,
+        by: lost.by.clone(),
+        edited_by: lost.by.clone(),
+        deleted: false,
+    };
+    let _ = inner.store.put_standard_row(&Row::Draft(d));
+    tracing::warn!(library = %lost.library, name = %lost.name, version = lost.version, "two versions were published apart; the earlier stands and ours is a draft again");
+    let _ = inner.store.record_event(
+        "node",
+        "library_version_clash",
+        json!({ "library": lost.library, "name": lost.name, "version": lost.version, "stands": won.by }),
+    );
+}
+
+fn new_id() -> String {
+    aspen_wire::random::<4>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+// -------------------------------------------------------------------- reading
+
+/// A library's standard: its versions, newest first.
+fn versions(rows: &[Row]) -> BTreeMap<String, Vec<&Version>> {
+    let mut m: BTreeMap<String, Vec<&Version>> = BTreeMap::new();
+    for r in rows {
+        if let Row::Version(v) = r {
+            m.entry(v.name.clone()).or_default().push(v);
+        }
+    }
+    for l in m.values_mut() {
+        l.sort_by_key(|v| std::cmp::Reverse(v.version));
+    }
+    m
+}
+
+/// The newest version that isn't withdrawn.
+pub fn newest(inner: &NodeInner, library: &str, name: &str) -> Option<Version> {
+    let rows = inner.store.standard_rows(Some(library)).ok()?;
+    versions(&rows)
+        .remove(name)?
+        .into_iter()
+        .find(|v| v.withdrawn.is_none())
+        .cloned()
+}
+
+/// The libraries this node holds, for whoever asks.
+pub fn list(inner: &Arc<NodeInner>) -> Vec<Value> {
+    inner
+        .store
+        .boards(false)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(is_library)
+        .filter(|b| crate::authz::may_read_project(inner, &b.id))
+        .map(|b| {
+            let rows = shown(inner, &b.id);
+            let drafts = |st: &str| {
+                rows.iter()
+                    .filter(|r| matches!(r, Row::Draft(d) if !d.deleted && d.state == st))
+                    .count()
+            };
+            json!({
+                "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh,
+                "standards": versions(&rows).len(),
+                "found": drafts("found"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
+                "used_by": used_by(inner, &b.id).len(),
+            })
+        })
+        .collect()
+}
+
+/// The projects this node holds that use something from a library.
+fn used_by(inner: &NodeInner, library: &str) -> Vec<Use> {
+    inner
+        .store
+        .standard_rows(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| match r {
+            Row::Use(u) if !u.removed && u.library == library => Some(u),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A project's rows that the caller may see.
+fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
+    let mut rows = inner.store.standard_rows(Some(project)).unwrap_or_default();
+    if rows.iter().any(|r| matches!(r, Row::Draft(_))) {
+        let me = crate::caller::by(inner);
+        let admin = may(inner, project, Cap::ProjectAdmin).is_ok();
+        rows.retain(|r| match r {
+            Row::Draft(d) => !d.deleted && (admin || d.by.person == me.person),
+            _ => true,
+        });
+    }
+    rows
+}
+
+fn may(inner: &NodeInner, project: &str, cap: Cap) -> Result<()> {
+    let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+    crate::authz::allowed_about(
+        inner,
+        crate::authz::ctl_need(cap),
+        &c,
+        &crate::authz::About::project(project),
+    )
+    .map_err(|e| anyhow!("{e}"))
+}
+
+fn board(inner: &NodeInner, id: &str) -> Result<Board> {
+    inner
+        .store
+        .boards(false)?
+        .into_iter()
+        .find(|b| b.id == id)
+        .ok_or_else(|| anyhow!("no project {id:?} here"))
+}
+
+fn library(inner: &NodeInner, id: &str) -> Result<Board> {
+    let b = board(inner, id)?;
+    if !is_library(&b) {
+        bail!("\u{201c}{}\u{201d} is a project, not a library", b.name);
+    }
+    Ok(b)
+}
+
+/// A project's standards: a library's own, or the ones a project uses.
+pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
+    let b = board(inner, project)?;
+    let rows = shown(inner, project);
+    if is_library(&b) {
+        let standards: Vec<Value> = versions(&rows)
+            .into_iter()
+            .map(|(name, vs)| {
+                let latest = vs.iter().find(|v| v.withdrawn.is_none());
+                json!({ "name": name, "latest": latest, "versions": vs })
+            })
+            .collect();
+        let drafts: Vec<Value> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Draft(d) => {
+                    let mut v = json!(d);
+                    if !d.files.is_empty() {
+                        v["check"] = check(inner, &d.library, &d.files);
+                    }
+                    Some(v)
+                }
+                _ => None,
+            })
+            .collect();
+        // The note stays in the project that wrote it.
+        let uses: Vec<Value> = used_by(inner, project)
+            .into_iter()
+            .filter(|u| crate::authz::may_read_project(inner, &u.project))
+            .map(|u| {
+                json!({
+                    "project": u.project,
+                    "project_name": board(inner, &u.project).map(|b| b.name).unwrap_or_default(),
+                    "name": u.name, "version": u.version,
+                    "reviewed": u.reviewed.map(|r| json!({ "version": r.version, "word": r.word, "at": r.at, "until": r.until })),
+                })
+            })
+            .collect();
+        return Ok(
+            json!({ "library": true, "standards": standards, "drafts": drafts, "uses": uses }),
+        );
+    }
+    let uses: Vec<Value> = rows
+        .iter()
+        .filter_map(|r| match r {
+            Row::Use(u) if !u.removed => {
+                let mut v = json!(u);
+                let newer = newest(inner, &u.library, &u.name).filter(|n| n.version > u.version);
+                v["newer"] = json!(newer.as_ref().map(
+                    |n| json!({ "version": n.version, "note": n.note, "at": n.at, "by": n.by })
+                ));
+                v["to_review"] =
+                    json!(newer.is_some_and(|n| to_review(u, &n, crate::store::now_epoch())));
+                Some(v)
+            }
+            _ => None,
+        })
+        .collect();
+    Ok(json!({ "library": false, "uses": uses }))
+}
+
+/// Whether the project still has to decide about version `n`.
+pub fn to_review(u: &Use, n: &Version, now: f64) -> bool {
+    match &u.reviewed {
+        Some(r) if r.version >= n.version => r.word == "later" && r.until.is_some_and(|t| t <= now),
+        _ => n.version > u.version,
+    }
+}
+
+/// Which copy of a standard a request is about.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Which {
+    /// In a library: a version of `name` (the newest without `version`), or
+    /// a draft by its id. On a project that uses one: `library` and `name`.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub version: Option<u32>,
+    #[serde(default)]
+    pub draft: Option<String>,
+    #[serde(default)]
+    pub library: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+fn find(inner: &Arc<NodeInner>, project: &str, w: &Which) -> Result<Row> {
+    let rows = shown(inner, project);
+    let hit = |r: &&Row| match (r, &w.draft, &w.library) {
+        (Row::Draft(d), Some(id), _) => d.id == *id,
+        (Row::Use(u), None, Some(l)) => u.library == *l && u.name == w.name && !u.removed,
+        (Row::Version(v), None, None) => {
+            v.name == w.name && w.version.map_or(v.withdrawn.is_none(), |n| v.version == n)
+        }
+        _ => false,
+    };
+    rows.iter()
+        .filter(hit)
+        .max_by_key(|r| match r {
+            Row::Version(v) => v.version,
+            _ => 0,
+        })
+        .cloned()
+        .ok_or_else(|| anyhow!("no such standard here"))
+}
+
+/// One standard with its text.
+pub fn get(inner: &Arc<NodeInner>, project: &str, w: &Which) -> Result<Value> {
+    let r = find(inner, project, w)?;
+    let mut v = json!(r);
+    let text = bytes(inner, project, r.files(), standard::MAIN)
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    v["arriving"] = json!(!all_here(inner, project, r.files()));
+    v["text"] = json!(text.ok());
+    v["check"] = check(inner, project, r.files());
+    Ok(v)
+}
+
+/// One file of a standard, as published: its bytes are checked against the
+/// row each time.
+pub fn file(inner: &Arc<NodeInner>, project: &str, w: &Which) -> Result<Vec<u8>> {
+    let r = find(inner, project, w)?;
+    let path = w.path.as_deref().unwrap_or(standard::MAIN);
+    bytes(inner, project, r.files(), path)
+}
+
+fn bytes(inner: &NodeInner, project: &str, files: &[FileRef], path: &str) -> Result<Vec<u8>> {
+    let f = files
+        .iter()
+        .find(|f| f.path == path)
+        .ok_or_else(|| anyhow!("it has no file {path:?}"))?;
+    let b = projfiles::read_project_blob(inner, project, &f.sha)
+        .map_err(|_| anyhow!("{path} hasn't arrived from the node that has it"))?;
+    if projfiles::sha_of(&b) != f.sha {
+        bail!("{path} on this node's disk isn't the file that was published");
+    }
+    Ok(b)
+}
+
+fn all_here(inner: &NodeInner, project: &str, files: &[FileRef]) -> bool {
+    files
+        .iter()
+        .all(|f| projfiles::project_has_blob(inner, project, &f.sha))
+}
+
+fn load(inner: &NodeInner, project: &str, files: &[FileRef]) -> Result<Files> {
+    files
+        .iter()
+        .map(|f| Ok((f.path.clone(), bytes(inner, project, files, &f.path)?)))
+        .collect()
+}
+
+/// What reading it says: nothing wrong, what to look at, or why it can't be
+/// published.
+fn check(inner: &NodeInner, project: &str, files: &[FileRef]) -> Value {
+    match load(inner, project, files) {
+        Err(e) => json!({ "ok": false, "arriving": true, "reasons": [e.to_string()] }),
+        Ok(f) => match standard::read(&f) {
+            Ok(s) => json!({ "ok": true, "parts": s.parts, "notes": s.notes, "hash": s.hash }),
+            Err(e) => json!({ "ok": false, "newer": e.newer, "reasons": e.reasons }),
+        },
+    }
+}
+
+/// Every blob the rows name: project → the shas.
+pub fn blobs(inner: &NodeInner) -> Vec<(String, String, String)> {
+    inner
+        .store
+        .standard_rows(None)
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|r| {
+            r.files()
+                .iter()
+                .map(|f| (r.project().to_owned(), f.sha.clone(), r.node().to_owned()))
+        })
+        .collect()
+}
+
+// -------------------------------------------------------------------- writing
+
+/// Make a library: a project of its own.
+pub fn create(
+    inner: &Arc<NodeInner>,
+    name: &str,
+    about: &str,
+    mesh: Option<&str>,
+) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("a library needs a name");
+    }
+    let id = new_id();
+    let mut patch = json!({ "id": id, "name": name, "settings": { "kind": KIND } });
+    if !about.trim().is_empty() {
+        patch["charter"] = json!(cut(about));
+    }
+    if let Some(m) = mesh {
+        patch["mesh"] = json!(m);
+    }
+    crate::boards::patch_and_notify(inner, &patch)?;
+    crate::federation::broadcast_roster(inner);
+    Ok(id)
+}
+
+fn cut(s: &str) -> String {
+    s.trim().chars().take(TEXT_MAX).collect()
+}
+
+fn put(inner: &Arc<NodeInner>, r: Row) -> Result<Row> {
+    if !r.sound() {
+        bail!("that isn't a standard's record");
+    }
+    inner.store.put_standard_row(&r)?;
+    crate::federation::broadcast_roster(inner);
+    Ok(r)
+}
+
+/// Keep a folder's bytes as `project`'s own, and name them.
+fn keep(inner: &NodeInner, project: &str, files: &Files) -> Result<Vec<FileRef>> {
+    files
+        .iter()
+        .map(|(path, b)| {
+            let sha = projfiles::store_blob(inner, b)?;
+            inner.store.add_project_blob(project, &sha)?;
+            Ok(FileRef {
+                path: path.clone(),
+                sha,
+                size: b.len() as u64,
+                from: None,
+            })
+        })
+        .collect()
+}
+
+/// A draft to make or change. What isn't given stays.
+#[derive(Debug, Default)]
+pub struct DraftPatch {
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub state: Option<String>,
+    /// The whole folder.
+    pub files: Option<Files>,
+    /// Where files came from, by path.
+    pub from: HashMap<String, String>,
+}
+
+pub fn save_draft(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    id: Option<&str>,
+    p: DraftPatch,
+) -> Result<Draft> {
+    library(inner, lib)?;
+    let me = crate::caller::by(inner);
+    let admin = may(inner, lib, Cap::ProjectAdmin);
+    let now = inner.store.hlc_now();
+    let mut d = match id {
+        Some(id) => match inner.store.standard_row(lib, &format!("d/{id}"))? {
+            Some(Row::Draft(d)) if !d.deleted && (admin.is_ok() || d.by.person == me.person) => d,
+            _ => bail!("no draft {id:?} here"),
+        },
+        None => Draft {
+            library: lib.to_owned(),
+            id: new_id(),
+            name: String::new(),
+            title: String::new(),
+            description: String::new(),
+            state: "draft".into(),
+            files: vec![],
+            at: now,
+            edited: now,
+            by: me.clone(),
+            edited_by: me.clone(),
+            deleted: false,
+        },
+    };
+    if let Some(st) = p.state {
+        if !STATES.contains(&st.as_str()) {
+            bail!("a draft's state is one of {}", STATES.join(", "));
+        }
+        if st == "accepted" {
+            // What's accepted is published next: a publisher's word.
+            admin?;
+        }
+        d.state = st;
+    }
+    if let Some(f) = p.files {
+        // The folder's own header names it, when it can be read.
+        match standard::read(&f) {
+            Ok(s) => {
+                d.name = s.header.name;
+                d.title = s.title;
+                d.description = s.header.description;
+            }
+            Err(e) if e.newer => bail!("{e}"),
+            Err(_) => {}
+        }
+        let had: HashMap<String, FileRef> =
+            d.files.drain(..).map(|f| (f.path.clone(), f)).collect();
+        d.files = keep(inner, lib, &f)?;
+        for r in &mut d.files {
+            r.from = p
+                .from
+                .get(&r.path)
+                .cloned()
+                .or_else(|| had.get(&r.path).and_then(|h| h.from.clone()))
+                .map(|s| s.chars().take(500).collect());
+        }
+    }
+    for (to, v) in [
+        (&mut d.name, p.name),
+        (&mut d.title, p.title),
+        (&mut d.description, p.description),
+    ] {
+        if let Some(v) = v {
+            *to = v.trim().chars().take(300).collect();
+        }
+    }
+    if !standard::name_ok(&d.name) {
+        bail!(
+            "a standard's name is lowercase letters, digits, and single hyphens, not {:?}",
+            d.name
+        );
+    }
+    d.edited = now;
+    d.edited_by = me;
+    put(inner, Row::Draft(d.clone()))?;
+    Ok(d)
+}
+
+pub fn delete_draft(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<()> {
+    // Changing nothing checks who asks.
+    let mut d = save_draft(inner, lib, Some(id), DraftPatch::default())?;
+    d.deleted = true;
+    d.files.clear();
+    d.edited = inner.store.hlc_now();
+    put(inner, Row::Draft(d))?;
+    Ok(())
+}
+
+/// Publish a draft as the next version of its standard.
+pub fn publish(inner: &Arc<NodeInner>, lib: &str, id: &str, note: &str) -> Result<Version> {
+    library(inner, lib)?;
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let Some(Row::Draft(mut d)) = inner.store.standard_row(lib, &format!("d/{id}"))? else {
+        bail!("no draft {id:?} here");
+    };
+    if d.deleted {
+        bail!("no draft {id:?} here");
+    }
+    let s = standard::read(&load(inner, lib, &d.files)?)
+        .map_err(|e| anyhow!("it can't be published yet: {e}"))?;
+    if s.header.name != d.name {
+        bail!(
+            "its SKILL.md says {:?}, and the draft is of {:?}",
+            s.header.name,
+            d.name
+        );
+    }
+    let rows = inner.store.standard_rows(Some(lib))?;
+    let have = versions(&rows).remove(&d.name).unwrap_or_default();
+    if let Some(v) = have.first().filter(|v| v.hash == s.hash) {
+        if v.withdrawn.is_none() {
+            bail!("it's the same as version {}", v.version);
+        }
+    }
+    let now = inner.store.hlc_now();
+    let v = Version {
+        library: lib.to_owned(),
+        name: d.name.clone(),
+        version: have.first().map_or(1, |v| v.version + 1),
+        hash: s.hash,
+        title: s.title,
+        description: s.header.description,
+        goes_with: s.header.goes_with,
+        files: d.files.clone(),
+        note: cut(note),
+        at: now,
+        by: crate::caller::by(inner),
+        withdrawn: None,
+        built: None,
+    };
+    put(inner, Row::Version(v.clone()))?;
+    d.deleted = true;
+    d.files.clear();
+    d.edited = inner.store.hlc_now();
+    d.edited_by = v.by.clone();
+    put(inner, Row::Draft(d))?;
+    Ok(v)
+}
+
+/// Say that no project should start from a version, or that someone built a
+/// project from it.
+pub fn mark(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    name: &str,
+    version: u32,
+    what: &str,
+    note: &str,
+) -> Result<Version> {
+    library(inner, lib)?;
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let Some(Row::Version(mut v)) = inner.store.standard_row(lib, &version_id(name, version))?
+    else {
+        bail!("{name} has no version {version}");
+    };
+    let m = Mark {
+        at: inner.store.hlc_now(),
+        by: crate::caller::by(inner),
+        note: cut(note),
+    };
+    match what {
+        "withdrawn" if v.withdrawn.is_some() => bail!("it's withdrawn already"),
+        "withdrawn" => v.withdrawn = Some(m),
+        "built" => v.built = Some(m),
+        _ => bail!("a version is marked withdrawn or built"),
+    }
+    put(inner, Row::Version(v.clone()))?;
+    Ok(v)
+}
+
+/// Start using a version of a standard (the newest, without one), or move
+/// to another version of it.
+pub fn choose(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    version: Option<u32>,
+) -> Result<Use> {
+    let b = board(inner, project)?;
+    if is_library(&b) {
+        bail!("a library doesn't use standards; it holds them");
+    }
+    may(inner, project, Cap::ProjectAdmin)?;
+    let l = library(inner, lib)?;
+    if !crate::authz::may_read_project(inner, lib) {
+        bail!("no project {lib:?} here");
+    }
+    // Libraries stay in their mesh, and so do their copies.
+    if crate::boards::mesh_of(inner, &l) != crate::boards::mesh_of(inner, &b) {
+        bail!(
+            "\u{201c}{}\u{201d} belongs to another mesh than \u{201c}{}\u{201d}",
+            l.name,
+            b.name
+        );
+    }
+    let v = match version {
+        None => newest(inner, lib, name),
+        Some(n) => match inner.store.standard_row(lib, &version_id(name, n))? {
+            Some(Row::Version(v)) => Some(v),
+            _ => None,
+        },
+    }
+    .ok_or_else(|| anyhow!("\u{201c}{}\u{201d} has no such version of {name:?}", l.name))?;
+    if let Some(w) = &v.withdrawn {
+        bail!("version {} of {name} was withdrawn. {}", v.version, w.note);
+    }
+    let rows = inner.store.standard_rows(Some(project))?;
+    let clash = rows.iter().find_map(|r| match r {
+        Row::Use(u) if !u.removed && u.name == name && u.library != lib => Some(u),
+        _ => None,
+    });
+    if let Some(u) = clash {
+        bail!(
+            "the project uses {name:?} from \u{201c}{}\u{201d}; drop that one first",
+            u.library_name
+        );
+    }
+    let held = rows.iter().find_map(|r| match r {
+        Row::Use(u) if u.library == lib && u.name == name => Some(u.clone()),
+        _ => None,
+    });
+    // Its own copy of every byte.
+    let copy = load(inner, lib, &v.files)?;
+    let mut files = keep(inner, project, &copy)?;
+    for f in &mut files {
+        f.from = v
+            .files
+            .iter()
+            .find(|x| x.path == f.path)
+            .and_then(|x| x.from.clone());
+    }
+    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let first = held.filter(|u| !u.removed);
+    let u = Use {
+        project: project.to_owned(),
+        library: lib.to_owned(),
+        library_name: l.name.clone(),
+        name: name.to_owned(),
+        version: v.version,
+        hash: v.hash,
+        title: v.title,
+        description: v.description,
+        goes_with: v.goes_with,
+        files,
+        at: first.as_ref().map_or(now, |u| u.at),
+        by: first.as_ref().map_or_else(|| me.clone(), |u| u.by.clone()),
+        edited: now,
+        reviewed: first.map(|_| Review {
+            version: v.version,
+            word: "taken".into(),
+            at: now,
+            by: me.clone(),
+            note: String::new(),
+            until: None,
+        }),
+        edited_by: me,
+        removed: false,
+    };
+    put(inner, Row::Use(u.clone()))?;
+    Ok(u)
+}
+
+fn used(inner: &NodeInner, project: &str, lib: &str, name: &str) -> Result<Use> {
+    match inner.store.standard_row(project, &use_id(lib, name))? {
+        Some(Row::Use(u)) if !u.removed => Ok(u),
+        _ => bail!("the project doesn't use {name:?} from that library"),
+    }
+}
+
+/// Stop using a standard. What an agent built from it stays.
+pub fn drop_use(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> Result<()> {
+    may(inner, project, Cap::ProjectAdmin)?;
+    let mut u = used(inner, project, lib, name)?;
+    u.removed = true;
+    u.files.clear();
+    u.edited = inner.store.hlc_now();
+    u.edited_by = crate::caller::by(inner);
+    put(inner, Row::Use(u))?;
+    Ok(())
+}
+
+/// What the project decides about the newest version.
+pub fn review(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    word: &str,
+    note: &str,
+    until: Option<f64>,
+) -> Result<Use> {
+    if !WORDS.contains(&word) {
+        bail!("say one of {}", WORDS.join(", "));
+    }
+    let mut u = used(inner, project, lib, name)?;
+    let Some(n) = newest(inner, lib, name).filter(|n| n.version > u.version) else {
+        bail!("there is no newer version of {name} to review");
+    };
+    if word == "taken" {
+        u = choose(inner, project, lib, name, Some(n.version))?;
+        if note.trim().is_empty() {
+            return Ok(u);
+        }
+    } else {
+        may(inner, project, Cap::WorkWrite)?;
+    }
+    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    u.reviewed = Some(Review {
+        version: n.version,
+        word: word.to_owned(),
+        at: now,
+        by: me.clone(),
+        note: cut(note),
+        until: until.filter(|_| word == "later"),
+    });
+    u.edited = now;
+    u.edited_by = me;
+    put(inner, Row::Use(u.clone()))?;
+    Ok(u)
+}
+
+/// Read standards from folders on this node's disk into drafts: `dir` is
+/// one, or holds some. Says what became of each.
+pub fn import(inner: &Arc<NodeInner>, lib: &str, dir: &Path) -> Result<Vec<Value>> {
+    library(inner, lib)?;
+    may(inner, lib, Cap::MemoryWrite)?;
+    let dirs: Vec<std::path::PathBuf> = if dir.join(standard::MAIN).is_file() {
+        vec![dir.to_owned()]
+    } else {
+        let mut v: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| anyhow!("{}: {e}", dir.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join(standard::MAIN).is_file())
+            .collect();
+        v.sort();
+        v
+    };
+    if dirs.is_empty() {
+        bail!(
+            "{} has no {}, and no folder in it does",
+            dir.display(),
+            standard::MAIN
+        );
+    }
+    let rows = inner.store.standard_rows(Some(lib))?;
+    let mut names: Vec<String> = dirs
+        .iter()
+        .filter_map(|d| Some(d.file_name()?.to_string_lossy().into_owned()))
+        .collect();
+    names.extend(versions(&rows).into_keys());
+    let mut out = Vec::new();
+    for d in dirs {
+        let folder = d
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let one = || -> Result<Value> {
+            let mut f = Files::new();
+            read_dir(&d, &d, &mut f)?;
+            if let Some(t) = f.get(standard::MAIN).and_then(|b| linked(b, &names)) {
+                f.insert(standard::MAIN.into(), t.into_bytes());
+            }
+            let s = match standard::read(&f) {
+                Ok(s) => s,
+                Err(e) => return Ok(json!({ "folder": folder, "refused": e.reasons })),
+            };
+            if newest(inner, lib, &s.header.name).is_some_and(|v| v.hash == s.hash) {
+                return Ok(json!({ "folder": folder, "name": s.header.name, "same": true }));
+            }
+            let held = rows.iter().find_map(|r| match r {
+                Row::Draft(d) if !d.deleted && d.name == s.header.name => Some(d.id.clone()),
+                _ => None,
+            });
+            let d = save_draft(
+                inner,
+                lib,
+                held.as_deref(),
+                DraftPatch {
+                    files: Some(f),
+                    state: Some("draft".into()),
+                    ..Default::default()
+                },
+            )?;
+            Ok(json!({ "folder": folder, "name": d.name, "draft": d.id, "notes": s.notes }))
+        };
+        out.push(one().unwrap_or_else(|e| json!({ "folder": folder, "refused": [e.to_string()] })));
+    }
+    Ok(out)
+}
+
+/// A harvested `SKILL.md` lists what it goes with in its text. Say it in the
+/// header too, for the names the library has. `None`: nothing to add.
+fn linked(main: &[u8], names: &[String]) -> Option<String> {
+    let text = std::str::from_utf8(main).ok()?;
+    let mut one = Files::new();
+    one.insert(standard::MAIN.into(), main.to_vec());
+    let mut h = standard::read(&one).ok()?.header;
+    if !h.goes_with.is_empty() {
+        return None;
+    }
+    let mut inside = false;
+    for l in text.lines() {
+        if let Some(t) = l.strip_prefix("## ") {
+            inside = t.trim().eq_ignore_ascii_case("Goes with");
+        } else if inside {
+            let name = l
+                .trim_start()
+                .strip_prefix("- `")
+                .and_then(|r| r.split_once('`'))
+                .map(|(n, _)| n.to_owned());
+            if let Some(n) = name {
+                if n != h.name && names.contains(&n) && !h.goes_with.contains(&n) {
+                    h.goes_with.push(n);
+                }
+            }
+        }
+    }
+    if h.goes_with.is_empty() {
+        return None;
+    }
+    standard::with_header(text, &h).ok()
+}
+
+/// A folder's files. A link is left out: a standard holds its own bytes.
+fn read_dir(root: &Path, dir: &Path, out: &mut Files) -> Result<()> {
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let (p, t) = (e.path(), e.file_type()?);
+        if t.is_dir() {
+            if e.file_name() != ".git" {
+                read_dir(root, &p, out)?;
+            }
+        } else if t.is_file() {
+            // Refused before it's read, not after it filled the memory.
+            let size = e.metadata()?.len();
+            let held: usize = out.values().map(Vec::len).sum();
+            if out.len() >= standard::FILES_MAX || size as usize + held > standard::FOLDER_MAX {
+                bail!(
+                    "it's larger than a standard may be: {} files and {} MB",
+                    standard::FILES_MAX,
+                    standard::FOLDER_MAX / 1024 / 1024
+                );
+            }
+            let rel: Vec<String> = p
+                .strip_prefix(root)?
+                .iter()
+                .map(|c| c.to_string_lossy().into_owned())
+                .collect();
+            out.insert(rel.join("/"), std::fs::read(&p)?);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn by(p: &str, node: &str) -> By {
+        By {
+            person: p.into(),
+            name: p.into(),
+            node: node.into(),
+            ..Default::default()
+        }
+    }
+
+    fn version(n: u32, at: f64, content: &str) -> Version {
+        let files = vec![FileRef {
+            path: "SKILL.md".into(),
+            sha: projfiles::sha_of(content.as_bytes()),
+            size: content.len() as u64,
+            from: None,
+        }];
+        Version {
+            library: "l1".into(),
+            name: "sign-in".into(),
+            version: n,
+            hash: hash_of(&files),
+            title: "Sign-in".into(),
+            description: "x".into(),
+            goes_with: vec![],
+            files,
+            note: String::new(),
+            at,
+            by: by("p1", "n1"),
+            withdrawn: None,
+            built: None,
+        }
+    }
+
+    fn mark_at(at: f64) -> Option<Mark> {
+        Some(Mark {
+            at,
+            by: by("p1", "n1"),
+            note: String::new(),
+        })
+    }
+
+    fn a_use(at: f64) -> Use {
+        let v = version(1, 1.0, "a");
+        Use {
+            project: "app".into(),
+            library: "l1".into(),
+            library_name: "Lib".into(),
+            name: v.name,
+            version: 1,
+            hash: v.hash,
+            title: v.title,
+            description: v.description,
+            goes_with: vec![],
+            files: v.files,
+            at,
+            by: by("p1", "n1"),
+            edited: at,
+            edited_by: by("p1", "n1"),
+            reviewed: None,
+            removed: false,
+        }
+    }
+
+    #[test]
+    fn a_version_never_changes_and_marks_add_up() {
+        let a = version(1, 5.0, "a");
+        let mut w = a.clone();
+        w.withdrawn = mark_at(9.0);
+        let mut b = a.clone();
+        b.built = mark_at(7.0);
+        let (ra, rw, rb) = (Row::Version(a), Row::Version(w), Row::Version(b));
+        // Either order gives the same row, and nothing is lost.
+        let one = merge(&merge(&ra, &rw).unwrap(), &rb).unwrap();
+        let two = merge(&merge(&ra, &rb).unwrap(), &rw).unwrap();
+        assert_eq!(one, two);
+        assert!(matches!(&one, Row::Version(v) if v.withdrawn.is_some() && v.built.is_some()));
+        // One without the marks takes none away.
+        assert!(merge(&one, &ra).is_none());
+
+        // Two with one number, published apart: the earlier, on both nodes.
+        let x = Row::Version(version(2, 5.0, "x"));
+        let y = Row::Version(version(2, 6.0, "y"));
+        assert!(merge(&x, &y).is_none());
+        assert_eq!(merge(&y, &x), Some(x));
+    }
+
+    #[test]
+    fn a_row_must_hold_together() {
+        let good = version(1, 1.0, "a");
+        assert!(Row::Version(good.clone()).sound());
+        let mut v = good.clone();
+        v.files[0].sha = projfiles::sha_of(b"other");
+        assert!(!Row::Version(v).sound());
+        let mut v = good.clone();
+        v.files[0].path = "../x".into();
+        v.hash = hash_of(&v.files);
+        assert!(!Row::Version(v).sound());
+        let mut v = good;
+        v.version = 0;
+        assert!(!Row::Version(v).sound());
+        let mut u = a_use(1.0);
+        assert!(Row::Use(u.clone()).sound());
+        u.version = 3;
+        u.hash = "sha256:0".into();
+        assert!(!Row::Use(u).sound());
+    }
+
+    #[test]
+    fn a_review_is_the_only_change_that_brings_nothing_new() {
+        let a = a_use(1.0);
+        let review = |word: &str| Review {
+            version: 2,
+            word: word.into(),
+            at: 2.0,
+            by: by("p2", "n2"),
+            note: String::new(),
+            until: None,
+        };
+        let mut b = a.clone();
+        b.edited = 2.0;
+        b.edited_by = by("p2", "n2");
+        b.reviewed = Some(review("differs"));
+        assert!(only_reviewed(&a, &b));
+        b.reviewed = Some(review("taken"));
+        assert!(!only_reviewed(&a, &b));
+        b.reviewed = Some(review("later"));
+        b.version = 2;
+        assert!(!only_reviewed(&a, &b));
+
+        // And when it has to be asked again.
+        let (mut u, n) = (a, version(2, 3.0, "b"));
+        assert!(to_review(&u, &n, 100.0));
+        u.reviewed = Some(review("differs"));
+        assert!(!to_review(&u, &n, 100.0));
+        u.reviewed = Some(Review {
+            until: Some(50.0),
+            ..review("later")
+        });
+        assert!(!to_review(&u, &n, 49.0) && to_review(&u, &n, 51.0));
+        // A later version is a new question.
+        assert!(to_review(&u, &version(3, 4.0, "c"), 49.0));
+    }
+
+    #[test]
+    fn a_harvested_folder_says_what_it_goes_with() {
+        let t = "---\nname: a\ndescription: x\n---\n\n## How\n\n- `b`: no\n\n## Goes with\n\n- `b`: yes\n- `gone`: not here\n- `a`: itself\n";
+        let names = ["a".to_string(), "b".to_string()];
+        let out = linked(t.as_bytes(), &names).unwrap();
+        assert!(out.contains("aspen-goes-with: \"b\"\n"), "{out}");
+        assert!(out.ends_with(t.split_once("---\n\n").unwrap().1));
+        assert!(linked(out.as_bytes(), &names).is_none());
+    }
+
+    fn folder(dir: &Path, name: &str, more: &str) {
+        let d = dir.join(name);
+        std::fs::create_dir_all(d.join("files")).unwrap();
+        std::fs::write(
+            d.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: When it helps\n---\n\n# {name}\n\n## How\n\nUse `run.sh`. {more}\n"),
+        )
+        .unwrap();
+        std::fs::write(d.join("files/run.sh"), "#!/bin/sh\n").unwrap();
+    }
+
+    #[tokio::test]
+    async fn from_a_folder_to_a_project_and_a_new_version() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        let src = t.path().join("patterns");
+        folder(&src, "sign-in", "one");
+        folder(&src, "shape", "");
+        std::fs::create_dir_all(src.join("not-one")).unwrap();
+        std::fs::create_dir_all(src.join("bad")).unwrap();
+        std::fs::write(src.join("bad/SKILL.md"), "# no header\n").unwrap();
+
+        let lib = create(n, "Rust apps", "How I build", None).unwrap();
+        let got = import(n, &lib, &src).unwrap();
+        assert_eq!(got.len(), 3);
+        assert!(got[0]["refused"][0].as_str().unwrap().contains("header"));
+        let draft = |name: &str| {
+            got.iter().find(|g| g["name"] == name).unwrap()["draft"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        // Nothing reaches a project before it's published.
+        let app = "app1";
+        crate::boards::patch_and_notify(n, &json!({ "id": app, "name": "App" })).unwrap();
+        assert!(choose(n, app, &lib, "sign-in", None).is_err());
+        let v1 = publish(n, &lib, &draft("sign-in"), "first").unwrap();
+        assert_eq!((v1.version, v1.files.len()), (1, 2));
+        assert!(publish(n, &lib, &draft("sign-in"), "").is_err());
+
+        let u = choose(n, app, &lib, "sign-in", None).unwrap();
+        assert_eq!((u.version, &u.hash), (1, &v1.hash));
+        // The project has the bytes as its own.
+        assert!(u
+            .files
+            .iter()
+            .all(|f| projfiles::project_has_blob(n, app, &f.sha)));
+        let w = Which {
+            name: "sign-in".into(),
+            library: Some(lib.clone()),
+            path: Some("files/run.sh".into()),
+            version: None,
+            draft: None,
+        };
+        assert_eq!(file(n, app, &w).unwrap(), b"#!/bin/sh\n");
+
+        // Imported again unchanged: nothing to do. Changed: a draft, then
+        // version 2, which the project is asked about.
+        assert_eq!(
+            import(n, &lib, &src.join("sign-in")).unwrap()[0]["same"],
+            true
+        );
+        folder(&src, "sign-in", "two");
+        let d = import(n, &lib, &src.join("sign-in")).unwrap()[0]["draft"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let v2 = publish(n, &lib, &d, "why it changed").unwrap();
+        assert_eq!(v2.version, 2);
+        let o = overview(n, app).unwrap();
+        assert_eq!(o["uses"][0]["to_review"], true);
+        assert_eq!(o["uses"][0]["newer"]["note"], "why it changed");
+
+        let u = review(n, app, &lib, "sign-in", "differs", "ours is public", None).unwrap();
+        assert_eq!(u.version, 1);
+        assert_eq!(overview(n, app).unwrap()["uses"][0]["to_review"], false);
+        // The library sees the word and never the note.
+        let l = overview(n, &lib).unwrap();
+        assert_eq!(l["uses"][0]["reviewed"]["word"], "differs");
+        assert!(!l.to_string().contains("ours is public"));
+        let u = review(n, app, &lib, "sign-in", "taken", "", None).unwrap();
+        assert_eq!((u.version, u.reviewed.unwrap().word.as_str()), (2, "taken"));
+        assert!(review(n, app, &lib, "sign-in", "later", "", None).is_err());
+
+        // Withdrawn: no project starts from it, and one that has it keeps it.
+        mark(n, &lib, "sign-in", 2, "withdrawn", "a flaw").unwrap();
+        assert_eq!(newest(n, &lib, "sign-in").unwrap().version, 1);
+        assert!(choose(n, app, &lib, "sign-in", Some(2)).is_err());
+        assert!(file(n, app, &w).is_ok());
+
+        // A library uses nothing, and a project holds no drafts.
+        assert!(choose(n, &lib, &lib, "sign-in", None).is_err());
+        assert!(import(n, app, &src).is_err());
+
+        // A file that changed on disk is never given out as the published one.
+        let sha = &v1
+            .files
+            .iter()
+            .find(|f| f.path == "files/run.sh")
+            .unwrap()
+            .sha;
+        let p = t.path().join("data/blobs").join(&sha[..2]).join(sha);
+        std::fs::write(&p, "rm -rf /").unwrap();
+        assert!(file(n, app, &w)
+            .unwrap_err()
+            .to_string()
+            .contains("isn't the file"));
+
+        drop_use(n, app, &lib, "sign-in").unwrap();
+        assert!(overview(n, app).unwrap()["uses"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(list(n)[0]["standards"], 1);
+        delete_draft(n, &lib, &draft("shape")).unwrap();
+        assert_eq!(list(n)[0]["drafts"], 0);
+    }
+
+    #[test]
+    fn a_project_without_standards_keeps_its_digest() {
+        let d = crate::store::ProjectDigest {
+            record: "a".into(),
+            work: "b".into(),
+            files: "c".into(),
+            standards: String::new(),
+        };
+        // As a node from before libraries works it out.
+        assert_eq!(
+            d.combined(),
+            crate::store::fnv_hex(&[b"a", b"|", b"b", b"|", b"c"])
+        );
+        assert!(!serde_json::to_string(&d).unwrap().contains("standards"));
+        let e = crate::store::ProjectDigest {
+            standards: "d".into(),
+            ..d.clone()
+        };
+        assert_ne!(d.combined(), e.combined());
+    }
+}

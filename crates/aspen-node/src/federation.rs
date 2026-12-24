@@ -4431,6 +4431,10 @@ async fn serve_api_req(
                 .and_then(|h| serde_json::from_value(h.clone()).ok())
                 .unwrap_or_default();
             let inner = node.inner.clone();
+            // A library's drafts go only to some of its holders.
+            let gate = crate::caller::current()
+                .filter(|c| !c.local)
+                .map(|c| crate::authz::MergeGate::for_peer(&node.inner, &c.peer_name()));
             tokio::task::spawn_blocking(move || -> Result<Value> {
                 let ours = inner
                     .store
@@ -4447,6 +4451,13 @@ async fn serve_api_req(
                 }
                 if ours.files != have.files {
                     out["files"] = json!(inner.store.file_entries(Some(&id))?);
+                }
+                if ours.standards != have.standards {
+                    let mut rows = inner.store.standard_rows(Some(&id))?;
+                    if let Some(gate) = &gate {
+                        rows.retain(|r| crate::library::may_have(gate, r));
+                    }
+                    out["standards"] = json!(rows);
                 }
                 Ok(out)
             })
@@ -6284,6 +6295,20 @@ async fn pull_project(
             Ok(w) if w.project == project => tally(merge_work(inner, gate, &w)),
             Ok(_) => tally(None),
             Err(e) => tracing::warn!(peer, project, error = %e, "work item skipped"),
+        }
+    }
+    for row in v
+        .get("standards")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+    {
+        match serde_json::from_value::<crate::library::Row>(row.clone()) {
+            Ok(r) if r.project() == project => {
+                tally(crate::library::merge_incoming(inner, gate, &r))
+            }
+            Ok(_) => tally(None),
+            Err(e) => tracing::warn!(peer, project, error = %e, "library row skipped"),
         }
     }
     log_refused(gate, "project rows", refused);

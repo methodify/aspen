@@ -218,6 +218,7 @@ pub fn drop_unused_blobs(inner: &NodeInner, shas: &[String]) -> usize {
         .unwrap_or_default()
         .into_iter()
         .map(|e| e.sha)
+        .chain(crate::library::blobs(inner).into_iter().map(|(_, s, _)| s))
         .collect();
     shas.iter()
         .filter(|s| !used.contains(*s))
@@ -1206,7 +1207,7 @@ fn waker() -> &'static tokio::sync::Notify {
     W.get_or_init(tokio::sync::Notify::new)
 }
 
-fn wake() {
+pub(crate) fn wake() {
     waker().notify_one();
 }
 
@@ -1271,6 +1272,14 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
             if member || link_of(&mine, &e.path).is_some() {
                 out.push((e.project, e.sha, e.node));
             }
+        }
+    }
+    // Every holder keeps a standard's files, with an agent here or not: a
+    // project's copy must be there when its next agent starts.
+    let mut seen = HashSet::new();
+    for (project, sha, node) in crate::library::blobs(inner) {
+        if !project_has_blob(inner, &project, &sha) && seen.insert((project.clone(), sha.clone())) {
+            out.push((project, sha, node));
         }
     }
     out
@@ -1704,6 +1713,11 @@ fn gc(inner: &Arc<NodeInner>) {
             keep.insert(h.sha);
         }
     }
+    keep.extend(
+        crate::library::blobs(inner)
+            .into_iter()
+            .map(|(_, sha, _)| sha),
+    );
     let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return;

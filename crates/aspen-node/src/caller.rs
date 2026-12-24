@@ -266,6 +266,11 @@ pub async fn scope<F: std::future::Future>(caller: Caller, f: F) -> F::Output {
     CALLER.scope(caller, f).await
 }
 
+/// [`scope`] for work on a blocking thread.
+pub fn scope_sync<R>(caller: Caller, f: impl FnOnce() -> R) -> R {
+    CALLER.sync_scope(caller, f)
+}
+
 /// The caller of the request being served, if this runs inside one.
 pub fn current() -> Option<Caller> {
     CALLER.try_with(|c| c.clone()).ok()

@@ -351,6 +351,26 @@ pub async fn serve(
         )
         .route("/boards/{id}/work/export", get(get_project_work_export))
         .route("/boards/{id}/work/{wid}", post(patch_project_work))
+        .route("/libraries", get(get_libraries).post(post_library))
+        .route("/boards/{id}/standards", get(get_standards))
+        .route("/boards/{id}/standards/one", get(get_standard))
+        .route("/boards/{id}/standards/file", get(get_standard_file))
+        .route("/boards/{id}/standards/drafts", post(post_draft))
+        .route(
+            "/boards/{id}/standards/drafts/{did}",
+            post(patch_draft).delete(delete_draft),
+        )
+        .route(
+            "/boards/{id}/standards/drafts/{did}/publish",
+            post(publish_draft),
+        )
+        .route("/boards/{id}/standards/mark", post(mark_standard))
+        .route("/boards/{id}/standards/import", post(import_standards))
+        .route(
+            "/boards/{id}/standards/use",
+            post(use_standard).delete(drop_standard),
+        )
+        .route("/boards/{id}/standards/review", post(review_standard))
         // Requests between projects (PROPOSALS-2026-12-I §I3).
         .route("/boards/{id}/work/request", post(post_work_request))
         .route("/boards/{id}/work/sent", get(get_work_sent))
@@ -4086,6 +4106,295 @@ async fn delete_project_pin(
         Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
     }
+}
+
+// ------------------------------------------------ libraries (docs/STANDARDS.md)
+
+/// Run a library call off the runtime's workers, as the request's caller,
+/// and answer with what it gives.
+async fn library_call<T, F>(s: &AppState, f: F) -> axum::response::Response
+where
+    T: serde::Serialize + Send + 'static,
+    F: FnOnce(&Arc<aspen_node::node::NodeInner>) -> anyhow::Result<T> + Send + 'static,
+{
+    let inner = s.node.inner.clone();
+    let c = aspen_node::caller::current();
+    let run = move || match c {
+        Some(c) => aspen_node::caller::scope_sync(c, || f(&inner)),
+        None => f(&inner),
+    };
+    match tokio::task::spawn_blocking(run).await {
+        Ok(Ok(v)) => Json(json!(v)).into_response(),
+        Ok(Err(e)) => {
+            let e = format!("{e:#}");
+            let code = if e.starts_with("forbidden") {
+                StatusCode::FORBIDDEN
+            } else if e.starts_with("no ") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            err(code, e).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+async fn get_libraries(State(s): S) -> impl IntoResponse {
+    library_call(&s, |n| {
+        Ok(json!({ "libraries": aspen_node::library::list(n) }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct LibraryBody {
+    name: String,
+    /// What belongs in it.
+    #[serde(default)]
+    about: String,
+    #[serde(default)]
+    mesh: Option<String>,
+}
+
+async fn post_library(State(s): S, Json(b): Json<LibraryBody>) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        let id = aspen_node::library::create(n, &b.name, &b.about, b.mesh.as_deref())?;
+        Ok(json!({ "ok": true, "id": id }))
+    })
+    .await
+}
+
+/// GET /api/boards/{id}/standards: a library's standards, drafts, and the
+/// projects that use it, or the standards a project uses.
+async fn get_standards(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    library_call(&s, move |n| aspen_node::library::overview(n, &id)).await
+}
+
+/// GET /api/boards/{id}/standards/one?name=&version= | ?draft= |
+/// ?library=&name=: one, with its text.
+async fn get_standard(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<aspen_node::library::Which>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| aspen_node::library::get(n, &id, &q)).await
+}
+
+/// GET /api/boards/{id}/standards/file?…&path=: one of its files. Served as
+/// plain bytes, never as a page.
+async fn get_standard_file(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<aspen_node::library::Which>,
+) -> axum::response::Response {
+    let inner = s.node.inner.clone();
+    let c = aspen_node::caller::current();
+    let run = move || match c {
+        Some(c) => aspen_node::caller::scope_sync(c, || aspen_node::library::file(&inner, &id, &q)),
+        None => aspen_node::library::file(&inner, &id, &q),
+    };
+    match tokio::task::spawn_blocking(run).await {
+        Ok(Ok(b)) => (
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    if std::str::from_utf8(&b).is_ok() {
+                        "text/plain; charset=utf-8"
+                    } else {
+                        "application/octet-stream"
+                    },
+                ),
+                (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            b,
+        )
+            .into_response(),
+        Ok(Err(e)) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct DraftBody {
+    name: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    state: Option<String>,
+    /// The whole folder: path → its bytes in base64.
+    files: Option<std::collections::BTreeMap<String, String>>,
+    /// Where files came from: path → `repository@commit:path`.
+    #[serde(default)]
+    from: std::collections::HashMap<String, String>,
+}
+
+impl DraftBody {
+    fn patch(self) -> anyhow::Result<aspen_node::library::DraftPatch> {
+        let files = self
+            .files
+            .map(|f| {
+                f.into_iter()
+                    .map(|(p, b)| {
+                        let b = aspen_node::projfiles::decode_b64(&b)
+                            .map_err(|e| anyhow::anyhow!("{p}: {e}"))?;
+                        Ok((p, b))
+                    })
+                    .collect::<anyhow::Result<_>>()
+            })
+            .transpose()?;
+        Ok(aspen_node::library::DraftPatch {
+            name: self.name,
+            title: self.title,
+            description: self.description,
+            state: self.state,
+            files,
+            from: self.from,
+        })
+    }
+}
+
+async fn post_draft(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<DraftBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::save_draft(n, &id, None, b.patch()?)
+    })
+    .await
+}
+
+async fn patch_draft(
+    State(s): S,
+    Path((id, did)): Path<(String, String)>,
+    Json(b): Json<DraftBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::save_draft(n, &id, Some(&did), b.patch()?)
+    })
+    .await
+}
+
+async fn delete_draft(State(s): S, Path((id, did)): Path<(String, String)>) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::delete_draft(n, &id, &did)?;
+        Ok(json!({ "ok": true }))
+    })
+    .await
+}
+
+#[derive(Deserialize, Default)]
+struct PublishBody {
+    /// What changed, and why.
+    #[serde(default)]
+    note: String,
+}
+
+async fn publish_draft(
+    State(s): S,
+    Path((id, did)): Path<(String, String)>,
+    body: Option<Json<PublishBody>>,
+) -> impl IntoResponse {
+    let note = body.map(|b| b.0.note).unwrap_or_default();
+    library_call(&s, move |n| {
+        aspen_node::library::publish(n, &id, &did, &note)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct MarkBody {
+    name: String,
+    version: u32,
+    /// `withdrawn` or `built`.
+    what: String,
+    #[serde(default)]
+    note: String,
+}
+
+async fn mark_standard(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<MarkBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::mark(n, &id, &b.name, b.version, &b.what, &b.note)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct ImportStandardsBody {
+    /// A folder on this node: a standard, or a folder of them.
+    path: String,
+}
+
+async fn import_standards(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<ImportStandardsBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        let r = aspen_node::library::import(n, &id, std::path::Path::new(b.path.trim()))?;
+        Ok(json!({ "folders": r }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct UseBody {
+    library: String,
+    name: String,
+    /// The newest, without one.
+    #[serde(default)]
+    version: Option<u32>,
+}
+
+async fn use_standard(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<UseBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::choose(n, &id, &b.library, &b.name, b.version)
+    })
+    .await
+}
+
+async fn drop_standard(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<UseBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::drop_use(n, &id, &b.library, &b.name)?;
+        Ok(json!({ "ok": true }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct ReviewBody {
+    library: String,
+    name: String,
+    /// `taken`, `later`, or `differs`.
+    word: String,
+    #[serde(default)]
+    note: String,
+    /// With `later`: when to ask again (epoch seconds).
+    #[serde(default)]
+    until: Option<f64>,
+}
+
+async fn review_standard(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<ReviewBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::review(n, &id, &b.library, &b.name, &b.word, &b.note, b.until)
+    })
+    .await
 }
 
 /// GET /api/boards/{id}/work — every item of the project's work ledger,

@@ -86,10 +86,22 @@ impl std::error::Error for Refused {}
 /// the byte order of its path: the file's SHA-256 in hex, two spaces, the
 /// path, a newline.
 pub fn hash(files: &Files) -> String {
+    let l: Vec<(&str, String)> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), hex(&Sha256::digest(b))))
+        .collect();
+    hash_of(l.iter().map(|(p, h)| (*p, h.as_str())))
+}
+
+/// [`hash`] from each file's path and SHA-256 (lowercase hex), so a record
+/// that names its files can be checked without them.
+pub fn hash_of<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let mut l: Vec<(&str, &str)> = files.into_iter().collect();
+    l.sort_unstable();
     let mut h = Sha256::new();
     h.update(HASH_CTX);
-    for (path, bytes) in files {
-        h.update(format!("{}  {path}\n", hex(&Sha256::digest(bytes))));
+    for (path, sha) in l {
+        h.update(format!("{sha}  {path}\n"));
     }
     format!("sha256:{}", hex(&h.finalize()))
 }

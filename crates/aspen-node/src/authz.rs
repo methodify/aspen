@@ -418,6 +418,22 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/boards/{id}/files/raw", PR),
     ("POST", "/boards/{id}/files/upload", FW),
     ("POST", "/boards/{id}/files/restore", FW),
+    // Libraries (library.rs). A list shows what the caller may read; each
+    // write checks again what it needs.
+    ("GET", "/libraries", MR),
+    ("POST", "/libraries", NW),
+    ("GET", "/boards/{id}/standards", PR),
+    ("GET", "/boards/{id}/standards/one", PR),
+    ("GET", "/boards/{id}/standards/file", PR),
+    ("POST", "/boards/{id}/standards/drafts", MW),
+    ("POST", "/boards/{id}/standards/drafts/{did}", MW),
+    ("DELETE", "/boards/{id}/standards/drafts/{did}", MW),
+    ("POST", "/boards/{id}/standards/drafts/{did}/publish", PA),
+    ("POST", "/boards/{id}/standards/mark", PA),
+    ("POST", "/boards/{id}/standards/import", NW),
+    ("POST", "/boards/{id}/standards/use", PA),
+    ("DELETE", "/boards/{id}/standards/use", PA),
+    ("POST", "/boards/{id}/standards/review", WW),
     ("GET", "/boards/{id}/links", PR),
     ("POST", "/boards/{id}/links", TRUST),
     ("DELETE", "/boards/{id}/links/{link}", PA),
@@ -1108,6 +1124,11 @@ impl MergeGate {
             })
     }
 
+    /// The peer's certificate names this person.
+    pub fn is_person(&self, id: &str) -> bool {
+        self.caller.person.as_ref().is_some_and(|p| p.id == id)
+    }
+
     /// Whether a stamp isn't too far ahead of this node's clock.
     pub fn fresh(&self, stamp: f64) -> bool {
         stamp <= self.now_f + MAX_AHEAD
@@ -1592,6 +1613,8 @@ fn describe(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn caller(owner: bool, console: Option<&str>, local: bool) -> Caller {
@@ -2075,6 +2098,88 @@ mod tests {
             ..home.clone()
         };
         assert!(!go(PR, &other, "p1"));
+    }
+
+    #[test]
+    fn a_librarys_rows_are_judged_by_the_senders_role() {
+        use crate::library::{may_have, may_write, Row};
+        let by = |p: &str| json!({ "person": p, "name": p, "node": "n" });
+        let draft = |author: &str| -> Row {
+            serde_json::from_value(json!({
+                "kind": "draft", "library": "eng", "id": "d1", "name": "a", "state": "draft",
+                "at": 1.0, "edited": 1.0, "by": by(author), "edited_by": by(author),
+            }))
+            .unwrap()
+        };
+        let version: Row = serde_json::from_value(json!({
+            "kind": "version", "library": "eng", "name": "a", "version": 1, "hash": "x",
+            "title": "A", "description": "d", "files": [], "at": 1.0, "by": by("sam"),
+        }))
+        .unwrap();
+        let a_use = |project: &str, word: Option<&str>, version: u32| -> Row {
+            serde_json::from_value(json!({
+                "kind": "use", "project": project, "library": "eng", "library_name": "Eng",
+                "name": "a", "version": version, "hash": "x", "title": "A", "description": "d",
+                "files": [], "at": 1.0, "by": by("sam"), "edited": 2.0, "edited_by": by("ana"),
+                "reviewed": word.map(|w| json!({ "version": 2, "word": w, "at": 2.0, "by": by("ana") })),
+            }))
+            .unwrap()
+        };
+        let lists = vec![
+            list(
+                "eng",
+                &[("sam", "owner"), ("ana", "builder"), ("bo", "observer")],
+                u64::MAX,
+            ),
+            list("app", &[("ana", "builder"), ("sam", "observer")], u64::MAX),
+        ];
+        let gate = |p: &str| MergeGate {
+            caller: person(p, false, false),
+            service: false,
+            policy: "roles".into(),
+            peer: "n".into(),
+            roles: lists.clone(),
+            now: 10,
+            now_f: 10.0,
+        };
+        let (sam, ana, bo) = (gate("sam"), gate("ana"), gate("bo"));
+        // Only who publishes there publishes.
+        assert!(may_write(&sam, None, &version));
+        assert!(!may_write(&ana, None, &version) && !may_write(&bo, None, &version));
+        // A builder offers a draft of their own, and changes no one else's.
+        assert!(may_write(&ana, None, &draft("ana")));
+        assert!(!may_write(&ana, None, &draft("sam")));
+        assert!(!may_write(&ana, Some(&draft("sam")), &draft("ana")));
+        assert!(may_write(&sam, Some(&draft("ana")), &draft("ana")));
+        assert!(!may_write(&bo, None, &draft("bo")));
+        // A draft goes to who publishes and to its author. A version goes to all.
+        assert!(may_have(&sam, &draft("ana")) && may_have(&ana, &draft("ana")));
+        assert!(!may_have(&bo, &draft("ana")) && !may_have(&ana, &draft("sam")));
+        assert!(may_have(&bo, &version));
+        // What a project uses is its owner's to choose. A builder may say
+        // `later` or `differs`, which brings nothing new.
+        let cur = a_use("app", None, 1);
+        assert!(!may_write(&ana, None, &cur));
+        assert!(may_write(
+            &ana,
+            Some(&cur),
+            &a_use("app", Some("differs"), 1)
+        ));
+        assert!(!may_write(
+            &ana,
+            Some(&cur),
+            &a_use("app", Some("taken"), 2)
+        ));
+        assert!(!may_write(
+            &ana,
+            Some(&cur),
+            &a_use("app", Some("later"), 2)
+        ));
+        assert!(!may_write(
+            &sam,
+            Some(&cur),
+            &a_use("app", Some("later"), 1)
+        ));
     }
 
     #[test]

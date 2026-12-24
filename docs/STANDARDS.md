@@ -4,8 +4,9 @@ A standard is a technical pattern that a new project starts from: the
 approach, the reason for it, and the real files to start with. This page says
 how one is written down, so that you can read or make one without Aspen.
 
-Aspen reads the format with `aspen_wire::standard`. Libraries, publishing, and
-starting a project from a library aren't built yet.
+Aspen reads the format with `aspen_wire::standard`. To learn how a node keeps
+standards, publishes them, and records which project uses which, see
+[LIBRARIES.md](LIBRARIES.md).
 
 ## A standard is a folder
 

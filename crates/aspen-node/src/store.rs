@@ -1025,6 +1025,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS project_work(
            id TEXT PRIMARY KEY, project TEXT NOT NULL, item TEXT NOT NULL);
          CREATE INDEX IF NOT EXISTS project_work_by_project ON project_work(project);
+         CREATE TABLE IF NOT EXISTS project_standards(
+           project TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL,
+           PRIMARY KEY(project, id));
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);
@@ -3045,6 +3048,11 @@ impl BusStore {
             self.file_entries(Some(id))?
                 .into_iter()
                 .map(|e| e.sha)
+                .chain(
+                    self.standard_rows(Some(id))?
+                        .iter()
+                        .flat_map(|r| r.files().iter().map(|f| f.sha.clone())),
+                )
                 .filter(|s| !s.is_empty())
                 .collect()
         } else {
@@ -3059,6 +3067,10 @@ impl BusStore {
         if mode == "delete" {
             conn.execute("DELETE FROM boards WHERE id = ?1", params![id])?;
             conn.execute("DELETE FROM project_work WHERE project = ?1", params![id])?;
+            conn.execute(
+                "DELETE FROM project_standards WHERE project = ?1",
+                params![id],
+            )?;
             conn.execute("DELETE FROM project_files WHERE project = ?1", params![id])?;
             conn.execute("DELETE FROM project_disk WHERE project = ?1", params![id])?;
             conn.execute("DELETE FROM desks WHERE project = ?1", params![id])?;
@@ -3538,6 +3550,46 @@ impl BusStore {
         Ok(())
     }
 
+    // -------------------------------------------------------------- libraries
+
+    /// Rows of libraries and of the projects that use them (library.rs):
+    /// one project's, or every project's.
+    pub fn standard_rows(&self, project: Option<&str>) -> Result<Vec<crate::library::Row>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT row FROM project_standards WHERE (?1 IS NULL OR project = ?1) ORDER BY project, id",
+        )?;
+        let rows = stmt
+            .query_map(params![project], |r| r.get::<_, String>(0))?
+            .filter_map(|r| r.ok())
+            .filter_map(|t| serde_json::from_str(&t).ok())
+            .collect();
+        Ok(rows)
+    }
+
+    pub fn standard_row(&self, project: &str, id: &str) -> Result<Option<crate::library::Row>> {
+        let conn = self.conn.lock().unwrap();
+        let t: Option<String> = conn
+            .query_row(
+                "SELECT row FROM project_standards WHERE project = ?1 AND id = ?2",
+                params![project, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(t.and_then(|t| serde_json::from_str(&t).ok()))
+    }
+
+    pub fn put_standard_row(&self, r: &crate::library::Row) -> Result<()> {
+        self.hlc_observe(r.stamp());
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO project_standards(project, id, row) VALUES(?1, ?2, ?3)
+             ON CONFLICT(project, id) DO UPDATE SET row = ?3",
+            params![r.project(), r.id(), serde_json::to_string(r)?],
+        )?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ work ledger
 
     /// Work items (PROPOSALS-2026-12-G §G1): one project's, or every
@@ -3624,8 +3676,8 @@ impl BusStore {
         format!("{acc:016x}")
     }
 
-    /// A digest of each project's three parts: its record (the board),
-    /// its work items, and its file entries (Proposal J §4.3). A part this
+    /// A digest of each project's parts: its record (the board), its work
+    /// items, its file entries (Proposal J §4.3), and its standards. A part this
     /// node holds nothing of is empty. Every project any part names is
     /// listed.
     pub fn project_digests(&self) -> std::collections::BTreeMap<String, ProjectDigest> {
@@ -3681,6 +3733,15 @@ impl BusStore {
                     e.files = d;
                 }
             }
+        }
+        let mut rows: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+        for r in self.standard_rows(None).unwrap_or_default() {
+            let text = serde_json::to_string(&r).unwrap_or_default();
+            rows.entry(r.project().to_owned()).or_default().push(text);
+        }
+        for (project, texts) in rows {
+            let refs: Vec<&[u8]> = texts.iter().map(|t| t.as_bytes()).collect();
+            out.entry(project).or_default().standards = fnv_hex(&refs);
         }
         out
     }
@@ -5806,18 +5867,27 @@ pub struct ProjectDigest {
     pub work: String,
     #[serde(default)]
     pub files: String,
+    /// Its standards (library.rs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub standards: String,
 }
 
 impl ProjectDigest {
-    /// The three parts in one, for the roster's project map.
+    /// The parts in one, for the roster's project map. Standards count only
+    /// where there are some, so a node from before libraries still agrees
+    /// about every other project.
     pub fn combined(&self) -> String {
-        fnv_hex(&[
+        let mut l: Vec<&[u8]> = vec![
             self.record.as_bytes(),
             b"|",
             self.work.as_bytes(),
             b"|",
             self.files.as_bytes(),
-        ])
+        ];
+        if !self.standards.is_empty() {
+            l.extend([b"|".as_slice(), self.standards.as_bytes()]);
+        }
+        fnv_hex(&l)
     }
 }
 

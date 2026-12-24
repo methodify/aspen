@@ -383,6 +383,7 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     pinned returns its pin). `DELETE /api/boards/{id}/pins/{pid}` unpins. Boards carry `pins`, a set
     merged by id like `decisions` (an unpin is `removed` with a later `edited`); a project save
     drops `pins`.
+  - Libraries of standards: `GET`, `POST /api/libraries`, and `/api/boards/{id}/standards…` (LIBRARIES.md).
   - Work (v0.67, PROPOSALS-2026-12-G §G1): `GET /api/boards/{id}/work` — `{items: [WorkItem]}`,
     each with `ready` and, when in progress with its assignee stopped, `nobody_on_it`.
     `POST /api/boards/{id}/work {title, body?, kind?, priority?, assignee?, blocks?}` adds one;
