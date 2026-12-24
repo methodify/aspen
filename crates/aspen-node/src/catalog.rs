@@ -105,6 +105,8 @@ pub fn take_in(inner: &Arc<NodeInner>, org: &str, docs: &[Signed]) {
     }
     if n > 0 {
         tracing::info!(mesh = %org, n, "took newer catalogs of the organization's libraries");
+        // An item about a version can come before the catalog that lists it.
+        crate::federation::look_again();
     }
 }
 
@@ -160,6 +162,14 @@ impl Catalogs {
     /// Whether this node holds a catalog of library `lib` in `mesh`.
     pub fn holds(&self, mesh: &str, lib: &str) -> bool {
         self.held.contains_key(&(mesh.to_owned(), lib.to_owned()))
+    }
+
+    /// Whether the catalog lists a version, by its number alone: for a node
+    /// that holds the catalog and not the library. `None`: no catalog of
+    /// it here, or no such version in it.
+    pub fn stands(&self, mesh: &str, lib: &str, name: &str, version: u32) -> Option<bool> {
+        let c = self.held.get(&(mesh.to_owned(), lib.to_owned()))?;
+        c.listed(name, version).map(|l| !l.withdrawn)
     }
 
     /// Whether a version may be used: listed, or not checked.

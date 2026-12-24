@@ -392,7 +392,7 @@ fn answer_id(library: &str, name: &str) -> String {
 fn source_id(project: &str) -> String {
     format!("s/{project}")
 }
-fn hash_of(files: &[FileRef]) -> String {
+pub(crate) fn hash_of(files: &[FileRef]) -> String {
     standard::hash_of(files.iter().map(|f| (f.path.as_str(), f.sha.as_str())))
 }
 
@@ -870,9 +870,13 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
 
 /// Whether the project still has to decide about version `n`.
 pub fn to_review(u: &Use, n: &Version, now: f64) -> bool {
+    undecided(u, n.version, now)
+}
+
+pub(crate) fn undecided(u: &Use, version: u32, now: f64) -> bool {
     match &u.reviewed {
-        Some(r) if r.version >= n.version => r.word == "later" && r.until.is_some_and(|t| t <= now),
-        _ => n.version > u.version,
+        Some(r) if r.version >= version => r.word == "later" && r.until.is_some_and(|t| t <= now),
+        _ => version > u.version,
     }
 }
 
@@ -1722,16 +1726,29 @@ pub fn review(
         bail!("say one of {}", WORDS.join(", "));
     }
     let mut u = used(inner, project, lib, name)?;
-    let Some(n) = newest_for_use(inner, lib, name).filter(|n| n.version > u.version) else {
+    let newer = newest_for_use(inner, lib, name).map(|n| n.version);
+    // A node without the library knows of the version by its item, which
+    // the organization's project home made.
+    let Some(n) = newer
+        .or_else(|| crate::standards::asked(inner, project, lib, name))
+        .filter(|n| *n > u.version)
+    else {
         bail!("there is no newer version of {name} to review");
     };
     if word == "taken" {
-        return choose_because(inner, project, lib, name, Some(n.version), note);
+        if newer.is_none() {
+            bail!(
+                "{} doesn't have the library \u{201c}{}\u{201d}, so it can't take version {n} of {name}. Someone who can read the library can take it",
+                inner.node_name(),
+                u.library_name
+            );
+        }
+        return choose_because(inner, project, lib, name, Some(n), note);
     }
     may(inner, project, Cap::WorkWrite)?;
     let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
     u.reviewed = Some(Review {
-        version: n.version,
+        version: n,
         word: word.to_owned(),
         at: now,
         by: me.clone(),

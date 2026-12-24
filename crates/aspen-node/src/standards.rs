@@ -12,6 +12,10 @@
 //!   standard. Every node that holds both the project and the library makes
 //!   the same item, with the same id and the same stamps, so they merge
 //!   into one. It closes with an answer, never with a plain close.
+//! - An organization's project home makes it too, so that it's there while
+//!   every member's machine is off (w-b917). The home speaks for no one: it
+//!   makes the item for a version in the signed catalog, and leaves every
+//!   change to the members' nodes. They take nothing else that it wrote.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -307,7 +311,45 @@ pub fn about(w: &WorkItem) -> Option<About> {
     serde_json::from_value(w.metadata.get("standard")?.clone()).ok()
 }
 
-fn item_id(project: &str, lib: &str, name: &str, version: u32) -> String {
+/// The latest version that an open item here asks about, by a catalog that
+/// lists it. For a node without the library.
+pub fn asked(inner: &NodeInner, project: &str, lib: &str, name: &str) -> Option<u32> {
+    let (catalogs, mesh) = (
+        Catalogs::load(inner),
+        crate::catalog::mesh_of(inner, project),
+    );
+    inner
+        .store
+        .work_items(Some(project))
+        .ok()?
+        .iter()
+        .filter(|w| !w.deleted && w.status != "done")
+        .filter_map(about)
+        .filter(|a| a.library == lib && a.name == name)
+        .filter(|a| catalogs.stands(&mesh, lib, name, a.version) == Some(true))
+        .map(|a| a.version)
+        .max()
+}
+
+/// Whether `w`, which a project home wrote itself, is what a home may
+/// write: an open question about a version that the organization's catalog
+/// lists.
+pub fn a_home_may_write(inner: &NodeInner, w: &WorkItem) -> bool {
+    let Some(a) = about(w) else { return false };
+    w.id == item_id(&w.project, &a.library, &a.name, a.version)
+        && w.status == "open"
+        && w.kind == "task"
+        && !w.deleted
+        && !a.replaced
+        && Catalogs::load(inner).stands(
+            &crate::catalog::mesh_of(inner, &w.project),
+            &a.library,
+            &a.name,
+            a.version,
+        ) == Some(true)
+}
+
+pub(crate) fn item_id(project: &str, lib: &str, name: &str, version: u32) -> String {
     let h = Sha256::digest(format!("standard\n{project}\n{lib}\n{name}\n{version}").as_bytes());
     let hex: String = h.iter().take(5).map(|b| format!("{b:02x}")).collect();
     format!("w-{hex}")
@@ -386,6 +428,11 @@ pub fn tend(inner: &Arc<NodeInner>) {
     let boards = inner.store.boards(false).unwrap_or_default();
     let catalogs = Catalogs::load(inner);
     let now = crate::store::now_epoch();
+    // Someone who answers in the home's console has their own role there.
+    let person = crate::caller::current()
+        .unwrap_or_else(|| crate::caller::local(inner))
+        .person
+        .is_some();
     for u in all {
         let Some(b) = boards.iter().find(|b| b.id == u.project) else {
             continue;
@@ -396,13 +443,12 @@ pub fn tend(inner: &Arc<NodeInner>) {
         {
             continue;
         }
-        if let Err(e) = tend_one(
-            inner,
-            &rows,
-            (&catalogs, &crate::boards::mesh_of(inner, b)),
-            u,
-            now,
-        ) {
+        let mesh = crate::boards::mesh_of(inner, b);
+        let home = !person && crate::holders::me(inner, &mesh).service;
+        if home && !catalogs.holds(&mesh, &u.library) {
+            continue;
+        }
+        if let Err(e) = tend_one(inner, &rows, (&catalogs, &mesh), u, now, home) {
             tracing::warn!(project = %b.id, name = %u.name, error = %e, "the item about a new version wasn't kept");
         }
     }
@@ -414,6 +460,8 @@ fn tend_one(
     (catalogs, mesh): (&Catalogs, &str),
     u: &Use,
     now: f64,
+    // A project home: it makes the item, and changes none.
+    home: bool,
 ) -> Result<()> {
     let version = |k: u32| {
         rows.iter().find_map(|r| match r {
@@ -445,12 +493,27 @@ fn tend_one(
         .filter_map(|w| about(&w).map(|a| (w, a)))
         .filter(|(_, a)| a.library == u.library && a.name == u.name)
         .collect();
-    for (w, a) in &mine {
+    let stands = |k: u32| catalogs.stands(mesh, &u.library, &u.name, k);
+    // The version to decide about. Without the library here, the latest
+    // that an item asks about and the catalog still lists.
+    let library_here = rows
+        .iter()
+        .any(|r| matches!(r, Row::Version(v) if v.library == u.library && v.name == u.name));
+    let top = match n {
+        None if !library_here => mine
+            .iter()
+            .filter(|(w, a)| !w.deleted && stands(a.version) == Some(true))
+            .map(|(_, a)| a.version)
+            .max()
+            .filter(|k| *k > u.version),
+        n => n.map(|n| n.version),
+    };
+    for (w, a) in mine.iter().filter(|_| !home) {
         if w.deleted {
             continue;
         }
         let k = a.version;
-        let latest = !u.removed && n.is_some_and(|n| n.version == k);
+        let latest = !u.removed && top == Some(k);
         if w.status == "done" {
             // The version that replaced it was withdrawn. A date it was put
             // off to still counts.
@@ -460,7 +523,7 @@ fn tend_one(
                 .filter(|r| r.version == k && r.word == "later")
                 .and_then(|r| r.until)
                 .filter(|t| *t > now);
-            let asks = n.is_some_and(|n| library::to_review(u, n, now)) || until.is_some();
+            let asks = top.is_some_and(|n| library::undecided(u, n, now)) || until.is_some();
             if latest && a.replaced && asks {
                 set(inner, w, a, "open", None, until, false)?;
             }
@@ -476,13 +539,24 @@ fn tend_one(
             Some(said("Differs", &r.note))
         } else if let Some(r) = review.filter(|r| r.word == "later" && r.until.is_none()) {
             Some(said("Later", &r.note))
-        } else if let Some(n) = n.filter(|n| n.version > k) {
+        } else if let Some(r) = u
+            .reviewed
+            .as_ref()
+            .filter(|r| r.version > k && !library::undecided(u, k, now) && r.until.is_none())
+        {
+            // The answer about a later version was on its way when this
+            // item was made.
+            Some(said(
+                &format!("Answered with version {}", r.version),
+                &r.note,
+            ))
+        } else if let Some(n) = top.filter(|n| *n > k) {
             set(
                 inner,
                 w,
                 a,
                 "done",
-                Some(format!("Version {} came after it.", n.version)),
+                Some(format!("Version {n} came after it.")),
                 None,
                 true,
             )?;
@@ -490,7 +564,8 @@ fn tend_one(
         } else if version(k).is_some_and(|v| {
             v.withdrawn.is_some()
                 || catalogs.says(mesh, &v.library, &v.name, k, &v.hash) == Some(Says::Withdrawn)
-        }) {
+        }) || (!library_here && stands(k) == Some(false))
+        {
             Some(format!("Version {k} was withdrawn."))
         } else {
             None

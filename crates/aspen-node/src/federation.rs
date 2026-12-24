@@ -6096,6 +6096,17 @@ fn merge_work(
     if !ok {
         return None;
     }
+    // A project's home passes on what its members wrote. What it wrote
+    // itself speaks for no one, and is one thing only (w-b917).
+    let homes_own = |b: &crate::caller::By| {
+        b.node == gate.peer && b.person == format!("owner@{}", gate.peer) && b.console.is_none()
+    };
+    if gate.home_of(&w.project)
+        && w.edited_by.as_ref().is_some_and(homes_own)
+        && !crate::standards::a_home_may_write(inner, w)
+    {
+        return None;
+    }
     let changed = crate::work::merge_incoming(inner, w);
     if changed {
         if let Ok(Some(after)) = inner.store.work_item(&w.id) {
@@ -6111,6 +6122,18 @@ fn merge_work(
         }
     }
     Some(changed)
+}
+
+/// (peer, project) → (the peer's digest, ours) after the last pull.
+type Settled = Mutex<HashMap<(String, String), (String, String)>>;
+static SETTLED: std::sync::OnceLock<Settled> = std::sync::OnceLock::new();
+
+/// Look again at what peers offered: what this node judges it by changed,
+/// such as a catalog that came after the item about its version.
+pub(crate) fn look_again() {
+    if let Some(s) = SETTLED.get() {
+        s.lock().unwrap().clear();
+    }
 }
 
 /// Pull, from a peer that sends a project map (`sync: 2`), each project
@@ -6151,9 +6174,6 @@ async fn sync_projects_from(
     // A pull that left the two copies different (a write the peer won't
     // take is held here, Part 2 §5.3) isn't repeated until either side's
     // digest moves.
-    /// (peer, project) → (the peer's digest, ours) after the last pull.
-    type Settled = Mutex<HashMap<(String, String), (String, String)>>;
-    static SETTLED: std::sync::OnceLock<Settled> = std::sync::OnceLock::new();
     let settled = SETTLED.get_or_init(Default::default);
     let want: Vec<(String, String, crate::store::ProjectDigest)> = theirs
         .into_iter()
@@ -7582,6 +7602,153 @@ mod capability_tests {
         ];
         let st = MeshState::new(me, bare_mesh("contoso", root.root_public.clone(), peers));
         (st, iss)
+    }
+
+    /// Bo is on a project of an organization's, and can't read the library
+    /// that one of its patterns comes from. The project's home can.
+    #[tokio::test]
+    async fn a_home_writes_the_question_about_a_listed_version_and_nothing_else() {
+        use aspen_wire::catalog::{Catalog, Entry, Listed};
+        use aspen_wire::identity::{Issuer, IssuerStatement, MeshRoot, Person, RoleList};
+        let root = MeshRoot::create("contoso");
+        let key = NodeIdentity::create("issuer");
+        let now = crate::store::now_epoch() as u64;
+        let uses = ["cert", "roles", "catalog"];
+        let st = IssuerStatement::ed25519(&key.ed_public, &uses, now - 60, now + 86400).unwrap();
+        let vouched = root.vouch(&st).unwrap();
+        let iss = Issuer::new(&key.ed_secret, &st.id, "contoso", &root.root_public)
+            .unwrap()
+            .with_statement(vouched.clone());
+        let (mut me, home) = (NodeIdentity::create("bo"), NodeIdentity::create("home1"));
+        let bo = Person {
+            id: "bo".into(),
+            name: "Bo".into(),
+        };
+        me.install_cert(
+            iss.certify_v2(&me.join_request(), "node", Some(bo), None, 3600)
+                .unwrap(),
+        )
+        .unwrap();
+        let cert = iss
+            .certify_v2(&home.join_request(), "service", None, None, 3600)
+            .unwrap();
+        let list: RoleList = serde_json::from_value(json!({
+            "v": 1, "org": "contoso", "project": "app", "serial": 1, "issued_at": now, "not_after": now + 9999,
+            "roles": aspen_wire::identity::starting_roles(),
+            "members": [{ "person": "bo", "name": "Bo", "role": "owner" }],
+            "service": [{ "name": "home1", "service": "project-home" }],
+        }))
+        .unwrap();
+        let mut cfg = bare_mesh(
+            "contoso",
+            root.root_public.clone(),
+            vec![crate::mesh::PeerConfig { cert, url: None }],
+        );
+        cfg.policy = Some("roles".into());
+        cfg.issuers = vec![vouched];
+        cfg.controller = serde_json::from_value(
+            json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
+        )
+        .unwrap();
+        cfg.roles
+            .insert("app".into(), iss.sign_roles(&list).unwrap());
+
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        *n.mesh.write().unwrap() = Some(Arc::new(MeshState::new(me, cfg)));
+        crate::boards::patch_and_notify(
+            n,
+            &json!({ "id": "app", "name": "App", "mesh": "contoso", "settings": { "work": true } }),
+        )
+        .unwrap();
+        let by = json!({ "person": "bo", "name": "Bo", "node": "bo" });
+        n.store
+            .put_standard_row(
+                &serde_json::from_value(json!({
+                    "kind": "use", "project": "app", "library": "eng", "library_name": "Eng", "name": "a",
+                    "version": 1, "hash": crate::library::hash_of(&[]), "title": "A", "description": "d", "files": [],
+                    "at": 1.0, "by": by, "edited": 1.0, "edited_by": by,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let catalog = |serial: u64, versions: &[(u32, bool)]| {
+            let c = Catalog {
+                v: 1,
+                org: "contoso".into(),
+                collection: "eng".into(),
+                serial,
+                issued_at: 1,
+                standards: vec![Entry {
+                    name: "a".into(),
+                    versions: versions
+                        .iter()
+                        .map(|(v, w)| Listed {
+                            version: *v,
+                            hash: format!("h{v}"),
+                            withdrawn: *w,
+                        })
+                        .collect(),
+                }],
+            };
+            crate::catalog::take_in(n, "contoso", &[iss.sign_catalog(&c).unwrap()]);
+        };
+        let item = |v: u32, more: Value| -> crate::work::WorkItem {
+            let mut w = json!({
+                "id": crate::standards::item_id("app", "eng", "a", v), "project": "app",
+                "title": format!("Version {v}"), "by": "aspen", "at": 10.0, "edited": 10.0,
+                "metadata": { "standard": { "library": "eng", "name": "a", "version": v } },
+                "edited_by": { "person": "owner@home1", "name": "operator", "node": "home1" },
+            });
+            for (k, x) in more.as_object().unwrap() {
+                w[k] = x.clone();
+            }
+            serde_json::from_value(w).unwrap()
+        };
+        let gate = crate::authz::MergeGate::for_peer(n, "home1");
+        let take = |w: &crate::work::WorkItem| merge_work(n, &gate, w);
+        let held = |v: u32| {
+            let id = crate::standards::item_id("app", "eng", "a", v);
+            n.store.work_item(&id).unwrap().unwrap()
+        };
+
+        // Not before the catalog lists the version.
+        assert_eq!(take(&item(2, json!({}))), None);
+        catalog(1, &[(1, false), (2, false), (3, false)]);
+        for bad in [
+            json!({ "metadata": null }),
+            json!({ "id": "w-1" }),
+            json!({ "status": "done" }),
+            json!({ "deleted": true }),
+        ] {
+            assert_eq!(take(&item(2, bad.clone())), None, "{bad}");
+        }
+        assert_eq!(take(&item(4, json!({}))), None);
+        assert_eq!(take(&item(2, json!({}))), Some(true));
+        // What a member wrote still comes through the home.
+        let ana = json!({ "id": "w-2", "metadata": null, "edited_by": { "person": "ana", "name": "Ana", "node": "mac" } });
+        assert_eq!(take(&item(2, ana)), Some(true));
+
+        // The third version replaces the question, also without the library.
+        assert_eq!(take(&item(3, json!({}))), Some(true));
+        crate::standards::tend(n);
+        assert_eq!(held(2).reason.as_deref(), Some("Version 3 came after it."));
+        // Withdrawn: the second is the question again.
+        catalog(2, &[(1, false), (2, false), (3, true)]);
+        crate::standards::tend(n);
+        assert_eq!(
+            (held(3).status.as_str(), held(2).status.as_str()),
+            ("done", "open")
+        );
+        // Bo can't take what this node can't read, and can say no.
+        let review = |w| crate::library::review(n, "app", "eng", "a", w, "", None);
+        assert!(review("taken")
+            .unwrap_err()
+            .to_string()
+            .contains("doesn't have the library"));
+        assert_eq!(review("differs").unwrap().reviewed.unwrap().version, 2);
+        assert_eq!(held(2).reason.as_deref(), Some("Differs."));
     }
 
     fn bare_mesh(

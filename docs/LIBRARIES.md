@@ -251,7 +251,15 @@ again.
 
 **Every node that holds both the project and the library makes the item,** with the same
 id, so the project gets one. A project whose members can't read the library isn't told,
-because none of their nodes knows of the version.
+because none of their nodes knows of the version. In an organization, its project home tells
+them.
+
+**An organization's project home makes the item too,** so it's there while every member's machine
+is off. The home speaks for no one, so it only asks: it makes the item for a version that the
+library's catalog lists, and the members' nodes close it, put it off, or open it again. They take
+nothing else that the home wrote itself, and they check the version against their own copy of the
+catalog. When nobody on the project can read the library, you can answer `later` or `differs`.
+`taken` needs someone who can read it.
 
 The names of the changed files and the publisher's notes are in the item, so everyone on
 the project can read them. The changed lines are only for those who can read the library.
