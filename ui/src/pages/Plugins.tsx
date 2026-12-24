@@ -981,7 +981,7 @@ function TemplatesSection({
             )}
             <span className="spacer" />
             {isProjectTemplate(t) ? (
-              <button className="btn primary sm" onClick={() => nav("/projects")} title="start the team from New project, on the Projects page">start…</button>
+              <button className="btn primary sm" onClick={() => nav("/projects?new=more")} title="start the team: other ways to make a project, on the Projects page">start…</button>
             ) : (
               <>
                 <button className="btn primary sm" onClick={() => nav(`/?new=${encodeURIComponent(t.id)}`)} title="open the New agent dialog with this template filled in">start…</button>

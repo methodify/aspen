@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, isProjectTemplate } from "./api";
+import { openNewProject } from "./newProject";
 import { openNewSession } from "./sessionStart";
 import type { Channel, Repo, Template } from "./api";
 import { useAppData } from "./App";
@@ -394,6 +395,32 @@ export default function Palette() {
           },
         });
       }
+    }
+
+    for (const [label, sub, run] of [
+      ["new project", "a place for work, with its first agent", openNewProject],
+      ["new agent", "in a project you have", () => openNewSession()],
+    ] as const) {
+      const s = score(t, label);
+      if (s < 0) continue;
+      ranked.push({
+        s,
+        order: order++,
+        item: {
+          key: `new:${label}`,
+          section: "Start",
+          node: (
+            <>
+              <span>{label}</span>
+              <span className="pal-sub">{sub}</span>
+            </>
+          ),
+          run: () => {
+            setOpen(false);
+            run();
+          },
+        },
+      });
     }
 
     for (const tp of templates) {

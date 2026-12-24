@@ -28,6 +28,7 @@ import { useTrustedStart } from "../trust";
 import "./board.css";
 import "./projects.css";
 import { Modal } from "../channels";
+import { openNewProject } from "../newProject";
 import { PageHeader, Segmented } from "../pageHead";
 
 // ------------------------------------------------------------ layout ops
@@ -990,7 +991,7 @@ export default function BoardPage() {
     const tname = `${board.name} team`;
     void api
       .putTemplate(crypto.randomUUID().slice(0, 8), tname, { kind: "project", charter: board.charter ?? undefined, roles } as unknown as TemplateSpec)
-      .then(() => setErr(`saved as the template “${tname}” (${roles.length} role${roles.length === 1 ? "" : "s"}); start it from New project`))
+      .then(() => setErr(`saved as the template “${tname}” (${roles.length} role${roles.length === 1 ? "" : "s"}); start it from New project, under “From a saved team”`))
       .catch((e) => setErr(e instanceof Error ? e.message : "failed to save the template"));
   };
   const exportJson = () => {
@@ -1741,13 +1742,23 @@ export function BoardsPage() {
   const { agents, waiting } = useAppData();
   const [boards, setBoards] = useState<Board[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  // New project is one dialog, opened from the page head; it makes a blank
-  // project, starts one from a template, makes a dynamic one, or imports JSON.
-  const [newOpen, setNewOpen] = useState(false);
-  const [newKind, setNewKind] = useState<"blank" | "template" | "dynamic" | "import">("blank");
+  // New project is one dialog for the whole console (newProject.tsx). This
+  // one has the other ways: a saved team, a dynamic project, or JSON. That
+  // dialog links here with `?new=more`.
+  const [params, setParams] = useSearchParams();
+  const newOpen = params.get("new") === "more";
+  const setNewOpen = (on: boolean) =>
+    setParams(
+      (cur) => {
+        const p = new URLSearchParams(cur);
+        if (on) p.set("new", "more");
+        else p.delete("new");
+        return p;
+      },
+      { replace: true },
+    );
+  const [newKind, setNewKind] = useState<"template" | "dynamic" | "import">("dynamic");
   const [newErr, setNewErr] = useState<string | null>(null);
-  const [preset, setPreset] = useState("1|2");
-  const [name, setName] = useState("");
   const [dyn, setDyn] = useState<DynamicQuery>({ state: "live", style: "grid" });
   const [dynName, setDynName] = useState("");
   // Start a team from a project template (PROPOSALS-2026-11-A §5).
@@ -1768,7 +1779,11 @@ export function BoardsPage() {
   useEffect(() => {
     api
       .templates()
-      .then((ts) => setPtemplates(ts.filter((t) => !t.deleted && isProjectTemplate(t))))
+      .then((ts) => {
+        const teams = ts.filter((t) => !t.deleted && isProjectTemplate(t));
+        setPtemplates(teams);
+        if (teams.length) setNewKind("template");
+      })
       .catch(() => setPtemplates([]));
   }, []);
   async function fromTemplate() {
@@ -1854,11 +1869,6 @@ export function BoardsPage() {
   const nActive = boards.filter((b) => projectStatus(b) === "active").length;
   const nPaused = boards.filter((b) => projectStatus(b) === "paused").length;
   const nArchived = boards.filter((b) => projectStatus(b) === "archived").length;
-  const openNew = () => {
-    setNewErr(null);
-    setNewOpen(true);
-  };
-
   return (
     <>
       <PageHeader
@@ -1877,7 +1887,7 @@ export function BoardsPage() {
                 Removed projects ({removedCount})
               </Link>
             )}
-            <button className="btn primary" onClick={openNew}>
+            <button className="btn primary" onClick={openNewProject}>
               <Icon name="plus" size={15} />
               New project
             </button>
@@ -1986,7 +1996,7 @@ export function BoardsPage() {
         })()}
       </div>
       {newOpen && (
-        <Modal title="New project" onClose={() => setNewOpen(false)}>
+        <Modal title="Other ways to make a project" onClose={() => setNewOpen(false)}>
           <div className="np-dialog">
             <Segmented
               label="Kind of project"
@@ -1996,35 +2006,12 @@ export function BoardsPage() {
                 setNewKind(k);
               }}
               items={[
-                { id: "blank" as const, label: "Blank" },
                 ...(ptemplates.length > 0 ? [{ id: "template" as const, label: "From a template" }] : []),
                 { id: "dynamic" as const, label: "Dynamic" },
                 { id: "import" as const, label: "Import JSON" },
               ]}
             />
             <ErrorBar error={newErr} />
-            {newKind === "blank" && (
-              <form
-                className="np-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void create(PRESETS.find((p) => p.key === preset)!.make(), name.trim() || preset);
-                }}
-              >
-                <label className="np-field">
-                  <span className="label">Name</span>
-                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, billing rewrite" autoFocus />
-                </label>
-                <div className="np-field">
-                  <span className="label">Desk layout</span>
-                  <Segmented label="Desk layout" value={preset} onChange={setPreset} items={PRESETS.map((p) => ({ id: p.key, label: <span className="mono">{p.label}</span> }))} />
-                </div>
-                <div className="np-actions">
-                  <button type="button" className="btn ghost" onClick={() => setNewOpen(false)}>Cancel</button>
-                  <button type="submit" className="btn primary">Create project</button>
-                </div>
-              </form>
-            )}
             {newKind === "template" && (
               <form
                 className="np-form"

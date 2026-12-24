@@ -28,6 +28,7 @@ import Preview from "./pages/Preview";
 import Search from "./pages/Search";
 import Palette from "./Palette";
 import { Feedback, openFeedback } from "./feedback";
+import { NewMenu, NewProjectHost, openNewProject } from "./newProject";
 import { NewSessionHost, openNewSession } from "./sessionStart";
 import { setOwnerName, setSelfNode } from "./agentAddr";
 import { NoticesBell, NoticesProvider } from "./notices";
@@ -113,6 +114,10 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
       <div className="menu-head">
         <span>More</span>
       </div>
+      <MenuGroup label="Start">
+        <MenuRow label="New project" hint="a place for work, with its first agent" onClick={() => { onClose(); openNewProject(); }} />
+        <MenuRow label="New agent" hint="in a project you have" onClick={() => { onClose(); openNewSession(); }} />
+      </MenuGroup>
       <MenuGroup label="Pages">
         {NAV.filter((n) => !n.phone).map((n) => (
           <MenuRow key={n.to} label={n.label} hint={n.hint} onClick={() => go(n.to)} />
@@ -374,6 +379,10 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
     );
   };
 
+  // What + offers: its menu, open at the button.
+  const plusRef = useRef<HTMLButtonElement | null>(null);
+  const [newAt, setNewAt] = useState<{ top: number; left: number; right: number } | null>(null);
+
   const stateWord = (a: Agent) => {
     const m = a.live && a.turn_state === "busy" ? a.summary?.watch?.mark : null;
     if (m) return m.kind === "quiet" ? "quiet" : m.kind === "tool" ? "long tool" : "retrying";
@@ -388,9 +397,22 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
         <button type="button" className="ib" onClick={onCollapse} title="Collapse the column ( [ )" aria-label="collapse the working-set column">
           <Icon name="colclose" size={18} />
         </button>
-        <button type="button" className="ib" onClick={() => openNewSession()} title="Start an agent" aria-label="start an agent">
+        <button
+          ref={plusRef}
+          type="button"
+          className="ib bar-menu-btn"
+          onClick={() => {
+            const r = plusRef.current?.getBoundingClientRect();
+            setNewAt((cur) => (cur || !r ? null : { top: r.bottom + 4, left: r.left, right: Math.max(8, window.innerWidth - r.left - 220) }));
+          }}
+          title="New project or agent"
+          aria-label="new project or agent"
+          aria-haspopup="menu"
+          aria-expanded={!!newAt}
+        >
           <Icon name="plus" size={18} />
         </button>
+        <NewMenu open={!!newAt} anchor={newAt} onClose={() => setNewAt(null)} />
       </div>
       <div className="wcol-scroll">
         {pinnedRows.length > 0 && (
@@ -871,6 +893,7 @@ export default function App() {
         <Palette />
         <Feedback />
         <NewSessionHost />
+        <NewProjectHost />
         <Shell>
             <Routes>
               <Route path="/" element={<Now />} />

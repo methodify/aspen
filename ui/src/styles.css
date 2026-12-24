@@ -1107,3 +1107,12 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .side-tools { padding: 0 10px 6px; }
 .side-tools label { display: block; padding: 3px 0; overflow-wrap: anywhere; }
 .side-tools p { margin: 4px 0; }
+
+/* New project (newProject.tsx): the start dialog sits in it without a box of
+   its own. */
+.new-project { grid-template-columns: minmax(0, 1fr); }
+.new-project > *, .new-project .start-dialog > * { min-width: 0; max-width: 100%; }
+.new-project .start-dialog { border: 0; padding: 0; background: none; }
+.new-project .np-actions { flex-wrap: wrap; }
+.new-project .np-more { margin-right: auto; }
+.new-project textarea { width: 100%; resize: vertical; }

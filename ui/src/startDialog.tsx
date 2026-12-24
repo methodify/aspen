@@ -4,7 +4,7 @@
 // permissions. Used everywhere an agent starts: the Mesh view's repo rows,
 // a project's add-a-member picker, and the new-session dialog.
 import { RuntimeOptions } from "./runtimeOptions";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
 import { useAppData } from "./App";
 import { controller } from "./orgConsole";
@@ -47,11 +47,38 @@ export function startFields(c: StartChoice) {
   };
 }
 
+/** A project to make: its name, what it's for (its charter), and its mesh
+ *  when the node is in more than one. */
+export interface ProjectToMake {
+  name: string;
+  charter?: string;
+  mesh?: string;
+}
+
+/** Make the project, an empty desk the first agent lands on. `made` keeps
+ *  its id: when the agent then doesn't start, the next try changes that
+ *  project and doesn't make a second one. */
+export async function saveProject(p: ProjectToMake, made: { current: string | null }): Promise<string> {
+  const name = p.name.trim();
+  if (!name) throw new Error("the project needs a name");
+  const charter = p.charter?.trim() ?? "";
+  if (made.current) {
+    await api.patchBoard(made.current, { name, charter });
+    return made.current;
+  }
+  const id = crypto.randomUUID().slice(0, 8);
+  await api.putBoard({ id, name, layout: { kind: "empty", id: "e1" }, updated_at: Date.now() / 1000, ...(p.mesh ? { mesh: p.mesh } : {}) });
+  made.current = id;
+  if (charter) await api.patchBoard(id, { charter });
+  return id;
+}
+
 export function StartDialog({
   node,
   self,
   repo,
   project: fixedProject,
+  makes,
   initialTemplate,
   initialName,
   onStart,
@@ -64,6 +91,13 @@ export function StartDialog({
   repo: { path: string; handle?: string | null };
   /** Started into this project (the board's picker): no project choice. */
   project?: { id: string; name: string };
+  /** Started as the first agent of a project that starting it makes (the
+   *  New project dialog): no project choice either. */
+  makes?: ProjectToMake & {
+    made: { current: string | null };
+    /** Beside Cancel and Create, at the start of the row. */
+    other?: ReactNode;
+  };
   /** Preselect a template (id or name), when it fits here. */
   initialTemplate?: string;
   initialName?: string;
@@ -111,7 +145,7 @@ export function StartDialog({
         // An agent belongs to one project (PROPOSALS-2026-12-H): start
         // with a guess. The project of another agent in this repo, else a
         // new project named after the repo; none for a home folder.
-        if (fixedProject) return;
+        if (fixedProject || makes) return;
         const sug = suggestHome(open, agents, repo.path, node);
         const named = open.find((b) => b.name.toLowerCase() === repoHandle(repo.path).toLowerCase());
         setProject((cur) => {
@@ -150,6 +184,7 @@ export function StartDialog({
     setArgs(t.spec.extra_args ?? "");
     setSkip(t.spec.permission === "skip");
   };
+  const madeHere = useRef<string | null>(null);
   const [preset, setPreset] = useState(false);
   useEffect(() => {
     if (preset || !initialTemplate || fits.length === 0) return;
@@ -166,19 +201,27 @@ export function StartDialog({
     // A new project, made here first (an empty desk the agent lands on),
     // so it all happens at once.
     let projectId = fixedProject?.id ?? (project && project !== NEW ? project : undefined);
+    if (makes) {
+      try {
+        projectId = await saveProject(makes, makes.made);
+      } catch (e) {
+        return setErr(`the project was not made: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      return start(n, projectId);
+    }
     if (!fixedProject && !project) return setErr("choose a project: an agent belongs to one");
     if (!fixedProject && project === NEW) {
       const pname = newProject.trim();
       if (!pname) return setErr("the new project needs a name");
-      const id = crypto.randomUUID().slice(0, 8);
       try {
-        await api.putBoard({ id, name: pname, layout: { kind: "empty", id: "e1" }, updated_at: Date.now() / 1000, ...(meshes.length > 1 && newMesh ? { mesh: newMesh } : {}) });
-        if (newCharter.trim()) await api.patchBoard(id, { charter: newCharter.trim() });
+        projectId = await saveProject({ name: pname, charter: newCharter, mesh: meshes.length > 1 ? newMesh : undefined }, madeHere);
       } catch (e) {
         return setErr(`the project was not made: ${e instanceof Error ? e.message : String(e)}`);
       }
-      projectId = id;
     }
+    start(n, projectId);
+  };
+  const start = (n: string, projectId?: string) =>
     onStart({
       name: n,
       template: tid || undefined,
@@ -194,7 +237,6 @@ export function StartDialog({
       skip_permissions: skip || undefined,
       worktree: inWorktree ? { branch: branch.trim() || undefined } : undefined,
     });
-  };
   const chosen = fits.find((t) => t.id === tid);
   return (
     <form
@@ -205,7 +247,7 @@ export function StartDialog({
       }}
     >
       <div className="start-row">
-        <input className="mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="agent name" aria-label="agent name" autoFocus spellCheck={false} />
+        <input className="mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="agent name" aria-label="agent name" autoFocus={!makes} spellCheck={false} />
         <select value={tid} onChange={(e) => pick(e.target.value)} aria-label="template" title="templates for this node or any node, and for this repo or any repo">
           <option value="">no template</option>
           {fits.map((t) => (
@@ -217,8 +259,12 @@ export function StartDialog({
             </option>
           ))}
         </select>
-        <button type="submit" className="btn primary sm">start</button>
-        <button type="button" className="btn ghost sm" onClick={onCancel}>cancel</button>
+        {!makes && (
+          <>
+            <button type="submit" className="btn primary sm">start</button>
+            <button type="button" className="btn ghost sm" onClick={onCancel}>cancel</button>
+          </>
+        )}
       </div>
       {chosen && (
         <div className="mono-meta">
@@ -237,8 +283,8 @@ export function StartDialog({
         <span className="mono-meta">sent when the agent starts · {"{{name}} {{node}} {{repo}} {{project}} {{charter}}"} are filled in</span>
       </label>
       <div className="start-row">
-        {fixedProject ? (
-          <span className="mono-meta">joins “{fixedProject.name}”</span>
+        {fixedProject || makes ? (
+          <span className="mono-meta">{makes ? `the first agent of “${makes.name.trim() || "the new project"}”` : `joins “${fixedProject!.name}”`}</span>
         ) : (
         <label className="start-inline">
           <span className="label">project</span>
@@ -254,19 +300,19 @@ export function StartDialog({
           </select>
         </label>
         )}
-        {!fixedProject && controller && (
+        {!fixedProject && !makes && controller && (
           <a className="mono-meta" href={`${controller.api}/projects`} target="_blank" rel="noreferrer" title="An organization's projects are made on its own page">
             {projects.length ? "make a project" : "no project yet: make one"}
           </a>
         )}
-        {!fixedProject && project === NEW && (
+        {!fixedProject && !makes && project === NEW && (
           <input className="new-project-name" value={newProject} onChange={(e) => setNewProject(e.target.value)} placeholder="the new project's name" aria-label="new project name" autoFocus />
         )}
         <button type="button" className="link mono-meta" onClick={() => setMore(!more)}>
           {more ? "less" : "runtime, effort, charter…"}
         </button>
       </div>
-      {!fixedProject && project === NEW && meshes.length > 1 && (
+      {!fixedProject && !makes && project === NEW && meshes.length > 1 && (
         <label className="start-field">
           <span className="label">the mesh it belongs to</span>
           <select value={newMesh} onChange={(e) => setNewMesh(e.target.value)} aria-label="the new project's mesh">
@@ -279,7 +325,7 @@ export function StartDialog({
           <span className="mono-meta">its work, files, and roles go only to this mesh's nodes; you can't change it later</span>
         </label>
       )}
-      {!fixedProject && project === NEW && (
+      {!fixedProject && !makes && project === NEW && (
         <label className="start-field">
           <span className="label">the project's charter (optional)</span>
           <textarea rows={2} value={newCharter} onChange={(e) => setNewCharter(e.target.value)} placeholder="what the project is for; every agent in it reads this, this agent first" />
@@ -351,6 +397,13 @@ export function StartDialog({
         in {repo.handle ? `#${repo.handle}` : repo.path} on {node}
       </div>
       {err && <div className="error-text mono-meta">{err}</div>}
+      {makes && (
+        <div className="np-actions">
+          {makes.other}
+          <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
+          <button type="submit" className="btn primary">Create project</button>
+        </div>
+      )}
     </form>
   );
 }
