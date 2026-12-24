@@ -24,7 +24,8 @@ export function servedBy(): OrgPlace[] {
   return controller ? [{ mesh: controller.org, name: controller.name || controller.org, url: controller.api }] : [];
 }
 
-const page = (o: OrgPlace) => `${o.url.replace(/\/+$/, "")}/projects`;
+/** The page, with Library chosen in its form for a library. */
+export const orgPage = (o: OrgPlace, what: "project" | "library") => `${o.url.replace(/\/+$/, "")}/projects${what === "library" ? "?new=library" : ""}`;
 
 /** In place of the form, when only an organization can make it. */
 export function OrgMakes({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "library" }) {
@@ -35,7 +36,7 @@ export function OrgMakes({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "
       </p>
       <div className="np-actions">
         {orgs.map((o) => (
-          <a key={o.mesh} className="btn primary" href={page(o)} target="_blank" rel="noreferrer">
+          <a key={o.mesh} className="btn primary" href={orgPage(o, what)} target="_blank" rel="noreferrer">
             {orgs.length === 1 ? "Open the projects page" : `Open ${o.name}'s projects page`}
           </a>
         ))}
@@ -53,7 +54,7 @@ export function OrgHint({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "l
       {orgs.map((o, i) => (
         <span key={o.mesh}>
           {i > 0 && " or "}
-          <a href={page(o)} target="_blank" rel="noreferrer">
+          <a href={orgPage(o, what)} target="_blank" rel="noreferrer">
             {o.name}
           </a>
         </span>
