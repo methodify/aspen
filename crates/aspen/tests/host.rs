@@ -90,6 +90,18 @@ fn stop(pid: u32) {
     }
 }
 
+/// What Linux says a process is doing, for a failure's message.
+fn state(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("State:"))
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "in a state this system doesn't tell".into())
+}
+
 /// Wait until no process has this id, up to `ms`.
 async fn gone(pid: u32, ms: u64) -> bool {
     for _ in 0..ms / 50 {
@@ -181,7 +193,11 @@ async fn a_wrong_secret_gets_nothing() {
     // Stop it and wait: returning at once ended the test before the
     // request was sent, and the host and its runtime stayed (w-1a73).
     c.control.kill();
-    assert!(gone(host_pid, 10_000).await, "the host stops when asked to");
+    assert!(
+        gone(host_pid, 10_000).await,
+        "the host stops when asked to; it is {}",
+        state(host_pid)
+    );
     if let Some(pid) = runtime_pid {
         assert!(gone(pid, 2_000).await, "its runtime stops with it");
     }
