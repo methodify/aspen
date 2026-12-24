@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -76,5 +76,88 @@ describe("certificate renewal (Part 2 §5.4)", () => {
     expect(wantsRenewal(c, 5000)).toBe(true);
     expect(wantsRenewal(base, 0)).toBe(true);
     expect(wantsRenewal(null)).toBe(false);
+  });
+});
+
+describe("tabs that share a link", () => {
+  type Inner = {
+    config: { relay: string; node: string; chosen?: boolean };
+    id: { node: string };
+    role: string;
+    state: string;
+    stored: string;
+    stopped: boolean;
+    linked: string;
+    post(m: Record<string, unknown>): void;
+    set(s: string): void;
+    connect(): void;
+    becomeLeader(): void;
+    onShared(m: Record<string, unknown>): void;
+  };
+  const kept = new Map<string, string>();
+  const tab = () => {
+    const t = new Tunnel() as unknown as Inner;
+    const said: Record<string, unknown>[] = [];
+    t.config = loadConfig();
+    t.stored = JSON.stringify([t.config.relay, t.config.node]);
+    t.id = { node: "console-a" };
+    t.stopped = false;
+    t.post = (m) => void said.push(m);
+    const connect = vi.fn(() => t.set("connecting"));
+    t.connect = connect;
+    return { t, said, connect };
+  };
+  beforeEach(() => {
+    kept.clear();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    kept.set("aspen.console.identity", JSON.stringify({ node: "console-a" }));
+    saveConfig({ enabled: true, relay: "wss://r/relay", node: "one", auto: true });
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("names the node of the tab that holds the link", () => {
+    const { t } = tab();
+    t.role = "follower";
+    t.config = { ...t.config, node: "two" };
+    t.onShared({ t: "state", state: "up", error: null, present: [], relay: "wss://r/relay", node: "one" });
+    expect(t.config.node).toBe("one");
+    expect(t.linked).toBe("one");
+    // A tab on an earlier console doesn't name it.
+    t.onShared({ t: "state", state: "up", error: null, present: [] });
+    expect(t.config.node).toBe("one");
+  });
+
+  it("goes to the node another tab attached to, and tells the tabs", () => {
+    const { t, said, connect } = tab();
+    t.role = "leader";
+    t.state = "up";
+    t.onShared({ t: "who" });
+    expect(connect).not.toHaveBeenCalled();
+    expect(said.at(-1)).toMatchObject({ t: "state", state: "up", node: "one" });
+    chooseNode("wss://r/relay", "two");
+    expect(loadConfig()).toMatchObject({ auto: true, chosen: true });
+    t.onShared({ t: "who" });
+    t.onShared({ t: "who" });
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(said.at(-1)).toMatchObject({ t: "state", state: "connecting", node: "two" });
+  });
+
+  it("starts from the stored choice when the link passes to it", () => {
+    const { t, connect } = tab();
+    t.role = "follower";
+    chooseNode("wss://r/relay", "two");
+    t.becomeLeader();
+    expect(t.config.node).toBe("two");
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves another identity's choice alone", () => {
+    const { t } = tab();
+    t.role = "leader";
+    chooseNode("wss://r/relay", "two");
+    kept.set("aspen.console.identity", JSON.stringify({ node: "console-b" }));
+    t.onShared({ t: "who" });
+    expect(t.config.node).toBe("one");
   });
 });

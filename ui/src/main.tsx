@@ -42,7 +42,18 @@ function Root() {
       }),
     [gen],
   );
-  return <App key={gen} />;
+  // The same when the link moves to another node, from this tab or another
+  // one: what the page read from the last node is that node's.
+  const [node, setNode] = useState({ name: tunnel.linked, moves: 0 });
+  useEffect(() => {
+    const look = () => {
+      const name = tunnel.linked;
+      setNode((n) => (!name || name === n.name ? n : { name, moves: n.moves + (n.name ? 1 : 0) }));
+    };
+    look();
+    return tunnel.onChange(look);
+  }, []);
+  return <App key={`${gen}.${node.moves}`} />;
 }
 
 /** Last resort: an error during render shows itself and a way back,

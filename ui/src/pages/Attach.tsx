@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Tunnel, consoleNodeName, createIdentity, enrollBlob, installBlob, loadConfig, loadIdentity, saveConfig, tunnel, type ConsoleIdentity } from "../tunnel";
+import { Tunnel, chooseNode, consoleNodeName, createIdentity, enrollBlob, installBlob, loadConfig, loadIdentity, saveConfig, tunnel, type ConsoleIdentity } from "../tunnel";
 import { activate, activeConnection, addConnection, connectionSummary, directUrlProblem, hosted, listConnections, markActive, probeMesh, removeConnection, type Connection } from "../connections";
 import { activeProfile, addProfile, listProfiles, onProfilesChange, orphanIdentities, profileName, readFrom, removeProfile, restoreProfile, setProfileLabel, setProfileMesh, switchTo, type Profile } from "../profiles";
 import { ErrorBar } from "../components";
@@ -17,7 +17,7 @@ export default function Attach() {
   const [id, setId] = useState<ConsoleIdentity | null>(() => loadIdentity());
   const [cfg, setCfg] = useState(() => {
     const c = loadConfig();
-    return { relay: params.get("relay") ?? c.relay, node: params.get("node") ?? c.node, enabled: c.enabled };
+    return { relay: params.get("relay") ?? (c.relay || id?.relay || ""), node: params.get("node") ?? (c.node || Object.keys(id?.known ?? {})[0] || "") };
   });
   const [blob, setBlob] = useState("");
   // F-8: the name this console goes by in the mesh — the cert carries it,
@@ -28,14 +28,14 @@ export default function Attach() {
   useEffect(() => tunnel.onChange(() => setTick((n) => n + 1)), []);
   const [copied, setCopied] = useState(false);
 
+  // What's typed is saved when you connect: another tab of this console
+  // would otherwise go to a relay or node you are halfway through typing.
   function apply(next: Partial<typeof cfg>) {
-    const c = { ...cfg, ...next };
-    setCfg(c);
-    saveConfig(c);
+    setCfg({ ...cfg, ...next });
   }
   async function connect() {
     setErr(null);
-    apply({ enabled: true });
+    chooseNode(cfg.relay, cfg.node);
     // Connecting is saving: the relay and node become a connection and
     // the active one, so the rest of the console (and the next visit)
     // knows where it is talking to. No reload — the tunnel is starting
@@ -52,7 +52,7 @@ export default function Attach() {
     }
   }
   function disconnect() {
-    apply({ enabled: false });
+    saveConfig({ ...loadConfig(), enabled: false });
     tunnel.stop();
   }
 

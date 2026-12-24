@@ -186,7 +186,7 @@ export async function start(): Promise<boolean> {
   const relay = id.org?.relays[0];
   if (!relay) throw new Error(`${w.name || w.org}'s controller names no relay`);
   const cfg = loadConfig();
-  saveConfig({ enabled: true, relay: relayFor(relay), node: cfg.node || "", auto: cfg.auto ?? true });
+  saveConfig({ enabled: true, relay: relayFor(relay), node: cfg.node || "", auto: cfg.auto ?? true, ...(cfg.chosen ? { chosen: true } : {}) });
   tunnel.orgRenew = () => renewOpen(w);
   keepRenewed(w);
   watchPerson(w);

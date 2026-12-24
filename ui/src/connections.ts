@@ -6,7 +6,7 @@
 // fetch), or a node reached through a relay as a mesh peer (tunnel.ts).
 // One is active; api.ts prefixes every request with it.
 
-import { loadConfig, saveConfig, tunnel, type TunnelConfig } from "./tunnel";
+import { chooseNode, loadConfig, saveConfig, tunnel, type TunnelConfig } from "./tunnel";
 import { hosted, readFrom, scoped } from "./profiles";
 
 export { hosted };
@@ -83,7 +83,7 @@ export function activate(id: string | null) {
     if (!c) return;
     localStorage.setItem(scoped(ACTIVE_KEY), id);
     if (c.kind === "relay") {
-      saveConfig({ enabled: true, relay: c.relay, node: c.node });
+      chooseNode(c.relay, c.node);
     } else {
       tunnel.stop();
       saveConfig({ ...loadConfig(), enabled: false });

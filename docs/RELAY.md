@@ -261,7 +261,13 @@ leader's state and sends its requests and subscriptions to it over a
 `unsub`, `who`/`state`, `bye`, `leader_gone`). When the leader's tab
 closes, the lock passes to a waiting tab, which dials; followers see
 `leader_gone`, fail what was in flight so callers retry, and follow the
-new leader. Verified on the rig: three tabs, one registration on the
+new leader. All the tabs work through one node, the leader's: `state`
+names its relay and node, and each tab shows those. When you attach to
+another node in one tab, that tab saves the choice and sends `who`; the
+leader finds the changed choice in storage and moves the link, so every
+tab goes to that node. A node you attach to by name is kept as `chosen`:
+an organization's console that picks its own node takes the chosen one
+first, for as long as it's on the relay. Verified on the rig: three tabs, one registration on the
 relay; closing the leader produced the second registration within the
 same second and no `replaced`. Peek tunnels (another mesh's identity)
 share the same way, keyed by that identity. Browsers without Web Locks

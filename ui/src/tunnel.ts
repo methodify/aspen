@@ -65,6 +65,9 @@ export interface TunnelConfig {
   node: string;
   /** Pick the node: the person's own first (an organization's console). */
   auto?: boolean;
+  /** Someone attached to this node by name, so a pick takes it whoever's
+   *  it is, for as long as it's on the relay. */
+  chosen?: boolean;
 }
 
 const ID_KEY = "aspen.console.identity";
@@ -305,6 +308,13 @@ export function loadConfig(): TunnelConfig {
 export function saveConfig(c: TunnelConfig): void {
   localStorage.setItem(scoped(CFG_KEY), JSON.stringify(c));
 }
+/** Save a choice of relay and node. The tab that holds the link reads it
+ *  when the choosing tab starts its tunnel (`Tunnel.moved`). */
+export function chooseNode(relay: string, node: string): void {
+  const { auto } = loadConfig();
+  saveConfig({ enabled: true, relay, node, ...(auto ? { auto } : {}), chosen: true });
+}
+const place = (c: TunnelConfig) => JSON.stringify([c.relay, c.node]);
 
 // ── sealed envelopes ────────────────────────────────────────────────────
 
@@ -395,6 +405,10 @@ export class Tunnel {
   private probeTimer = 0;
   private probing = false;
   private bc: BroadcastChannel | null = null;
+  /** The relay and node in storage when this tab last read or wrote them. */
+  private stored = "";
+  /** The node the link last came up to. */
+  linked = "";
   private readonly tabId = crypto.randomUUID();
   private lockRelease: (() => void) | null = null;
   private followerPending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>();
@@ -617,8 +631,23 @@ export class Tunnel {
     if (state !== "up") this.unready();
     this.state = state;
     this.error = error;
+    if (state === "up") this.linked = this.config.node;
     this.emit();
-    if (this.role === "leader") this.post({ t: "state", state, error, present: this.present });
+    if (this.role === "leader") this.postState();
+  }
+  /** Tell the other tabs how the link is, and which node it goes to. */
+  private postState() {
+    this.post({ t: "state", state: this.state, error: this.error, present: this.present, relay: this.config.relay, node: this.config.node });
+  }
+  /** Take the relay and node in storage when another tab chose others
+   *  since this one last looked. True when it did. */
+  private moved(): boolean {
+    if (!this.persist || loadIdentity()?.node !== this.id?.node) return false;
+    const c = loadConfig();
+    if (!c.enabled || !c.relay || !(c.node || c.auto) || place(c) === this.stored) return false;
+    this.stored = place(c);
+    this.config = c;
+    return true;
   }
 
   /** Not up: what asks from now on waits for the next "up". Before, the
@@ -682,7 +711,10 @@ export class Tunnel {
   start(config?: TunnelConfig, id?: ConsoleIdentity | null): Promise<void> {
     this.stop();
     this.config = config ?? loadConfig();
+    this.stored = place(this.config);
+    const was = this.id?.node;
     this.id = id !== undefined ? id : loadIdentity();
+    if (this.id?.node !== was) this.linked = "";
     if (!this.enabled) return Promise.resolve();
     if (!this.id?.cert) {
       this.set("down", "this console has no cert yet — see /attach");
@@ -721,6 +753,7 @@ export class Tunnel {
     this.role = "leader";
     // Whatever a previous leader told us is stale now.
     this.present = [];
+    this.moved();
     this.connect();
   }
 
@@ -732,7 +765,10 @@ export class Tunnel {
     if (this.role === "leader") {
       switch (t) {
         case "who":
-          this.post({ t: "state", state: this.state, error: this.error, present: this.present });
+          // A tab that starts may have attached to another node: every tab
+          // of this console goes there, since they share one link.
+          if (this.moved()) this.reattach();
+          else this.postState();
           return;
         case "req": {
           const id = String(m["id"]);
@@ -782,8 +818,11 @@ export class Tunnel {
       case "state": {
         const st = m["state"] as TunnelState;
         this.present = Array.isArray(m["present"]) ? (m["present"] as string[]) : this.present;
+        // The link is the leader's, so its node is the one to name.
+        if (typeof m["relay"] === "string" && typeof m["node"] === "string") this.config = { ...this.config, relay: m["relay"], node: m["node"] };
         if (st !== "up") this.unready();
         this.state = st;
+        if (st === "up") this.linked = this.config.node;
         this.error = (m["error"] as string | null) ?? null;
         this.emit();
         if (st === "up") this.readyResolve?.();
@@ -1020,10 +1059,11 @@ export class Tunnel {
               this.set("down", `${from} presented no cert for mesh ${cert.mesh}`);
               return;
             }
-            // Picking: the person's own node, else the first that answered.
+            // Picking: the node someone attached to, then the person's own,
+            // else the first that answered.
             if (this.pick && !this.pick.settled) {
               const mine = certBody(cert)?.person?.id;
-              if (!mine || certBody(theirs)?.person?.id !== mine) {
+              if (!this.config.chosen && (!mine || certBody(theirs)?.person?.id !== mine)) {
                 this.pick.fallback ??= from;
                 this.nextPick();
                 return;
@@ -1167,7 +1207,7 @@ export class Tunnel {
     const next = nodes[0];
     if (next) {
       p.tried.push(next);
-      this.config = { ...this.config, node: next };
+      this.config = { ...this.config, node: next, chosen: this.config.chosen && next === this.config.node };
       this.sendHello();
       // A node that doesn't answer doesn't hold the pick up.
       p.timer = window.setTimeout(() => {
@@ -1188,8 +1228,22 @@ export class Tunnel {
     if (!this.pick) return;
     window.clearTimeout(this.pick.timer);
     this.pick.settled = true;
-    if (this.persist) saveConfig(this.config);
+    if (this.persist) {
+      saveConfig(this.config);
+      this.stored = place(this.config);
+    }
     this.emit();
+  }
+
+  /** Leave this node for the one the config names now. */
+  private reattach() {
+    if (this.pick) window.clearTimeout(this.pick.timer);
+    this.pick = null;
+    window.clearTimeout(this.away);
+    this.away = 0;
+    window.clearInterval(this.pingTimer);
+    this.dropLink();
+    this.reconnect();
   }
 
   private dropLink() {
