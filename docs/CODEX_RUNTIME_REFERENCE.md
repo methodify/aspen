@@ -25,7 +25,7 @@ writing `config.toml`:
 
 | override | why |
 |---|---|
-| `projects."<cwd>".trust_level="trusted"` | Aspen's trust gate is the only trust decision; the override keeps `config.toml` untouched |
+| `projects={ "<cwd>" = { trust_level = "trusted" } }` | Aspen's trust gate is the only trust decision; the override keeps `config.toml` untouched |
 | `mcp_servers.aspen.command="<aspen binary>"`, `.args=["mcp"]`, `.env={ ASPEN_NODE_API=…, ASPEN_AGENT=…, ASPEN_NODE_TOKEN=… }`, `.startup_timeout_sec=20` | the bus tools, through the stdio bridge (§7) |
 
 Env: `CODEX_INTERNAL_ORIGINATOR_OVERRIDE=aspen` stamps the rollout's

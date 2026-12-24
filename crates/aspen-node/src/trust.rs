@@ -96,6 +96,15 @@ fn inspect_codex(repo: &Path, r: &mut RepoAutorun) {
                 }
                 continue;
             }
+            // The same, written as a key above the first header.
+            if section.is_empty() {
+                let key = line.split(['=', '.']).next().unwrap_or("").trim();
+                if key == "mcp_servers" {
+                    r.mcp_servers.push(format!("codex · {line}"));
+                } else if key == "hooks" {
+                    r.hooks.push(format!("codex · {line}"));
+                }
+            }
             if let Some(name) = section.strip_prefix("mcp_servers.") {
                 let name = name.split('.').next().unwrap_or(name).trim_matches('"');
                 if let Some(cmd) = line.strip_prefix("command").map(|x| {
@@ -248,5 +257,25 @@ mod tests {
         store.revoke(repo).unwrap();
         assert!(!store.is_trusted(repo));
         std::fs::remove_dir_all(&dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod codex_tests {
+    #[test]
+    fn codex_keys_above_the_first_header_count() {
+        let dir = std::env::temp_dir().join(format!("aspen-trust-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".codex")).unwrap();
+        let of = |text: &str| {
+            std::fs::write(dir.join(".codex/config.toml"), text).unwrap();
+            super::inspect(&dir)
+        };
+        let r = of("model = \"x\"\n");
+        assert!(!r.has_autorun);
+        let r = of("mcp_servers.a.command = \"run\"\nhooks = { Stop = [] }\n");
+        assert_eq!((r.mcp_servers.len(), r.hooks.len()), (1, 1));
+        let r = of("[mcp_servers.a]\ncommand = \"run\"\n");
+        assert_eq!(r.mcp_servers, ["codex · a: run"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

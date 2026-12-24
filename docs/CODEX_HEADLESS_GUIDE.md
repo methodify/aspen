@@ -50,7 +50,7 @@ never touched by the host:
 
 | override | purpose |
 |---|---|
-| `projects."<abs cwd>".trust_level="trusted"` | marks the project trusted for this process; without it Codex refuses to work in an untrusted directory. Make your own trust decision first; this override *is* that decision. |
+| `projects={ "<abs cwd>" = { trust_level = "trusted" } }` (put the path in the value: Codex splits a `-c` key at every dot, even in quotes, and since 0.180 it exits on a key it doesn't know) | marks the project trusted for this process; without it Codex refuses to work in an untrusted directory. Make your own trust decision first; this override *is* that decision. |
 | `mcp_servers.<name>.command="<path>"`, `.args=["..."]`, `.env={ K = "v", ... }`, `.startup_timeout_sec=20` | an MCP server for this session (§8). TOML inline table for `env`. |
 | `model="..."` | a default model (or pass it per thread/turn) |
 

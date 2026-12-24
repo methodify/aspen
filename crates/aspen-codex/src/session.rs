@@ -108,6 +108,17 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+/// `-c projects={ "<cwd>" = { trust_level = "trusted" } }`. The path is in
+/// the value: Codex splits a `-c` key at every dot, even in quotes, so
+/// `projects."/a/b.c".trust_level` never named the project, and since 0.180
+/// Codex doesn't start with a key it doesn't know (w-1fa7).
+fn trust_override(cwd: &str) -> (String, String) {
+    (
+        "projects".into(),
+        format!("{{ {} = {{ trust_level = \"trusted\" }} }}", toml_str(cwd)),
+    )
+}
+
 impl CodexSession {
     pub async fn start(
         cfg: CodexConfig,
@@ -120,10 +131,7 @@ impl CodexSession {
 
         // Trust for the cwd is a command-line override, never a config.toml
         // write: Aspen's trust gate is the only trust decision.
-        let mut overrides = vec![(
-            format!("projects.{}.trust_level", toml_str(&cwd_str)),
-            toml_str("trusted"),
-        )];
+        let mut overrides = vec![trust_override(&cwd_str)];
         let mut env = vec![(
             "CODEX_INTERNAL_ORIGINATOR_OVERRIDE".to_owned(),
             "aspen".to_owned(),
@@ -1788,5 +1796,23 @@ mod tests {
         assert_eq!(slim["thread"]["turnCount"], 2);
         assert!(slim["thread"].get("turns").is_none());
         assert_eq!(slim["model"], "gpt-6-astra");
+    }
+}
+
+#[cfg(test)]
+mod trust_tests {
+    #[test]
+    fn trust_names_the_repo_in_the_value() {
+        assert_eq!(
+            super::trust_override("/home/a/my.app"),
+            (
+                "projects".to_owned(),
+                r#"{ "/home/a/my.app" = { trust_level = "trusted" } }"#.to_owned()
+            )
+        );
+        assert_eq!(
+            super::trust_override(r"C:\a").1,
+            r#"{ "C:\\a" = { trust_level = "trusted" } }"#
+        );
     }
 }

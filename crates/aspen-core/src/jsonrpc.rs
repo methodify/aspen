@@ -305,12 +305,19 @@ impl RpcClient {
             });
         }
 
-        // Stderr.
+        // Stderr. The last line often says why a process ended.
+        let last_err: Arc<Mutex<String>> = Arc::default();
+        let (err_done_tx, err_done_rx) = oneshot::channel::<()>();
         {
             let inbound_tx = inbound_tx.clone();
             let label = label.clone();
+            let last_err = last_err.clone();
             tokio::spawn(async move {
+                let _done = err_done_tx;
                 while let Some(line) = err_rx.recv().await {
+                    if !line.trim().is_empty() {
+                        *last_err.lock().unwrap() = line.trim().chars().take(400).collect();
+                    }
                     tracing::debug!(target: "jsonrpc_stderr", harness = %label, "{line}");
                     let _ = inbound_tx.send(Inbound::Stderr(line)).await;
                 }
@@ -324,9 +331,14 @@ impl RpcClient {
             tokio::spawn(async move {
                 let code = exit_rx.await.ok().flatten();
                 let _ = tokio::time::timeout(Duration::from_secs(5), read_done_rx).await;
+                let _ = tokio::time::timeout(Duration::from_millis(500), err_done_rx).await;
+                let why = match last_err.lock().unwrap().as_str() {
+                    "" => format!("{label} exited"),
+                    e => format!("{label} exited: {e}"),
+                };
                 let drained: Vec<_> = pending.lock().unwrap().drain().collect();
                 for (_, tx) in drained {
-                    let _ = tx.send(Err((0, format!("{label} exited"), Value::Null)));
+                    let _ = tx.send(Err((0, why.clone(), Value::Null)));
                 }
                 let _ = inbound_tx.send(Inbound::Exited(code)).await;
             });
