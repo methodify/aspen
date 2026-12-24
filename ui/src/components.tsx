@@ -96,10 +96,10 @@ export function ClassSelect({
           onClick={() => onChange(o.u)}
           title={
             o.u === "gating"
-              ? "gating — interrupts the recipient's turn now"
+              ? "gating: you can't go on without an answer. An agent gets it now, like any message"
               : o.u === "notice"
-                ? "notice — the recipient sees it later; it never interrupts or wakes an agent"
-                : "normal — arrives when the current turn ends, or wakes an idle agent"
+                ? "notice: for information, no reply needed. An idle agent still starts a turn on it"
+                : "normal: an idle agent starts a turn on it; a busy one sees it at its next step"
           }
         >
           {o.label}

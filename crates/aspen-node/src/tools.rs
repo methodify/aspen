@@ -13,10 +13,12 @@ use crate::node::{NodeInner, TurnState};
 
 const BUS_SEND_DESC: &str = "Send a message to a peer agent, a repo channel, or the human operator \
 on the aspen bus. `to` is '@name' (a peer in your repo), '@name@repo' (a peer in another repo; \
-add '@node' only if that repo exists on several nodes), '#channel', or '@operator'. `urgency` is delivery timing, \
-nothing else: 'gating' interrupts the recipient mid-turn; 'normal' (default) is delivered now \
-if they are idle (waking them) or at their turn boundary if they are busy; 'notice' is an \
-ambient fact that never wakes or interrupts anyone. A peer who is not running receives at \
+add '@node' only if that repo exists on several nodes), '#channel', or '@operator'. Every message is \
+delivered now: an idle recipient starts a turn on it, and a busy one sees it at their next model \
+request, without being interrupted. `urgency` changes none of that; the recipient reads it: \
+'gating' says you can't go on without an answer, 'normal' is the default, and 'notice' says it's \
+for information and needs no reply. A notice still costs an idle recipient a turn, so don't send \
+one that nobody needs. A peer who is not running receives at \
 their next session start. Delivery always carries everything pending in send order. There is \
 no subject line; put everything in body. Silence from a peer never means your message was \
 lost — check bus_status before concluding anything from silence.";
@@ -26,8 +28,7 @@ them. Check here when a peer seems unresponsive before concluding a message was 
 silence usually means mid-turn or not running; it never means the bus dropped something.";
 const BUS_INBOX_DESC: &str =
     "Read messages addressed to you that have not been delivered yet. You \
-rarely need this: gating messages interrupt you and everything else arrives at your turn \
-boundaries. Reach for it to drain deliberately — e.g. before reporting status, so you are not \
+rarely need this: messages reach you as they are sent, during a turn or between turns. Reach for it to drain deliberately — e.g. before reporting status, so you are not \
 reporting against a ruling you have not read.";
 
 const PROJECT_LIST_DESC: &str = "The operator's projects you are on: each one's name, status, \
@@ -39,8 +40,8 @@ role from its own charter, node and state: running, idle, stopped or benched), t
 pinned so far, where its shared files are, its files, and its pins: files and folders in the \
 members' repos that the team refers to often (project_read 'pin:<id>' reads one, from any node).";
 const PROJECT_POST_DESC: &str = "Post once to everyone else on a project, on the project's thread \
-(instead of messaging each member). Delivered like bus_send: 'normal' (default) wakes an idle \
-member, 'notice' rides along with their next delivery. kind 'decision' also pins the post as a \
+(instead of messaging each member). Delivered like bus_send: at once, and an idle member \
+starts a turn on it. 'notice' tells them it needs no reply. kind 'decision' also pins the post as a \
 decision: it heads the project's activity and every new member's briefing. Use it for what the \
 team settled, not for progress.";
 const PROJECT_FILES_DESC: &str = "List a project's shared files: path, size, who wrote it, when. \
@@ -723,7 +724,7 @@ impl BusTools {
                     .unwrap_or("normal");
                 if urgency == "gating" {
                     return Err(
-                        "a project post is normal or notice; bus_send interrupts one peer".into(),
+                        "a project post is normal or notice; to ask one peer for an answer you need, use bus_send".into(),
                     );
                 }
                 let decision = args.get("kind").and_then(|v| v.as_str()) == Some("decision");
@@ -1684,7 +1685,7 @@ pub fn send_message(
             )
             .map_err(|e| e.to_string())?;
         inner.tick_delivery(recipient);
-        out.push(delivery_note(inner, recipient, urgency));
+        out.push(delivery_note(inner, recipient));
     }
     if let Some(n) = topology_note {
         out.push(n);
@@ -1880,7 +1881,7 @@ pub fn canonical_member(addr: &str) -> String {
 
 /// What the sender is told about how their message will actually land — the
 /// signal no discipline ever gave them, at the moment they can act on it.
-fn delivery_note(inner: &Arc<NodeInner>, recipient: &str, urgency: &str) -> String {
+fn delivery_note(inner: &Arc<NodeInner>, recipient: &str) -> String {
     if recipient == "operator" {
         return "→ @operator: lands in the operator inbox; the operator reads it on their own schedule.".into();
     }
@@ -1954,16 +1955,10 @@ fn delivery_note(inner: &Arc<NodeInner>, recipient: &str, urgency: &str) -> Stri
                  their next session start. If it needs them now, tell the operator."
             )
         }
-        Some(sess) => match (sess.turn_state(), urgency) {
-            (_, "notice") => format!(
-                "→ @{recipient}: notice recorded; it rides along with their next delivery or turn."
-            ),
-            (TurnState::Idle, _) => format!("→ @{recipient}: idle — delivered now (this wakes them)."),
-            (TurnState::Busy, "gating") => {
-                format!("→ @{recipient}: mid-turn — interrupting them now.")
-            }
-            (TurnState::Busy, _) => format!(
-                "→ @{recipient}: mid-turn — arrives when their current turn ends, which can take a while."
+        Some(sess) => match sess.turn_state() {
+            TurnState::Idle => format!("→ @{recipient}: idle — delivered now (this wakes them)."),
+            TurnState::Busy => format!(
+                "→ @{recipient}: mid-turn — they see it at their next model request; a long tool call can hold that up."
             ),
         },
     }

@@ -200,7 +200,7 @@ agents on any node through this node.
 ```jsonc
 {
   "id": 7, "sender": "ping", "to_display": "@pong", "recipient": "pong",
-  "urgency": "gating" | "normal" | "notice",
+  "urgency": "gating" | "normal" | "notice",  // for the recipient to read; it changes no timing
   "body": "…", "thread": "t-1" | null, "record": "…" | null,
   "created_at": 1756500000.0,
   "delivered_at": 1756500001.0 | null, "delivered_via": "wake" | "boundary" | "interrupt" | "inbox" | "rode-along" | null,
