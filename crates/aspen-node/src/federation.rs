@@ -352,6 +352,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "permission"
         | "transcript"
         | "spawn"
+        | "librarian_start"
         | "template_spawn"
         | "session_preflight"
         | "node_preflight_target"
@@ -4106,6 +4107,7 @@ async fn serve_api_req(
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
+        "librarian_start" => crate::librarian::serve_start(&node, &body).await,
         "repo_look" => crate::sources::serve(&node.inner, agent, body).await,
         "set_side_tools" => {
             let list: Vec<String> =

@@ -23,12 +23,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::library::{self, Draft, DraftPatch, Note, NotePatch, Row, Version, Which};
-use crate::node::NodeInner;
+use crate::node::{Node, NodeInner};
 use crate::sources;
 use crate::store::Board;
 
 /// Decisions and answers that the list shows in full.
 const DECISIONS: usize = 30;
+const LOOK_MAX: usize = 8000;
 
 // --------------------------------------------------------------- the folder
 
@@ -615,7 +616,7 @@ fn note(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
     Ok(out)
 }
 
-/// `library_list`, `library_open`, `library_copy`, `library_save`, and
+/// `library_guide`, `library_list`, `library_open`, `library_copy`, `library_save`, and
 /// `library_note`, for agent `me`.
 pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Result<String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -629,6 +630,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Resul
             "" => Ok(list(inner, &lib)),
             name => one(inner, &lib, name),
         },
+        "library_guide" => Ok(GUIDE.replace("{library}", &lib.name)),
         "library_open" => {
             let over = args.get("over").and_then(|v| v.as_bool()) == Some(true);
             open(inner, me, &lib, need("name")?, over)
@@ -650,10 +652,11 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Resul
 
 // ----------------------------------------------------------- for the console
 
-/// The librarians that hear what this caller decided: the agents on the
-/// library that run on this person's own nodes. `first` is asked for when
-/// it's one of them.
-fn listeners(inner: &Arc<NodeInner>, lib: &Board, first: Option<&str>) -> Vec<String> {
+/// The librarian: the agent on the library that runs on one of this
+/// person's own nodes. In an organization's library, each steward has their
+/// own. When a person put more agents there, `first` if it's one of them,
+/// else the one that Aspen started, else any.
+pub fn librarian(inner: &Arc<NodeInner>, lib: &Board, first: Option<&str>) -> Option<String> {
     let here = inner.node_name();
     let mesh = inner.mesh();
     let mine: BTreeSet<String> = crate::topology::board_panes(inner, lib)
@@ -664,10 +667,14 @@ fn listeners(inner: &Arc<NodeInner>, lib: &Board, first: Option<&str>) -> Vec<St
         })
         .collect();
     let first = first.map(|f| crate::addr::strip_node(f, &here).to_owned());
-    match first.filter(|f| mine.contains(f)) {
-        Some(f) => vec![f],
-        None => mine.into_iter().collect(),
-    }
+    first
+        .filter(|f| mine.contains(f))
+        .or_else(|| {
+            mine.iter()
+                .find(|a| crate::addr::bare(a).starts_with(NAME))
+                .cloned()
+        })
+        .or_else(|| mine.into_iter().next())
 }
 
 /// Tell the librarian, in its conversation, what the person did in the
@@ -677,19 +684,13 @@ fn say(inner: &Arc<NodeInner>, lib: &Board, to: Option<&str>, text: &str, urgenc
     if crate::caller::current().is_some_and(|c| !c.owner) {
         return;
     }
-    for a in listeners(inner, lib, to) {
-        let body = format!("[library \u{201c}{}\u{201d}] {text}", lib.name);
-        if let Err(e) = crate::tools::send_message(
-            inner,
-            "operator",
-            &format!("@{a}"),
-            &body,
-            urgency,
-            None,
-            None,
-        ) {
-            tracing::warn!(library = %lib.id, agent = %a, error = %e, "the librarian wasn't told");
-        }
+    let Some(a) = librarian(inner, lib, to) else {
+        return;
+    };
+    let body = format!("[library \u{201c}{}\u{201d}] {text}", lib.name);
+    let to = format!("@{a}");
+    if let Err(e) = crate::tools::send_message(inner, "operator", &to, &body, urgency, None, None) {
+        tracing::warn!(library = %lib.id, agent = %a, error = %e, "the librarian wasn't told");
     }
 }
 
@@ -697,6 +698,274 @@ fn board(inner: &Arc<NodeInner>, lib: &str) -> Result<Board> {
     crate::boards::find(inner, lib)
         .filter(library::is_library)
         .ok_or_else(|| anyhow!("no library {lib:?} here"))
+}
+
+// ------------------------------------------------- the agent, and a harvest
+
+/// The name Aspen gives it, in a folder named after the library.
+const NAME: &str = "librarian";
+/// Its conversation is one that Aspen started, in a folder of Aspen's, so
+/// it goes on in place and isn't taken for another program's.
+const IN_PLACE: &str = "in_place";
+const CALL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How a library's agent works. It's read with a tool and not sent at the
+/// start: a runtime keeps its first instructions when it resumes, and this
+/// changes with Aspen's versions.
+const GUIDE: &str = include_str!("librarian.md");
+
+/// How the librarian is started, when there is none.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Start {
+    /// This node, without one.
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub harness: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Harvested {
+    pub project: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// A harvest, as the person asks for it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Harvest {
+    pub projects: Vec<Harvested>,
+    /// What to look for.
+    #[serde(default)]
+    pub look_for: String,
+    /// Whether the librarian may ask side copies of the projects' agents.
+    /// They use the person's plan.
+    #[serde(default)]
+    pub consult: bool,
+    #[serde(default)]
+    pub start: Start,
+}
+
+fn charter(lib: &Board) -> String {
+    format!(
+        "You're the librarian of the library \u{201c}{}\u{201d}: you find the technical patterns in a \
+         person's projects and write them down as standards, which their next projects start from. \
+         You do it in a conversation with them. Call library_guide before you start, and again \
+         when your conversation was compacted.",
+        lib.name
+    )
+}
+
+/// The words that open a harvest in the conversation.
+fn chapter(lib: &Board, projects: &[(String, String)], h: &Harvest) -> String {
+    let mut t = format!(
+        "Harvest for the library \u{201c}{}\u{201d}.\n\nProjects:",
+        lib.name
+    );
+    for (name, note) in projects {
+        t.push_str(&format!("\n- {name}"));
+        if !note.trim().is_empty() {
+            t.push_str(&format!(": {}", note.trim()));
+        }
+    }
+    if !h.look_for.trim().is_empty() {
+        t.push_str(&format!("\n\nWhat to look for: {}", h.look_for.trim()));
+    }
+    t.push_str(if h.consult {
+        "\n\nYou can ask side copies of these projects' agents, with agent_consult."
+    } else {
+        "\n\nDon't ask side copies of agents for this harvest."
+    });
+    t.push_str("\n\nCall library_guide first, then library_list, and go on from there.");
+    t
+}
+
+/// Add the projects to the library's sources, and open a chapter in the
+/// librarian's conversation. Starts the librarian when there is none, and
+/// starts it again when it's stopped.
+pub async fn harvest(node: &Node, lib: &str, h: Harvest) -> Result<Value> {
+    let inner = &node.inner;
+    let b = board(inner, lib)?;
+    library::may(inner, lib, crate::authz::Cap::ProjectAdmin)?;
+    if h.projects.is_empty() {
+        bail!("pick a project to harvest");
+    }
+    if h.look_for.len() > LOOK_MAX {
+        bail!("what to look for is longer than {LOOK_MAX} bytes");
+    }
+    let mut projects = Vec::new();
+    let had = library::sources(inner, lib);
+    for p in &h.projects {
+        // No note this time leaves the one there is.
+        let old = had.iter().find(|s| s.project == p.project);
+        let note = match (p.note.trim(), old) {
+            ("", Some(s)) => &s.note,
+            _ => &p.note,
+        };
+        let s = library::add_source(inner, lib, &p.project, note)?;
+        projects.push((s.name, s.note));
+    }
+    let text = chapter(&b, &projects, &h);
+    if let Some(a) = librarian(inner, &b, None) {
+        reach(node, &a, &text, h.consult).await?;
+        return Ok(json!({ "librarian": a, "started": false }));
+    }
+    let here = inner.node_name();
+    let to = h.start.node.clone().filter(|n| *n != here);
+    let mut body = json!({ "library": lib, "prompt": text, "consult": h.consult });
+    for (k, v) in json!(h.start).as_object().into_iter().flatten() {
+        body[k] = v.clone();
+    }
+    let v = match &to {
+        None => serve_start(node, &body).await?,
+        Some(n) => {
+            let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+            mesh.api_call(n, "librarian_start", "", body, CALL)
+                .await
+                .map_err(|e| older(n, e))?
+        }
+    };
+    let key = v["name"].as_str().unwrap_or(NAME);
+    let a = match &to {
+        None => key.to_owned(),
+        Some(n) => format!("{key}@{n}"),
+    };
+    Ok(json!({ "librarian": a, "started": true }))
+}
+
+fn older(node: &str, e: anyhow::Error) -> anyhow::Error {
+    if crate::federation::is_unknown_op(&e.to_string()) {
+        anyhow!("{node} runs an older version of Aspen, which can't do this. It needs an update")
+    } else {
+        e
+    }
+}
+
+/// Send the person's words to a librarian on any of their nodes, also when
+/// it's stopped.
+async fn reach(node: &Node, a: &str, text: &str, consult: bool) -> Result<()> {
+    let inner = &node.inner;
+    let here = inner.node_name();
+    let Some(n) = crate::addr::node_of(a).filter(|n| *n != here) else {
+        let a = crate::addr::strip_node(a, &here);
+        if consult && !inner.store.agent_consults(a) {
+            crate::consult::allow(inner, a, true)?;
+        }
+        if inner.live(a).is_none() {
+            node.revive_agent(a, true, Some(IN_PLACE.into())).await?;
+        }
+        node.send_operator_message(a, text.to_owned()).await?;
+        return Ok(());
+    };
+    let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+    if !mesh.link_up(n) {
+        bail!("the librarian is on {n}, which is off, or has no link to {here}");
+    }
+    let key = crate::addr::strip_node(a, n);
+    if consult {
+        mesh.api_call(n, "set_consults", key, json!({ "on": true }), CALL)
+            .await?;
+    }
+    let live = mesh
+        .remote_snapshot()
+        .into_iter()
+        .any(|(x, l)| x == n && l.iter().any(|r| r.name == key && r.live));
+    if !live {
+        let body = json!({ "resume_choice": IN_PLACE });
+        mesh.api_call(n, "revive", key, body, CALL).await?;
+    }
+    mesh.api_call(n, "message", key, json!({ "text": text }), CALL)
+        .await?;
+    Ok(())
+}
+
+/// The op `librarian_start`, on the node it's to run on.
+pub async fn serve_start(node: &Node, body: &Value) -> Result<Value> {
+    let inner = &node.inner;
+    let s = |k: &str| {
+        body.get(k)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let id = s("library").ok_or_else(|| anyhow!("missing library"))?;
+    // One made a moment ago arrives with the next roster.
+    let mut b = board(inner, id);
+    for _ in 0..40 {
+        if b.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        b = board(inner, id);
+    }
+    let b = b.map_err(|_| anyhow!("the library hasn't reached {}", inner.node_name()))?;
+    if let Some(a) = librarian(inner, &b, None) {
+        bail!("the library has a librarian already: @{a}");
+    }
+    let dir = folder(inner, &b)?;
+    let harness = match s("harness") {
+        Some(h) => Some(aspen_core::Harness::parse(h).ok_or_else(|| anyhow!("no runtime {h:?}"))?),
+        None => None,
+    };
+    let sess = node
+        .spawn_agent(
+            NAME,
+            dir,
+            crate::node::SpawnOpts {
+                charter: Some(charter(&b)),
+                model: s("model").map(str::to_owned),
+                interactive: true,
+                harness,
+                // It writes in its own folder. A command asks first.
+                posture: Some(aspen_core::Posture::Edits),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let key = sess.name.clone();
+    if body.get("consult").and_then(|v| v.as_bool()) == Some(true) {
+        crate::consult::allow(inner, &key, true)?;
+    }
+    if let Some(e) = s("effort") {
+        let _ = node.set_effort(&key, Some(e)).await;
+    }
+    // On the library at once, so that a second harvest finds it.
+    crate::projects::place_member(inner, &b.id, &key)?;
+    crate::federation::broadcast_roster(inner);
+    node.after_start(&key, s("prompt").map(str::to_owned), Some(b.id.clone()));
+    Ok(json!({ "name": key }))
+}
+
+/// The library's own folder on this node, for its librarian to work in.
+fn folder(inner: &NodeInner, b: &Board) -> Result<PathBuf> {
+    let root = inner
+        .data_dir
+        .as_ref()
+        .ok_or_else(|| anyhow!("this node keeps no data"))?
+        .join("libraries");
+    let slug = crate::projfiles::slugs(std::slice::from_ref(b))
+        .remove(&b.id)
+        .unwrap_or_else(|| b.id.clone());
+    // Two libraries can have one name.
+    for name in [slug.clone(), format!("{slug}-{}", b.id)] {
+        let dir = root.join(name);
+        let mark = dir.join(".library");
+        if !dir.exists() {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::write(&mark, &b.id)?;
+        }
+        if std::fs::read_to_string(&mark).is_ok_and(|t| t.trim() == b.id) {
+            return Ok(dir);
+        }
+    }
+    bail!(
+        "the folder for the library in {} belongs to another one",
+        root.display()
+    )
 }
 
 /// A note from the console: a question's answer, a decision, or a change.
@@ -1036,6 +1305,63 @@ mod tests {
             .call("library_list", json!({}))
             .unwrap()
             .contains("No timeout"));
+    }
+
+    #[tokio::test]
+    async fn a_library_has_a_folder_of_its_own_and_one_librarian() {
+        let r = rig();
+        let n = &r.node.inner;
+        let lib = board(n, &r.lib).unwrap();
+        let one = folder(n, &lib).unwrap();
+        assert_eq!(folder(n, &lib).unwrap(), one);
+        let same = library::create(n, "Rust apps", "", None).unwrap();
+        assert_ne!(folder(n, &board(n, &same).unwrap()).unwrap(), one);
+
+        assert_eq!(librarian(n, &lib, None).as_deref(), Some("keeper@lib"));
+        assert_eq!(
+            librarian(n, &lib, Some("ana@app")).as_deref(),
+            Some("keeper@lib")
+        );
+        let e = serve_start(&r.node, &json!({ "library": r.lib })).await;
+        assert!(e
+            .unwrap_err()
+            .to_string()
+            .contains("has a librarian already"));
+
+        let h = |consult| Harvest {
+            projects: vec![],
+            look_for: "Sign-in".into(),
+            consult,
+            start: Start::default(),
+        };
+        let ps = [("App".to_owned(), "the best one".to_owned())];
+        let t = chapter(&lib, &ps, &h(true));
+        assert!(t.contains("- App: the best one") && t.contains("What to look for: Sign-in"));
+        assert!(t.contains("You can ask side copies"));
+        assert!(chapter(&lib, &ps, &h(false)).contains("Don't ask side copies"));
+        let guide = r.call("library_guide", json!({})).unwrap();
+        assert!(guide.contains("\"Rust apps\""));
+    }
+
+    /// What the guide tells an agent to write is what Aspen reads.
+    #[test]
+    fn the_guide_names_tools_and_a_header_that_exist() {
+        for t in GUIDE.split('`').skip(1).step_by(2) {
+            if ["library_", "source_", "project_", "work_", "agent_"]
+                .iter()
+                .any(|p| t.starts_with(p))
+            {
+                assert!(crate::authz::tool_need(t).is_some(), "{t}");
+            }
+        }
+        let from = GUIDE.find("---\nname:").unwrap();
+        let text = &GUIDE[from..GUIDE[from..].find("```").unwrap() + from];
+        let mut f = Files::new();
+        f.insert(
+            standard::MAIN.into(),
+            format!("{text}\n## How\n\nSo.\n").into_bytes(),
+        );
+        assert_eq!(standard::read(&f).unwrap().header.goes_with.len(), 2);
     }
 
     #[test]

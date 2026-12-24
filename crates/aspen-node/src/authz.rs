@@ -438,6 +438,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/standards/sources", PA),
     ("DELETE", "/boards/{id}/standards/sources", PA),
     ("GET", "/boards/{id}/standards/origin", PA),
+    ("POST", "/boards/{id}/standards/harvest", SPAWN),
     ("POST", "/boards/{id}/standards/notes", PA),
     ("POST", "/boards/{id}/standards/notes/{nid}", PA),
     ("GET", "/boards/{id}/links", PR),
@@ -587,7 +588,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         "node_update_status" | "runtime_status" => UR,
         "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"
         | "runtime_update" => UW,
-        "spawn" | "template_spawn" => SPAWN,
+        "spawn" | "template_spawn" | "librarian_start" => SPAWN,
         "project_link_add"
         | "served_root"
         | "repo_import_preflight"
@@ -627,7 +628,7 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         | "work_decline" | "standards_review" => WW,
         "project_remember" | "project_forget" => MW,
         // Each checks the library itself, which publishers write in.
-        "library_list" | "library_open" | "library_copy" => PR,
+        "library_guide" | "library_list" | "library_open" | "library_copy" => PR,
         "library_save" | "library_note" => MW,
         _ => return None,
     })
@@ -2381,6 +2382,7 @@ mod tests {
             "source_search",
             "source_read",
             "source_log",
+            "library_guide",
             "library_list",
             "library_open",
             "library_copy",

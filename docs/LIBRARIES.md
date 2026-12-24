@@ -106,6 +106,23 @@ Aspen finds a project's repositories through its agents: each one where a member
 When you remove a source, the library's agents can't read the project from then on. What
 they took from it stays.
 
+## The librarian, and a harvest
+
+A harvest names the projects to learn from, with a note on each if you like, and what to
+look for. Aspen adds them to the library's sources and tells the librarian. The first harvest
+starts it:
+
+- **One for each library, and it lasts.** Every harvest goes on in the same conversation, also
+  after the librarian was stopped. In an organization's library, each steward has their own, on
+  a node of theirs.
+- **It works in a folder that Aspen makes,** `libraries/<name>` in the node's data folder. It
+  changes files there without asking. A command asks you first.
+- **How it works comes from `library_guide`,** a tool, so a librarian that was started long ago
+  still follows the newest guide. The text is `crates/aspen-node/src/librarian.md`.
+- **Side copies are your choice** for each harvest, because they use your plan. When you allow
+  them, Aspen turns on **consult** for the librarian. It stays on until you turn it off in its
+  setup menu. For a harvest without them, the librarian is told not to ask.
+
 ## The librarian's tools
 
 An agent on a library keeps its work in records, so a compacted conversation loses
@@ -113,6 +130,7 @@ nothing.
 
 | Tool | Does |
 |---|---|
+| `library_guide` | How to harvest, what belongs in a standard, and how one is written |
 | `library_list` | Everything the library holds, by state, with the open questions and what you decided. With a name: one standard, its files, and every decision about it |
 | `library_open` | Puts a draft, or a published standard, in a folder under `.aspen/library/` in the agent's repo |
 | `library_copy` | Copies a file from a source's repository into that folder, and keeps where it came from |
@@ -202,6 +220,7 @@ every holder fetches them, also with no agent there.
 | `GET /api/boards/{project}/standards/changes?library=&name=` | The difference between the project's version and the newest |
 | `POST /api/boards/{project}/standards/review` `{ library, name, word, note?, until? }` | Answers about the newest version |
 | `POST`, `DELETE /api/boards/{id}/standards/sources` `{ project, note? }` | Adds a source, changes its note, or removes it |
+| `POST /api/boards/{id}/standards/harvest` `{ projects: [{ project, note? }], look_for?, consult?, start?: { node?, harness?, model?, effort? } }` | Harvests projects. `start` counts only when the library has no librarian yet |
 | `POST /api/boards/{id}/standards/notes` `{ what, text, choices?, touches?, project? }` | Writes a note |
 | `POST /api/boards/{id}/standards/notes/{note}` `{ answer?, text?, touches?, looked?, sent?, drop? }` | Answers a question, or changes a note |
 | `GET /api/boards/{id}/standards/origin?draft=&path=` | What a draft's file changed from the one it was copied from |

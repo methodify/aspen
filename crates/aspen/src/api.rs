@@ -371,6 +371,7 @@ pub async fn serve(
             post(use_standard).delete(drop_standard),
         )
         .route("/boards/{id}/standards/review", post(review_standard))
+        .route("/boards/{id}/standards/harvest", post(post_harvest))
         .route("/boards/{id}/standards/origin", get(draft_origin))
         .route("/boards/{id}/standards/notes", post(post_library_note))
         .route(
@@ -4370,6 +4371,19 @@ async fn use_standard(
         aspen_node::library::choose(n, &id, &b.library, &b.name, b.version)
     })
     .await
+}
+
+/// Harvest projects into a library: `{projects: [{project, note?}],
+/// look_for?, consult?, start?: {node?, harness?, model?, effort?}}`.
+async fn post_harvest(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<aspen_node::librarian::Harvest>,
+) -> impl IntoResponse {
+    match aspen_node::librarian::harvest(&s.node, &id, b).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
 }
 
 async fn draft_origin(

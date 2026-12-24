@@ -780,7 +780,7 @@ pub(crate) fn original(inner: &Arc<NodeInner>, lib: &Board, from: &str) -> Resul
 /// agent `me`.
 pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Result<String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
-    let (all, not) = repos(inner, me, s("source"))?;
+    let (all, not) = repos(inner, me, s("project"))?;
     let read = |r: &Repo| {
         for (lib, project, _) in &r.of {
             library::source_read(inner, lib, project);
@@ -820,6 +820,9 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
                 "" => all,
                 one => vec![one_repo(all, one)?],
             };
+            if s("text").is_empty() && s("name").is_empty() {
+                bail!("say what to search for, with 'text' or 'name'");
+            }
             let any = args.get("any_case").and_then(|v| v.as_bool()) == Some(true);
             let body = json!({
                 "what": "search", "text": s_raw(args, "text"), "name": s("name"),
@@ -878,7 +881,7 @@ fn about_text(v: &Value) -> String {
             v["branch"].as_str().unwrap_or("?")
         ));
         match v["changed"].as_u64() {
-            Some(n) if n > 0 => out.push_str(&format!(", and {n} path(s) not committed")),
+            Some(n) if n > 0 => out.push_str(&format!("\n  {n} path(s) have changes that aren't committed; source_read says so when a file is one of them")),
             _ => {}
         }
         if let Some(o) = v["origin"].as_str() {

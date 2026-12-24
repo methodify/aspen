@@ -78,6 +78,9 @@ the path: keep it with whatever you take from the file. You can't change anythin
 const SOURCE_LOG_DESC: &str = "For an agent on a library: the commits of a source project's \
 repository, newest first, with their messages. Give a path for one file's history, which often says \
 why it is the way it is.";
+const LIBRARY_GUIDE_DESC: &str = "For an agent on a library: how to find patterns in a person's \
+projects with them, what belongs in a standard and what doesn't, and how one is written. Read it before \
+a harvest, and again when your conversation was compacted.";
 const LIBRARY_LIST_DESC: &str = "For an agent on a library: everything it holds. The standards that a \
 person asked for, the drafts, what is published, what was found, and what isn't wanted; the questions \
 that wait for the person; and what they decided, with the standards to look at again because of it. \
@@ -507,7 +510,7 @@ impl aspen_core::ToolProvider for BusTools {
                 description: SOURCE_REPOS_DESC.into(),
                 input_schema: json!({
                     "type": "object",
-                    "properties": { "source": source_arg() }
+                    "properties": { "project": source_arg() }
                 }),
             },
             aspen_core::ToolDef {
@@ -516,7 +519,7 @@ impl aspen_core::ToolProvider for BusTools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
-                        "source": source_arg(),
+                        "project": source_arg(),
                         "repo": { "type": "string", "description": "One repository, as source_repos names it. Leave it out to search them all." },
                         "text": { "type": "string", "description": "A regular expression to find in the files' lines." },
                         "name": { "type": "string", "description": "Only files with this in their path, or that match a pattern such as '*.rs' or 'deploy/**/*.yml'." },
@@ -550,6 +553,11 @@ impl aspen_core::ToolProvider for BusTools {
                     },
                     "required": ["repo"]
                 }),
+            },
+            aspen_core::ToolDef {
+                name: "library_guide",
+                description: LIBRARY_GUIDE_DESC.into(),
+                input_schema: json!({ "type": "object", "properties": { "library": library_arg() } }),
             },
             aspen_core::ToolDef {
                 name: "library_list",
@@ -661,7 +669,7 @@ impl BusTools {
         let about = if caller.mesh_owner {
             crate::authz::About::default()
         } else {
-            let about = if READS.contains(&name) {
+            let about = if READS.contains(&name) || name.starts_with("source_") {
                 pick_read(&self.inner, &self.me, &args)
             } else {
                 pick(&self.inner, &self.me, &args)
@@ -799,10 +807,9 @@ impl BusTools {
                 crate::sources::tool(&self.inner, &self.me, name, &args)
                     .map_err(|e| format!("{e:#}"))
             }
-            "library_list" | "library_open" | "library_copy" | "library_save" | "library_note" => {
-                crate::librarian::tool(&self.inner, &self.me, name, &args)
-                    .map_err(|e| format!("{e:#}"))
-            }
+            "library_guide" | "library_list" | "library_open" | "library_copy" | "library_save"
+            | "library_note" => crate::librarian::tool(&self.inner, &self.me, name, &args)
+                .map_err(|e| format!("{e:#}")),
             "work_request" => work_request_tool(&self.inner, &self.me, &args),
             other => Err(format!("unknown tool {other:?}")),
         }
