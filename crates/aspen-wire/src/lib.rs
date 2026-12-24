@@ -22,6 +22,7 @@ pub mod envelope;
 pub mod fleet;
 pub mod identity;
 pub mod relay;
+pub mod standard;
 
 pub use envelope::SealedEnvelope;
 pub use identity::{JoinRequest, MeshRoot, NodeCert, NodeIdentity};

@@ -1,0 +1,38 @@
+[
+ {
+  "what": "a harvested folder, with only a name and a description",
+  "files": {
+   "SKILL.md": "---\nname: local-stack\ndescription: Setting up Docker Compose so that local development behaves like the real hosting.\n---\n\n# Local stack\n\n## What we do\n\nOne command starts the database, the API, and a gateway.\n"
+  },
+  "title": "Local stack",
+  "goes_with": [],
+  "parts": [
+   "What we do"
+  ],
+  "hash": "sha256:c8bd65aa506838a4558ab9844bc53e8763bc608464d4ee6f58923c8e89361459"
+ },
+ {
+  "what": "every part, two files, and names that sort by bytes",
+  "files": {
+   "SKILL.md": "---\nname: easy-auth\ndescription: \"Deciding where tokens are checked: at the ingress, or in the application.\"\nlicense: Apache-2.0\nmetadata:\n  aspen-standard: \"1\"\n  aspen-goes-with: \"sign-in, local-stack\"\n  author: \"Example\"\n---\n\n# Easy Auth on Container Apps\n\n## What we do\n\nThe ingress checks the token first, and the application checks it again.\n\n## Why\n\nA mistake in the application's routing doesn't open an endpoint.\n\n## How\n\n```bash\n# not a heading\n## not a part\n```\n\n## Files\n\n| File | What it is | Change |\n|---|---|---|\n| `files/easy-auth.bicep` | The settings | The paths |\n| `files/scripts/check.sh` | Calls the API without a token | Nothing |\n\n## Placeholders\n\n`myapp` is the project's name.\n\n## What a project decides for itself\n\nWho may sign in: anyone in the tenant, or named people only.\n\n## Seen in\n\n`https://github.com/example/app` at `3f9c2d1`, `deploy/azure/`\n",
+   "files/easy-auth.bicep": "param appName string = 'myapp'\n",
+   "files/scripts/check.sh": "#!/bin/sh\ncurl -fsS \"$1\"\n",
+   "files/Zebra.txt": "easy to miss\r\n"
+  },
+  "title": "Easy Auth on Container Apps",
+  "goes_with": [
+   "sign-in",
+   "local-stack"
+  ],
+  "parts": [
+   "What we do",
+   "Why",
+   "How",
+   "Files",
+   "Placeholders",
+   "What a project decides for itself",
+   "Seen in"
+  ],
+  "hash": "sha256:d5789ce442bd9030e00953426fd542e6a084a0300c039bf64707fd3d6bcf37e5"
+ }
+]
