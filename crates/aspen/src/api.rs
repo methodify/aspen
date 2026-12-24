@@ -371,6 +371,10 @@ pub async fn serve(
             post(use_standard).delete(drop_standard),
         )
         .route("/boards/{id}/standards/review", post(review_standard))
+        .route(
+            "/boards/{id}/standards/sources",
+            post(add_source).delete(drop_source),
+        )
         .route("/boards/{id}/standards/changes", get(standard_changes))
         // Requests between projects (PROPOSALS-2026-12-I §I3).
         .route("/boards/{id}/work/request", post(post_work_request))
@@ -4358,6 +4362,36 @@ async fn use_standard(
 ) -> impl IntoResponse {
     library_call(&s, move |n| {
         aspen_node::library::choose(n, &id, &b.library, &b.name, b.version)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct SourceBody {
+    project: String,
+    #[serde(default)]
+    note: String,
+}
+
+async fn add_source(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<SourceBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::add_source(n, &id, &b.project, &b.note)
+    })
+    .await
+}
+
+async fn drop_source(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<SourceBody>,
+) -> impl IntoResponse {
+    library_call(&s, move |n| {
+        aspen_node::library::drop_source(n, &id, &b.project)?;
+        Ok(json!({ "ok": true }))
     })
     .await
 }

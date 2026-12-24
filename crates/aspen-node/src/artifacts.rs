@@ -859,7 +859,7 @@ fn in_order(typed: &[char], text: &str) -> Option<i32> {
 
 const FIND_CAP: usize = 200_000;
 
-fn git_files(root: &Path) -> Option<Vec<String>> {
+pub(crate) fn git_files(root: &Path) -> Option<Vec<String>> {
     let out = crate::gitstate::quiet_command("git")
         .arg("-C")
         .arg(root)
@@ -889,7 +889,7 @@ fn git_files(root: &Path) -> Option<Vec<String>> {
     Some(v)
 }
 
-fn walk_files(root: &Path) -> Vec<String> {
+pub(crate) fn walk_files(root: &Path) -> Vec<String> {
     const SKIP: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

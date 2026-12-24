@@ -283,7 +283,7 @@ pub const GROUPS: &[&str] = &[
 
 /// A peer's answer to a call its version doesn't have: from the dispatcher
 /// before v0.68, from its authorization table since.
-fn is_unknown_op(error: &str) -> bool {
+pub(crate) fn is_unknown_op(error: &str) -> bool {
     error.starts_with("unknown remote op") || error.starts_with("forbidden: unknown op")
 }
 
@@ -393,7 +393,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "upload_done"
         | "transfer_start"
         | "transfer_get"
-        | "transfer_install" => "repos",
+        | "transfer_install"
+        | "repo_look" => "repos",
         "boards"
         | "project_files"
         | "project_work"
@@ -4105,6 +4106,7 @@ async fn serve_api_req(
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
+        "repo_look" => crate::sources::serve(&node.inner, agent, body).await,
         "set_side_tools" => {
             let list: Vec<String> =
                 serde_json::from_value(body.get("allow").cloned().unwrap_or(json!([])))?;

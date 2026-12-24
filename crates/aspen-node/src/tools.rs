@@ -65,6 +65,19 @@ const STANDARDS_REVIEW_DESC: &str = "Answer about a new version of a standard yo
 which closes its work item. `later`: the project stays on its version; with `until`, the question \
 comes back on that date. `differs`: the project goes another way. `taken`: you ask the person who \
 administers the project to take the new version, and the item goes to them.";
+const SOURCE_REPOS_DESC: &str = "For an agent on a library: the repositories of the projects the \
+library harvests, on every machine, with the branch, the commit, and the top folder of each. It names \
+the ones you can't read now, and why. To read the projects' decisions, files, work, and memory, pass \
+the project's name to project_get, project_read, project_search, project_recall, and work_list.";
+const SOURCE_SEARCH_DESC: &str = "For an agent on a library: search the source projects' \
+repositories, on every machine, by the text in files (`text`), by path (`name`), or both. Files that \
+Git ignores and files that usually hold secrets are left out.";
+const SOURCE_READ_DESC: &str = "For an agent on a library: read a file, or list a folder, in a source \
+project's repository on any machine. The first line of the answer says the repository, the commit, and \
+the path: keep it with whatever you take from the file. You can't change anything there.";
+const SOURCE_LOG_DESC: &str = "For an agent on a library: the commits of a source project's \
+repository, newest first, with their messages. Give a path for one file's history, which often says \
+why it is the way it is.";
 const PROJECT_UNPIN_DESC: &str = "Remove a pin from a project (project_get lists the pins).";
 const PROJECT_WRITE_DESC: &str = "Write (create or replace) a project's shared file, text. Every \
 member's node gets it, and the others are told (without being woken). Two writes to one path \
@@ -124,6 +137,10 @@ never sees it, and it can be stopped. Go on with the same copy by passing its id
 question rereads that agent's whole context on the operator's plan, so put your questions together, and \
 close the copy when you're done. An answer is what a copy remembers or infers, not a ruling: check what \
 matters. To ask for work, or to reach the agent itself, use bus_send.";
+
+fn source_arg() -> Value {
+    json!({ "type": "string", "description": "Only this source project: its name or id." })
+}
 
 fn project_arg() -> Value {
     json!({ "type": "string", "description": "The project's name or id; leave it out when you are on just one." })
@@ -463,6 +480,55 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "source_repos",
+                description: SOURCE_REPOS_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": { "source": source_arg() }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "source_search",
+                description: SOURCE_SEARCH_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "source": source_arg(),
+                        "repo": { "type": "string", "description": "One repository, as source_repos names it. Leave it out to search them all." },
+                        "text": { "type": "string", "description": "A regular expression to find in the files' lines." },
+                        "name": { "type": "string", "description": "Only files with this in their path, or that match a pattern such as '*.rs' or 'deploy/**/*.yml'." },
+                        "any_case": { "type": "boolean" }
+                    }
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "source_read",
+                description: SOURCE_READ_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "repo": { "type": "string", "description": "As source_repos names it." },
+                        "path": { "type": "string", "description": "A file or folder, relative to the repository. Leave it out for the top folder." },
+                        "from": { "type": "integer", "description": "The first line, counted from 1." },
+                        "lines": { "type": "integer", "description": "How many lines (2000 at most)." }
+                    },
+                    "required": ["repo"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "source_log",
+                description: SOURCE_LOG_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "repo": { "type": "string", "description": "As source_repos names it." },
+                        "path": { "type": "string", "description": "Only commits that changed this file or folder." },
+                        "limit": { "type": "integer", "description": "20 unless you say; 100 at most." }
+                    },
+                    "required": ["repo"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "project_delete",
                 description: PROJECT_DELETE_DESC.into(),
                 input_schema: json!({
@@ -499,7 +565,12 @@ impl BusTools {
         let about = if caller.mesh_owner {
             crate::authz::About::default()
         } else {
-            match pick(&self.inner, &self.me, &args) {
+            let about = if READS.contains(&name) {
+                pick_read(&self.inner, &self.me, &args)
+            } else {
+                pick(&self.inner, &self.me, &args)
+            };
+            match about {
                 Ok(b) => crate::authz::About::project(b.id),
                 Err(_) => crate::authz::About {
                     projects: crate::projects::of_agent(&self.inner, &self.me)
@@ -588,7 +659,7 @@ impl BusTools {
                 Ok(format!("Unpinned pin:{id} in \u{201c}{}\u{201d}.", b.name))
             }
             "project_search" => {
-                let b = pick(&self.inner, &self.me, &args)?;
+                let b = pick_read(&self.inner, &self.me, &args)?;
                 let query = str_arg(&args, "query")?;
                 let limit = args
                     .get("limit")
@@ -606,18 +677,30 @@ impl BusTools {
                     .map_err(|e| format!("{e:#}"))?;
                 Ok(search_text(&b.name, query, &v))
             }
-            "project_remember" | "project_recall" | "project_forget" => {
+            "project_recall" => {
+                let b = pick_read(&self.inner, &self.me, &args)?;
+                memory_tool(&self.inner, &self.me, &b, name, &args)
+            }
+            "project_remember" | "project_forget" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 memory_tool(&self.inner, &self.me, &b, name, &args)
             }
-            "work_list" | "work_get" | "work_add" | "work_update" | "work_claim" | "work_close"
-            | "work_accept" | "work_decline" => {
+            "work_list" | "work_get" => {
+                let b = pick_read(&self.inner, &self.me, &args)?;
+                work_tool(&self.inner, &self.me, &b, name, &args)
+            }
+            "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
+            | "work_decline" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 work_tool(&self.inner, &self.me, &b, name, &args)
             }
             "standards_list" | "standards_get" | "standards_review" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 crate::standards::tool(&self.inner, &self.me, &b, name, &args)
+                    .map_err(|e| format!("{e:#}"))
+            }
+            "source_repos" | "source_search" | "source_read" | "source_log" => {
+                crate::sources::tool(&self.inner, &self.me, name, &args)
                     .map_err(|e| format!("{e:#}"))
             }
             "work_request" => work_request_tool(&self.inner, &self.me, &args),
@@ -776,7 +859,7 @@ fn work_tool(
             b.name
         ));
     }
-    if crate::projects::status(b) == "archived" {
+    if crate::projects::status(b) == "archived" && !READS.contains(&name) {
         return Err("the project is archived".into());
     }
     let e = |e: anyhow::Error| format!("{e:#}");
@@ -1057,7 +1140,47 @@ fn str_arg<'a>(args: &'a Value, k: &str) -> Result<&'a str, String> {
 }
 
 fn pick(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<crate::store::Board, String> {
-    crate::projects::pick(inner, me, args.get("project").and_then(|v| v.as_str()))
+    let which = args.get("project").and_then(|v| v.as_str());
+    crate::projects::pick(inner, me, which).map_err(|e| {
+        match crate::sources::project(inner, me, which.unwrap_or("")) {
+            Some(b) => format!(
+                "\u{201c}{}\u{201d} is a project your library harvests: you can read it, and not change it",
+                b.name
+            ),
+            None => e,
+        }
+    })
+}
+
+/// The tools that also read a source of a library the agent is on, without
+/// being a member there (sources.rs).
+const READS: [&str; 7] = [
+    "project_get",
+    "project_files",
+    "project_read",
+    "project_recall",
+    "project_search",
+    "work_list",
+    "work_get",
+];
+
+fn pick_read(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    args: &Value,
+) -> Result<crate::store::Board, String> {
+    pick(inner, me, args).or_else(|e| {
+        let which = args.get("project").and_then(|v| v.as_str()).unwrap_or("");
+        crate::sources::project(inner, me, which).ok_or(e)
+    })
+}
+
+/// The project's folder in the agent's repo, for a member.
+fn folder_of(inner: &Arc<NodeInner>, me: &str, b: &crate::store::Board) -> Option<String> {
+    crate::projects::of_agent(inner, me)
+        .iter()
+        .any(|m| m.id == b.id)
+        .then(|| crate::projfiles::folder_for(inner, me, b))?
 }
 
 fn size_text(n: u64) -> String {
@@ -1101,7 +1224,7 @@ fn project_list(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
 }
 
 fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
-    let b = pick(inner, me, args)?;
+    let b = pick_read(inner, me, args)?;
     let mut out = vec![format!(
         "Project \u{201c}{}\u{201d} (id {}), {}.",
         b.name,
@@ -1141,6 +1264,9 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             ));
         }
     }
+    let member = crate::projects::of_agent(inner, me)
+        .iter()
+        .any(|m| m.id == b.id);
     let notes = if crate::projects::memory_on(&b) {
         crate::project_memory::notes(&b)
     } else {
@@ -1148,8 +1274,13 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
     };
     if !notes.is_empty() {
         out.push(format!(
-            "\nMemory: {} note(s); your start instructions carry them, and project_recall reads them.",
-            notes.len()
+            "\nMemory: {} note(s){}; project_recall reads them.",
+            notes.len(),
+            if member {
+                ", which your start instructions carry"
+            } else {
+                ""
+            }
         ));
     }
     let items = if crate::projects::work_on(&b) {
@@ -1172,7 +1303,7 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             out.push(format!("  yours: {}", w.line()));
         }
     }
-    if let Some(f) = crate::projfiles::folder_for(inner, me, &b) {
+    if let Some(f) = folder_of(inner, me, &b) {
         out.push(format!("\nShared files: {f}"));
     }
     let files = crate::projfiles::listing(inner, &b.id);
@@ -1189,13 +1320,14 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             out.push(format!("- {}", crate::pins::describe(p)));
         }
     }
+    out.extend(crate::sources::for_library(inner, me, &b));
     Ok(out.join("\n"))
 }
 
 fn project_files(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
-    let b = pick(inner, me, args)?;
+    let b = pick_read(inner, me, args)?;
     let files = crate::projfiles::listing(inner, &b.id);
-    let at = crate::projfiles::folder_for(inner, me, &b)
+    let at = folder_of(inner, me, &b)
         .map(|f| format!(" (folder: {f})"))
         .unwrap_or_default();
     if files.is_empty() {
@@ -1219,7 +1351,7 @@ fn project_files(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<Strin
 }
 
 fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
-    let b = pick(inner, me, args)?;
+    let b = pick_read(inner, me, args)?;
     let raw = str_arg(args, "path")?.trim();
     if raw.starts_with("pin:") {
         return crate::pins::block(crate::pins::read_for_agent(inner, &b, raw))
@@ -1265,7 +1397,7 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
         None => Err(format!(
             "{path} is binary ({}); open it in the folder{}",
             size_text(bytes.len() as u64),
-            crate::projfiles::folder_for(inner, me, &b)
+            folder_of(inner, me, &b)
                 .map(|f| format!(" {f}"))
                 .unwrap_or_default()
         )),

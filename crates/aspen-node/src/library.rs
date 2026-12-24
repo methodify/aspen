@@ -143,6 +143,29 @@ pub struct Use {
     pub removed: bool,
 }
 
+/// A project that the library's agents read while they harvest it
+/// (sources.rs).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Source {
+    pub library: String,
+    pub project: String,
+    /// The project's name when it was added, for a node that doesn't hold it.
+    pub name: String,
+    /// What the person said about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub at: f64,
+    pub by: By,
+    pub edited: f64,
+    pub edited_by: By,
+    /// When an agent of the library last read something there. It has its
+    /// own stamp, so a late one never brings back a source that was removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+}
+
 /// A row of `project_standards`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -150,6 +173,7 @@ pub enum Row {
     Version(Version),
     Draft(Draft),
     Use(Use),
+    Source(Source),
 }
 
 impl Row {
@@ -159,6 +183,7 @@ impl Row {
             Row::Version(v) => &v.library,
             Row::Draft(d) => &d.library,
             Row::Use(u) => &u.project,
+            Row::Source(s) => &s.library,
         }
     }
     pub fn id(&self) -> String {
@@ -166,6 +191,7 @@ impl Row {
             Row::Version(v) => version_id(&v.name, v.version),
             Row::Draft(d) => format!("d/{}", d.id),
             Row::Use(u) => use_id(&u.library, &u.name),
+            Row::Source(s) => source_id(&s.project),
         }
     }
     pub fn files(&self) -> &[FileRef] {
@@ -185,6 +211,7 @@ impl Row {
                 .fold(v.at, |m, x| m.max(x.at)),
             Row::Draft(d) => d.edited,
             Row::Use(u) => u.edited,
+            Row::Source(s) => s.edited.max(s.read_at.unwrap_or(0.0)),
         }
     }
     /// The node its latest version was made on.
@@ -193,6 +220,7 @@ impl Row {
             Row::Version(v) => &v.by.node,
             Row::Draft(d) => &d.edited_by.node,
             Row::Use(u) => &u.edited_by.node,
+            Row::Source(s) => &s.edited_by.node,
         }
     }
     /// Whether what it says about its files holds together. A row from a
@@ -223,15 +251,24 @@ impl Row {
                 standard::name_ok(&u.name)
                     && (u.removed || (files(&u.files) && hash_of(&u.files) == u.hash))
             }
+            Row::Source(s) => {
+                !s.project.is_empty() && s.project != s.library && s.note.len() <= NOTE_MAX
+            }
         }
     }
 }
+
+/// The longest note on a source.
+const NOTE_MAX: usize = 4000;
 
 fn version_id(name: &str, version: u32) -> String {
     format!("v/{name}/{version:06}")
 }
 fn use_id(library: &str, name: &str) -> String {
     format!("u/{library}/{name}")
+}
+fn source_id(project: &str) -> String {
+    format!("s/{project}")
 }
 fn hash_of(files: &[FileRef]) -> String {
     standard::hash_of(files.iter().map(|f| (f.path.as_str(), f.sha.as_str())))
@@ -273,6 +310,19 @@ pub fn merge(cur: &Row, inc: &Row) -> Option<Row> {
                 return None;
             }
         }
+        (Row::Source(a), Row::Source(b)) => {
+            let text = |s: &Source| serde_json::to_string(s).unwrap_or_default();
+            let mut m = if b.edited > a.edited || (b.edited == a.edited && text(b) > text(a)) {
+                b.clone()
+            } else {
+                a.clone()
+            };
+            m.read_at = [a.read_at, b.read_at]
+                .into_iter()
+                .flatten()
+                .max_by(f64::total_cmp);
+            Row::Source(m)
+        }
         _ => {
             let text = |r: &Row| serde_json::to_string(r).unwrap_or_default();
             if inc.stamp() > cur.stamp() || (inc.stamp() == cur.stamp() && text(inc) > text(cur)) {
@@ -306,7 +356,7 @@ pub fn may_write(gate: &MergeGate, cur: Option<&Row>, inc: &Row) -> bool {
     let p = inc.project();
     let admin = || gate.may(p, Cap::ProjectAdmin);
     match inc {
-        Row::Version(_) => admin(),
+        Row::Version(_) | Row::Source(_) => admin(),
         Row::Draft(d) => {
             let author = match cur {
                 Some(Row::Draft(c)) => &c.by,
@@ -342,6 +392,13 @@ pub fn may_have(gate: &MergeGate, r: &Row) -> bool {
                 || gate.home_of(&d.library)
                 || gate.may(&d.library, Cap::ProjectAdmin)
                 || gate.is_person(&d.by.person)
+        }
+        // It names a project that not every reader of the library may know.
+        Row::Source(s) => {
+            gate.trusted()
+                || gate.home_of(&s.library)
+                || gate.may(&s.library, Cap::ProjectAdmin)
+                || gate.is_person(&s.by.person)
         }
         _ => true,
     }
@@ -486,11 +543,15 @@ fn used_by(inner: &NodeInner, library: &str) -> Vec<Use> {
 /// A project's rows that the caller may see.
 fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
     let mut rows = inner.store.standard_rows(Some(project)).unwrap_or_default();
-    if rows.iter().any(|r| matches!(r, Row::Draft(_))) {
+    if rows
+        .iter()
+        .any(|r| matches!(r, Row::Draft(_) | Row::Source(_)))
+    {
         let me = crate::caller::by(inner);
         let admin = may(inner, project, Cap::ProjectAdmin).is_ok();
         rows.retain(|r| match r {
             Row::Draft(d) => !d.deleted && (admin || d.by.person == me.person),
+            Row::Source(s) => !s.removed && (admin || s.by.person == me.person),
             _ => true,
         });
     }
@@ -563,9 +624,10 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
                 })
             })
             .collect();
-        return Ok(
-            json!({ "library": true, "standards": standards, "drafts": drafts, "uses": uses }),
-        );
+        return Ok(json!({
+            "library": true, "standards": standards, "drafts": drafts, "uses": uses,
+            "sources": crate::sources::shown(inner, &rows),
+        }));
     }
     let uses: Vec<Value> = rows
         .iter()
@@ -1080,6 +1142,97 @@ pub fn drop_use(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) ->
     u.edited_by = crate::caller::by(inner);
     put(inner, Row::Use(u))?;
     Ok(())
+}
+
+/// A library's sources, those that were removed left out.
+pub fn sources(inner: &NodeInner, lib: &str) -> Vec<Source> {
+    inner
+        .store
+        .standard_rows(Some(lib))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| match r {
+            Row::Source(s) if !s.removed => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
+fn source_row(inner: &NodeInner, lib: &str, project: &str) -> Result<Option<Source>> {
+    Ok(match inner.store.standard_row(lib, &source_id(project))? {
+        Some(Row::Source(s)) => Some(s),
+        _ => None,
+    })
+}
+
+/// Let the library's agents read a project, or change the note on it.
+pub fn add_source(inner: &Arc<NodeInner>, lib: &str, project: &str, note: &str) -> Result<Source> {
+    let l = library(inner, lib)?;
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let p = board(inner, project)?;
+    may(inner, project, Cap::ProjectRead)?;
+    if is_library(&p) {
+        bail!("\u{201c}{}\u{201d} is a library, not a project", p.name);
+    }
+    if crate::boards::mesh_of(inner, &l) != crate::boards::mesh_of(inner, &p) {
+        bail!(
+            "\u{201c}{}\u{201d} is in another mesh. A library reads only projects of its own mesh, so \
+             that what one holds never gets into the other",
+            p.name
+        );
+    }
+    let note = note.trim();
+    if note.len() > NOTE_MAX {
+        bail!("the note is longer than {NOTE_MAX} bytes");
+    }
+    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let old = source_row(inner, lib, project)?;
+    let kept = old.as_ref().filter(|o| !o.removed);
+    let s = Source {
+        library: lib.into(),
+        project: project.into(),
+        name: p.name.clone(),
+        note: note.into(),
+        at: kept.map_or(now, |o| o.at),
+        by: kept.map_or_else(|| me.clone(), |o| o.by.clone()),
+        edited: now,
+        edited_by: me,
+        read_at: old.and_then(|o| o.read_at),
+        removed: false,
+    };
+    put(inner, Row::Source(s.clone()))?;
+    Ok(s)
+}
+
+/// The library's agents may no longer read the project. What they took
+/// from it stays.
+pub fn drop_source(inner: &Arc<NodeInner>, lib: &str, project: &str) -> Result<()> {
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let mut s = source_row(inner, lib, project)?
+        .filter(|s| !s.removed)
+        .ok_or_else(|| anyhow!("no source {project:?} in this library"))?;
+    s.removed = true;
+    s.edited = inner.store.hlc_now();
+    s.edited_by = crate::caller::by(inner);
+    put(inner, Row::Source(s))?;
+    Ok(())
+}
+
+/// An agent of the library read something in a source. Kept to the hour, so
+/// that a harvest doesn't write a record for each file.
+pub(crate) fn source_read(inner: &Arc<NodeInner>, lib: &str, project: &str) {
+    let now = crate::store::now_epoch();
+    let Ok(Some(mut s)) = source_row(inner, lib, project) else {
+        return;
+    };
+    if s.removed
+        || s.read_at.is_some_and(|t| now - t < 3600.0)
+        || may(inner, lib, Cap::ProjectAdmin).is_err()
+    {
+        return;
+    }
+    s.read_at = Some(now.floor());
+    let _ = put(inner, Row::Source(s));
 }
 
 /// What the project decides about the newest version.

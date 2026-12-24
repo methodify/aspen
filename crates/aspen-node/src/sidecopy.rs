@@ -53,6 +53,21 @@ const SECRET: &[&str] = &[
     "credentials.json",
 ];
 
+/// Whether a relative, `/`-separated path is of a file that usually holds
+/// secrets, or in a folder named like one.
+pub(crate) fn secret(path: &str) -> bool {
+    path.split('/').any(|part| {
+        let part = part.to_lowercase();
+        SECRET.iter().any(|p| match p.strip_prefix('*') {
+            Some(end) => part.ends_with(end),
+            None => match p.strip_suffix('*') {
+                Some(start) => part.starts_with(start),
+                None => part == *p,
+            },
+        })
+    })
+}
+
 /// What a feature opens a copy with.
 pub struct Spec<'a> {
     /// The feature: `consult`.

@@ -26,7 +26,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
     Ok(out)
 }
 
-fn git_ok(repo: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_ok(repo: &Path, args: &[&str]) -> Result<String> {
     let out = git(repo, args)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);

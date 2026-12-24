@@ -435,6 +435,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/standards/use", PA),
     ("DELETE", "/boards/{id}/standards/use", PA),
     ("POST", "/boards/{id}/standards/review", WW),
+    ("POST", "/boards/{id}/standards/sources", PA),
+    ("DELETE", "/boards/{id}/standards/sources", PA),
     ("GET", "/boards/{id}/links", PR),
     ("POST", "/boards/{id}/links", TRUST),
     ("DELETE", "/boards/{id}/links/{link}", PA),
@@ -570,7 +572,9 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "signin_status"
         | "node_autostart"
         | "adoptions"
-        | "node_logs" => NR,
+        | "node_logs"
+        // The code itself, so the node's owner only (sources.rs).
+        | "repo_look" => NR,
         "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
@@ -613,9 +617,8 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         "agent_consult" => NW,
         "work_request" => ctl(Project(WorkRequest)),
         "project_list" | "project_get" | "project_files" | "project_read" | "work_list"
-        | "work_get" | "project_recall" | "project_search" | "standards_list" | "standards_get" => {
-            PR
-        }
+        | "work_get" | "project_recall" | "project_search" | "standards_list" | "standards_get"
+        | "source_repos" | "source_search" | "source_read" | "source_log" => PR,
         "project_write" | "project_pin" | "project_unpin" | "project_delete" => FW,
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
         | "work_decline" | "standards_review" => WW,
@@ -2368,6 +2371,10 @@ mod tests {
             "standards_list",
             "standards_get",
             "standards_review",
+            "source_repos",
+            "source_search",
+            "source_read",
+            "source_log",
         ] {
             assert!(tool_need(t).is_some(), "{t}");
         }
