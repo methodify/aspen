@@ -56,13 +56,21 @@
 .work-request + .work-request, .work-sent-row + .work-sent-row { border-top: 1px solid var(--line); }
 .work-request { display: flex; flex-direction: column; gap: 6px; padding: 4px 4px 10px; }
 .work-request.focus { background: var(--surface-hover, rgba(127, 127, 127, 0.08)); }
-.work-request .work-line .spacer, .work-sent-row .spacer { flex: 1; }
 .work-request-body { padding: 0 16px; font-size: 14px; }
 .work-request-toggle { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .work-request-toggle:hover { text-decoration: underline; }
 .work-request .work-actions { padding: 0 16px; }
 .work-sent-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px; }
 .work-kind.request, .work-from { color: var(--sig-notice); }
+/* On a phone: the id and who sent it on one line, the title across the
+   whole width under them. */
+@media (max-width: 720px) {
+  .work-requests-head { flex-wrap: wrap; row-gap: 2px; }
+  .work-request .work-line, .work-sent-row { flex-wrap: wrap; gap: 4px 10px; padding: 8px 16px; }
+  .work-request .work-line { padding: 8px 12px; }
+  .work-request .work-title, .work-sent-row .work-title { order: 1; flex: 1 0 100%; padding: 4px 0; overflow-wrap: anywhere; }
+  .work-request .mono-meta, .work-sent-row .mono-meta { min-width: 0; overflow-wrap: anywhere; }
+}
 /* The Work view's timeline (workTimeline.tsx). */
 .work-tl { display: flex; background: var(--bg-panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); overflow-x: auto; padding: 6px 0; }
 .work-tl svg { display: block; flex: none; font: 11px var(--font-mono); }

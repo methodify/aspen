@@ -704,7 +704,6 @@ function RequestRow({ board, w, readOnly, focus, onDone }: { board: Board; w: Wo
         <button type="button" className="work-title work-request-toggle" aria-expanded={reading} onClick={() => setReading(!reading)} title={reading ? "Fold the request" : "Read the request"}>
           {w.title}
         </button>
-        <span className="spacer" />
         <span className="mono-meta">
           {r ? senderText(r) : bare(w.by)} · {relTime(w.at)} ago
         </span>
@@ -756,7 +755,6 @@ function SentRow({ w }: { w: SentItem }) {
         {w.id}
       </Link>
       <span className="work-title">{w.title}</span>
-      <span className="spacer" />
       <span className="mono-meta">
         to {w.to_name ? `\u201c${w.to_name}\u201d` : w.project} · {w.state_text}
       </span>
