@@ -2644,11 +2644,13 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   }
 
   async function changeMode(v: string) {
+    const was = modeValue;
     setModeValue(v);
     try {
       await api.setMode(name, v);
       flashCtlNote(`mode → ${v}`);
     } catch (e) {
+      setModeValue(was);
       setCtlError(`mode: ${errText(e)}`);
     }
   }

@@ -14,7 +14,7 @@
 //! them. When a person decides something in the console, the agent hears.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
@@ -884,6 +884,9 @@ pub struct Start {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// Never ask before a command. Off unless the person chose it.
+    #[serde(default)]
+    pub skip_permissions: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1080,6 +1083,10 @@ pub async fn serve_start(node: &Node, body: &Value) -> Result<Value> {
                 harness,
                 // It writes in its own folder. A command asks first.
                 posture: Some(aspen_core::Posture::Edits),
+                // Kept with the folder, for its next start.
+                skip_permissions: Some(
+                    body.get("skip_permissions").and_then(|v| v.as_bool()) == Some(true),
+                ),
                 ..Default::default()
             },
         )
@@ -1096,6 +1103,15 @@ pub async fn serve_start(node: &Node, body: &Value) -> Result<Value> {
     crate::federation::broadcast_roster(inner);
     node.after_start(&key, s("prompt").map(str::to_owned), Some(b.id.clone()));
     Ok(json!({ "name": key }))
+}
+
+/// Whether `repo` is a library's own folder, where a librarian works.
+pub fn works_in(inner: &NodeInner, repo: &Path) -> bool {
+    inner.data_dir.as_ref().is_some_and(|d| {
+        let root = d.join("libraries");
+        let root = crate::node::normalize_repo(&root);
+        repo.parent() == Some(root.as_path())
+    })
 }
 
 /// The library's own folder on this node, for its librarian to work in.

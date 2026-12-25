@@ -2294,7 +2294,8 @@ impl Node {
         } else if skip {
             Some(Posture::Auto)
         } else {
-            None
+            // A librarian started again: it writes in its own folder.
+            crate::librarian::works_in(&self.inner, &repo).then_some(Posture::Edits)
         };
         let node_name = self
             .inner
@@ -3212,6 +3213,17 @@ impl Node {
         interactive: bool,
         resume_choice: Option<String>,
     ) -> Result<Arc<ManagedSession>> {
+        self.revive_in(name, interactive, resume_choice, None).await
+    }
+
+    /// The same, in permission mode `mode` when given.
+    pub(crate) async fn revive_in(
+        &self,
+        name: &str,
+        interactive: bool,
+        resume_choice: Option<String>,
+        mode: Option<&str>,
+    ) -> Result<Arc<ManagedSession>> {
         if self.inner.live(name).is_some() {
             return Err(anyhow!("@{name} is already running"));
         }
@@ -3238,6 +3250,7 @@ impl Node {
             interactive,
             extra_args: row.extra_args.clone(),
             resume_choice,
+            permission_mode: mode.map(str::to_owned),
             ..Default::default()
         };
         self.spawn_agent(name, row.repo.clone(), opts).await
@@ -4846,13 +4859,46 @@ impl Node {
         Ok(())
     }
 
-    /// Live-switch a session's permission mode.
+    /// Switch a session's permission mode. Claude goes to bypass only in a
+    /// process that was started for it, so an idle agent is started again,
+    /// with its conversation (w-42f6). Aspen doesn't start every agent
+    /// that way: Claude then refuses to run as root.
     pub async fn set_permission_mode(&self, name: &str, mode: &str) -> Result<()> {
         let sess = self
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
-        sess.handle.set_mode(mode).await
+        if let Err(e) = sess.handle.set_mode(mode).await {
+            if mode != "bypassPermissions" || !e.to_string().contains("not launched with") {
+                return Err(e);
+            }
+            #[cfg(unix)]
+            // SAFETY: geteuid has no preconditions and can't fail.
+            if unsafe { libc::geteuid() } == 0 && std::env::var_os("IS_SANDBOX").is_none() {
+                return Err(anyhow!(
+                    "Claude doesn't bypass permissions when it runs as root"
+                ));
+            }
+            crate::runtimes::again(&self.inner, &sess, Some(mode))
+                .await
+                .map_err(|e| {
+                    anyhow!(
+                        "to bypass permissions, @{} has to start again, and that didn't happen: {e:#}",
+                        crate::addr::bare(name)
+                    )
+                })?;
+        }
+        // A librarian is the one agent of its folder, so the choice stays
+        // for its next start.
+        if crate::librarian::works_in(&self.inner, &sess.repo) {
+            let auto = self.inner.adapter(sess.harness).is_some_and(|a| {
+                a.permission_modes()
+                    .iter()
+                    .any(|m| m.id == mode && m.posture == Some(Posture::Auto))
+            });
+            self.inner.store.set_repo_skip(&sess.repo, auto)?;
+        }
+        Ok(())
     }
 
     /// Every permission prompt / question currently held open on THIS node,

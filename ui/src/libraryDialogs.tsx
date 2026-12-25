@@ -109,6 +109,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
   const [harness, setHarness] = useState<Harness>("claude");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const [skip, setSkip] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const first = !view.librarian;
@@ -134,7 +135,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
         projects: ids.map((project) => ({ project, note: picked[project].trim() || undefined })),
         look_for: look.trim() || undefined,
         consult,
-        start: first ? { node: here ? undefined : where, harness, model: model.trim() || undefined, effort: effort || undefined } : undefined,
+        start: first ? { node: here ? undefined : where, harness, model: model.trim() || undefined, effort: effort || undefined, skip_permissions: skip || undefined } : undefined,
       });
       await refreshAgents();
       onStarted();
@@ -225,6 +226,13 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
                 </select>
               </label>
             </div>
+            <label className="lib-check">
+              <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+              <span>
+                Bypass permissions
+                <span className="np-hint">It runs commands without asking you. Otherwise it asks before each one. You can change this later, under mode in its setup menu.</span>
+              </span>
+            </label>
           </div>
         )}
         {err && <div className="error-text">{err}</div>}

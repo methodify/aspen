@@ -1050,7 +1050,7 @@ pub async fn start_idle_again(inner: &Arc<NodeInner>, harness: &str) -> Result<A
             if started_with(&inner, &s).is_none_or(|v| v == installed) {
                 continue;
             }
-            match again(&inner, &s).await {
+            match again(&inner, &s, None).await {
                 Ok(()) => note(&|a| a.done.push(s.name.clone())),
                 Err(e) => {
                     let why = format!("{e:#}");
@@ -1068,7 +1068,13 @@ pub async fn start_idle_again(inner: &Arc<NodeInner>, harness: &str) -> Result<A
     Ok(start)
 }
 
-async fn again(inner: &Arc<NodeInner>, s: &Arc<ManagedSession>) -> Result<()> {
+/// Start one idle agent again with its conversation, in `mode` when given.
+/// The error says why it was left alone, or that it's stopped now.
+pub(crate) async fn again(
+    inner: &Arc<NodeInner>,
+    s: &Arc<ManagedSession>,
+    mode: Option<&str>,
+) -> Result<()> {
     let node = Node {
         inner: inner.clone(),
     };
@@ -1088,7 +1094,7 @@ async fn again(inner: &Arc<NodeInner>, s: &Arc<ManagedSession>) -> Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    node.revive_agent(name, s.broker.is_some(), Some("in_place".into()))
+    node.revive_in(name, s.broker.is_some(), Some("in_place".into()), mode)
         .await
         .map_err(|e| anyhow!("it stopped and didn't start again: {e:#}"))?;
     Ok(())

@@ -143,7 +143,9 @@ starts it:
   after the librarian was stopped. In an organization's library, each steward has their own, on
   a node of theirs.
 - **It works in a folder that Aspen makes,** `libraries/<name>` in the node's data folder. It
-  changes files there without asking. A command asks you first.
+  changes files there without asking. A command asks you first, unless you select **Bypass
+  permissions** when you start it, or choose that mode later in its setup menu. The choice stays
+  when it starts again.
 - **How it works comes from `library_guide`,** a tool, so a librarian that was started long ago
   still follows the newest guide. The text is `crates/aspen-node/src/librarian.md`.
 - **Side copies are your choice** for each harvest, because they use your plan. When you allow

@@ -1242,7 +1242,7 @@ export interface HarvestAsk {
   look_for?: string;
   consult?: boolean;
   /** Counts only when the library has no librarian yet. */
-  start?: { node?: string; harness?: Harness; model?: string; effort?: string };
+  start?: { node?: string; harness?: Harness; model?: string; effort?: string; skip_permissions?: boolean };
 }
 export type MemoryType = "project" | "feedback" | "reference";
 export interface MemoryNote {
