@@ -297,6 +297,40 @@ pub fn with_lifetime(mut usage: Value, recorded: Option<&crate::store::TurnCosts
     usage
 }
 
+/// Add what the agent's side copies used, which no transcript holds. Call it
+/// after [`with_lifetime`], whose figures are the session's own.
+pub fn with_side(mut usage: Value, side: &crate::store::SideCosts) -> Value {
+    if side.asked == 0 {
+        return usage;
+    }
+    let add = |t: &mut Value, [new, cached, out, calls]: [u64; 4]| {
+        for (k, v) in [
+            ("cache_create", new),
+            ("cache_read", cached),
+            ("output", out),
+            ("calls", calls),
+        ] {
+            t[k] = json!(t[k].as_u64().unwrap_or(0) + v);
+        }
+    };
+    for (model, n) in &side.tokens {
+        add(&mut usage["total"], *n);
+        // Only a model's own row, never one made up for an older record.
+        if !model.is_empty() {
+            let m = &mut usage["models"][model.as_str()];
+            if m.is_null() {
+                *m = json!({ "input": 0, "cost_usd": null });
+            }
+            add(m, *n);
+        }
+    }
+    if side.priced > 0 {
+        usage["cost_usd"] = json!(usage["cost_usd"].as_f64().unwrap_or(0.0) + side.cost);
+    }
+    usage["side"] = json!({ "asked": side.asked, "cost_usd": side.cost, "priced": side.priced });
+    usage
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,6 +426,35 @@ mod tests {
             corrections(&events, |_, _| None),
             [(2, None), (4, Some(3.0)), (6, None)]
         );
+    }
+
+    #[test]
+    fn side_copies_count_on_the_agent_that_was_asked() {
+        let st = BusStore::open_in_memory().unwrap();
+        // One from before v0.82, without a model or a cost.
+        let old = json!({ "tokens_new": 100, "tokens_cached": 1000, "tokens_out": 10 });
+        let new = json!({ "tokens_new": 5, "tokens_cached": 50, "tokens_out": 1, "rounds": 3, "model": "m2", "cost_usd": 1.5 });
+        for d in [old, new] {
+            st.record_event("a@r", "consulted", d).unwrap();
+        }
+        st.record_event("a@r", "turn", json!({ "cost_usd": 2.0, "cost_delta": 2.0 }))
+            .unwrap();
+        let c = &st.turn_costs(0.0, f64::MAX).unwrap()["a@r"];
+        assert_eq!((c.window, c.window_turns, c.side_window.asked), (2.0, 1, 2));
+        let none = st.turn_costs(0.0, 1.0).unwrap();
+        assert_eq!(
+            (none["a@r"].side_window.asked, none["a@r"].side.asked),
+            (0, 2)
+        );
+        let u = json!({ "cost_usd": 2.0, "models": { "m1": { "calls": 1 } }, "total": { "calls": 1, "cache_read": 7 } });
+        let u = with_side(with_lifetime(u, Some(c)), &c.side);
+        assert_eq!(u["cost_usd"], 3.5);
+        assert_eq!(
+            (&u["total"]["cache_read"], &u["total"]["calls"]),
+            (&json!(1057), &json!(5))
+        );
+        assert_eq!(u["models"]["m2"]["cache_read"], 50);
+        assert!(u["models"].as_object().unwrap().len() == 2 && u["side"]["asked"] == 2);
     }
 
     #[test]

@@ -175,6 +175,7 @@ export default function Usage() {
                         .map((m) => m.replace(/^claude-/, ""))
                         .join(", ")}
                       {a.subagents > 0 && <span className="dim"> · {a.subagents} subagent{a.subagents === 1 ? "" : "s"}</span>}
+                      {a.sideAsked > 0 && <span className="dim" title="Questions that other agents asked a side copy of this one. Each reads its context again."> · {a.sideAsked} consult{a.sideAsked === 1 ? "" : "s"}</span>}
                     </td>
                   )}
                   <td className="num mono cost">{a.costKnown ? fmtUsd(a.cost) : "—"}</td>

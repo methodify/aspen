@@ -30,8 +30,9 @@ use crate::node::NodeInner;
 
 /// How long a copy waits for the next question.
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
-/// How long one answer may take.
-pub const ANSWER: Duration = Duration::from_secs(5 * 60);
+/// How long one answer may take. Past it everything the copy read is lost,
+/// and a copy with a lot of context takes minutes.
+pub const ANSWER: Duration = Duration::from_secs(10 * 60);
 /// The most copies open on a node, whatever they're for.
 const MOST: usize = 6;
 
@@ -87,7 +88,10 @@ pub struct Source {
     pub transcript: PathBuf,
     /// The context it holds, in tokens: about what the first question reads.
     pub tokens: Option<u64>,
-    model: Option<String>,
+    /// The model of its last answer, which the copy runs on.
+    pub model: Option<String>,
+    /// The total the runtime had saved for it: a fork counts on from there.
+    saved_cost: Option<f64>,
     extra_args: Vec<String>,
 }
 
@@ -98,6 +102,13 @@ pub struct Answer {
     pub tokens_new: u64,
     pub tokens_cached: u64,
     pub tokens_out: u64,
+    /// How often the model was asked for this answer: once, and again after
+    /// each round of look-ups. Each time it reads the whole context.
+    pub rounds: u64,
+    /// The model that answered, as the runtime says.
+    pub model: Option<String>,
+    /// What the runtime says it cost.
+    pub cost: Option<f64>,
 }
 
 pub struct Side {
@@ -109,6 +120,8 @@ pub struct Side {
     err: Arc<std::sync::Mutex<String>>,
     used: Instant,
     asked: u32,
+    /// The runtime's running total before the next question.
+    total: Option<f64>,
     /// The MCP servers it was started with. The file can hold their
     /// credentials, so it goes with the copy.
     servers: Option<PathBuf>,
@@ -160,6 +173,12 @@ pub async fn source(inner: &Arc<NodeInner>, agent: &str) -> Result<Source> {
     }
     let t = transcript.clone();
     let (tokens, model) = tokio::task::spawn_blocking(move || last_usage(&t)).await?;
+    let (store, repo, sid) = (
+        inner.store_for(row.harness),
+        row.repo.clone(),
+        session.clone(),
+    );
+    let saved_cost = tokio::task::spawn_blocking(move || store.saved_cost(&repo, &sid)).await?;
     Ok(Source {
         agent: agent.to_owned(),
         extra_args: crate::settings::split_args("", row.extra_args.as_deref()).unwrap_or_default(),
@@ -168,6 +187,7 @@ pub async fn source(inner: &Arc<NodeInner>, agent: &str) -> Result<Source> {
         transcript,
         tokens,
         model,
+        saved_cost,
     })
 }
 
@@ -252,6 +272,7 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
         err,
         used: Instant::now(),
         asked: 0,
+        total: src.saved_cost,
         servers,
     }));
     all.insert(id.clone(), side.clone());
@@ -301,7 +322,7 @@ pub async fn ask(purpose: &str, owner: &str, id: &str, text: &str) -> Result<(St
             ANSWER.as_secs() / 60
         )),
     };
-    let r = match got {
+    let (r, seen) = match got {
         Ok(r) => r,
         Err(e) => {
             drop(c);
@@ -311,6 +332,9 @@ pub async fn ask(purpose: &str, owner: &str, id: &str, text: &str) -> Result<(St
     };
     c.used = Instant::now();
     c.asked += 1;
+    let total = r["total_cost_usd"].as_f64();
+    let cost = total.map(|t| crate::turn_cost::cost_of(t, c.total));
+    c.total = total.or(c.total);
     let n = |k: &str| r["usage"][k].as_u64().unwrap_or(0);
     Ok((
         c.agent.clone(),
@@ -320,6 +344,9 @@ pub async fn ask(purpose: &str, owner: &str, id: &str, text: &str) -> Result<(St
             tokens_new: n("input_tokens") + n("cache_creation_input_tokens"),
             tokens_cached: n("cache_read_input_tokens"),
             tokens_out: n("output_tokens"),
+            rounds: seen.ids.len() as u64,
+            model: seen.model,
+            cost,
         },
     ))
 }
@@ -330,8 +357,29 @@ pub async fn close(purpose: &str, owner: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// What the frames before a `result` said.
+#[derive(Default)]
+struct Seen {
+    ids: std::collections::BTreeSet<String>,
+    model: Option<String>,
+}
+
+impl Seen {
+    fn take(&mut self, v: &Value) {
+        let m = &v["message"];
+        if v["type"] != "assistant" {
+            return;
+        }
+        if let Some(model) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
+            self.model = Some(model.to_owned());
+            // One answer comes as a frame for each of its blocks.
+            self.ids.insert(m["id"].as_str().unwrap_or("").to_owned());
+        }
+    }
+}
+
 /// One user line in, and the `result` frame out.
-async fn turn(c: &mut Side, text: &str) -> Result<Value> {
+async fn turn(c: &mut Side, text: &str) -> Result<(Value, Seen)> {
     let line = json!({ "type": "user", "message": { "role": "user", "content": text } });
     let ended = |c: &Side| {
         let e = c.err.lock().unwrap().clone();
@@ -351,6 +399,7 @@ async fn turn(c: &mut Side, text: &str) -> Result<Value> {
         tokio::time::sleep(Duration::from_millis(200)).await;
         return Err(ended(c));
     }
+    let mut seen = Seen::default();
     while let Some(l) = c.out.next_line().await? {
         let Ok(v) = serde_json::from_str::<Value>(&l) else {
             continue;
@@ -362,8 +411,9 @@ async fn turn(c: &mut Side, text: &str) -> Result<Value> {
                     v["result"].as_str().unwrap_or("no reason given")
                 );
             }
-            return Ok(v);
+            return Ok((v, seen));
         }
+        seen.take(&v);
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
     Err(ended(c))
@@ -618,6 +668,7 @@ mod tests {
             transcript: "/h/s1.jsonl".into(),
             tokens: None,
             model: model.map(str::to_owned),
+            saved_cost: None,
             extra_args: vec![],
         }
     }

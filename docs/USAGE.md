@@ -46,6 +46,14 @@ keeps what each said in `cost_was`. When the transcript can't be read, the
 turn before gives the figure; when that can't either, the turn's cost is
 unknown and counts as nothing.
 
+### Side copies
+
+A question to a side copy ([CONSULT.md](CONSULT.md)) leaves no transcript, so its
+figures come from the `consulted` event on the agent that was asked. They are
+added to that agent's tokens, its lifetime, and the range. The event names the
+model and the cost since v0.82.0. An older one adds only its tokens, to the
+total.
+
 ### Lifetime
 
 A session's lifetime cost is the largest of the total saved in its

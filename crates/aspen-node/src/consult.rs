@@ -123,7 +123,10 @@ fn first_question(agent: &str, by: &str, transcript: &str, tools: &[String], q: 
          summary, the full text is still in {transcript}, one JSON object a line: search it with \
          Grep for words from the question, and read only the lines you need. Answer from what you \
          know of this work: say what you remember and what you're inferring, name the file, commit, \
-         or conversation it rests on when you can, and say so when you don't know. Disagree when you \
+         or conversation it rests on when you remember it, and say so when you don't know. Each round \
+         of look-ups reads this whole conversation again, and that's most of what an answer costs: \
+         look something up only when the answer needs it, and do the look-ups you need at once. Leave \
+         checking the code to the one who asks. Disagree when you \
          do. Never repeat a password, key, or token.\n\n{q}"
     )
 }
@@ -153,7 +156,7 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
     let (id, text) = if id.is_empty() {
         let src = sidecopy::source(inner, agent).await?;
         if let Some(t) = src.tokens.filter(|t| *t > LARGE && !yes("large_ok")) {
-            return Ok(json!({ "large": true, "tokens": t }));
+            return Ok(json!({ "large": true, "tokens": t, "model": src.model }));
         }
         let allow = inner.store.agent_side_tools(agent);
         let id = sidecopy::open(
@@ -179,11 +182,13 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
         json!({
             "by": by, "id": id, "question": cut(question), "answer": cut(&a.text),
             "tokens_new": a.tokens_new, "tokens_cached": a.tokens_cached, "tokens_out": a.tokens_out,
+            "rounds": a.rounds, "model": a.model, "cost_usd": a.cost,
         }),
     );
     Ok(json!({
         "id": id, "agent": agent, "answer": a.text, "asked": a.asked,
         "tokens_new": a.tokens_new, "tokens_cached": a.tokens_cached, "tokens_out": a.tokens_out,
+        "rounds": a.rounds, "model": a.model, "cost_usd": a.cost,
     }))
 }
 
@@ -323,9 +328,13 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
 fn told(agent: &str, r: &Value) -> String {
     let n = |k: &str| r[k].as_u64().unwrap_or(0);
     let id = r["id"].as_str().unwrap_or("");
+    let on = match r["model"].as_str() {
+        Some(m) => format!(" on {m}"),
+        None => String::new(),
+    };
     if r["large"] == true {
         return format!(
-            "Not asked yet. @{agent} holds about {} tokens of context, and opening a side copy reads \
+            "Not asked yet. @{agent} holds about {} tokens of context{on}, and opening a side copy reads \
              all of it again on the operator's plan. Later questions to the same copy cost much less. \
              Your question is kept, with its files. If the answer is worth it, call again with only the \
              agent and large_ok: true. To ask something else, pass the new question too.",
@@ -336,14 +345,27 @@ fn told(agent: &str, r: &Value) -> String {
         return format!("Closed side copy {id}.");
     }
     format!(
-        "{}\n\n[side copy {id} of @{agent}, not the agent itself. This question: {} new tokens, {} \
-         from the cache, {} written. To go on with it, pass copy: \"{id}\"; when you're done, pass \
+        "{}\n\n[side copy {id} of @{agent}, not the agent itself. This question{on}: {} new tokens, {} \
+         from the cache, {} written{}. To go on with it, pass copy: \"{id}\"; when you're done, pass \
          close: true too.]",
         r["answer"].as_str().unwrap_or(""),
         n("tokens_new"),
         n("tokens_cached"),
         n("tokens_out"),
+        spent(r),
     )
+}
+
+/// How often the copy read its context, and the runtime's own price.
+fn spent(r: &Value) -> String {
+    let mut out = String::new();
+    if let Some(n) = r["rounds"].as_u64().filter(|n| *n > 1) {
+        out.push_str(&format!("; it read its context {n} times"));
+    }
+    if let Some(c) = r["cost_usd"].as_f64() {
+        out.push_str(&format!("; ${c:.2} by the runtime's count"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -357,6 +379,13 @@ mod tests {
         let t = told(
             "ana@web",
             &json!({ "id": "c-1", "answer": "Because.", "tokens_new": 9 }),
+        );
+        assert!(!t.contains("context") && !t.contains('$'));
+        let r = json!({ "id": "c-1", "answer": "So.", "rounds": 15, "model": "claude-x", "cost_usd": 4.257 });
+        let said = told("ana@web", &r);
+        assert!(
+            said.contains("on claude-x:") && said.contains("15 times; $4.26"),
+            "{said}"
         );
         assert!(t.starts_with("Because.") && t.contains("not the agent itself"));
     }

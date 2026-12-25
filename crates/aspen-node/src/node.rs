@@ -951,6 +951,7 @@ pub fn usage_rows(
             turns.last_total = None;
         }
         let u = crate::turn_cost::with_lifetime(u, Some(&turns));
+        let u = crate::turn_cost::with_side(u, &turns.side);
         let live = inner.live(&row.name);
         out.push(serde_json::json!({
             "agent": row.name,
@@ -962,9 +963,10 @@ pub fn usage_rows(
             "harness": row.harness,
             "usage": u,
             "window": {
-                "cost_usd": turns.window,
+                "cost_usd": turns.window + turns.side_window.cost,
                 "turns": turns.window_turns,
-                "priced": turns.window_priced,
+                "priced": turns.window_priced + turns.side_window.priced,
+                "side": turns.side_window.asked,
             },
         }));
     }

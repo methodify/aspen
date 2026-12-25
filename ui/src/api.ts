@@ -2013,6 +2013,8 @@ export interface SessionUsage {
   last_ts: string | null;
   lines_added: number | null;
   lines_removed: number | null;
+  /** Questions to the agent's side copies, counted in the figures above. */
+  side?: { asked: number; cost_usd: number; priced: number };
 }
 export interface UsageRow {
   agent: string;

@@ -35,7 +35,7 @@ The agent calls the tool `agent_consult`:
   asker closes it or 15 minutes pass without a question.
 - **A file that usually holds secrets isn't sent,** and neither is one outside the asker's folder.
 - **A node before v0.82.0** takes 32 KB in all, with the files.
-- **An answer may take 5 minutes.** After that, the copy is closed.
+- **An answer may take 10 minutes.** After that, the copy is closed.
 - **A node runs 6 copies at most.**
 
 ## What it costs
@@ -43,7 +43,18 @@ The agent calls the tool `agent_consult`:
 The first question makes the model read the agent's whole context again. Later
 questions to the same copy mostly use the cache. When the agent holds more than
 100,000 tokens, the first call asks nothing: it says how many tokens it would
-read, and keeps the question. The asker calls again with only the agent and `large_ok`. Every answer says what it used.
+read, and keeps the question. The asker calls again with only the agent and `large_ok`. Every answer says what it used: the
+model, the tokens, and the cost by the runtime's own count.
+
+**Each round of look-ups reads the whole context again,** from the cache. In one
+answer from an agent with 675,000 tokens, 15 rounds cost about as much as the
+first reading. So the copy is told to answer from memory, to look things up only
+when it has to and all at once, and to leave checking the code to the asker.
+
+**A copy runs on the model of the agent's last answer,** and not on the asker's.
+
+Usage counts a side copy on the agent that was asked, because its context is what
+costs. The Usage page says how many questions there were ([USAGE.md](USAGE.md)).
 
 ## What a copy can do
 

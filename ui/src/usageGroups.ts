@@ -26,6 +26,8 @@ export interface Agg {
   /** Some turn in the range has a cost. */
   windowKnown: boolean;
   subagents: number;
+  /** Questions that other agents asked side copies of these. */
+  sideAsked: number;
   models: Set<string>;
   /** Sessions here that also count on another project. */
   shared: number;
@@ -48,7 +50,7 @@ export function aggregate(rows: UsageRow[], group: Group, boards: Board[] = []):
   const at = (key: string, label: string, r: UsageRow, t: Tokens): Agg => {
     let a = out.get(key);
     if (!a) {
-      a = { key, label, rows: [], input: 0, output: 0, cacheRead: 0, cacheCreate: 0, calls: 0, turns: 0, cost: 0, costKnown: false, windowCost: 0, windowKnown: false, subagents: 0, models: new Set(), shared: 0 };
+      a = { key, label, rows: [], input: 0, output: 0, cacheRead: 0, cacheCreate: 0, calls: 0, turns: 0, cost: 0, costKnown: false, windowCost: 0, windowKnown: false, subagents: 0, sideAsked: 0, models: new Set(), shared: 0 };
       out.set(key, a);
     }
     a.rows.push(r);
@@ -83,6 +85,7 @@ export function aggregate(rows: UsageRow[], group: Group, boards: Board[] = []):
       const a = at(key, label, r, r.usage.total);
       a.turns += r.usage.turns;
       a.subagents += r.usage.subagents;
+      a.sideAsked += r.usage.side?.asked ?? 0;
       a.windowCost += r.window.cost_usd;
       if ((r.window.priced ?? r.window.turns) > 0) a.windowKnown = true;
       cost(a, r.usage.cost_usd);

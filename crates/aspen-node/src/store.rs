@@ -863,6 +863,45 @@ pub struct TurnCosts {
     /// before v0.76 don't name one).
     pub last_total: Option<f64>,
     pub last_session: Option<String>,
+    /// Questions to the agent's side copies, which leave no transcript: in
+    /// the range, and in all.
+    pub side_window: SideCosts,
+    pub side: SideCosts,
+}
+
+/// What side copies used (consult.rs).
+#[derive(Debug, Clone, Default)]
+pub struct SideCosts {
+    pub asked: i64,
+    pub priced: i64,
+    pub cost: f64,
+    /// By model; "" before v0.82, which didn't record it: new, cached, and
+    /// written tokens, and calls.
+    pub tokens: std::collections::BTreeMap<String, [u64; 4]>,
+}
+
+impl SideCosts {
+    fn add(&mut self, d: &serde_json::Value) {
+        let n = |k: &str| d[k].as_u64().unwrap_or(0);
+        self.asked += 1;
+        if let Some(c) = d["cost_usd"].as_f64() {
+            self.priced += 1;
+            self.cost += c;
+        }
+        let t = self
+            .tokens
+            .entry(d["model"].as_str().unwrap_or("").to_owned())
+            .or_default();
+        let new = [
+            n("tokens_new"),
+            n("tokens_cached"),
+            n("tokens_out"),
+            n("rounds").max(1),
+        ];
+        for (a, b) in t.iter_mut().zip(new) {
+            *a += b;
+        }
+    }
 }
 
 /// A session that appeared outside Aspen and relates to an agent: a fork
@@ -2478,19 +2517,27 @@ impl BusStore {
     ) -> Result<std::collections::BTreeMap<String, TurnCosts>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
-            .prepare("SELECT agent, ts, detail FROM events WHERE kind = 'turn' ORDER BY id ASC")?;
+            .prepare("SELECT agent, ts, detail, kind FROM events WHERE kind IN ('turn', 'consulted') ORDER BY id ASC")?;
         let mut acc: std::collections::BTreeMap<String, TurnCosts> = Default::default();
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, f64>(1)?,
                 r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
             ))
         })?;
-        for (agent, ts, detail) in rows.flatten() {
+        for (agent, ts, detail, kind) in rows.flatten() {
             let d: serde_json::Value = serde_json::from_str(&detail).unwrap_or_default();
             let e = acc.entry(agent).or_default();
             let within = ts >= from && ts <= to;
+            if kind == "consulted" {
+                e.side.add(&d);
+                if within {
+                    e.side_window.add(&d);
+                }
+                continue;
+            }
             e.window_turns += i64::from(within);
             if let Some(t) = d["cost_usd"].as_f64() {
                 e.last_total = Some(t);
