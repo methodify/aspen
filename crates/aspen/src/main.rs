@@ -14,6 +14,7 @@ use aspen_node::{Node, SpawnOpts};
 
 mod api;
 mod autostart;
+mod backup;
 mod keeper;
 #[cfg(unix)]
 mod litestream;
@@ -109,6 +110,51 @@ enum Command {
     Restart,
     /// Show node status: daemon, sessions, mesh.
     Status,
+    /// Back up this node to a folder: its keys, agents, transcripts, and
+    /// projects, sealed with a recovery key that you keep.
+    Backup {
+        /// The folder, such as an external disk. Each node has its own
+        /// folder in it. Remembered for the next time.
+        #[arg(long)]
+        to: Option<PathBuf>,
+        /// Make a new recovery key for the backups from now on. The earlier
+        /// ones still need the key they were made with.
+        #[arg(long)]
+        new_key: bool,
+        /// Include a repository's uncommitted and unpushed work from now on.
+        /// This can bring in files with passwords, such as .env.
+        #[arg(long, value_name = "FOLDER")]
+        include_work: Vec<PathBuf>,
+        /// Stop including a repository's work.
+        #[arg(long, value_name = "FOLDER")]
+        leave_out_work: Vec<PathBuf>,
+        /// List the backups in the folder, and make none.
+        #[arg(long)]
+        list: bool,
+    },
+    /// Bring a node back from its backup, on a new or wiped machine.
+    Restore {
+        /// The backup folder, or one node's folder in it.
+        from: PathBuf,
+        /// Which node, when the folder has several.
+        #[arg(long)]
+        node: Option<String>,
+        /// Which backup. The newest one, unless you say.
+        #[arg(long)]
+        backup: Option<String>,
+        /// Where a folder of the old machine is on this one, as OLD=NEW.
+        #[arg(long, value_name = "OLD=NEW")]
+        moved: Vec<String>,
+        /// Show the plan, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Don't ask before restoring.
+        #[arg(short, long)]
+        yes: bool,
+        /// Read the recovery key from this environment variable.
+        #[arg(long, value_name = "NAME")]
+        key_env: Option<String>,
+    },
     /// Start the daemon at login, as you (a systemd --user unit, a
     /// LaunchAgent, or a Scheduled Task) — never a system service.
     Autostart {
@@ -940,6 +986,42 @@ async fn cli_main() -> Result<()> {
         },
         Command::Config { key, value } => config_command(&cli.data_dir, key, value),
         Command::Status => status::run(&cli.data_dir),
+        Command::Backup {
+            to,
+            new_key,
+            include_work,
+            leave_out_work,
+            list,
+        } => backup::backup(
+            &cli.data_dir,
+            backup::Ask {
+                to,
+                new_key,
+                include_work,
+                leave_out_work,
+                list,
+            },
+        ),
+        Command::Restore {
+            from,
+            node,
+            backup,
+            moved,
+            dry_run,
+            yes,
+            key_env,
+        } => backup::restore(
+            &cli.data_dir,
+            &from,
+            backup::Which {
+                node,
+                backup,
+                moved,
+                dry_run,
+                yes,
+                key_env,
+            },
+        ),
         Command::Autostart { command } => {
             let st = match command {
                 AutostartCommand::Enable { no_start } => {

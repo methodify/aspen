@@ -82,6 +82,7 @@ const LEFT_OUT: &[&str] = &[
     // This run of the node, on this machine.
     "aspen.pid",
     "autostart.json",
+    "backup.lock",
     "daemon.json",
     "hosts",
     "node.lock",
@@ -221,10 +222,13 @@ pub fn folder(dir: &Path, node: &str, node_key: &[u8]) -> PathBuf {
 /// Save this node's part. It reads and writes for a while: not on an async
 /// thread.
 pub fn save(from: &From, cfg: &Config) -> Result<Report> {
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let Ok(_one) = ONE.try_lock() else {
+    // The node and the command line can each start one.
+    let lock = from.data_dir.join("backup.lock");
+    let one =
+        std::fs::File::create(&lock).with_context(|| format!("writing {}", lock.display()))?;
+    if matches!(one.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
         bail!("{} is making a backup already", from.node);
-    };
+    }
     let dir = cfg.dir.as_deref().context("no backup folder is set")?;
     if cfg.key.is_empty() {
         bail!("no recovery key is set");

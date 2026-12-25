@@ -227,7 +227,7 @@ pub fn localize_str(s: &str, ctx: &PathCtx) -> String {
     out
 }
 
-fn map_value(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
+pub(crate) fn map_value(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
     match v {
         Value::String(s) => Value::String(f(s)),
         Value::Array(a) => Value::Array(a.iter().map(|x| map_value(x, f)).collect()),

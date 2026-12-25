@@ -59,6 +59,7 @@ pub mod replicate;
 pub mod repobundle;
 pub mod repomove;
 pub mod required;
+pub mod restore;
 pub mod runtimes;
 pub mod search;
 pub mod servicing;
