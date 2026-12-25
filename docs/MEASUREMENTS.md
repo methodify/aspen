@@ -236,14 +236,14 @@ How big is the node's database? Read every 10 minutes.
 Which pages of the console do people open?
 
 - **Keeps:** how many times.
-- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `subagent`, `usage`, `view`, `workflow`.
+- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `settings`, `subagent`, `usage`, `view`, `workflow`.
 
 ### `page.time`
 
 How long until a page of the console shows everything it asked for? `first` is the page that the console opened with, so it includes loading the console itself. A page that you leave or hide before then isn't counted. After 30 seconds it counts as above the highest range.
 
 - **Keeps:** how many, the total in milliseconds, and how many were in each range: up to 10 ms, 30 ms, 100 ms, 300 ms, 1 s, 3 s, 10 s, 30 s, and above.
-- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `subagent`, `usage`, `view`, `workflow`.
+- **By** `page`: `attach`, `changes`, `files`, `flow`, `history`, `mesh`, `mesh_health`, `mesh_machines`, `mesh_map`, `mesh_people`, `mesh_setup`, `now`, `plugins`, `preview`, `project`, `projects`, `search`, `session`, `settings`, `subagent`, `usage`, `view`, `workflow`.
 - **By** `load`: `first`, `later`.
 
 ### `console.time`

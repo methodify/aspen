@@ -289,12 +289,11 @@ function ToastStack() {
   );
 }
 
-/** The bell: unseen count, the recent list, and this browser's toggles. */
+/** The bell: the unseen count and the recent list. What raises a notice is
+ *  in Settings. */
 export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
-  const { recent, unseen, markSeen, prefs, setPrefs, requestBrowser } = useNotices();
-  const here = useNodeName("");
+  const { recent, unseen, markSeen } = useNotices();
   const [open, setOpen] = useState(false);
-  const [settings, setSettings] = useState(false);
   const [at, setAt] = useState({ top: 0, left: 0 });
   // The phone's More sheet opens the panel by event (the bell sits behind
   // a sideways scroll there).
@@ -306,33 +305,11 @@ export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
     window.addEventListener("aspen:notices", onOpen);
     return () => window.removeEventListener("aspen:notices", onOpen);
   }, []);
-  const [hook, setHook] = useState<{ webhook: string; command: string; kinds: string } | null>(null);
-  const [hookNote, setHookNote] = useState<string | null>(null);
   const nav = useNavigate();
-  const nodes = useMemo(() => [...new Set(recent.map((n) => n.node ?? "local"))], [recent]);
 
   useEffect(() => {
-    if (!open) return;
-    markSeen();
-    api
-      .settings()
-      .then((s) => setHook({ webhook: s.notify?.webhook ?? "", command: s.notify?.command ?? "", kinds: (s.notify?.kinds ?? []).join(", ") }))
-      .catch(() => setHook({ webhook: "", command: "", kinds: "" }));
+    if (open) markSeen();
   }, [open, markSeen]);
-
-  async function saveHook() {
-    if (!hook) return;
-    const kinds = hook.kinds
-      .split(",")
-      .map((k) => k.trim())
-      .filter(Boolean);
-    try {
-      await api.saveSettings({ notify: { webhook: hook.webhook.trim() || null, command: hook.command.trim() || null, kinds: kinds.length ? kinds : null } });
-      setHookNote(`saved on ${here}`);
-    } catch (e) {
-      setHookNote(e instanceof Error ? e.message : String(e));
-    }
-  }
 
   return (
     <span className="artifacts-wrap">
@@ -358,7 +335,15 @@ export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
           className="notices-menu"
           title="Notifications"
           extra={
-            <button type="button" className={`btn ghost sm${settings ? " on" : ""}`} onClick={() => setSettings((v) => !v)} title="which events notify you, push to this device, and outbound hooks" aria-pressed={settings}>
+            <button
+              type="button"
+              className="btn ghost sm"
+              onClick={() => {
+                setOpen(false);
+                nav("/settings/notices");
+              }}
+              title="Which events notify you, and notices on this device"
+            >
               settings
             </button>
           }
@@ -390,70 +375,6 @@ export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
                 ))
               )}
             </div>
-          {settings && (
-          <div className="notices-settings">
-            <div className="row notices-head">
-              <span className="label">Show as</span>
-              <span className="spacer" />
-              <label className="mono-meta">
-                <input type="checkbox" checked={prefs.toasts} onChange={(e) => setPrefs({ ...prefs, toasts: e.target.checked })} /> toasts
-              </label>
-              <label className="mono-meta" title="show a browser notification while this tab is hidden">
-                <input
-                  type="checkbox"
-                  checked={prefs.browser}
-                  onChange={async (e) => {
-                    if (e.target.checked) {
-                      const r = await requestBrowser();
-                      setPrefs({ ...prefs, browser: r === "granted" });
-                    } else setPrefs({ ...prefs, browser: false });
-                  }}
-                />{" "}
-                browser{"Notification" in window && Notification.permission === "denied" ? " (blocked)" : ""}
-              </label>
-            </div>
-            <div className="row notices-kinds">
-              {NOTICE_KINDS.map((k) => (
-                <label key={k.kind} className={`chip kind-toggle${prefs.kinds[k.kind] === false ? " off" : ""}`} title={k.hint}>
-                  <input type="checkbox" checked={prefs.kinds[k.kind] !== false} onChange={(e) => setPrefs({ ...prefs, kinds: { ...prefs.kinds, [k.kind]: e.target.checked } })} />
-                  {k.label}
-                </label>
-              ))}
-            </div>
-            <PushRow />
-            {nodes.length > 0 && (
-              <div className="row notices-kinds">
-                <span className="mono-meta">nodes:</span>
-                {nodes.map((n) => (
-                  <label key={n} className={`chip kind-toggle${prefs.mutedNodes[n] ? " off" : ""}`}>
-                    <input type="checkbox" checked={!prefs.mutedNodes[n]} onChange={(e) => setPrefs({ ...prefs, mutedNodes: { ...prefs.mutedNodes, [n]: !e.target.checked } })} />
-                    {n}
-                  </label>
-                ))}
-              </div>
-            )}
-            {hook && (
-              <form
-                className="notices-hook"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveHook();
-                }}
-              >
-                <span className="label">Outbound hook (this node)</span>
-                <input className="mono" placeholder="webhook URL — receives each notice as JSON by POST" value={hook.webhook} onChange={(e) => setHook({ ...hook, webhook: e.target.value })} spellCheck={false} />
-                <input className="mono" placeholder="command — given the notice JSON on stdin (for example, a curl command to ntfy)" value={hook.command} onChange={(e) => setHook({ ...hook, command: e.target.value })} spellCheck={false} />
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <input className="mono" style={{ flex: 1 }} placeholder="kinds (default: question, permission, exited; * for all)" value={hook.kinds} onChange={(e) => setHook({ ...hook, kinds: e.target.value })} spellCheck={false} />
-                  <button className="btn sm" type="submit">
-                    save
-                  </button>
-                </div>
-                {hookNote && <span className="mono-meta">{hookNote}</span>}
-              </form>
-            )}
-          </div>
-          )}
         </PanelFrame>
       )}
     </span>
@@ -495,101 +416,48 @@ function loadPushKinds(): string[] {
 
 /** Web Push (CONSOLE_APP.md §5): notices as OS notifications with the
  *  console closed, from the node this console talks to. Off by default;
- *  needs-you kinds by default. */
-function PushRow() {
+ *  needs-you kinds by default. One browser subscription, on or off per mesh
+ *  (pwa.ts): `on` is this mesh's; the subscription itself lives as long as
+ *  any mesh uses it. */
+export function usePush() {
   const here = useNodeName("");
   const [sub, setSub] = useState<PushSubscription | null>(null);
-  // One browser subscription, on or off per mesh (pwa.ts): the box is
-  // this mesh's; the subscription itself lives as long as any mesh uses it.
   const [onHere, setOnHere] = useState<boolean>(pushOnHere);
-  const elsewhere = pushOnElsewhere();
   const [kinds, setKinds] = useState<string[]>(loadPushKinds);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const supported = pushSupported();
   useEffect(() => {
-    pushCurrent().then(setSub).catch(() => setSub(null));
-  }, []);
-  if (!pushSupported()) {
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
-    return (
-      <div className="row mono-meta" title="Web Push needs a service worker, a push manager and the Notification API">
-        {ios
-          ? "push to this device: on iPhone and iPad, first add Aspen to the Home Screen (Share → Add to Home Screen) and open it from there — Safari allows Web Push only for installed apps"
-          : "push to this device: this browser has no Web Push"}
-      </div>
-    );
-  }
-  const saveKinds = async (next: string[]) => {
-    setKinds(next);
-    try {
-      localStorage.setItem(scoped(PUSH_KINDS_KEY), JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-    if (sub && onHere) {
+    if (supported) pushCurrent().then(setSub).catch(() => setSub(null));
+  }, [supported]);
+  const on = !!sub && onHere;
+  return {
+    supported,
+    ios: /iPhone|iPad|iPod/.test(navigator.userAgent),
+    on,
+    elsewhere: pushOnElsewhere(),
+    kinds,
+    choose: async (next: string[]) => {
+      if (sub && on) await api.pushSubscribe(sub.toJSON(), consoleName(), next, await senderKey());
+      setKinds(next);
       try {
-        await api.pushSubscribe(sub.toJSON(), consoleName(), next, await senderKey());
-      } catch (e) {
-        setNote(e instanceof Error ? e.message : "could not update");
+        localStorage.setItem(scoped(PUSH_KINDS_KEY), JSON.stringify(next));
+      } catch {
+        /* ignore */
       }
-    }
-  };
-  const toggle = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
-      if (sub && onHere) {
-        await pushUnsubscribe();
-        setOnHere(false);
-        setSub(await pushCurrent());
-        setNote(pushOnElsewhere().length > 0 ? `off here; still on in ${pushOnElsewhere().join(", ")}` : "push is off for this device");
-      } else {
-        const s = await pushSubscribe(consoleName(), kinds);
-        setSub(s);
+    },
+    turn: async (want: boolean) => {
+      if (want) {
+        setSub(await pushSubscribe(consoleName(), kinds));
         setOnHere(true);
-        setNote(`subscribed on ${here}`);
+        return `${here} sends them.`;
       }
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "push failed");
-    } finally {
-      setBusy(false);
-    }
+      await pushUnsubscribe();
+      setOnHere(false);
+      setSub(await pushCurrent());
+      return pushOnElsewhere().length > 0 ? `Off here. Still on in ${pushOnElsewhere().join(", ")}.` : undefined;
+    },
+    test: async () => {
+      if (sub) await api.pushTest(sub.endpoint);
+      return "Sent. The push service accepted it.";
+    },
   };
-  const test = async () => {
-    if (!sub) return;
-    setBusy(true);
-    setNote(null);
-    try {
-      await api.pushTest(sub.endpoint);
-      setNote("sent — the push service accepted it");
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "test failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="row notices-kinds" style={{ alignItems: "center", flexWrap: "wrap", gap: 6 }}>
-      <label className="mono-meta" title="OS notifications that arrive while the console is closed, sent by this console's node. If the browser blocks them, allow them in its site settings.">
-        <input type="checkbox" checked={!!sub && onHere} disabled={busy} onChange={() => void toggle()} /> push to this device
-      </label>
-      {!(sub && onHere) && elsewhere.length > 0 && <span className="mono-meta">on in {elsewhere.join(", ")} — to get pushes from this mesh, turn it on here too</span>}
-      {sub && onHere && (
-        <>
-          {NOTICE_KINDS.map((k) => (
-            <label key={k.kind} className={`chip kind-toggle${kinds.includes(k.kind) ? "" : " off"}`} title={`push ${k.hint}`}>
-              <input
-                type="checkbox"
-                checked={kinds.includes(k.kind)}
-                onChange={(e) => void saveKinds(e.target.checked ? [...kinds, k.kind] : kinds.filter((x) => x !== k.kind))}
-              />
-              {k.label}
-            </label>
-          ))}
-          <button className="btn ghost sm" disabled={busy} onClick={() => void test()} title="send a test notification to this device">test</button>
-        </>
-      )}
-      {note && <span className="mono-meta">{note}</span>}
-    </div>
-  );
 }

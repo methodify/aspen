@@ -2867,7 +2867,7 @@ fn tls_command(data_dir: &std::path::Path, cmd: TlsCommand) -> Result<()> {
                 );
             }
             if !remove {
-                println!("phones: download the CA from the console (Meshes → Certificate → download) or `aspen tls trust --print`, then install it in Settings (iOS: also enable full trust under Certificate Trust Settings).");
+                println!("phones: download the CA from the console (Settings → Members and relays → download CA) or `aspen tls trust --print`, then install it in Settings (iOS: also enable full trust under Certificate Trust Settings).");
             }
             Ok(())
         }

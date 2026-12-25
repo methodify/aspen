@@ -55,11 +55,14 @@ export function WorkView({
   members,
   readOnly,
   onSettings,
+  onOpenSettings,
 }: {
   board: Board;
   members: string[];
   readOnly: boolean;
   onSettings: (patch: Partial<NonNullable<Board["settings"]>>) => void;
+  /** Open the project's settings. */
+  onOpenSettings: () => void;
 }) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -304,36 +307,12 @@ export function WorkView({
         )}
       </div>
       {!readOnly && (
-        <div className="work-take">
-          <label className="work-take-switch" title="When on, an idle member gets its next item from here and starts on it. An agent's own ⋯ menu can override this.">
-            <input type="checkbox" checked={!!board.settings?.take_work} onChange={(e) => onSettings({ take_work: e.target.checked })} />
-            Members take ready work when idle
-          </label>
-          <Segmented<"assigned_then_ready" | "assigned_only">
-            label="what members take"
-            value={board.settings?.take === "assigned_only" ? "assigned_only" : "assigned_then_ready"}
-            onChange={(v) => onSettings({ take: v })}
-            items={[
-              { id: "assigned_then_ready", label: "Assigned, then ready", title: "Items assigned to the agent first, then unassigned ready items by priority" },
-              { id: "assigned_only", label: "Assigned only", title: "Only items assigned to the agent" },
-            ]}
-          />
-          <span className="mono-meta">{board.settings?.take_work ? "one item at a time per agent; permission prompts apply as always" : "off: agents take items only when you or they claim them"}</span>
-        </div>
-      )}
-      {!readOnly && (
-        <div className="work-take">
-          <label className="work-take-switch" title="When a member stops with an item in progress, and nothing runs that would wake it, Aspen sends it one message: go on, or say on the item what you're waiting for. If it stops again, you get a notice.">
-            <input type="checkbox" checked={!!board.settings?.nudge} onChange={(e) => onSettings({ nudge: e.target.checked })} />
-            Members that stop with an item in progress are asked to go on
-          </label>
-          <Segmented<string>
-            label="how long they're idle first"
-            value={String(board.settings?.nudge_min ?? NUDGE_MIN)}
-            onChange={(v) => onSettings({ nudge_min: Number(v) })}
-            items={NUDGE_STEPS.map((m) => ({ id: String(m), label: `${m}m`, title: `After ${m} minutes idle` }))}
-          />
-          <span className="mono-meta">{board.settings?.nudge ? "one message for each stop; then you hear of it" : "off: a member that stops waits for you"}</span>
+        <div className="work-take mono-meta">
+          <span>
+            {board.settings?.take_work ? (board.settings.take === "assigned_only" ? "An idle member takes items assigned to it." : "An idle member takes items assigned to it, then any that are ready.") : "Members take items only when you or they claim them."}{" "}
+            {board.settings?.nudge ? `One that stops partway is asked to go on after ${board.settings.nudge_min ?? NUDGE_MIN} minutes.` : "One that stops partway waits for you."}
+          </span>
+          <button type="button" className="btn ghost sm" onClick={onOpenSettings}>change</button>
         </div>
       )}
       {err && <div className="error-bar">{err}</div>}

@@ -195,6 +195,7 @@ const PAGES: &[&str] = &[
     "projects",
     "search",
     "session",
+    "settings",
     "subagent",
     "usage",
     "view",

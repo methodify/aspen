@@ -23,6 +23,7 @@ import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
 import { presenceOf, useTheme } from "./components";
 import type { Presence } from "./components";
+import { CATALOG, found, labelOf, SECTIONS, sectionOf, settingPath } from "./settings/catalog";
 import "./palette.css";
 
 interface Item {
@@ -47,6 +48,8 @@ const NAV_TARGETS: { label: string; to: string }[] = [
   { label: "Plugins", to: "/plugins" },
   { label: "Plugins · skills", to: "/plugins?tab=skills" },
   { label: "Usage", to: "/usage" },
+  { label: "Settings", to: "/settings" },
+  ...SECTIONS.map((x) => ({ label: `Settings · ${x.title}`, to: `/settings/${x.id}` })),
 ];
 
 const presenceColor: Record<Presence, string> = {
@@ -470,6 +473,27 @@ export default function Palette() {
       });
     }
 
+    // One setting, by its name or an older one.
+    if (t.trim().length > 2) {
+      for (const id of found(t)) {
+        ranked.push({
+          s: score(t, labelOf(id)) > 900 ? 940 : 500,
+          order: order++,
+          item: {
+            key: `set:${id}`,
+            section: "Settings",
+            node: (
+              <>
+                <span>{labelOf(id)}</span>
+                <span className="pal-sub">{sectionOf(CATALOG[id].section)?.title}</span>
+              </>
+            ),
+            run: () => goto(settingPath(id)),
+          },
+        });
+      }
+    }
+
     // Each project's views (W3): Desk, Brief and Files.
     for (const b of boards.filter((b) => !isLibrary(b))) {
       for (const [view, q] of [["Desk", ""], ["Brief", "?view=brief"], ["Files", "?view=files"]] as const) {
@@ -581,7 +605,7 @@ export default function Palette() {
             ),
             run: async () => {
               await api.checkUpdatesAll();
-              goto("/mesh?view=list#nodes");
+              goto("/mesh?view=machines#nodes");
             },
           },
         });

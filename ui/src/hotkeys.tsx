@@ -50,6 +50,7 @@ export function scopeForPath(pathname: string): string {
   if (pathname.startsWith("/library")) return "library";
   if (pathname.startsWith("/plugins")) return "plugins";
   if (pathname.startsWith("/usage")) return "usage";
+  if (pathname.startsWith("/settings")) return "settings";
   if (pathname.startsWith("/mesh")) return "mesh";
   if (pathname.startsWith("/history")) return "history";
   return "global";
@@ -66,6 +67,7 @@ const SCOPE_LABELS: Record<string, string> = {
   library: "Library",
   plugins: "Plugins",
   usage: "Usage",
+  settings: "Settings",
 };
 
 function isEditable(target: EventTarget | null): boolean {
@@ -237,6 +239,7 @@ export function GlobalHotkeys() {
     { key: "l", description: "go to Library", handler: () => nav("/library") },
     { key: "p", description: "go to Plugins", handler: () => nav("/plugins") },
     { key: "u", description: "go to Usage", handler: () => nav("/usage") },
+    { key: ",", description: "go to Settings", handler: () => nav("/settings") },
     { key: "s", description: "go to Search", handler: () => nav("/search") },
     { key: "[", description: "collapse or expand the working-set column", handler: () => window.dispatchEvent(new Event("aspen:rail")) },
     { key: "\\", description: "enter or leave focus mode (Esc also leaves)", handler: () => window.dispatchEvent(new Event("aspen:focus")) },

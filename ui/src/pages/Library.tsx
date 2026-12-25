@@ -1,28 +1,26 @@
-// The Mesh page's List and Setup tabs (Mesh.tsx holds the head and the
-// Map). List: remembered repositories by node, their discovered sessions,
-// start, resume, and a repo's skills and commands in a drawer. Setup: the
-// mesh membership, nodes and updates, runtime defaults, replicas, and
-// declared links.
+// The Mesh page's List tab (Mesh.tsx holds the head and the other tabs):
+// remembered repositories by node, their discovered sessions, start,
+// resume, and a repo's skills and commands in a drawer. Also the copies a
+// node holds for others (Machines) and the declared links (Settings).
 
-import { RuntimeOptions } from "../runtimeOptions";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { scoped } from "../profiles";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PathPicker } from "../pathPicker";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
-import { api, ApiError, type Agent, type MeshRepoNode, type OthersGet, type Harness, type HarnessDefaultsView, type Repo, type SessionInfo, type SkillEntry } from "../api";
+import { api, ApiError, type Agent, type MeshRepoNode, type OthersGet, type Repo, type SessionInfo, type SkillEntry } from "../api";
 import { usePoll, type Poll } from "../hooks";
 import { Empty, ErrorBar, Meter, presenceOf, relTime } from "../components";
 import { MenuGroup, MenuRow, SessionMenu } from "../sessionBar";
 import { useAppData } from "../App";
 import { useTrustedStart } from "../trust";
 import { SessionList } from "../sessionRows";
-import { MeshPanel } from "../meshPanel";
+import { RepoSettings } from "../settings/one";
 import { ExportPanel, ImportPanel } from "../bundles";
 import { Modal } from "../channels";
 import { HeadFilter } from "../pageHead";
 import { Icon } from "../icons";
-import { ServicingPanel, useMeshVersions, versionLabel } from "../servicing";
+import { useMeshVersions, versionLabel } from "../servicing";
 import { operatorLabel } from "../agentAddr";
 
 function errText(e: unknown): string {
@@ -245,177 +243,9 @@ function ImportBody({ onDone, onClose }: { onDone: () => void; onClose: () => vo
   );
 }
 
-function HarnessDefaults() {
-  // Mesh-wide runtime defaults with per-node overrides (PROPOSALS-MCP.md
-  // §5): one panel on the Mesh list view, the effective value per node.
-  const [view, setView] = useState<HarnessDefaultsView | null>(null);
-  const [scope, setScope] = useState("mesh");
-  const [harness, setHarness] = useState<Harness>("claude");
-  const [args, setArgs] = useState("");
-  /** Claude's compact point, in thousands of tokens; empty = Claude decides. */
-  const [compactK, setCompactK] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    api.harnessDefaults().then(setView).catch((e) => setError(errText(e)));
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  // The field shows the row for the chosen scope, if any.
-  useEffect(() => {
-    if (!view) return;
-    const sc = scope === "mesh" ? "mesh" : `node:${scope}`;
-    const row = view.rows.find((r) => r.scope === sc && r.harness === harness);
-    setArgs(row?.args ?? "");
-    setCompactK(row?.compact_window ? String(Math.round(row.compact_window / 1000)) : "");
-    setSaved(false);
-  }, [view, scope, harness]);
-  const hasRow = view?.rows.some((r) => r.scope === (scope === "mesh" ? "mesh" : `node:${scope}`) && r.harness === harness) ?? false;
-
-  async function save() {
-    if (busy) return;
-    setError(null);
-    setSaved(false);
-    const k = compactK.trim();
-    let compact: number | null = null;
-    if (harness === "claude" && k !== "") {
-      const n = Number(k);
-      if (!Number.isFinite(n) || n < 100) {
-        setError("The compact point must be a number of thousands of tokens, at least 100 (Claude ignores a smaller one).");
-        return;
-      }
-      compact = Math.round(n) * 1000;
-    }
-    setBusy(true);
-    try {
-      await api.putHarnessDefault(scope, harness, args.trim(), compact);
-      setSaved(true);
-      load();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function clear() {
-    if (busy) return;
-    setError(null);
-    setBusy(true);
-    try {
-      await api.deleteHarnessDefault(scope, harness);
-      load();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      className="mesh-card"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <h2 className="mesh-card-title">Runtime defaults</h2>
-      <p className="mesh-form-help">
-        Extra command-line arguments that every agent of a runtime starts with, for all nodes or for one node. They sync to every node, like templates. An agent's own arguments come after these.
-      </p>
-      {harness === "claude" && (
-        <p className="mesh-form-help">
-          To set where Claude agents compact their context, enter a number of thousands of tokens, for example 400. Leave it empty to let each machine's Claude settings decide. It applies to agents as they start; to apply it to a running agent, start it again.
-        </p>
-      )}
-      <div className="mesh-form-row hd-form">
-        <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="All nodes, or one node's override">
-          <option value="mesh">all nodes</option>
-          {(view?.nodes ?? []).map((n) => (
-            <option key={n} value={n}>{n}{n === view?.me ? " (this node)" : ""}</option>
-          ))}
-        </select>
-        <select value={harness} onChange={(e) => setHarness(e.target.value as Harness)} aria-label="runtime">
-          <RuntimeOptions here={false} />
-        </select>
-        <input
-          value={args}
-          disabled={!view}
-          onChange={(e) => {
-            setArgs(e.target.value);
-            setSaved(false);
-          }}
-          placeholder={harness === "claude" ? "for example, --chrome" : "for example, -c model=\"gpt-5.6-sol\""}
-          className="mono mesh-grow"
-          spellCheck={false}
-          aria-label="default arguments"
-        />
-        {harness === "claude" && (
-          <label className="mesh-compact" title="Where Claude agents compact their context, in thousands of tokens (CLAUDE_CODE_AUTO_COMPACT_WINDOW). Empty: each machine's Claude settings decide.">
-            <span>compact at</span>
-            <input
-              value={compactK}
-              disabled={!view}
-              inputMode="numeric"
-              onChange={(e) => {
-                setCompactK(e.target.value.replace(/[^0-9]/g, ""));
-                setSaved(false);
-              }}
-              placeholder="auto"
-              className="mono"
-              size={5}
-              aria-label="compact at, thousands of tokens"
-            />
-            <span>k</span>
-          </label>
-        )}
-        <span className="mesh-form-actions hd-acts">
-        <button type="submit" className="btn sm" disabled={busy || !view}>
-          {busy ? "saving…" : saved ? "saved" : "save"}
-        </button>
-        {hasRow && (
-          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void clear()} title={scope === "mesh" ? "Remove the default for all nodes" : "Remove this node's override. The node then uses the default for all nodes."}>
-            clear
-          </button>
-        )}
-        </span>
-      </div>
-      {view && (
-        <table className="mesh-table hd-table">
-          <thead>
-            <tr>
-              <th>node</th>
-              <th>runtime</th>
-              <th>starts with</th>
-              <th>compacts at</th>
-              <th>from</th>
-            </tr>
-          </thead>
-          <tbody>
-            {view.effective.map((e) => (
-              <tr key={`${e.node}/${e.harness}`}>
-                <td className="mono">{e.node}</td>
-                <td className="mono">{e.harness}</td>
-                <td className={e.args ? "mono" : "mono hd-none"} data-k="starts with">{e.args || <span className="dim">—</span>}</td>
-                <td className={e.harness === "claude" ? "mono" : "mono hd-none"} data-k="compacts at">
-                  {e.harness !== "claude" ? <span className="dim">—</span> : e.compact_window ? `${Math.round(e.compact_window / 1000)}k` : <span className="dim">Claude settings</span>}
-                </td>
-                <td className={e.source ? "dim" : "dim hd-none"} data-k="from">{e.source === "mesh" ? "all nodes" : e.source ? `the override for ${e.node}` : ""}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <ErrorBar error={error} />
-    </form>
-  );
-}
-
 /** Which meshes see this repo (MESHES.md §exposure): one chip per mesh
  *  this node is in, toggled by click. Shown only while in more than one. */
-function ExposureChips({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
+export function ExposureChips({ repo, onChanged }: { repo: Repo; onChanged: () => void }) {
   const [meshes, setMeshes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -425,7 +255,6 @@ function ExposureChips({ repo, onChanged }: { repo: Repo; onChanged: () => void 
   const on = repo.meshes ?? [];
   return (
     <span className="mono-meta" title="which meshes may see (and act on) this repo's sessions; click to toggle" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
-      exposed to
       {meshes.map((m) => (
         <button
           key={m}
@@ -453,7 +282,7 @@ function ExposureChips({ repo, onChanged }: { repo: Repo; onChanged: () => void 
 /** How many of a repo's agents its row names before "+N". */
 const ROW_AGENTS = 3;
 
-/** One repository as one line: the chevron opens its settings and
+/** One repository as one line: the chevron opens its
  *  sessions, then its name and path, its agents, its runtime, + agent,
  *  and ⋯ (skills, export, forget). */
 function RepoStrip({
@@ -482,7 +311,7 @@ function RepoStrip({
   /** The owning peer for a remote repo; undefined = this node. Every
    *  control acts on the owning node over the mesh. */
   node?: string;
-  /** The row is open: its settings line and its sessions show. */
+  /** The row is open: its sessions show. */
   selected: boolean;
   onSelect: () => void;
   onChanged: () => void;
@@ -495,7 +324,6 @@ function RepoStrip({
   children?: ReactNode;
 }) {
   const navigate = useNavigate();
-  const [skipBusy, setSkipBusy] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const [forgetting, setForgetting] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -509,11 +337,9 @@ function RepoStrip({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart]);
-  const [renaming, setRenaming] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [handleDraft, setHandleDraft] = useState(repo.handle ?? "");
-  const [renameBusy, setRenameBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuAt, setMenuAt] = useState<{ top: number; left: number; right: number } | null>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -521,51 +347,6 @@ function RepoStrip({
     const r = el.getBoundingClientRect();
     setMenuAt({ top: r.bottom + 4, left: r.left, right: Math.max(8, window.innerWidth - r.right) });
     setMenuOpen((o) => !o);
-  }
-
-  async function rename() {
-    const next = handleDraft.trim();
-    if (renameBusy || !next || next === repo.handle) {
-      setRenaming(false);
-      return;
-    }
-    setRenameBusy(true);
-    try {
-      await api.renameRepo(repo.path, next, node);
-      setRenaming(false);
-      onChanged();
-    } catch (e) {
-      onError(errText(e));
-    } finally {
-      setRenameBusy(false);
-    }
-  }
-
-  const [harnessBusy, setHarnessBusy] = useState(false);
-  async function changeHarness(next: string) {
-    if (harnessBusy) return;
-    setHarnessBusy(true);
-    try {
-      await api.setRepoHarness(repo.path, (next || null) as Harness | null, node);
-      onChanged();
-    } catch (e) {
-      onError(errText(e));
-    } finally {
-      setHarnessBusy(false);
-    }
-  }
-
-  async function toggleSkip(next: boolean) {
-    if (skipBusy) return;
-    setSkipBusy(true);
-    try {
-      await api.setRepoSkip(repo.path, next, node);
-      onChanged();
-    } catch (e) {
-      onError(errText(e));
-    } finally {
-      setSkipBusy(false);
-    }
   }
 
   async function forget() {
@@ -590,7 +371,7 @@ function RepoStrip({
   return (
     <div className={`mesh-repo${selected ? " open" : ""}`}>
       <div className="mesh-repo-row">
-        <button type="button" className="ib mesh-repo-chev" onClick={onSelect} aria-expanded={selected} title={selected ? "Close this repository's settings and sessions" : "Show this repository's settings and sessions"} aria-label={`${selected ? "close" : "open"} ${name}`}>
+        <button type="button" className="ib mesh-repo-chev" onClick={onSelect} aria-expanded={selected} title={selected ? "Close this repository's sessions" : "Show this repository's sessions"} aria-label={`${selected ? "close" : "open"} ${name}`}>
           <Icon name={selected ? "down" : "right"} size={14} />
         </button>
         <button type="button" className="mesh-repo-name" onClick={onSelect} title={repo.path}>
@@ -609,7 +390,7 @@ function RepoStrip({
             </button>
           )}
         </span>
-        <span className="chip mono mesh-runtime" title="The runtime new agents here use, unless you choose another. To change it, open the row.">
+        <span className="chip mono mesh-runtime" title="The runtime new agents here use, unless you choose another. To change it, open the ⋯ menu, then Settings.">
           {repo.default_harness ?? "claude"}
         </span>
         <button type="button" className="btn ghost sm mesh-add-agent" onClick={() => setNamingNew(true)} disabled={namingNew} title="Start an agent in this repository">
@@ -626,6 +407,14 @@ function RepoStrip({
           <span className="mono-meta">{node ? `${repo.path} · on ${node}` : repo.path}</span>
         </div>
         <MenuGroup label="Repository">
+          <MenuRow
+            label="Settings…"
+            hint="Its name, the runtime for new agents, permissions, and trust"
+            onClick={() => {
+              setSettingsOpen(true);
+              setMenuOpen(false);
+            }}
+          />
           {!node && (
             <MenuRow
               label={skillsOpen ? "Hide skills and commands" : "Skills and commands"}
@@ -669,60 +458,23 @@ function RepoStrip({
       {selected && (
         <div className="mesh-repo-detail">
           <div className="mesh-repo-settings">
-            {renaming ? (
-              <form
-                className="mesh-form-row"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void rename();
-                }}
-              >
-                <span className="mono-meta">#</span>
-                <input
-                  className="mono mesh-handle-input"
-                  value={handleDraft}
-                  onChange={(e) => setHandleDraft(e.target.value)}
-                  autoFocus
-                  spellCheck={false}
-                  aria-label="repo handle"
-                  onKeyDown={(e) => e.key === "Escape" && setRenaming(false)}
-                />
-                <button type="submit" className="btn sm" disabled={renameBusy}>
-                  {renameBusy ? "…" : "rename"}
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                className="chip mono"
-                onClick={() => {
-                  setHandleDraft(repo.handle ?? "");
-                  setRenaming(true);
-                }}
-                title="The repo handle: agents here are addressed as name@handle, and #handle is the repo's channel. To rename it, stop its agents first, then click."
-              >
-                #{repo.handle ?? "?"}
-              </button>
-            )}
+            <span className="chip mono" title="Agents here are addressed as name@handle, and #handle is the repository's channel.">#{repo.handle ?? "?"}</span>
             <span className="mono-meta">
               {repo.sessions} session{repo.sessions === 1 ? "" : "s"} · <span className={live > 0 ? "mesh-live" : undefined}>{live} live</span>
+              {repo.skip_permissions && " · agents run without asking permission"}
             </span>
-            <label className="mesh-check">
-              <input type="checkbox" checked={repo.skip_permissions} disabled={skipBusy} onChange={(e) => void toggleSkip(e.target.checked)} />
-              skip permissions
-            </label>
-            <span className="mesh-hint">agents here run without permission prompts</span>
-            <label className="mesh-check" title="The runtime new agents in this repo use, unless you choose another when you start one">
-              runtime
-              <select value={repo.default_harness ?? ""} disabled={harnessBusy} onChange={(e) => void changeHarness(e.target.value)} aria-label="default runtime">
-                <option value="">claude (node default)</option>
-                <RuntimeOptions here={!node} />
-              </select>
-            </label>
-            {!node && repo.meshes && <ExposureChips repo={repo} onChanged={onChanged} />}
+            <button type="button" className="btn ghost sm" onClick={() => setSettingsOpen(true)}>settings</button>
           </div>
           {children}
         </div>
+      )}
+
+      {settingsOpen && (
+        <Modal title={`${name}: settings`} onClose={() => setSettingsOpen(false)}>
+          <div className="set-section">
+            <RepoSettings repo={repo} node={node} on={nodeName} onChanged={onChanged} />
+          </div>
+        </Modal>
       )}
 
       {namingNew && (
@@ -1690,7 +1442,7 @@ function humanEndpoint(ep: string): string {
 
 /** Declared links, as a list (the map draws them). */
 /** Replicas of peers' sessions held on this node (REPLICATION.md). */
-function ReplicasSection() {
+export function ReplicasSection() {
   const poll = usePoll(api.replicas, 10000);
   const nav = useNavigate();
   const rows = poll.data ?? [];
@@ -1703,7 +1455,7 @@ function ReplicasSection() {
         Replicas held here <span className="tab-count mono">{rows.length}</span>
       </h2>
       <p className="mesh-form-help">
-        Transcripts that peers copy to this node as they change. You can read them while their node is down, and you can start a copy of the agent here from one.
+        Transcripts that other machines copy to the one this console talks to, as they change. You can read them while their machine is off, and start a copy of the agent here from one.
       </p>
       {[...byNode.entries()].map(([node, rs]) => (
         <div key={node} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -1724,7 +1476,7 @@ function ReplicasSection() {
   );
 }
 
-function LinksSection() {
+export function LinksSection() {
   const poll = usePoll(api.links, 5000);
   const links = poll.data ?? [];
   const [err, setErr] = useState<string | null>(null);
@@ -1775,22 +1527,6 @@ export default function MeshList({
   return (
     <div className="stage-body">
       <RepositoriesSection reposPoll={reposPoll} meshPoll={meshPoll} dialog={dialog} onDialog={onDialog} />
-    </div>
-  );
-}
-
-/** The Mesh page's Setup tab: membership, nodes and updates, runtime
- *  defaults, replicas, and declared links. */
-export function MeshSetup() {
-  return (
-    <div className="stage-body mesh-setup">
-      <MeshPanel />
-      <ServicingPanel />
-      <div className="mesh-setup-grid">
-        <HarnessDefaults />
-        <ReplicasSection />
-        <LinksSection />
-      </div>
     </div>
   );
 }

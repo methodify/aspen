@@ -42,6 +42,24 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: settings in one place, and fixes for long transcripts and Windows
+
+- **Settings** (w-ac3b, proposal 2026-12-U). A page at the foot of the rail (key `,`) holds the
+  settings that were spread over the bell, the Mesh page's Setup tab, menus, and the Work tab: this
+  device, you, each machine, agent defaults, members and relays, the organization, projects, and
+  repositories. It has a search box, which also knows the settings' old names, and the palette
+  opens a setting by name. You can change another of your machines from here, and copy settings from
+  one machine to others. Settings that had no control before have one, including the hours for
+  updates, how long copies are kept, the webhook, and measurements. Mesh has no Setup tab: its
+  version list with **Update** is in Mesh → Machines, and old links still land. A project's and a
+  repository's ⋯ menus have one **Settings…** row.
+- **Long transcripts** (w-a737). Aspen reads a transcript without loading it whole. A 501 MB one
+  had used up a node's memory.
+- **Windows: a node that crashes starts again** (w-560a, AUTOSTART.md §3).
+- **A relay address that leads to the node itself** (w-3968) is left alone, not dialed again and
+  again.
+- **Saving a setting** (w-ef94) keeps the other fields in its section.
+
 ## Shipped — 2026-12-24: machine notices, downloads from a phone, and a tidier Mesh setup (v0.83.0)
 
 - **Notices for a machine (w-b577).** On **Mesh**, **Machines**, you post a note for every agent on a machine. Each agent sees it once, the next time it takes a turn for any reason; a note never starts a turn. An agent that hasn't seen it when it expires, or when you retract it, never gets it. SERVICING.md §8f.

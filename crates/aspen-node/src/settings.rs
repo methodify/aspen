@@ -66,6 +66,24 @@ pub struct Settings {
     pub measure: Option<bool>,
 }
 
+/// Change some of a running node's settings, from its console or another
+/// node's. Two changes at once keep both.
+pub fn change(inner: &crate::node::NodeInner, patch: &serde_json::Value) -> Result<()> {
+    // A machine's owner names themself; nobody else does.
+    if patch.get("owner_name").is_some() && crate::caller::current().is_some_and(|c| !c.owner) {
+        anyhow::bail!("only {}'s owner sets their name there", inner.node_name());
+    }
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = inner.data_dir.as_deref().context("node has no data dir")?;
+    let new = load(dir).patched(patch)?;
+    new.validate()?;
+    save(dir, &new)?;
+    inner.measure.set_on(new.measures());
+    crate::caller::forget_owner_name();
+    Ok(())
+}
+
 /// Where notices go beyond the console: a webhook URL that receives each
 /// notice as JSON by POST, and/or a command given the JSON on stdin.
 /// `kinds` limits which kinds fire (default: question, permission, exited).
@@ -113,6 +131,49 @@ impl Settings {
             }
         }
         serde_json::from_value(all).context("bad settings shape")
+    }
+
+    /// Whether a console may send this patch to a node it isn't connected
+    /// to. How a node starts, listens, and lets consoles in is changed on
+    /// that machine, and so is a command it runs.
+    pub fn check_afar(patch: &serde_json::Value) -> Result<()> {
+        const MAY: [&str; 8] = [
+            "measure",
+            "memory",
+            "notify",
+            "owner_name",
+            "plugins",
+            "replication",
+            "topology",
+            "update",
+        ];
+        for key in patch.as_object().into_iter().flat_map(|p| p.keys()) {
+            if !MAY.contains(&key.as_str()) {
+                anyhow::bail!("{key} can be changed only on that machine, with aspen config");
+            }
+        }
+        if patch["notify"].get("command").is_some() {
+            anyhow::bail!(
+                "a command for notices can be changed only in a console connected to that machine"
+            );
+        }
+        Ok(())
+    }
+
+    /// Whether these can be saved, so that a mistake shows now and not at
+    /// the next start or the next check.
+    pub fn validate(&self) -> Result<()> {
+        for (harness, h) in &self.harness {
+            split_args(&h.args, None).with_context(|| harness.clone())?;
+        }
+        match self.topology.as_deref() {
+            None | Some("open" | "closed") => {}
+            Some(other) => anyhow::bail!("topology takes open or closed (got {other:?})"),
+        }
+        if self.replication.keep_days == Some(0) {
+            anyhow::bail!("copies are kept at least 1 day");
+        }
+        self.update.validate()
     }
 
     pub fn measures(&self) -> bool {
@@ -369,6 +430,26 @@ mod tests {
         assert!(had
             .patched(&serde_json::json!({ "replication": { "keep_days": "x" } }))
             .is_err());
+
+        for (patch, ok) in [
+            (
+                serde_json::json!({ "memory": { "sync": true }, "owner_name": "Ana" }),
+                true,
+            ),
+            (serde_json::json!({ "notify": { "webhook": "x" } }), true),
+            (serde_json::json!({ "notify": { "command": "x" } }), false),
+            (
+                serde_json::json!({ "daemon": { "listen": "0.0.0.0:1" } }),
+                false,
+            ),
+            (serde_json::json!({ "console_origins": "*" }), false),
+        ] {
+            assert_eq!(Settings::check_afar(&patch).is_ok(), ok, "{patch}");
+        }
+        let bad = had
+            .patched(&serde_json::json!({ "topology": "ajar" }))
+            .unwrap();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

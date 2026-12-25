@@ -7,7 +7,7 @@ import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from
 import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
 import { useMedia, usePoll } from "./hooks";
 import { Icon, type IconName } from "./icons";
-import { BoardMeter, Meter, presenceOf, useTheme } from "./components";
+import { BoardMeter, Meter, presenceOf } from "./components";
 import { boardStatus, describeStatus, railProjects, useBoards } from "./boardStatus";
 import Now from "./pages/Now";
 import Conversations from "./pages/Conversations";
@@ -19,6 +19,7 @@ import BoardPage, { BoardsPage } from "./pages/Board";
 import RemovedProjects from "./pages/RemovedProjects";
 import Plugins from "./pages/Plugins";
 import Usage from "./pages/Usage";
+import Settings from "./pages/Settings";
 import Files from "./pages/Files";
 import Changes from "./pages/Changes";
 import Attach from "./pages/Attach";
@@ -99,14 +100,13 @@ const NAV: { to: string; key: string; label: string; icon: IconName; hint: strin
   { to: "/mesh", key: "M", label: "Mesh", icon: "mesh", hint: "nodes, repositories, and the map", low: true },
   { to: "/plugins", key: "P", label: "Plugins", icon: "plugins", hint: "library, skills, and templates", low: true },
   { to: "/usage", key: "U", label: "Usage", icon: "usage", hint: "cost and tokens, by agent and day", low: true },
+  { to: "/settings", key: ",", label: "Settings", icon: "settings", hint: "this device, your machines, projects, and repositories", low: true },
 ];
 
 /** The phone's More sheet: every rail item that is not on the bottom bar,
- *  the palette, and this console's settings (notifications, install,
- *  version, theme). */
+ *  the palette, and this console's own (install, version, feedback). */
 function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => void; asked: number }) {
   const nav = useNavigate();
-  const [theme, toggleTheme] = useTheme();
   const { node } = useAppData();
   const [, setTick] = useState(0);
   useEffect(() => pwa.onChange(() => setTick((n) => n + 1)), []);
@@ -130,8 +130,6 @@ function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => voi
         <MenuRow label="Command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
       </MenuGroup>
       <MenuGroup label="This console">
-        {hosted && <MenuRow label="Meshes and connections" hint="the meshes this console is connected to, and how" onClick={() => go("/attach")} />}
-        <MenuRow label="Notifications and push" hint="notices, push to this device, outbound hooks" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:notices")); }} />
         {pwa.canInstall && <MenuRow label="Install as app" hint="its own window, and the needs-you count on the icon" onClick={() => { onClose(); void pwa.install(); }} />}
         {pwa.needRefresh ? (
           <MenuRow label={`Console v${__ASPEN_UI_VERSION__}`} hint="a newer build is available; to use it, reload" mark="reload for the new version" onClick={() => pwa.reload()} />
@@ -139,7 +137,6 @@ function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => voi
           <MenuRow label={`Console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
         )}
         <MenuRow label="Send feedback" hint="an issue on GitHub, and a report of how Aspen behaved to go with it" onClick={() => { onClose(); openFeedback(); }} />
-        <MenuRow label={`Theme: ${theme}`} hint="cycle system, light and dark" onClick={() => toggleTheme()} />
       </MenuGroup>
     </SessionMenu>
   );
@@ -200,6 +197,10 @@ function useShellState() {
       return next;
     });
   };
+  // Settings has a switch for it.
+  useEffect(() => {
+    window.dispatchEvent(new Event("aspen:rail-is"));
+  }, [stored]);
   const [focusMode, setFocusMode] = useState(false);
   useEffect(() => {
     document.body.classList.toggle("focus-mode", focusMode);
@@ -567,7 +568,7 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
       <button
         type="button"
         className="btn ghost sm"
-        onClick={() => (old ? nav("/mesh?view=list#nodes") : pwa.checkAndReload())}
+        onClick={() => (old ? nav("/mesh?view=machines#nodes") : pwa.checkAndReload())}
         title={old ? `this node runs v${node.version}; this console needs v${MIN_NODE_VERSION} or newer — update the node` : `node v${node.version} · console v${ui} (${uiSha}) — click to check for a newer console and reload`}
         style={old ? { color: "var(--sig-gate)" } : undefined}
       >
@@ -582,7 +583,7 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
       await refreshNode();
       const n = Object.keys(r.results).length;
       setChecking(r.behind > 0 ? `update available on ${r.behind} of ${n} nodes` : `up to date (${n} node${n === 1 ? "" : "s"})`);
-      if (r.behind > 0) nav("/mesh?view=list#nodes");
+      if (r.behind > 0) nav("/mesh?view=machines#nodes");
     } catch (e) {
       setChecking(e instanceof Error ? e.message : "check failed");
     }
@@ -599,7 +600,7 @@ function VersionBadge({ node }: { node: NodeInfo | null }) {
       <button
         type="button"
         className="btn ghost sm"
-        onClick={() => nav("/mesh?view=list#nodes")}
+        onClick={() => nav("/mesh?view=machines#nodes")}
         title={
           servicing
             ? `this node is ${servicing}${node.service_detail ? ` — ${node.service_detail}` : ""}`
@@ -667,7 +668,7 @@ function TunnelPill() {
   // marked active: say that first.
   if (conn?.kind === "direct" && !tunnel.enabled) {
     return (
-      <button className="btn ghost sm mono" onClick={() => nav("/attach")} title={`talking to ${conn.url} directly`}>
+      <button className="btn ghost sm mono" onClick={() => nav("/settings/connections")} title={`talking to ${conn.url} directly`}>
         {conn.name}
       </button>
     );
@@ -675,7 +676,7 @@ function TunnelPill() {
   if (!tunnel.enabled && tunnel.state === "off") return null;
   const color = tunnel.state === "up" ? "var(--live)" : tunnel.state === "down" ? "var(--sig-gate)" : "var(--sig-normal)";
   return (
-    <button className="btn ghost sm mono" style={{ color: tunnel.error ? "var(--sig-gate)" : color }} onClick={() => nav("/attach")} title={tunnel.error ?? `console attached through ${tunnel.config.relay}`}>
+    <button className="btn ghost sm mono" style={{ color: tunnel.error ? "var(--sig-gate)" : color }} onClick={() => nav("/settings/connections")} title={tunnel.error ?? `console attached through ${tunnel.config.relay}`}>
       {tunnel.directNode ? `direct → ${tunnel.directNode} · relay on standby` : `via relay → ${tunnel.config.node} · ${tunnel.state}`}{tunnel.error ? " · error" : ""}{!tunnel.directNode && tunnel.directNodes.length > 0 ? ` · direct to ${tunnel.directNodes.join(", ")}` : ""}
     </button>
   );
@@ -932,6 +933,8 @@ export default function App() {
               <Route path="/library/:id" element={<LibraryPage />} />
               <Route path="/plugins" element={<Plugins />} />
               <Route path="/usage" element={<Usage />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/settings/:section" element={<Settings />} />
               <Route path="/attach" element={<Attach />} />
               <Route path="/board/:id" element={<BoardPage />} />
               <Route path="/mesh" element={<Mesh />} />

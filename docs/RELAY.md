@@ -246,7 +246,7 @@ device sharing the profile — used to evict each other in a loop, each
 reconnecting the moment it was closed ("link dropped" in the browser
 console, the pill flapping). A console closed as `replaced` now stands
 down until its tab is visible and focused again (or the operator presses
-*reconnect* on the Meshes page), at which point it takes the connection
+*reconnect* in **Settings → Meshes and connections**), at which point it takes the connection
 over and the other view stands down in turn. One view per identity is
 live at a time; the identity is per browser profile, so distinct devices
 never collide.
@@ -475,7 +475,7 @@ Binary bodies (the artifact viewer's images) come back base64 and may
 not render through the tunnel.
 
 Also in v0.18 (P-5): a node on WSL with no `aspen config advertise` URL
-advertises `hint: "wsl-nat"`; the Mesh panel says it is reachable only
+advertises `hint: "wsl-nat"`; **Settings → Members and relays** says it is reachable only
 through a relay or a forwarded port.
 
 **The other direction, WSL → Windows (found 2026-09-08).** A WSL node
@@ -488,7 +488,7 @@ are Public. It looked fine on the development box only because Tailscale
 sits on the Private profile and the WSL node reached the Windows node
 through it. `aspen status` on Windows now reports a Block rule for its
 own executable and prints the fix, and the node advertises `hint:
-"win-firewall-block"` so the Mesh panel's "this node" row shows a chip
+"win-firewall-block"` so its row in **Settings → Members and relays** shows a chip
 with the same fix (`aspen-node/src/winfw.rs`; probed once per process). Fix, in an elevated PowerShell on the Windows side:
 
 ```powershell

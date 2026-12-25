@@ -153,6 +153,14 @@ export function recapOnReturn(): boolean {
   }
 }
 
+export function storeRecapOnReturn(on: boolean): void {
+  try {
+    localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+  } catch {
+    /* private mode */
+  }
+}
+
 export function CatchUpBar({
   agent,
   cu,

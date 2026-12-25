@@ -196,7 +196,7 @@ function applyTheme(t: string) {
   }
 }
 applyTheme(themeValue);
-function setThemeValue(t: string) {
+export function setThemeValue(t: string) {
   themeValue = t;
   applyTheme(t);
   for (const l of themeListeners) l();

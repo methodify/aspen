@@ -157,64 +157,19 @@ function EvacuateButton({ node, targets, agents }: { node: string; targets: stri
   );
 }
 
-/** Auto-start at login (PROPOSALS-2026-09-C.md §3), per node: a chip and
- *  a toggle. Enabling on a node with a supervisor restarts its daemon
- *  under it, so the chip says so before the click. */
-/** Whether a node starts when its person signs in, and the switch. */
+/** Whether a node starts when its person signs in (PROPOSALS-2026-09-C.md
+ *  §3). Turning it on where there is a supervisor restarts the node under
+ *  it, so what offers the switch says so first. */
 export function useAutostart(node: string, self: boolean, enabled = true) {
   const [info, setInfo] = useState<AutostartInfo | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  const load = () => api.autostart(self ? undefined : node).then(setInfo).catch(() => setInfo(null));
   useEffect(() => {
     if (!enabled) return setInfo(null);
+    const load = () => api.autostart(self ? undefined : node).then(setInfo).catch(() => setInfo(null));
     void load();
     const t = window.setInterval(load, 15000);
     return () => window.clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node, self, enabled]);
-  const supervised = info?.kind === "systemd" || info?.kind === "launchd";
-  const toggle = async () => {
-    if (!info) return;
-    setBusy(true);
-    setNote(null);
-    try {
-      await api.setAutostart(!info.enabled, self ? undefined : node);
-      setNote(info.enabled ? "removing…" : supervised ? "installing; the daemon restarts under it…" : "installing…");
-      window.setTimeout(() => void load().then(() => setNote(null)), 4000);
-    } catch (e) {
-      setNote(e instanceof Error ? e.message : "failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return { info, busy, note, supervised, toggle };
-}
-
-export function AutostartChip({ node, self }: { node: string; self: boolean }) {
-  const { info, busy, note, supervised, toggle } = useAutostart(node, self);
-  if (!info) return null;
-  if (!info.supported) return <span className="mono-meta" title="no user-level auto-start mechanism on that platform (on WSL: enable systemd in /etc/wsl.conf)">no autostart</span>;
-  const how = info.kind === "systemd" ? "systemd --user unit" : info.kind === "launchd" ? "LaunchAgent" : info.kind === "schtasks" ? "Scheduled Task at logon" : "installed";
-  return (
-    <span className="mesh-autostart" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span
-        className="chip mono"
-        style={info.enabled ? { color: "var(--sig-normal)", borderColor: "var(--sig-normal)" } : undefined}
-        title={
-          info.enabled
-            ? `starts at login as the user — ${how}${info.unit ? ` ${info.unit}` : ""}${info.path ? ` (${info.path})` : ""}${info.supervised ? "; the running daemon is under it" : supervised ? "; the running daemon was started by hand (to run it under the unit, run aspen restart)" : ""}`
-            : `not started at login; enable installs a ${how} for the user (never a system service)${supervised ? " and restarts the daemon under it; its agents start again" : ""}`
-        }
-      >
-        autostart {info.enabled ? "on" : "off"}
-      </span>
-      <button className="btn ghost sm" disabled={busy} onClick={() => void toggle()} title={info.enabled ? "remove the unit; nothing running stops" : supervised ? "install the unit and restart the daemon under it; agents start again" : "install the logon task"}>
-        {busy ? "…" : info.enabled ? "disable" : "enable"}
-      </button>
-      {note && <span className="mono-meta">{note}</span>}
-    </span>
-  );
+  return { info, supervised: info?.kind === "systemd" || info?.kind === "launchd" };
 }
 
 /** The mesh certificate authority (TLS.md): what the root minted, what
@@ -226,7 +181,7 @@ const reportsActivity = (r: unknown) => typeof r === "object" && r !== null && "
 /** Organizations this node joined with `aspen login` (proposals 2026-12-K):
  * when its certificate there ends, and whether the controller asks for a
  * sign-in. */
-function OrgRows({ mesh, node, onDone }: { mesh: MeshInfo; node: string; onDone: () => unknown }) {
+export function OrgRows({ mesh, node, onDone }: { mesh: MeshInfo; node: string; onDone: () => unknown }) {
   const orgs = (mesh.meshes ?? []).filter((m) => m.controller);
   if (orgs.length === 0) return null;
   const day = (ts: number | null | undefined) => (ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "?");
@@ -300,7 +255,7 @@ function OrgRows({ mesh, node, onDone }: { mesh: MeshInfo; node: string; onDone:
   );
 }
 
-function CertificateRow() {
+export function CertificateRow() {
   const [t, setT] = useState<TlsStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -558,7 +513,6 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
         </span>
       )}
       <span style={{ flex: 1 }} />
-      {p.link_up && <AutostartChip node={p.node} self={false} />}
       {p.link_up && evacuateTargets && <EvacuateButton node={p.node} targets={evacuateTargets.filter((t) => t !== p.node)} agents={p.agents} />}
       {h?.last_error && !p.link_up && (
         <span className="mono-meta" style={{ color: "var(--sig-gate)" }} title={h.last_error}>
@@ -582,72 +536,12 @@ function PeerRow({ p, selfVersion, onRemove, evacuateTargets }: { p: MeshPeer; s
   );
 }
 
-/** "replicate to": this node's transcripts stream to the chosen peer
- *  (REPLICATION.md); off by default. */
-function ReplicatePicker({ peers }: { peers: MeshPeer[] }) {
-  const [to, setTo] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  useEffect(() => {
-    api.settings().then((s) => setTo(s.replication?.to ?? "")).catch(() => setTo(""));
-  }, []);
-  if (to === null) return null;
-  return (
-    <label className="mono-meta" title="stream this node's session transcripts to a peer as they grow, so they stay readable (and movable) when this node is down. Off by default." style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-      replicate to
-      <select
-        value={to}
-        onChange={(e) => {
-          const v = e.target.value;
-          setTo(v);
-          api
-            .saveSettings({ replication: { to: v || null } })
-            .then(() => setNote(v ? `streaming to ${v}` : "off"))
-            .catch((e) => setNote(e instanceof Error ? e.message : String(e)));
-        }}
-      >
-        <option value="">off</option>
-        {peers.map((p) => (
-          <option key={p.node} value={p.node}>
-            {p.node}
-          </option>
-        ))}
-      </select>
-      {note && <span className="mono-meta">{note}</span>}
-    </label>
-  );
-}
-
-/** "memory sync": converge project memory with peers that also have it on
- *  (MEMORY.md); off by default. */
-function MemorySyncToggle() {
-  const [on, setOn] = useState<boolean | null>(null);
-  useEffect(() => {
-    api.settings().then((s) => setOn(s.memory?.sync ?? false)).catch(() => setOn(false));
-  }, []);
-  if (on === null) return null;
-  return (
-    <label className="mono-meta" title="keep this node's project memory (per repo) in sync with peers that have the same repo and also have this on; conflicts show in Now" style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
-      <input
-        type="checkbox"
-        checked={on}
-        onChange={(e) => {
-          const v = e.target.checked;
-          setOn(v);
-          api.saveSettings({ memory: { sync: v } }).catch(() => setOn(!v));
-        }}
-      />
-      memory sync
-    </label>
-  );
-}
-
 export function MeshPanel() {
   const poll = usePoll<MeshInfo>(api.mesh, 5000);
   const mesh = poll.data;
   const stage = stageOf(mesh);
   const location = useLocation();
   const nav = useNavigate();
-  const [open, setOpen] = useState<boolean | null>(null);
   const [blob, setBlob] = useState("");
   const [info, setInfo] = useState<BlobInfo | null>(null);
   const [inspectErr, setInspectErr] = useState<string | null>(null);
@@ -686,19 +580,11 @@ export function MeshPanel() {
   const [advanced, setAdvanced] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
 
-  // First-timers (no mesh yet) see the guide open; established nodes see
-  // a one-line summary until they ask.
-  // The onboarding prose stays behind its disclosure (PROPOSALS-2026-09-L.md
-  // §3): a node that is alone shows one line and "set up ▾", not three
-  // columns of instructions, until asked.
-  const isOpen = open ?? stage === "enrolled";
-
-  // Deep link: #enroll=… / #join=… / #cert=… opens the panel prefilled.
+  // Deep link: #enroll=… / #join=… / #cert=… fills the panel in.
   useEffect(() => {
     const m = /^#(enroll|join|cert)=(.+)$/.exec(location.hash);
     if (!m) return;
     setBlob(safeDecode(m[2]));
-    setOpen(true);
     nav({ pathname: location.pathname, search: location.search, hash: "" }, { replace: true });
   }, [location.hash, location.pathname, location.search, nav]);
 
@@ -763,13 +649,9 @@ export function MeshPanel() {
             {proposals.length} queued — run <code>aspen mesh apply</code>
           </span>
         )}
-        <span style={{ flex: 1 }} />
-        <button className="btn ghost sm" onClick={() => setOpen(!isOpen)} aria-expanded={isOpen}>
-          {isOpen ? "less ▴" : stage === "root" || stage === "member" ? "members & add a node ▾" : "set up ▾"}
-        </button>
       </div>
 
-      {isOpen && mesh && (
+      {mesh && (
         <div className="mesh-body">
           <ErrorBar error={err} />
           <Orientation />
@@ -829,7 +711,7 @@ export function MeshPanel() {
                   )}
                 </div>
                 <span className="micro" style={{ color: "var(--text-dim)" }}>
-                  On that machine: open the link (or paste the blob into its Mesh panel), queue <b>certify</b>, run <code>aspen mesh apply</code> there. It answers with a <b>join bundle</b>.
+                  On that machine: open the link (or paste the blob into its Settings, Members and relays), queue <b>certify</b>, run <code>aspen mesh apply</code> there. It answers with a <b>join bundle</b>.
                   The certify step asks how this node will dial that one — make sure that node listens beyond loopback (<code>aspen config listen 0.0.0.0:7420</code> there).
                 </span>
               </Step>
@@ -895,16 +777,11 @@ export function MeshPanel() {
                     firewall blocks inbound (Public)
                   </span>
                 )}
-                <ReplicatePicker peers={peers} />
-                <MemorySyncToggle />
-                <AutostartChip node={me.node} self />
                 <EvacuateButton node={me.node} targets={peers.filter((x) => x.link_up).map((x) => x.node)} agents={1} />
                 <span style={{ flex: 1 }} />
                 {me.cert_blob && <Copy text={me.cert_blob} label="copy my cert blob" />}
                 {mesh.root_public && <Copy text={mesh.root_public} label="copy root public key" />}
               </div>
-              <CertificateRow />
-              <OrgRows mesh={mesh} node={me.node} onDone={poll.refresh} />
               {(mesh.meshes ?? []).length > 1
                 ? (mesh.meshes ?? []).map((m) => (
                     <div key={m.mesh} className="mesh-group">
@@ -943,7 +820,7 @@ export function MeshPanel() {
                   <Copy text={`aspen mesh enroll --node <name>`} label="copy enroll command" />
                 </div>
                 <span className="micro" style={{ color: "var(--text-dim)" }}>
-                  or open its console → Mesh → <i>Join an existing mesh</i>. Either way it hands you an <b>enroll blob</b> (or a link that opens this panel).
+                  or open its console, go to Settings, Members and relays, and use <i>Join an existing mesh</i>. Either way it hands you an <b>enroll blob</b> (or a link that opens this panel).
                 </span>
               </Step>
               <Step n={2} title="paste its enroll blob here and certify">

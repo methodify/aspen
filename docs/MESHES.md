@@ -7,7 +7,7 @@ docs/proposals/multi-mesh.md (§8 order, built in one round). Code:
 negotiation, per-mesh rosters and relays, the capability guard, exposure
 filters), `store.rs` (`repo_meshes`), `meshops.rs` (join a second mesh,
 leave one, policy), `api.rs` (`meshes`, `consoles`, `/api/repos/expose`),
-the Mesh panel and list.
+the Mesh page and Settings.
 
 ## 1. Membership
 
@@ -431,8 +431,8 @@ once a day without one. If the controller has no such route, the node asks
 again after a day or at its next start.
 
 `aspen login` says what the administrators can see before you approve the
-machine. To read the last report exactly as it was sent, open **Mesh →
-Setup**, open **members & add a node**, and select **what <organization>'s
+machine. To read the last report exactly as it was sent, open **Settings →
+Organization**, and select **what <organization>'s
 administrators can see**. The node keeps it in `fleet-reports.json`.
 
 Under terms that say `report: activity`, a report also says when Aspen
@@ -446,8 +446,8 @@ they accepted holds until they accept something else.
 - `aspen login` shows the terms and asks before it sends anything. In a
   script, `--accept-terms <version>` answers the question. It's refused
   when the terms have another version than the one you name.
-- When the terms change, **Now** and **Mesh → Setup** show what changes and
-  the command to run. To accept, run `aspen terms accept <org>` in a shell
+- When the terms change, **Now** and **Settings → Organization** show what
+  changes and the command to run. To accept, run `aspen terms accept <org>` in a shell
   on the machine. To read what you accepted, run `aspen terms`.
 - A console can't accept terms, and the API has no route for it: an
   organization's controller can serve the console, and could then accept its
@@ -479,8 +479,8 @@ the answer to a report, and the relay, and it's signed under
 `aspen-fleet-v1` with the same use, `fleet`. What a node does with it depends
 on the terms its owner accepted for that organization:
 
-- **Under `ask`, or without terms,** **Now** and **Mesh → Setup** show what the
-  organization asks for, with **Update**. When the owner's own policy is
+- **Under `ask`, or without terms,** **Now** and **Settings → Organization** show
+  what the organization asks for, with **Update**. When the owner's own policy is
   `auto`, the node also looks for a release at once and follows that policy.
 - **Under `managed`,** the node updates by itself. SERVICING.md ("An
   organization's update") has the rules.
@@ -785,7 +785,7 @@ passes the same authorization table for every call.
 
 ## 5. Console
 
-The Mesh panel groups peers by mesh with the policy, `primary` and
+**Settings → Members and relays** groups peers by mesh with the policy, `primary` and
 `root key` chips; remote agents carry their mesh as a chip in Now; the
 Mesh list's repo rows show and toggle exposure while in more than one
 mesh.

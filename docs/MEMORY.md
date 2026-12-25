@@ -12,8 +12,8 @@ Mesh-panel toggle.
 Project memory: the text files under `<claude home>/projects/<slug>/
 memory/` for a repo (`.md`, `.txt`, `.json`, `.yaml`, `.toml`, `.csv`,
 `.jsonl`; up to 512 KB each). Two nodes take part when both have
-`memory.sync` on (`aspen config memory-sync on`, or the *memory sync*
-box on this node's row in the Mesh panel) and both hold a counterpart
+`memory.sync` on (`aspen config memory-sync on`, or **Share
+repository memory with your other machines** in **Settings → Machines**, for each machine) and both hold a counterpart
 of the repo: the same git origin, else the same directory name.
 Conflict copies (`*.from-<node>.*`) are never synced.
 

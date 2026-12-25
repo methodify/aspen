@@ -8,20 +8,25 @@ import type { Harness } from "./api";
 
 const RUNTIMES: Harness[] = ["claude", "codex", "agy"];
 
-export function RuntimeOptions({ here = true }: { here?: boolean }) {
+/** Each runtime, how to say it, and why it can't be used, if so. */
+export function useRuntimes(here = true): { id: Harness; label: string; why: string | null }[] {
   const { node } = useAppData();
   const known = here ? node?.harnesses : undefined;
+  return RUNTIMES.map((h) => {
+    const info = known?.find((k) => k.name === h);
+    const why = !known ? null : !info ? `${h} is not installed on ${node?.node}` : (info.unusable ?? null);
+    return { id: h, label: why ? `${h} (not available)` : h, why };
+  });
+}
+
+export function RuntimeOptions({ here = true }: { here?: boolean }) {
   return (
     <>
-      {RUNTIMES.map((h) => {
-        const info = known?.find((k) => k.name === h);
-        const why = !known ? null : !info ? `${h} is not installed on this node` : (info.unusable ?? null);
-        return (
-          <option key={h} value={h} disabled={!!why} title={why ?? undefined}>
-            {why ? `${h} (not available)` : h}
-          </option>
-        );
-      })}
+      {useRuntimes(here).map((r) => (
+        <option key={r.id} value={r.id} disabled={!!r.why} title={r.why ?? undefined}>
+          {r.label}
+        </option>
+      ))}
     </>
   );
 }

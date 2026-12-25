@@ -425,12 +425,14 @@ at 2000 lines.
 - **Now → Needs you**: one card when any node is behind, draining, updating,
   overdue, or the last update failed: *v0.4.0 · 2 of 3 nodes behind ·
   [Update fleet] [Notes] [Snooze]*; when a rollout is running, its progress.
-- **Mesh → list → Mesh panel → Nodes**: one row per node (self first):
+- **Mesh → Machines**: one row per node (self first):
   version (skew flagged), harness version, uptime, servicing state with
   what it is waiting on, **Update** (as soon as quiet), **Update now**
   (confirm names the sessions it will interrupt), **Cancel**, **Check**,
-  **Logs** (drawer), and the policy editor for that node with *apply to all
-  nodes*.
+  **Logs** (drawer), and **Settings…**, which opens that machine's settings.
+- **Settings → Machines**: the update policy of the machine you pick (what it
+  does about a release, the hours it may install in, and how long it waits for
+  agents), with **Copy to other machines…**.
 
 Two verbs on purpose: *Update* waits for quiet; *Update now* interrupts.
 "Now" is always a human's decision — no policy value produces it. An
@@ -467,7 +469,8 @@ offers `aspen update --version v0.3.1` (auto never downgrades).
 ## 13b. Evacuate: empty a node before servicing it (v0.17)
 
 `aspen evacuate [node] --to <peer>`, `POST /api/mesh/{node}/evacuate
-{to}`, or *evacuate…* on a node's row in the Mesh panel. The node enters
+{to}`, or *evacuate…* on a node's row in
+**Mesh → Machines**. The node enters
 **evacuating** (a fourth state beside ready / draining / updating):
 spawns are refused, the roster says so, and a driver moves every live
 session to the target one at a time — each is a MIGRATION.md move

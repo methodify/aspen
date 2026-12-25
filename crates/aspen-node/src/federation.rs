@@ -425,7 +425,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "plugins_effective" => "plugins",
         "usage" | "measurements" | "node_update" | "node_update_cancel" | "node_update_check"
         | "node_update_status" | "node_update_policy" | "node_autostart" | "node_autostart_set"
-        | "node_logs" | "node_evacuate" => "host",
+        | "node_settings" | "node_settings_set" | "node_logs" | "node_evacuate" => "host",
         "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
         | "trust_seen" => "trust",
         // Runtime versions and updates (runtimes.rs, v0.75.0).
@@ -3881,6 +3881,8 @@ fn exposure_precheck(
                 | "node_update"
                 | "node_update_cancel"
                 | "node_update_policy"
+                | "node_settings"
+                | "node_settings_set"
                 | "node_evacuate"
                 | "adoption"
                 | "adoptions"
@@ -4970,6 +4972,8 @@ async fn serve_api_req(
                         "handle": r.handle,
                         "git": crate::gitstate::get(&r.path),
                         "skip_permissions": r.skip_permissions,
+                        "default_harness": node.inner.store.repo_default_harness(&r.path),
+                        "trusted": node.trust_state(&r.path).1,
                         "sessions": sessions,
                         "live": live,
                         "worktree": crate::worktree::is_worktree(&r.path),
@@ -5476,6 +5480,18 @@ async fn serve_api_req(
                 .ok_or_else(|| anyhow!("missing action"))?;
             crate::adoption::resolve(&node, id, how, body.get("name").and_then(|n| n.as_str()))
                 .await
+        }
+        "node_settings" => {
+            let dir = inner
+                .data_dir
+                .as_deref()
+                .ok_or_else(|| anyhow!("node has no data dir"))?;
+            Ok(serde_json::to_value(crate::settings::load(dir))?)
+        }
+        "node_settings_set" => {
+            crate::settings::Settings::check_afar(&body)?;
+            crate::settings::change(inner, &body)?;
+            Ok(json!({ "ok": true }))
         }
         "node_update_policy" => {
             let policy: crate::settings::UpdateSettings =

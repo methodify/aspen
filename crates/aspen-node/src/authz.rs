@@ -589,6 +589,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_preflight_target"
         | "signin_status"
         | "node_autostart"
+        | "node_settings"
         | "adoptions"
         | "node_logs"
         // The code itself, so the node's owner only (sources.rs).
@@ -598,7 +599,8 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
-        | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen"
+        | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_update_policy"
+        | "trust_seen"
         | "machine_notice_post" | "machine_notice_retract"
         | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" => UR,
@@ -1888,6 +1890,7 @@ mod tests {
             "history",
             "node_update_status",
             "node_autostart",
+            "node_settings",
             "node_logs",
             "signin_status",
             "runtime_status",
@@ -2003,6 +2006,7 @@ mod tests {
             "node_update_policy",
             "node_evacuate",
             "node_autostart_set",
+            "node_settings_set",
             "node_logs",
             "runtime_again",
             "runtime_dismiss",

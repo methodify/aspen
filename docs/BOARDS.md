@@ -356,7 +356,8 @@ are left out; a linked folder has its own size limit (2 GB by default).
 ## 15. Project work (v0.67, PROPOSALS-2026-12-G)
 
 A project holds its team's work, its memory, and a watch over its members. Work items and
-memory are each turned on or off in the project ⋯ menu: a project made on v0.67 or later starts
+memory are each turned on or off in the project's settings (**Settings…** in its ⋯ menu, or
+**Settings → Projects**): a project made on v0.67 or later starts
 with both on, and one from before starts with both off.
 
 - **Work.** The **Work** tab lists the project's items: what to do, with a priority (0 is most
@@ -374,14 +375,13 @@ with both on, and one from before starts with both off.
   sender is told when it is accepted or declined, and again when an accepted request is closed. An
   agent sees where its requests stand with `work_list` (`which: "sent"`); the sending project's
   Work tab lists them under **Sent**.
-- **Taking work.** To have members start on the next item themselves, turn on **members take
-  ready work when idle** in the Work tab or the project ⋯ menu, and choose what they take:
+- **Taking work.** To have members start on the next item themselves, turn on **Members take ready work** in the project's settings, and choose what they take:
   assigned, then ready, or assigned only. An agent's ⋯ menu can set it on or off for that agent.
   A member takes one item at a time. An item with parts that aren't done is a heading, so holding
   it in progress doesn't stop the member from taking the parts.
 - **Members that stop.** An agent can end its turn with "next I'll do X" and then wait, with
-  nothing to wake it. To have Aspen ask it to go on, turn on **Members that stop with an item in
-  progress are asked to go on** in the Work tab, and choose how long the member is idle first
+  nothing to wake it. To have Aspen ask it to go on, turn on **Ask a member who stopped partway to go
+  on** in the project's settings, and choose how long the member is idle first
   (5 minutes unless you change it). Aspen sends one message: go on, or say on the item what you're
   waiting for and set it to blocked. The message says that it isn't an answer or an approval from
   you. If the member stops again and the item hasn't changed, you get a notice, and Aspen sends
@@ -403,7 +403,7 @@ with both on, and one from before starts with both off.
 - **The watch.** A member that may be stuck shows a mark (`quiet 16m`, `Bash running 40m`,
   `retrying ×4`) on its card, row and status line, with **stuck or thinking?** beside it, and you
   get a notice. When the last running member stops, you get one notice for the project. The
-  project ⋯ menu sets when a member counts as quiet and when a tool call counts as long.
+  project's settings say when a member counts as quiet and when a tool call counts as long.
 
 ## 16. The team's project and each person's desk (Proposal 2026-12-J §4.4, J4)
 

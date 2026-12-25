@@ -92,8 +92,8 @@ arithmetic.
 
 `ui/src/phone.css`, at 720 px and below: one column; the rail becomes a
 bottom bar of Now, Flow, Mesh, Search, Boards and **More** — a sheet
-holding History, Plugins, Usage, the command palette, Meshes (hosted),
-notifications & push, install and theme, so nothing the desktop rail
+holding the other pages, the command palette, install and **Settings**
+(theme, notices, and meshes are there), so nothing the desktop rail
 reaches is unreachable by tap (v0.35; before that Plugins and Usage were
 hidden, and the palette had no button). The status bar carries a ⌘
 button for the palette on phones. The session ⋯ sheet gains a *session*
@@ -123,7 +123,7 @@ the worker registered and offered install. Phone layout checked at
 
 NOTIFICATIONS.md §6. The service worker is our own (`ui/src/sw.ts`,
 `injectManifest`): the precache and navigation fallback as before, plus
-`push` and `notificationclick`. The bell's panel has the toggle, the
+`push` and `notificationclick`. **Settings → Notices** has the switch, the
 per-device kinds and a test.
 
 ## 7. Several meshes (F-1..F-5, v0.29)
@@ -171,8 +171,8 @@ mesh names the profile after itself, and a node that does not answer is
 saved anyway and filed when it does. Certifying a fresh identity names
 the profile after the cert's mesh.
 
-**Push in every mesh.** NOTIFICATIONS.md §6. The bell's *push to this
-device* is per mesh; the browser subscription is shared, made with the
+**Push in every mesh.** NOTIFICATIONS.md §6. The switch **Send to this
+device** is per mesh; the browser subscription is shared, made with the
 console's own sender key so every mesh's node can deliver to it, and
 dropped only when the last mesh turns it off. The notification names
 the mesh (*on dev009 · work*), and its link carries `mesh=`; the app

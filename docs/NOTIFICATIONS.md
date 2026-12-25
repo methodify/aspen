@@ -45,15 +45,17 @@ What it does with them, all per browser (`aspen.notices.prefs`):
 - **Tab title** carries the unseen count until the bell is opened.
 - **Browser notifications** while the tab is hidden, when turned on
   (asks the browser's permission; the toggle reads "blocked" if denied).
-- **The bell** (status bar): unseen count, the recent list, toggles per
-  kind and per node, and the outbound hook form.
+- **The bell** (status bar): unseen count, the recent list, and
+  **settings**, which opens **Settings → Notices**: the switches per kind and
+  per machine.
 
 Elapsed times use the server clock (`Date` header on every response) so
 a browser whose clock drifts from the node still shows honest ages.
 
 ## 3. The outbound hook
 
-Node settings (`settings.json`, editable in the bell):
+Node settings (`settings.json`; in the console, **Settings → Machines**). The
+command can be set only from a console on that machine's own node:
 
 ```json
 "notify": { "webhook": "https://…", "command": "curl -d @- ntfy.sh/me", "kinds": ["question","permission","exited"] }
@@ -81,8 +83,8 @@ Digest mode (one summary per quiet period); per-session mute; a
 
 Notices as OS notifications with the console closed — a phone in a
 pocket. The node holds a VAPID key pair (`push_vapid.json` in the data
-dir, made on first use); a console that turns on **push to this device**
-in the bell's panel asks the browser's permission, subscribes with the
+dir, made on first use); a console that turns on **Send to this
+device** in **Settings → Notices** asks the browser's permission, subscribes with the
 node's public key, and registers the subscription on the node it talks
 to (`POST /api/push/subscribe`, through the tunnel when attached). When
 a notice of a subscribed kind is raised, `push.rs` encrypts it (RFC 8291
@@ -110,11 +112,11 @@ that notice (there is no store-and-forward for pushes); the mailbox
 relay carries bus mail, not notices. The subscribed-on node needs
 outbound HTTPS to the push service.
 
-**Getting the permission prompt.** The browser asks when **push to this
-device** is turned on in the bell's panel — never on its own. Android
+**Getting the permission prompt.** The browser asks when you turn on
+**Send to this device** in **Settings → Notices**, never on its own. Android
 Chrome asks in the tab. On iPhone and iPad, Safari offers Web Push only
 to an app added to the Home Screen (Share → Add to Home Screen, then open
-it from there); in a plain tab the panel says so instead of the toggle.
+it from there); in a plain tab the page says so instead of the switch.
 
 Verified 2026-09-10 on the rig from the hosted console attached through a
 relay: subscribe registered the browser's push service endpoint on the
@@ -133,8 +135,7 @@ browser-wide), the subscription is made with its public half, and
 `POST /api/push/subscribe` carries the pair as `vapid`; the node keeps
 it on the row and signs with it, falling back to its own `push_vapid.json`
 for rows without one. The payload carries `mesh`, the notification says
-it, and the link's `mesh=` makes the console switch before opening. The
-bell's box is per mesh; the browser subscription goes only when the
+it, and the link's `mesh=` makes the console switch before opening. The switch is per mesh; the browser subscription goes only when the
 last mesh turns it off. A node that still holds a row for a subscription
 made with its own key (before v0.29) forgets it on the first *gone*
 answer from the push service.

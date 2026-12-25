@@ -2494,7 +2494,7 @@ impl Node {
                 if let Some(t) = &bridge_token {
                     env.push(("ASPEN_NODE_TOKEN".to_owned(), t.clone()));
                 }
-                // The runtime default's compact point (Mesh → Setup):
+                // The runtime default's compact point (Settings):
                 // Claude reads it before its settings files.
                 if let Some(w) = compact {
                     env.push(("CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_owned(), w.to_string()));

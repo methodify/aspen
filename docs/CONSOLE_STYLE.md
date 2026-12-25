@@ -64,6 +64,12 @@ CI runs it.
   Now, Projects, Flow, Search and More.
 - **Page heads** use `PageHeader`: the title, its tabs, one line of meta, and the page's actions
   on the right (a filter box, then the primary action).
+- **Settings live in one place.** A new setting goes on the Settings page (`ui/src/settings/`), in
+  the section for whose it is: this device, you, the mesh, or one project or repository. Give it an
+  entry in `catalog.ts`, so search and the palette find it. A ⋯ menu carries actions and at most
+  one **Settings…** row. Three things stay where you use them: how a page is shown (sort, filter,
+  tab), an agent's own settings (its status line and ⋯), and a project's content (its Brief,
+  files, and pins).
 - **Heads** (page, pane, panel) share one shape: identity on the left, verbs on the right, one ⋯.
 - **Session controls:** new *actions* go in ⋯ and the palette, never as new buttons. Readouts of
   state can sit where you read them, for example the model and repo in the composer, and open

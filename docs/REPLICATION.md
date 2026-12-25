@@ -11,8 +11,9 @@ operator points it at a peer.
 
 ## 1. Opting in
 
-- `aspen config replicate <peer>` (`off` to stop), or the **replicate
-  to** picker on this node's row in the Mesh panel. Settings:
+- `aspen config replicate <peer>` (`off` to stop), or **Copy conversations
+  to** in **Settings → Machines**, for the machine you
+  pick. Settings:
 
   ```json
   "replication": { "to": "j2", "repos": ["hub"], "accept": true, "keep_days": 30 }

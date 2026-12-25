@@ -4,6 +4,7 @@
 // one pane has focus and takes the keyboard; a pane needing attention is
 // marked; broadcast sends one message to every session pane.
 
+import { ProjectSettings } from "../settings/one";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
@@ -371,6 +372,15 @@ export default function BoardPage() {
     },
     [],
   );
+  // A setting is saved at once, so its control can say whether it was.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const saveSettings = async (patch: NonNullable<Board["settings"]>) => {
+    if (!board) return;
+    const settings = { ...(board.settings ?? {}), ...patch };
+    await api.patchBoard(board.id, { settings });
+    if (savedRef.current) savedRef.current = { ...savedRef.current, settings };
+    update((b) => ({ ...b, settings }));
+  };
 
   // The effective tree: a dynamic board computes its panes from the fleet.
   const tree: BoardNode | null = useMemo(() => {
@@ -1213,9 +1223,10 @@ export default function BoardPage() {
         </div>
         {!dynamic && (
           <MenuGroup label="Project">
+            <MenuRow label="Settings…" hint="Work items, project memory, what members do when idle, and when you're told." onClick={() => { setProjMenu(false); setSettingsOpen(true); }} />
             <MenuRow
               label={board.rail?.shown !== false ? "Hide from the column" : "Show in the column"}
-              hint="Show or hide this project in the working-set column, on every console."
+              hint="Show or hide this project in the working-set column, on every console you open."
               disabled={pstatus !== "active"}
               onClick={() => { setProjMenu(false); update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: b.rail?.shown === false } })); }}
             />
@@ -1246,84 +1257,6 @@ export default function BoardPage() {
               else setBcastAsk(true);
             }}
           />
-          {!dynamic && (
-            <MenuRow
-              label={board.settings?.continue_at_reset ? "Continue at the reset: on" : "Continue at the reset: off"}
-              hint="When a usage limit stops an agent in the middle of work, tell it to continue once the limit resets. Agents that were idle stay idle."
-              onClick={() => {
-                setProjMenu(false);
-                update((b) => ({ ...b, settings: { ...(b.settings ?? {}), continue_at_reset: !b.settings?.continue_at_reset } }));
-              }}
-            />
-          )}
-          {!dynamic && (
-            <>
-              <MenuRow
-                label={board.settings?.work ? "Work items: on" : "Work items: off"}
-                hint={board.settings?.work ? "The Work tab and the agents' work tools. Turning it off hides them and keeps the items." : "Turn on a list of work items the team works from: a Work tab for you, and work tools for the agents."}
-                onClick={() => {
-                  setProjMenu(false);
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), work: !b.settings?.work } }));
-                }}
-              />
-              <MenuRow
-                label={board.settings?.memory ? "Project memory: on" : "Project memory: off"}
-                hint={board.settings?.memory ? "Notes every agent on the team carries at its start. Turning it off leaves them out and keeps them." : "Turn on notes the team keeps: every agent on the team carries them at its start, and agents add them with project_remember."}
-                onClick={() => {
-                  setProjMenu(false);
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), memory: !b.settings?.memory } }));
-                }}
-              />
-            </>
-          )}
-          {!dynamic && board.settings?.work && (
-            <>
-              <MenuRow
-                label={board.settings?.take_work ? "Members take ready work: on" : "Members take ready work: off"}
-                hint="When on, an idle member gets its next work item from the Work view and starts on it. An agent's own ⋯ menu can override this."
-                onClick={() => {
-                  setProjMenu(false);
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), take_work: !b.settings?.take_work } }));
-                }}
-              />
-              <MenuRow
-                label={board.settings?.take === "assigned_only" ? "They take: assigned only" : "They take: assigned, then ready"}
-                hint="Assigned, then ready: items assigned to the agent first, then unassigned ready items by priority. Assigned only: only items assigned to it."
-                onClick={() => {
-                  setProjMenu(false);
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), take: b.settings?.take === "assigned_only" ? "assigned_then_ready" : "assigned_only" } }));
-                }}
-              />
-              <MenuRow
-                label={board.settings?.nudge ? "Ask stopped members to go on: on" : "Ask stopped members to go on: off"}
-                hint="When a member stops with an item in progress, and nothing runs that would wake it, Aspen asks it once to go on or to say what it's waiting for. The Work tab sets how long it's idle first."
-                onClick={() => {
-                  setProjMenu(false);
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), nudge: !b.settings?.nudge } }));
-                }}
-              />
-              <MenuRow
-                label={`Quiet after: ${board.settings?.watch_quiet_min ?? 15}m`}
-                hint="The watchdog tells you when a busy member has had no word from its runtime, and no tool running, for this long. Select to change."
-                onClick={() => {
-                  const steps = [5, 10, 15, 30, 60];
-                  const cur = board.settings?.watch_quiet_min ?? 15;
-                  const next = steps[(steps.indexOf(cur) + 1) % steps.length] ?? 15;
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), watch_quiet_min: next } }));
-                }}
-              />
-              <MenuRow
-                label={`Long tool after: ${board.settings?.watch_tool_min ?? 30}m`}
-                hint="The watchdog tells you when one tool call of a member runs this long. Select to change."
-                onClick={() => {
-                  const steps = [10, 15, 30, 60, 120];
-                  const cur = board.settings?.watch_tool_min ?? 30;
-                  const next = steps[(steps.indexOf(cur) + 1) % steps.length] ?? 30;
-                  update((b) => ({ ...b, settings: { ...(b.settings ?? {}), watch_tool_min: next } }));
-                }}
-              />
-            </>
-          )}
           {tabsMode && (
             <MenuRow label={stripPinned ? "Unpin the tab strip" : "Pin the tab strip"} hint="Unpinned, the tab strip shows over the desk when you hover or select Desk." onClick={() => { setProjMenu(false); pinStrip(!stripPinned); }} />
           )}
@@ -1334,6 +1267,13 @@ export default function BoardPage() {
           <MenuRow label="Delete…" hint="Delete this project (asks first). The agents keep running." onClick={() => { setProjMenu(false); setDeleteAsk(true); }} />
         </MenuGroup>
       </SessionMenu>
+      {settingsOpen && (
+        <Modal title={`${board.name}: settings`} onClose={() => setSettingsOpen(false)}>
+          <div className="set-section">
+            <ProjectSettings board={board} save={saveSettings} />
+          </div>
+        </Modal>
+      )}
       <ErrorBar error={err} />
       {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team. To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</div>}
       {view === "brief" ? (
@@ -1363,7 +1303,8 @@ export default function BoardPage() {
             board={board}
             members={members.map((m) => m.agent)}
             readOnly={locked}
-            onSettings={(patch) => update((b) => ({ ...b, settings: { ...(b.settings ?? {}), ...patch } }))}
+            onSettings={(patch) => void saveSettings(patch).catch((e) => setErr(`save: ${e instanceof Error ? e.message : "failed"}`))}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
         </div>
       ) : view === "files" ? (
@@ -1963,7 +1904,7 @@ export function BoardsPage() {
                 </span>
               </Link>
               {projectStatus(b) === "active" && (
-                <label className="project-card-rail" title="Show this project in the working-set column, on every console.">
+                <label className="project-card-rail" title="Show this project in the working-set column, on every console you open.">
                   <input
                     type="checkbox"
                     checked={b.rail?.shown !== false}

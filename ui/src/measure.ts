@@ -77,7 +77,7 @@ export function pageOf(pathname: string, search = ""): string {
   }
   const names: Record<string, string> = { "": "now", boards: "projects", board: "project" };
   const first = parts[0] ?? "";
-  const same = ["flow", "view", "project", "projects", "plugins", "usage", "attach", "history", "preview", "search"];
+  const same = ["flow", "view", "project", "projects", "plugins", "usage", "settings", "attach", "history", "preview", "search"];
   return names[first] ?? (same.includes(first) ? first : "other");
 }
 

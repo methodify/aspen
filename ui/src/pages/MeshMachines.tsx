@@ -11,6 +11,8 @@ import { SignInDialog, SignInRows, signInLevel } from "../signIn";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
 import { MachineNoticeRows } from "../machineNoticesCard";
+import { ReplicasSection } from "./Library";
+import { ServicingPanel } from "../servicing";
 import { RuntimeTable } from "./RuntimeTable";
 import { moving } from "../runtimeCell";
 import { fmtBytes } from "./sessionExtras";
@@ -257,6 +259,7 @@ export default function MeshMachines() {
   const nodes = [...data.nodes].sort((a, b) => (a.self === b.self ? a.node.localeCompare(b.node) : a.self ? -1 : 1));
   return (
     <div className="stage-body mach-wrap">
+      <ServicingPanel />
       <p className="page-lede">
         What the machine under each node is doing, from a reading every {data.every_secs} seconds. The trend covers up to the last 15 minutes: CPU is the fill, memory the line.
       </p>
@@ -266,6 +269,7 @@ export default function MeshMachines() {
         ))}
       </div>
       {data.runtimes && <RuntimeTable nodes={nodes} o={data.runtimes} onChange={poll.refresh} />}
+      <ReplicasSection />
       {dialog && <SignInDialog node={dialog.node} self={dialog.self} harness={dialog.harness} onClose={() => { setDialog(null); void poll.refresh(); }} />}
     </div>
   );

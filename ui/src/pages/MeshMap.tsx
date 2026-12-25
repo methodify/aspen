@@ -12,7 +12,6 @@ import type { Activity, ActivitySession, Channel, Link, MeshInfo, WaitingEdge } 
 import { usePoll } from "../hooks";
 import { Empty, presenceOf, relTime } from "../components";
 import { Modal, NewChannelDialog } from "../channels";
-import { MeshPanel } from "../meshPanel";
 import { useMeshVersions, versionLabel } from "../servicing";
 import type { Presence } from "../components";
 import { operatorLabel } from "../agentAddr";
@@ -603,7 +602,6 @@ export default function MeshMap() {
       )}
 
       <div className="stage-body">
-        <MeshPanel />
         {sessions.length === 0 ? (
           <Empty mark="◈">No agents in the mesh yet.</Empty>
         ) : (

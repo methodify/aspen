@@ -161,7 +161,7 @@ own consent**, never silently, never escalating:
 
 ## 7. The console (v0.42, T-4)
 
-- **Meshes → certificate row** (`CertificateRow`): the mesh CA's
+- **Settings → Members and relays, the certificate row** (`CertificateRow`): the mesh CA's
   fingerprint and expiry, this node's https (port, same or separate,
   serving or not, names in the title), and — when the console is
   attached to a node on **this computer** (loopback, not through the

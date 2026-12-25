@@ -1,7 +1,7 @@
 // Servicing — updates, drain state, inventory, rollout (docs/SERVICING.md).
 //
 // One hook over two polls (this node's GET /api/update, the mesh's peer
-// health) yields one row per node; the Now card and the Mesh list's Nodes
+// health) yields one row per node; the Now card and Mesh → Machines' Nodes
 // panel are two views of those rows. Two verbs on purpose: "update" waits
 // for the node to be quiet; "update now" interrupts and says so first.
 
@@ -14,7 +14,6 @@ import {
   type MeshInfo,
   type Rollout,
   type UpdateOutcome,
-  type UpdatePolicy,
   type UpdateStatus,
 } from "./api";
 import { usePoll } from "./hooks";
@@ -269,109 +268,6 @@ function LogsDrawer({ node, self, onClose }: { node: string; self: boolean; onCl
   );
 }
 
-function PolicyEditor({
-  initial,
-  nodeName,
-  meshed,
-  onSaved,
-  onClose,
-}: {
-  initial: UpdatePolicy;
-  nodeName: string;
-  meshed: boolean;
-  onSaved: () => void;
-  onClose: () => void;
-}) {
-  const [mode, setMode] = useState<"notify" | "auto">(initial.mode === "auto" ? "auto" : "notify");
-  const [window_, setWindow] = useState(initial.window ?? "");
-  const [soak, setSoak] = useState(initial.soak ?? "");
-  const [check, setCheck] = useState(initial.check !== false);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const policy = (): UpdatePolicy => ({
-    mode,
-    window: window_.trim() || null,
-    soak: soak.trim() || null,
-    skip: initial.skip ?? null,
-    check: check ? null : false,
-  });
-  async function save(all: boolean) {
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const r = await api.setUpdatePolicy(policy(), all ? "*" : undefined);
-      if (r.results) {
-        const bad = Object.entries(r.results).filter(([, v]) => !v.ok);
-        setMsg(bad.length ? `applied; failed on ${bad.map(([n, v]) => `${n} (${v.error})`).join(", ")}` : `applied to ${Object.keys(r.results).length} nodes`);
-      } else {
-        setMsg("saved");
-      }
-      onSaved();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "could not save");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="mesh-inspect">
-      <div className="mesh-row">
-        <span className="label">Update policy · {nodeName}</span>
-        <span style={{ flex: 1 }} />
-        <button type="button" className="btn ghost sm" onClick={onClose}>close</button>
-      </div>
-      <div className="mesh-row">
-        <span className="mono-meta" style={{ minWidth: 60 }}>mode</span>
-        <div className="class-select" role="radiogroup" aria-label="update mode">
-          {(["notify", "auto"] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              role="radio"
-              aria-checked={mode === m}
-              onClick={() => setMode(m)}
-              style={{
-                background: mode === m ? "var(--bg-strip-2)" : "var(--bg-well)",
-                color: mode === m ? "var(--text-hi)" : "var(--text-dim)",
-              }}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-        <span className="micro" style={{ color: "var(--text-dim)" }}>
-          {mode === "auto"
-            ? "install a newer release when every agent has been idle for 5 min, nothing is pending, and no agent started recently"
-            : "check for releases and show them; never install without you"}
-        </span>
-      </div>
-      <div className="mesh-row">
-        <span className="mono-meta" style={{ minWidth: 60 }}>window</span>
-        <input className="mono" value={window_} onChange={(e) => setWindow(e.target.value)} placeholder="02:00-06:00 (local time)" style={{ width: 200 }} spellCheck={false} />
-        <span className="mono-meta" style={{ minWidth: 60 }}>soak</span>
-        <input className="mono" value={soak} onChange={(e) => setSoak(e.target.value)} placeholder="24h" style={{ width: 90 }} spellCheck={false} />
-        <label className="mono-meta" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <input type="checkbox" checked={check} onChange={(e) => setCheck(e.target.checked)} /> check the release channel
-        </label>
-      </div>
-      <div className="mesh-row">
-        {initial.skip && <span className="mono-meta">skipped: v{initial.skip}</span>}
-        <span style={{ flex: 1 }} />
-        {msg && <span className="mono-meta" style={{ color: "var(--live)" }}>{msg}</span>}
-        <button className="btn sm" disabled={busy} onClick={() => void save(false)}>save</button>
-        {meshed && (
-          <button className="btn sm" disabled={busy} onClick={() => void save(true)} title="set the same policy on every linked node">
-            apply to all nodes
-          </button>
-        )}
-      </div>
-      <ErrorBar error={err} />
-    </div>
-  );
-}
-
 /** One node, in the panel's columns: name, version, state, how it runs,
  *  and its actions. The action for now is a button; the rest are in ⋯, so
  *  every row has the same shape. */
@@ -382,7 +278,6 @@ function NodeRowView({
   onAct,
   menuAt,
   onMenu,
-  onPolicy,
 }: {
   row: NodeRow;
   newest: string | null;
@@ -390,10 +285,10 @@ function NodeRowView({
   onAct: (label: string, f: () => Promise<unknown>) => Promise<void>;
   menuAt: { top: number; left: number; right: number } | null;
   onMenu: (at: { top: number; left: number; right: number } | null) => void;
-  onPolicy: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [logs, setLogs] = useState(false);
+  const nav = useNavigate();
   const target = row.self ? undefined : row.node;
   const canAct = row.self || row.link_up;
   const auto = useAutostart(row.node, row.self, canAct);
@@ -404,7 +299,7 @@ function NodeRowView({
   const facts = [
     inv ? `${inv.os}, up ${fmtUptime(inv.started_at)}` : null,
     row.policy === "auto" ? "updates itself" : null,
-    auto.note ?? (auto.info ? (!auto.info.supported ? "can't start at sign-in" : auto.info.enabled ? "starts at sign-in" : "doesn't start at sign-in") : null),
+    (auto.info ? (!auto.info.supported ? "can't start at sign-in" : auto.info.enabled ? "starts at sign-in" : "doesn't start at sign-in") : null),
   ].filter(Boolean);
   const pick = (f: () => void) => () => {
     onMenu(null);
@@ -460,15 +355,7 @@ function NodeRowView({
               <MenuRow label="Update now…" hint="update without waiting; interrupts agents in the middle of a turn" onClick={pick(() => setConfirm(true))} />
             )}
             {!updating && <MenuRow label="Check for updates" hint={`ask ${row.node} to check the release channel now`} onClick={pick(() => void onAct("check", () => api.checkUpdate(target)))} />}
-            {row.self && <MenuRow label="Update policy…" hint="notify or auto, and when" onClick={pick(onPolicy)} />}
-            {auto.info?.supported && (
-              <MenuRow
-                label={auto.info.enabled ? "Don't start at sign-in" : auto.supervised ? "Start at sign-in (restarts the node)" : "Start at sign-in"}
-                hint={auto.info.enabled ? "removes the unit; nothing running stops" : "installs a unit for the user, never a system service"}
-                disabled={auto.busy}
-                onClick={pick(() => void auto.toggle())}
-              />
-            )}
+            <MenuRow label="Settings…" hint="updates, starting at sign-in, copies, and notices" onClick={pick(() => nav(`/settings/machines?node=${encodeURIComponent(row.node)}`))} />
             <MenuRow label="Logs" hint="the end of its aspen.log" onClick={pick(() => setLogs(true))} />
           </MenuGroup>
         </SessionMenu>
@@ -516,12 +403,11 @@ function RolloutLine({ r, onStop }: { r: Rollout; onStop: () => void }) {
   );
 }
 
-/** Mesh → list: one row per node with version, harness, state, actions. */
+/** Mesh → Machines: one row per node with version, harness, state, actions. */
 export function ServicingPanel() {
   const fs = useFleetServicing(5000);
   const { agents } = useAppData();
   const [err, setErr] = useState<string | null>(null);
-  const [showPolicy, setShowPolicy] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
   const [checked, setChecked] = useState<{ count: number; failed: [string, string | undefined][] } | null>(null);
   const [checking, setChecking] = useState(false);
@@ -611,20 +497,9 @@ export function ServicingPanel() {
             onAct={act}
             menuAt={menu?.node === r.node ? menu.at : null}
             onMenu={(at) => setMenu(at && { node: r.node, at })}
-            onPolicy={() => setShowPolicy(true)}
           />
         ))}
       </div>
-        {showPolicy && self && (
-          <PolicyEditor
-            key={JSON.stringify(self.policy)}
-            initial={self.policy}
-            nodeName={fs.mesh?.node ?? "this node"}
-            meshed={meshed}
-            onSaved={() => void fs.refresh()}
-            onClose={() => setShowPolicy(false)}
-          />
-        )}
     </div>
   );
 }
@@ -719,7 +594,7 @@ export function UpdateCard() {
           skip
         </button>
       )}
-      <button className="btn ghost sm" onClick={() => nav("/mesh?view=list#nodes")}>nodes</button>
+      <button className="btn ghost sm" onClick={() => nav("/mesh?view=machines#nodes")}>nodes</button>
       {err && <span className="mono-meta" style={{ color: "var(--sig-gate)", flexBasis: "100%" }}>{err}</span>}
     </div>
   );

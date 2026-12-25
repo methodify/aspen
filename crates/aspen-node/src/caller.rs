@@ -222,11 +222,17 @@ pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
     }
 }
 
+static OWNER: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+
+/// The name was changed: read it again next time.
+pub fn forget_owner_name() {
+    *OWNER.lock().unwrap() = None;
+}
+
 /// The owner's name: `aspen config owner-name`, else git's `user.name`,
 /// else the login name. Read again at most once a minute.
 pub fn owner_name(inner: &NodeInner) -> String {
-    static CACHE: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-    if let Some((at, n)) = CACHE.lock().unwrap().as_ref() {
+    if let Some((at, n)) = OWNER.lock().unwrap().as_ref() {
         if at.elapsed() < std::time::Duration::from_secs(60) {
             return n.clone();
         }
@@ -244,7 +250,7 @@ pub fn owner_name(inner: &NodeInner) -> String {
                 .or_else(|| std::env::var("USERNAME").ok())
         })
         .unwrap_or_else(|| "operator".into());
-    *CACHE.lock().unwrap() = Some((std::time::Instant::now(), name.clone()));
+    *OWNER.lock().unwrap() = Some((std::time::Instant::now(), name.clone()));
     name
 }
 

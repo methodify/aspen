@@ -120,9 +120,9 @@ without it `enable` refuses and says so.
   the work runs as a detached CLI (`aspen autostart enable`), since
   enabling restarts the daemon that would otherwise be running it, and
   the answer is `{started: true}`; poll the status.
-- Mesh, Setup, Nodes: each linked node's row says whether it starts at
-  sign-in, and its ⋯ menu has the switch, which says when it restarts the
-  node.
+- **Settings → Machines** has the switch, **Start Aspen when you sign in**,
+  for the machine you pick. Turning it on restarts the node there. **Mesh →
+  Machines** says whether each node starts at sign-in.
 
 ## 6. Verified (rig, 2026-09-09)
 

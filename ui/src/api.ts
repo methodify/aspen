@@ -1895,8 +1895,8 @@ export interface NotifySettings {
 export interface ReplicationSettings {
   to?: string | null;
   repos?: string[];
-  accept?: boolean;
-  keep_days?: number;
+  accept?: boolean | null;
+  keep_days?: number | null;
 }
 export interface Settings {
   harness?: Record<string, { args: string }>;
@@ -1904,6 +1904,14 @@ export interface Settings {
   notify?: NotifySettings;
   replication?: ReplicationSettings;
   memory?: MemorySettings;
+  /** Whether the node measures how Aspen behaves (docs/MEASUREMENTS.md); absent: it does. */
+  measure?: boolean | null;
+  /** Its owner's name, as agents and other people see it. */
+  owner_name?: string | null;
+  /** `closed`: agents message each other only along links. Absent: open. */
+  topology?: "open" | "closed" | null;
+  /** How it starts: read-only here (`aspen config listen`). */
+  daemon?: { listen?: string | null };
 }
 
 /** A session template (PLUGINS.md §templates): a named recipe, mesh-wide. */
@@ -3246,9 +3254,10 @@ export const api = {
   addLink: (l: { from: string; to: string; two_way?: boolean; purpose?: string; urgency?: string }) =>
     post<{ ok: boolean; id: number }>("/api/links", l),
   deleteLink: (id: number) => request<{ ok: boolean }>(`/api/links/${id}`, { method: "DELETE" }),
-  settings: () => request<Settings>("/api/settings"),
-  saveSettings: (s: Settings) =>
-    request<{ ok: boolean }>("/api/settings", {
+  /** `node`: a peer's (a node from v0.84 on). */
+  settings: (node?: string) => request<Settings>(`/api/settings${node ? `?node=${enc(node)}` : ""}`),
+  saveSettings: (s: Settings, node?: string) =>
+    request<{ ok: boolean }>(`/api/settings${node ? `?node=${enc(node)}` : ""}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(s),
@@ -3276,6 +3285,8 @@ export const api = {
     }),
   renameRepo: (path: string, handle: string, node?: string) =>
     post<{ ok: boolean }>("/api/repos/rename", { path, handle, ...(node ? { node } : {}) }),
+  /** The next agent there asks you to review what the repo runs by itself. */
+  untrustRepo: (path: string) => post<{ ok: boolean }>("/api/repos/untrust", { path }),
   forgetRepo: (path: string, node?: string) =>
     post<{ ok: boolean }>("/api/repos/forget", { path, ...(node ? { node } : {}) }),
   /** Make (or reuse) a worktree of a repo for a new agent; answers its folder. */

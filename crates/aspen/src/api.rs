@@ -1587,7 +1587,11 @@ async fn post_repos_discover(State(s): S, body: Option<Json<DiscoverBody>>) -> i
     }
 }
 
-async fn get_settings(State(s): S) -> impl IntoResponse {
+/// `?node=` reads a peer's.
+async fn get_settings(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    if let Some(node) = q.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return proxy(&s, node, "node_settings", "", json!({})).await;
+    }
     let settings = s
         .node
         .inner
@@ -1595,34 +1599,26 @@ async fn get_settings(State(s): S) -> impl IntoResponse {
         .as_deref()
         .map(aspen_node::settings::load)
         .unwrap_or_default();
-    Json(serde_json::to_value(settings).unwrap_or_default())
+    Json(serde_json::to_value(settings).unwrap_or_default()).into_response()
 }
 
 /// Only the fields in the body change, in each section too; null clears one
-/// (`Settings::patched`).
-async fn put_settings(State(s): S, Json(body): Json<Value>) -> impl IntoResponse {
-    let Some(dir) = s.node.inner.data_dir.as_deref() else {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, "node has no data dir").into_response();
-    };
-    let settings = match aspen_node::settings::load(dir).patched(&body) {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
-    };
-    // Validate now so a typo surfaces here, not at next spawn / next check.
-    for (harness, h) in &settings.harness {
-        if let Err(e) = aspen_node::settings::split_args(&h.args, None) {
-            return err(StatusCode::BAD_REQUEST, format!("{harness}: {e:#}")).into_response();
-        }
+/// (`Settings::patched`). `?node=` changes a peer's, except what is changed
+/// only on that machine (`Settings::check_afar`).
+async fn put_settings(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    if let Some(node) = q.node.as_deref().filter(|n| !is_self_node(&s, n)) {
+        return match aspen_node::settings::Settings::check_afar(&body) {
+            Ok(()) => proxy(&s, node, "node_settings_set", "", body).await,
+            Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+        };
     }
-    if let Err(e) = settings.update.validate() {
-        return err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response();
-    }
-    match aspen_node::settings::save(dir, &settings) {
-        Ok(()) => {
-            s.node.inner.measure.set_on(settings.measures());
-            Json(json!({ "ok": true })).into_response()
-        }
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    match aspen_node::settings::change(&s.node.inner, &body) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }
 }
 

@@ -13,6 +13,21 @@ import { activeProfile, addProfile, listProfiles, onProfilesChange, orphanIdenti
 import { ErrorBar } from "../components";
 
 export default function Attach() {
+  return (
+    <>
+      <div className="stage-head">
+        <span className="t-display">{hosted ? "Meshes" : "Attach through a relay"}</span>
+        <span className="mono-meta">{hosted ? "the meshes this console is connected to, and how" : "this browser as a mesh peer — no local node needed"}</span>
+      </div>
+      <div className="stage-body">
+        <AttachBody />
+      </div>
+    </>
+  );
+}
+
+/** The page without its head: Settings has it too. */
+export function AttachBody() {
   const [params] = useSearchParams();
   const [id, setId] = useState<ConsoleIdentity | null>(() => loadIdentity());
   const [cfg, setCfg] = useState(() => {
@@ -57,12 +72,7 @@ export default function Attach() {
   }
 
   return (
-    <>
-      <div className="stage-head">
-        <span className="t-display">{hosted ? "Meshes" : "Attach through a relay"}</span>
-        <span className="mono-meta">{hosted ? "the meshes this console is connected to, and how" : "this browser as a mesh peer — no local node needed"}</span>
-      </div>
-      <div className="stage-body attach-page">
+      <div className="attach-page">
         {hosted && <MeshCards />}
         {hosted && <div className="stage-head" style={{ padding: 0 }}><span className="label">Setting up: {activeProfile() ? profileName(activeProfile()!) : "this mesh"}</span></div>}
         <Connections relay={cfg.relay} node={cfg.node} certified={!!id?.cert} />
@@ -187,35 +197,31 @@ export default function Attach() {
           </section>
         )}
       </div>
-    </>
   );
+}
+
+/** Direct paths (TLS.md §8): once this browser trusts the mesh CA, the
+ *  console reaches a node straight over https when it can and keeps the
+ *  relay for presence and fallback. Off pins it to the relay. */
+export function useDirect() {
+  const [relayOnly, setRelayOnly] = useState(() => Tunnel.preferRelay());
+  const [, setTick] = useState(0);
+  useEffect(() => tunnel.onChange(() => setTick((n) => n + 1)), []);
+  const to = tunnel.directNodes;
+  return {
+    on: !relayOnly,
+    turn: (v: boolean) => {
+      setRelayOnly(!v);
+      Tunnel.setPreferRelay(!v);
+    },
+    now: relayOnly ? "" : to.length ? `Now straight to ${to.join(", ")}.` : tunnel.state === "up" ? "Nothing is reached straight now." : "",
+  };
 }
 
 /** The named connections this console keeps (connections.ts): a node on
  *  this machine reached directly, or a node reached through a relay as
  *  a mesh peer. Hosted, this is the front door; served by a node, it is
  *  a way to look at another node from this page. */
-/** Direct paths (TLS.md §8): once this browser trusts the mesh CA, the
- *  console reaches a node straight over https when it can and keeps the
- *  relay for presence and fallback. This switch pins it to the relay. */
-function PreferRelay() {
-  const [v, setV] = useState(() => Tunnel.preferRelay());
-  const [, setTick] = useState(0);
-  useEffect(() => tunnel.onChange(() => setTick((n) => n + 1)), []);
-  const direct = tunnel.directNodes;
-  return (
-    <div className="attach-row">
-      <label className="mono-meta" style={{ display: "flex", alignItems: "center", gap: 6 }} title="when off, the console probes each node's https address and goes direct when this browser trusts the mesh certificate; the relay stays connected for presence, messages, and fallback">
-        <input type="checkbox" checked={v} onChange={(e) => { setV(e.target.checked); Tunnel.setPreferRelay(e.target.checked); }} />
-        stay on the relay
-      </label>
-      <span className="mono-meta">
-        {v ? "direct paths off" : direct.length ? `direct to ${direct.join(", ")}` : tunnel.state === "up" ? "no direct path yet (trust the mesh certificate — Meshes → certificate)" : ""}
-      </span>
-    </div>
-  );
-}
-
 function Connections({ relay, node, certified }: { relay: string; node: string; certified: boolean }) {
   const [list, setList] = useState<Connection[]>(() => listConnections());
   const active = activeConnection();
@@ -252,7 +258,7 @@ function Connections({ relay, node, certified }: { relay: string; node: string; 
         // browser tells JS nothing more than "failed to fetch".
         const why = e instanceof Error ? e.message : "could not reach the node";
         const tls = u.startsWith("https://")
-          ? " If the node is up, this browser probably does not trust the mesh certificate yet: on this computer run `aspen tls trust`, or open the Meshes page from a node here and use Certificate → trust."
+          ? " If the node is up, this browser probably does not trust the mesh certificate yet: on this computer run `aspen tls trust`, or open the console a node here serves, and go to Settings, Members and relays."
           : "";
         setErr(`${why} — saved anyway; its mesh is filled in when it answers.${tls}`);
       }
@@ -266,7 +272,6 @@ function Connections({ relay, node, certified }: { relay: string; node: string; 
   return (
     <section className="strip attach-step">
       <span className="label">Connections</span>
-      <PreferRelay />
       {list.length === 0 && <p className="dim">{hosted ? "None yet. Add the node on this machine below, or attach through a relay (steps 1–3) and save it as a connection." : "None saved. This page is served by a node and talks to it; a saved connection points it elsewhere."}</p>}
       {list.map((c) => (
         <div className="attach-row" key={c.id}>
