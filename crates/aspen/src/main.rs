@@ -893,6 +893,8 @@ async fn cli_main() -> Result<()> {
             aspen_node::servicing::spawn_loops(node.inner.clone());
             // Keep aspen.log from growing without end.
             aspen_node::servicing::spawn_log_trim(node.inner.clone());
+            // Every night's backup, once a folder is set (docs/BACKUP.md).
+            aspen_node::backup_run::spawn_loop(node.inner.clone());
             // The machine's CPU, load and memory, for the Mesh page's
             // Machines view; the roster sends the newest (hoststats.rs).
             aspen_node::hoststats::spawn_sampler(node.inner.clone());

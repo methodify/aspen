@@ -259,6 +259,10 @@ pub async fn serve(
         .route("/repos/discover", post(post_repos_discover))
         .route("/repos/rename", post(post_repo_rename))
         .route("/mesh/hosts", get(get_mesh_hosts))
+        .route("/mesh/backup", get(get_mesh_backup).post(post_mesh_backup))
+        .route("/backup", get(get_backup).put(put_backup))
+        .route("/backup/work", get(get_backup_work))
+        .route("/backup/run", post(post_backup_run))
         .route("/signin", get(get_signin))
         .route("/signin/check", post(post_signin_check))
         .route("/signin/start", post(post_signin_start))
@@ -1619,6 +1623,63 @@ async fn put_settings(
     match aspen_node::settings::change(&s.node.inner, &body) {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// A backup call, here or on the node named.
+async fn backup_call(
+    s: &AppState,
+    q: NodeQuery,
+    op: &str,
+    body: Value,
+) -> axum::response::Response {
+    if let Some(node) = q.node.as_deref().filter(|n| !is_self_node(s, n)) {
+        return proxy(s, node, op, "", body).await;
+    }
+    match aspen_node::backup_run::serve(&s.node.inner, op, &body).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/backup?node=: a machine's backups, and how the last one went.
+async fn get_backup(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup", json!({})).await
+}
+
+/// PUT /api/backup?node= {dir?, key?, nightly?, days?, weeks?, work?}
+async fn put_backup(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_set", body).await
+}
+
+/// GET /api/backup/work?node=: work that's only on that machine.
+async fn get_backup_work(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_work", json!({})).await
+}
+
+/// POST /api/backup/run?node=: start one, and answer with its name.
+async fn post_backup_run(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_now", json!({})).await
+}
+
+/// GET /api/mesh/backup: `GET /api/backup` of every machine.
+async fn get_mesh_backup(State(s): S) -> impl IntoResponse {
+    mesh_backup(&s, "node_backup").await
+}
+
+/// POST /api/mesh/backup: start one on every machine.
+async fn post_mesh_backup(State(s): S) -> impl IntoResponse {
+    mesh_backup(&s, "node_backup_now").await
+}
+
+async fn mesh_backup(s: &AppState, op: &'static str) -> axum::response::Response {
+    match aspen_node::backup_run::everywhere(&s.node.inner, op, json!({})).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
     }
 }
 

@@ -4,13 +4,13 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use aspen_node::backup::{self, Config, From};
+use aspen_node::backup::{self, Config};
+use aspen_node::backup_run;
 use aspen_node::backup_store::{backups, Reader};
 use aspen_node::restore::{self, Here, Moved};
 use aspen_node::still_here::{self, Seen};
 use aspen_node::store::{bus_db, db_dir, BusStore};
 use aspen_wire::recovery::RecoveryKey;
-use sha2::Digest as _;
 
 pub struct Ask {
     pub to: Option<PathBuf>,
@@ -36,22 +36,6 @@ fn size(b: u64) -> String {
         1_000_000..=999_999_999 => format!("{:.1} MB", b as f64 / 1e6),
         _ => format!("{:.1} GB", b as f64 / 1e9),
     }
-}
-
-/// The node's name and key. One that never joined a mesh has neither, and
-/// goes by its machine and folder.
-fn who(data_dir: &Path) -> Result<(String, Vec<u8>, Vec<String>)> {
-    let files = aspen_node::mesh::MeshFiles::new(data_dir);
-    let roots = files.load_root()?.map(|r| r.mesh).into_iter().collect();
-    Ok(match files.load_identity()? {
-        Some(id) => (id.node, id.ed_public, roots),
-        None => {
-            let name = aspen_node::federation::hostname().unwrap_or_else(|| "node".into());
-            let real = dunce::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_owned());
-            let key = sha2::Sha256::digest(format!("{name}\n{}", real.display()));
-            (name, key.to_vec(), roots)
-        }
-    })
 }
 
 /// Show a new recovery key once, and have part of it typed back.
@@ -96,7 +80,7 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
     let Some(dir) = cfg.dir.clone() else {
         bail!("say where the backup goes the first time: `aspen backup --to <folder>`");
     };
-    let (node, node_key, roots) = who(data_dir)?;
+    let (node, node_key, _) = backup_run::who(data_dir)?;
     if ask.list {
         let mine = backup::folder(&dir, &node, &node_key);
         println!("{}", mine.display());
@@ -124,20 +108,11 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
         cfg.key = new_key()?;
     }
     if cfg != had {
-        cfg.save(data_dir)?;
+        backup_run::apply(data_dir, &had, cfg)?;
     }
 
     println!("Backing up {node} to {} …", dir.display());
-    let r = backup::save(
-        &From {
-            data_dir,
-            store: &store,
-            node: &node,
-            node_key: &node_key,
-            roots,
-        },
-        &cfg,
-    )?;
+    let r = backup_run::run(data_dir, &store, "command", None, None)?;
     println!(
         "Saved {} files ({}) as {}. New in the folder: {}.",
         r.saved.files,
@@ -146,6 +121,9 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
         size(r.saved.written)
     );
     println!("  {}", r.folder.display());
+    if !r.removed.is_empty() {
+        println!("Removed {} older.", r.removed.len());
+    }
     if r.same_disk {
         println!(
             "\nThis folder is on the same disk as Aspen, so it doesn't help if the disk fails."

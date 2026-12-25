@@ -749,7 +749,8 @@ mod tests {
             ] {
                 w.bytes(&name, body.as_bytes(), 1_700_000_000.0).unwrap();
             }
-            w.finish(serde_json::to_value(&about).unwrap()).unwrap();
+            w.finish(serde_json::to_value(&about).unwrap(), None)
+                .unwrap();
             Self {
                 key: key.text(),
                 dir,

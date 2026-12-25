@@ -13,6 +13,7 @@ pub mod artifacts;
 pub mod attention;
 pub mod authz;
 pub mod backup;
+pub mod backup_run;
 pub mod backup_store;
 pub mod boards;
 pub mod caller;

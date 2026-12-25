@@ -14,6 +14,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use aspen_core::{Harness, SessionStore};
@@ -27,7 +29,7 @@ use crate::store::BusStore;
 
 /// What this node was told about its backups: `backup.json` in its data
 /// folder.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// The folder the backups go to. Each node has its own folder in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,9 +45,51 @@ pub struct Config {
     /// The repositories whose uncommitted and unpushed work goes along.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub work: BTreeSet<String>,
+    /// When this node was given the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_at: Option<f64>,
+    /// Off only when someone turned it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nightly: Option<bool>,
+    /// The newest backup of each of this many days, and of this many weeks,
+    /// is kept.
+    #[serde(default = "seven")]
+    pub days: u32,
+    #[serde(default = "four")]
+    pub weeks: u32,
+}
+
+fn seven() -> u32 {
+    7
+}
+fn four() -> u32 {
+    4
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            key: Vec::new(),
+            work: BTreeSet::new(),
+            key_at: None,
+            nightly: None,
+            days: seven(),
+            weeks: four(),
+        }
+    }
 }
 
 impl Config {
+    /// It knows where to and for which key.
+    pub fn ready(&self) -> bool {
+        self.dir.is_some() && !self.key.is_empty()
+    }
+
+    pub fn nightly(&self) -> bool {
+        self.ready() && self.nightly != Some(false)
+    }
+
     fn path(data_dir: &Path) -> PathBuf {
         data_dir.join("backup.json")
     }
@@ -97,7 +141,9 @@ const LEFT_OUT: &[&str] = &[
     "relaunch.log",
     // Made again or downloaded again.
     "aspen.db",
+    "backup-peers.json",
     "backup-sent.json",
+    "backup-state.json",
     "exports",
     "imports",
     "mesh-ca.crt",
@@ -187,6 +233,8 @@ pub struct Report {
     /// The folder is on the same disk as the node, as far as Aspen can
     /// tell: it doesn't help when the disk fails.
     pub same_disk: bool,
+    /// The older backups it removed.
+    pub removed: Vec<String>,
 }
 
 /// What `save` needs of the node.
@@ -196,6 +244,10 @@ pub struct From<'a> {
     pub node: &'a str,
     pub node_key: &'a [u8],
     pub roots: Vec<String>,
+    /// Counts the bytes as they go, for whoever waits.
+    pub done: Option<Arc<AtomicU64>>,
+    /// Why it's made, when that isn't the usual reason (`Note::why`).
+    pub why: Option<&'a str>,
 }
 
 /// A node's own folder in a backup folder: its name for people, and the
@@ -219,33 +271,28 @@ pub fn folder(dir: &Path, node: &str, node_key: &[u8]) -> PathBuf {
     dir.join(format!("{name}-{id}"))
 }
 
-/// Save this node's part. It reads and writes for a while: not on an async
-/// thread.
-pub fn save(from: &From, cfg: &Config) -> Result<Report> {
-    // The node and the command line can each start one.
-    let lock = from.data_dir.join("backup.lock");
-    let one =
-        std::fs::File::create(&lock).with_context(|| format!("writing {}", lock.display()))?;
-    if matches!(one.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
-        bail!("{} is making a backup already", from.node);
+/// One backup at a time: the node and the command line can each start one.
+/// `None` when one is being made.
+pub fn lock(data_dir: &Path) -> Result<Option<std::fs::File>> {
+    let path = data_dir.join("backup.lock");
+    let f = std::fs::File::create(&path).with_context(|| format!("writing {}", path.display()))?;
+    match f.try_lock() {
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        // A file system without locks: go on, as before.
+        _ => Ok(Some(f)),
     }
+}
+
+/// Save this node's part, with `lock` held. It reads and writes for a while:
+/// not on an async thread.
+pub fn save(from: &From, cfg: &Config) -> Result<Report> {
     let dir = cfg.dir.as_deref().context("no backup folder is set")?;
     if cfg.key.is_empty() {
         bail!("no recovery key is set");
     }
     let to = RecoveryPublic::from_bytes(&cfg.key)?;
-    // The folder isn't made: a disk that isn't connected would otherwise
-    // become a folder on this one.
-    if !dir.is_dir() {
-        bail!("the backup folder {} isn't there", dir.display());
-    }
+    usable(from.data_dir, dir)?;
     let (here, there) = (real(from.data_dir), real(dir));
-    if there.starts_with(&here) {
-        bail!(
-            "the backup folder can't be inside Aspen's own folder, {}",
-            from.data_dir.display()
-        );
-    }
     let to_dir = folder(dir, from.node, from.node_key);
     std::fs::create_dir_all(&to_dir).with_context(|| format!("making {}", to_dir.display()))?;
 
@@ -254,21 +301,93 @@ pub fn save(from: &From, cfg: &Config) -> Result<Report> {
     let now = crate::store::now_epoch();
     let id = new_id(now, &to_dir);
     let mut w = Writer::new(&to_dir, &id, to, &mut sent)?;
+    w.done = from.done.clone();
     let about = gather(from, cfg, now, &there, &mut w);
     let saved = about.and_then(|mut about| {
         about.missing.extend(w.missed().iter().cloned());
         let v = serde_json::to_value(&about)?;
-        Ok((w.finish(v)?, about))
+        Ok((w.finish(v, from.why)?, about))
     });
     // What reached the folder counts even if the backup stopped halfway.
     sent.save(&sent_path)?;
     let (saved, about) = saved?;
+    // The backup is made: old ones that can't be removed don't undo that.
+    let removed = clean(&to_dir, cfg, now).unwrap_or_else(|e| {
+        tracing::warn!("removing old backups: {e:#}");
+        Vec::new()
+    });
     Ok(Report {
+        removed,
         folder: to_dir,
         saved,
         about,
         same_disk: same_disk(&here, &there),
     })
+}
+
+/// Whether backups can go to a folder. It isn't made: a disk that isn't
+/// connected would otherwise become a folder on this one.
+pub fn usable(data_dir: &Path, dir: &Path) -> Result<()> {
+    if !dir.is_dir() {
+        bail!("the backup folder {} isn't there", dir.display());
+    }
+    if real(dir).starts_with(real(data_dir)) {
+        bail!(
+            "the backup folder can't be inside Aspen's own folder, {}",
+            data_dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn clean(dir: &Path, cfg: &Config, now: f64) -> Result<Vec<String>> {
+    let notes = crate::backup_store::notes(dir)?;
+    let all: Vec<(String, bool)> = notes
+        .into_iter()
+        .map(|(id, n)| (id, n.is_some_and(|n| n.why.is_some())))
+        .collect();
+    let keep = keep(&all, now, cfg, &jiff::tz::TimeZone::system());
+    crate::backup_store::prune(dir, &keep)
+}
+
+/// When a backup was made, from its id.
+pub fn made_at(id: &str) -> Option<jiff::Timestamp> {
+    jiff::civil::DateTime::strptime("%Y%m%dT%H%M%SZ", id)
+        .ok()?
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .ok()
+        .map(|z| z.timestamp())
+}
+
+/// Which backups to keep: the newest of each of the last `days` days that
+/// have one, the same for weeks, everything from the last day, and one made
+/// for a reason of its own (`true`) for a month. Days are the machine's own.
+fn keep(
+    all: &[(String, bool)],
+    now: f64,
+    cfg: &Config,
+    tz: &jiff::tz::TimeZone,
+) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let (mut days, mut weeks) = (HashSet::new(), HashSet::new());
+    let mut newest: Vec<_> = all.iter().collect();
+    newest.sort_by(|a, b| b.0.cmp(&a.0));
+    for (id, special) in newest {
+        let Some(at) = made_at(id) else {
+            out.insert(id.clone()); // not one of ours to judge
+            continue;
+        };
+        let day = at.to_zoned_datetime(tz.clone()).date();
+        let week = day.iso_week_date();
+        let age = now - at.as_second() as f64;
+        // Both are asked, so both count.
+        let of_day = days.len() < cfg.days as usize && days.insert(day);
+        let of_week = weeks.len() < cfg.weeks as usize && weeks.insert((week.year(), week.week()));
+        if of_day || of_week || age < 86_400.0 || (*special && age < 30.0 * 86_400.0) {
+            out.insert(id.clone());
+        }
+    }
+    out
 }
 
 /// A backup's id is when it was made, in UTC.
@@ -292,7 +411,7 @@ fn real(p: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn same_disk(a: &Path, b: &Path) -> bool {
+pub fn same_disk(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (std::fs::metadata(a), std::fs::metadata(b)) {
         (Ok(a), Ok(b)) => a.dev() == b.dev(),
@@ -300,7 +419,7 @@ fn same_disk(a: &Path, b: &Path) -> bool {
     }
 }
 #[cfg(not(unix))]
-fn same_disk(a: &Path, b: &Path) -> bool {
+pub fn same_disk(a: &Path, b: &Path) -> bool {
     a.components().next() == b.components().next()
 }
 
@@ -622,6 +741,8 @@ mod tests {
             node: "a b",
             node_key: &[1, 2, 3, 4, 5],
             roots: vec!["m".into()],
+            done: None,
+            why: None,
         };
         let r = save(&from, &cfg).unwrap();
         assert!(r.folder.ends_with("a-b-01020304"));
@@ -682,6 +803,8 @@ mod tests {
             node: "a",
             node_key: &[1; 32],
             roots: vec![],
+            done: None,
+            why: None,
         };
         let mut cfg = Config {
             key: RecoveryKey::create().public().bytes().to_vec(),
@@ -704,5 +827,43 @@ mod tests {
             .contains("recovery key"));
         std::fs::write(data.join("backup.json"), "{").unwrap();
         assert!(Config::load(&data).is_err());
+    }
+
+    #[test]
+    fn keeps_days_and_weeks() {
+        let tz = jiff::tz::TimeZone::UTC;
+        let day = |d: i64, h: i64| 1_798_156_800 + d * 86_400 + h * 3600; // 2026-12-25
+        let id = |t: i64| {
+            jiff::Timestamp::from_second(t)
+                .unwrap()
+                .strftime("%Y%m%dT%H%M%SZ")
+                .to_string()
+        };
+        let now = day(0, 12) as f64;
+        // Two a day for 60 days, one of them for a reason of its own.
+        let mut all: Vec<(String, bool)> = (0..60)
+            .flat_map(|d| [(id(day(-d, 3)), false), (id(day(-d, 9)), d == 20)])
+            .collect();
+        all.push(("odd".into(), false));
+        let kept = keep(&all, now, &Config::default(), &tz);
+        let mut kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(
+            kept,
+            [
+                "20261205T090000Z", // for a reason of its own
+                "20261206T090000Z", // the week of 30 November
+                "20261213T090000Z", // the week of 7 December
+                "20261219T090000Z",
+                "20261220T090000Z", // the week of 14 December too
+                "20261221T090000Z",
+                "20261222T090000Z",
+                "20261223T090000Z",
+                "20261224T090000Z",
+                "20261225T030000Z", // made in the last day
+                "20261225T090000Z",
+                "odd",
+            ]
+        );
     }
 }

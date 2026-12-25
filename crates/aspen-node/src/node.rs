@@ -454,6 +454,8 @@ pub struct NodeInner {
     pub measure: Arc<crate::measure::Recorder>,
     /// This machine's and peers' CPU, load and memory (hoststats.rs).
     pub host: crate::hoststats::HostStats,
+    /// The backup being made (backup_run.rs).
+    pub backup: crate::backup_run::Live,
     /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
     pub signin: crate::signin::SignInBook,
     /// Runtime versions here and on peers, and updates (runtimes.rs).
@@ -2100,6 +2102,7 @@ impl Node {
             tls: crate::tls::TlsState::default(),
             console_tokens: Mutex::new(HashMap::new()),
             host: Default::default(),
+            backup: Default::default(),
             signin: Default::default(),
             runtimes: Default::default(),
             usage: Default::default(),

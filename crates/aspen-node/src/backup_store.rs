@@ -6,9 +6,11 @@
 //! packs/<id>.pack       pieces of files, each sealed on its own
 //! backups/<id>.backup   one backup: every file in it, and which pieces of
 //!                       which packs it's made of
+//! backups/<id>.json     what the node may know of it later (`Note`): its
+//!                       size, and which packs it needs. Not sealed.
 //! ```
 //!
-//! Both start the same way: a mark, then the file's own random key, sealed
+//! The first two start the same way: a mark, then the file's own random key, sealed
 //! for the recovery key. A backup names pieces in earlier packs, so one that
 //! changed little is small, and each is complete by itself.
 //!
@@ -20,7 +22,7 @@
 //! the backup that names it comes last. A stop at any moment leaves the
 //! earlier backups whole.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -81,6 +83,23 @@ pub struct Backup {
     /// missing).
     pub about: serde_json::Value,
     pub files: BTreeMap<String, Entry>,
+}
+
+/// What a node keeps beside each backup, to show the list and to remove old
+/// ones: it can't open the backups themselves.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Note {
+    pub at: f64,
+    pub files: usize,
+    pub bytes: u64,
+    pub written: u64,
+    /// How many things the backup doesn't have.
+    pub missing: usize,
+    /// Why it was made, when it wasn't one of the usual ones. It's kept for
+    /// a month.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    pub packs: BTreeSet<String>,
 }
 
 /// What this node has already stored, by a piece's SHA-256.
@@ -231,13 +250,25 @@ pub struct Saved {
     pub missed: Vec<(String, String)>,
 }
 
+/// A pack being filled. Its pieces count as sent once it's on disk.
+struct Open {
+    file: Sealing,
+    fresh: HashMap<String, Piece>,
+}
+
+/// Below this share still in use, a pack isn't built on any more: what's in
+/// use is stored again, and the pack goes with the last backup that needs it.
+const WORTH: f64 = 0.4;
+
 pub struct Writer<'a> {
     dir: PathBuf,
     to: RecoveryPublic,
     sent: &'a mut Sent,
-    pack: Option<Sealing>,
-    /// Pieces in the open pack: they count as sent once it's on disk.
-    fresh: Vec<Piece>,
+    /// One for full pieces, which stay as they are, and one for the ends of
+    /// files, which the next backup replaces.
+    packs: [Option<Open>; 2],
+    /// Bytes read so far, for whoever waits.
+    pub done: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     files: BTreeMap<String, Entry>,
     out: Saved,
 }
@@ -265,15 +296,37 @@ impl<'a> Writer<'a> {
                 ))
             })
             .collect();
-        let whole = |p: &Piece| here.get(&p.pack).is_some_and(|n| p.at + p.len as u64 <= *n);
+        // A pack that a finished backup named, and that the newest one uses
+        // little of. A pack of a backup that stopped is all still to come.
+        let mut used: HashMap<&str, HashMap<u64, u64>> = HashMap::new();
+        for p in sent.files.values().flat_map(|f| &f.pieces) {
+            used.entry(&p.pack).or_default().insert(p.at, p.len as u64);
+        }
+        let named: HashSet<String> = notes(dir)
+            .unwrap_or_default()
+            .into_values()
+            .flatten()
+            .flat_map(|n| n.packs)
+            .collect();
+        let thin: HashSet<String> = here
+            .iter()
+            .filter(|(id, size)| {
+                let live: u64 = used.get(id.as_str()).map_or(0, |m| m.values().sum());
+                named.contains(*id) && (live as f64) < **size as f64 * WORTH
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let whole = |p: &Piece| {
+            !thin.contains(&p.pack) && here.get(&p.pack).is_some_and(|n| p.at + p.len as u64 <= *n)
+        };
         sent.pieces.retain(|_, p| whole(p));
         sent.files.retain(|_, f| f.pieces.iter().all(whole));
         Ok(Self {
             dir: dir.to_owned(),
             to,
             sent,
-            pack: None,
-            fresh: Vec::new(),
+            packs: [None, None],
+            done: None,
             files: BTreeMap::new(),
             out: Saved {
                 id: id.to_owned(),
@@ -282,48 +335,44 @@ impl<'a> Writer<'a> {
         })
     }
 
-    fn close_pack(&mut self) -> Result<()> {
-        if let Some(p) = self.pack.take() {
-            self.out.written += p.finish()?;
-            for p in self.fresh.drain(..) {
-                self.sent.pieces.insert(p.sha.clone(), p);
-            }
+    fn close_pack(&mut self, n: usize) -> Result<()> {
+        if let Some(p) = self.packs[n].take() {
+            self.out.written += p.file.finish()?;
+            self.sent.pieces.extend(p.fresh);
         }
         Ok(())
     }
 
     fn piece(&mut self, bytes: &[u8]) -> Result<Piece> {
+        if let Some(d) = &self.done {
+            d.fetch_add(bytes.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        }
         let sha = sha(bytes);
-        if let Some(p) = self
-            .sent
-            .pieces
-            .get(&sha)
-            .or_else(|| self.fresh.iter().find(|p| p.sha == sha))
-        {
+        let open = self.packs.iter().flatten().find_map(|p| p.fresh.get(&sha));
+        if let Some(p) = open.or_else(|| self.sent.pieces.get(&sha)) {
             return Ok(p.clone());
         }
-        if self.pack.as_ref().is_some_and(|p| p.at >= PACK) {
-            self.close_pack()?;
+        let n = usize::from(bytes.len() < PIECE);
+        if self.packs[n].as_ref().is_some_and(|p| p.file.at >= PACK) {
+            self.close_pack(n)?;
         }
-        if self.pack.is_none() {
+        if self.packs[n].is_none() {
             let id = aspen_wire::identity::random_id();
-            self.pack = Some(Sealing::create(
-                &self.dir.join("packs"),
-                &id,
-                "pack",
-                &self.to,
-            )?);
+            self.packs[n] = Some(Open {
+                file: Sealing::create(&self.dir.join("packs"), &id, "pack", &self.to)?,
+                fresh: HashMap::new(),
+            });
         }
-        let pack = self.pack.as_mut().expect("opened above");
-        let (at, len) = pack.add(bytes)?;
+        let pack = self.packs[n].as_mut().expect("opened above");
+        let (at, len) = pack.file.add(bytes)?;
         let p = Piece {
-            pack: pack.id.clone(),
+            pack: pack.file.id.clone(),
             at,
             len,
             size: bytes.len() as u32,
-            sha,
+            sha: sha.clone(),
         };
-        self.fresh.push(p.clone());
+        pack.fresh.insert(sha, p.clone());
         Ok(p)
     }
 
@@ -361,6 +410,9 @@ impl<'a> Writer<'a> {
         let (size, modified) = (meta.len(), modified(&meta));
         if let Some(had) = self.sent.files.get(name) {
             if had.size == size && had.modified == modified {
+                if let Some(d) = &self.done {
+                    d.fetch_add(size, std::sync::atomic::Ordering::Relaxed);
+                }
                 return Ok(Ok(had.clone()));
             }
         }
@@ -405,8 +457,9 @@ impl<'a> Writer<'a> {
     }
 
     /// Write the backup itself. Until this returns, there isn't one.
-    pub fn finish(mut self, about: serde_json::Value) -> Result<Saved> {
-        self.close_pack()?;
+    pub fn finish(mut self, about: serde_json::Value, why: Option<&str>) -> Result<Saved> {
+        self.close_pack(0)?;
+        self.close_pack(1)?;
         let b = Backup {
             v: 1,
             about,
@@ -422,7 +475,26 @@ impl<'a> Writer<'a> {
         // is noticed.
         let (_, tail) = f.add(&serde_json::to_vec(&sizes)?)?;
         f.file.write_all(&tail.to_be_bytes())?;
-        self.out.written += f.finish()? + 4;
+        self.out.written += f.at + 4;
+        // Its note goes first: a backup without one would keep every pack.
+        let note = Note {
+            at: crate::store::now_epoch(),
+            files: self.out.files,
+            bytes: self.out.bytes,
+            written: self.out.written,
+            missing: b.about["missing"].as_array().map_or(0, Vec::len),
+            why: why.map(str::to_owned),
+            packs: b
+                .files
+                .values()
+                .flat_map(|f| f.pieces.iter().map(|p| p.pack.clone()))
+                .collect(),
+        };
+        aspen_core::wholefile::write(
+            &note_path(&self.dir, &self.out.id),
+            serde_json::to_vec(&note)?,
+        )?;
+        f.finish()?;
         self.sent.files = b.files.into_iter().collect();
         Ok(self.out)
     }
@@ -462,6 +534,84 @@ pub fn backups(dir: &Path) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+fn note_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("backups").join(format!("{id}.json"))
+}
+
+/// The backups in a folder with their notes, oldest first. `None`: it has
+/// none that can be read. A folder that can't be read is an error.
+pub fn notes(dir: &Path) -> Result<BTreeMap<String, Option<Note>>> {
+    let list = match std::fs::read_dir(dir.join("backups")) {
+        Ok(l) => l,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut out = BTreeMap::new();
+    for e in list {
+        let name = e?.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".backup")) else {
+            continue;
+        };
+        let note = std::fs::read(note_path(dir, id))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
+        out.insert(id.to_owned(), note);
+    }
+    Ok(out)
+}
+
+/// What the folder's packs take up.
+pub fn size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir.join("packs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(e.metadata().ok()?.len()))
+        .sum()
+}
+
+/// Remove the backups that aren't in `keep`, and what only they needed. The
+/// newest always stays. Only for whoever may write to the folder: a backup
+/// being made has packs that no note names yet.
+pub fn prune(dir: &Path, keep: &HashSet<String>) -> Result<Vec<String>> {
+    let all = notes(dir)?;
+    let newest = all.keys().next_back().cloned();
+    let mut gone = Vec::new();
+    for id in all.keys() {
+        if keep.contains(id) || Some(id) == newest.as_ref() {
+            continue;
+        }
+        std::fs::remove_file(dir.join("backups").join(format!("{id}.backup")))?;
+        gone.push(id.clone());
+    }
+    let left = notes(dir)?;
+    for e in std::fs::read_dir(dir.join("backups"))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let alone = name
+            .strip_suffix(".json")
+            .is_some_and(|id| !left.contains_key(id));
+        if alone || name.ends_with(".part") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    // Without its note, nobody can say which packs a backup needs.
+    let known = left.values().all(Option::is_some);
+    let used: HashSet<&String> = left.values().flatten().flat_map(|n| &n.packs).collect();
+    if left.is_empty() {
+        return Ok(gone);
+    }
+    for e in std::fs::read_dir(dir.join("packs"))?.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = name
+            .strip_suffix(".pack")
+            .is_some_and(|id| known && !used.contains(&id.to_owned()));
+        if old || name.ends_with(".part") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(gone)
 }
 
 pub struct Reader {
@@ -626,7 +776,7 @@ mod tests {
             let mut w = Writer::new(&self.dir, id, to, &mut self.sent).unwrap();
             w.file("t.jsonl", &self.src).unwrap();
             w.bytes("small", b"hello", 1.0).unwrap();
-            w.finish(json!({ "node": "a" })).unwrap()
+            w.finish(json!({ "node": "a" }), None).unwrap()
         }
         fn read(&self) -> Reader {
             Reader::new(&self.dir, self.key())
@@ -692,8 +842,12 @@ mod tests {
         let b = std::fs::read(r.dir.join("backups/1.backup")).unwrap();
         assert!(!b.windows(7).any(|w| w == b"t.jsonl"));
 
-        // One changed byte in a pack.
-        let pack = r.packs().remove(0);
+        // One changed byte in the pack of full pieces.
+        let pack = r
+            .packs()
+            .into_iter()
+            .max_by_key(|p| p.metadata().unwrap().len())
+            .unwrap();
         let mut bytes = std::fs::read(&pack).unwrap();
         let n = HEAD as usize + 100;
         bytes[n] ^= 1;
@@ -764,6 +918,72 @@ mod tests {
     }
 
     #[test]
+    fn old_backups_go_with_what_only_they_needed() {
+        let mut r = Rig::new();
+        let mut data = noise(2 * PIECE + 100);
+        let total = |r: &Rig| size(&r.dir);
+        for id in ["1", "2", "3", "4", "5"] {
+            std::fs::write(&r.src, &data).unwrap();
+            r.save(id);
+            data.extend(noise(40_000 + id.len()));
+        }
+        let before = total(&r);
+        assert_eq!(notes(&r.dir).unwrap().len(), 5);
+        // A stopped backup's leftovers.
+        std::fs::write(r.dir.join("packs/x.pack.part"), "x").unwrap();
+        let gone = prune(&r.dir, &HashSet::from(["2".to_owned()])).unwrap();
+        assert_eq!(gone, ["1", "3", "4"]);
+        assert_eq!(backups(&r.dir), ["2", "5"]);
+        assert!(total(&r) < before);
+        assert!(!r.dir.join("packs/x.pack.part").exists());
+        assert!(!r.dir.join("backups/1.json").exists());
+        let mut read = r.read();
+        for id in ["2", "5"] {
+            let b = read.backup(id).unwrap();
+            assert_eq!(read.check(&b), [], "{id}");
+        }
+        // One without its note: every pack stays.
+        std::fs::remove_file(r.dir.join("backups/2.json")).unwrap();
+        let had = r.packs();
+        prune(&r.dir, &HashSet::from(["2".to_owned()])).unwrap();
+        assert_eq!(r.packs(), had);
+        // The newest stays whatever is asked.
+        prune(&r.dir, &HashSet::new()).unwrap();
+        assert_eq!(backups(&r.dir), ["5"]);
+        let mut read = r.read();
+        let b = read.backup("5").unwrap();
+        assert_eq!(read.check(&b), []);
+    }
+
+    #[test]
+    fn a_pack_with_little_left_in_use_is_let_go() {
+        let mut r = Rig::new();
+        let many: Vec<PathBuf> = (0..10)
+            .map(|i| r.src.with_file_name(format!("f{i}")))
+            .collect();
+        for (i, p) in many.iter().enumerate() {
+            std::fs::write(p, &noise(20_000 + 1000 * i)[500 * i..]).unwrap();
+        }
+        let save = |r: &mut Rig, id: &str, n: usize| {
+            let to = r.key().public();
+            let mut w = Writer::new(&r.dir, id, to, &mut r.sent).unwrap();
+            for p in &many[..n] {
+                w.file(&p.to_string_lossy(), p).unwrap();
+            }
+            w.finish(json!({}), None).unwrap()
+        };
+        save(&mut r, "1", 10);
+        // Most of the files are gone: the next one still builds on the pack,
+        // the one after stores the two that are left again.
+        save(&mut r, "2", 2);
+        assert!(save(&mut r, "3", 2).written > 30_000);
+        prune(&r.dir, &HashSet::new()).unwrap();
+        assert!(size(&r.dir) < 60_000, "{}", size(&r.dir));
+        let b = r.read().backup("3").unwrap();
+        assert_eq!(r.read().check(&b), []);
+    }
+
+    #[test]
     fn a_file_that_cant_be_read_is_named() {
         let mut r = Rig::new();
         let s = r.save("1");
@@ -804,7 +1024,7 @@ mod tests {
             for f in &files {
                 w.file(&f.to_string_lossy(), f).unwrap();
             }
-            let s = w.finish(json!({})).unwrap();
+            let s = w.finish(json!({}), None).unwrap();
             eprintln!(
                 "{id}: {} files, {} MB, wrote {} MB, missed {}, {:?}",
                 s.files,
