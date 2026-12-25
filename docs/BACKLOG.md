@@ -43,6 +43,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: an order for a library's patterns, notes you can see waiting, and bypass permissions for a running agent (v0.81.0)
+
+- **An order for a library's patterns (w-1d98).** Some patterns build on others, so the librarian can put them in the order to write and read them in. The Library page sorts by that order or by name, and remembers your choice. LIBRARIES.md.
+- **Notes that wait for an agent (w-eb04).** Some notes go with the next message an agent gets and start no turn, such as "I accepted the draft". The conversation now shows them above the message box until they go. The librarian also hears when you take an acceptance back, delete a draft, put one back in the list, or publish one.
+- **Bypass permissions for a running agent (w-42f6).** From its mode menu, you can switch any idle Claude agent to bypass permissions. It starts again with its conversation. The dialog that starts a librarian has a box for it, off by default. Claude refuses this mode when it runs as root. LIBRARIES.md.
+- **A project home asks about new versions, and nothing else (w-b917).** The work item for a pattern's new version is there while every member's machine is off. Members' nodes check it against their own copy of the catalog, and take nothing else that the home wrote itself. LIBRARIES.md.
+- **A console without a machine of its own (w-685b)** opens on the organization's machine, and not on another person's.
+
 ## Shipped — 2026-12-24: patterns an organization requires, and consoles that stop when the person changes (v0.80.0)
 
 - **A console checks who is signed in (w-2cf2).** In an organization's console, a page went on acting for one person after another signed in at the controller. It now checks when you come back to the page and every 5 minutes. When someone else is signed in, it starts over as them, and when nobody is, it goes to the sign-in page.
