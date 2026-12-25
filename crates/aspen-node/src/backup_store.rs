@@ -36,7 +36,8 @@ const MARK: &[u8; 14] = b"ASPEN-BACKUP1\n";
 const HEAD: u64 = (MARK.len() + SEALED) as u64;
 /// A transcript only grows, so its full pieces stay the same from one backup
 /// to the next, and only its last piece is saved again.
-const PIECE: usize = 4 * 1024 * 1024;
+/// Tests use small ones, to be quick.
+const PIECE: usize = if cfg!(test) { 64 * 1024 } else { 4 * 1024 * 1024 };
 /// A sealed piece: its length before compression, how it's packed, its tag,
 /// and what little a piece that doesn't compress grows by.
 const PIECE_MAX: usize = PIECE + 64 * 1024;
