@@ -43,6 +43,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: the agents that built it read a librarian's drafts, and side copies that say what they cost (v0.82.0)
+
+- **The agents that built it read the drafts (w-c10d).** When you allow side copies, the librarian has an agent of each source project read its drafts before you review them. It decides what to ask, and what to change. To ask for it yourself, open the library's **⋯** menu, and then select **Ask the projects**. The dialog first shows how much context each running agent holds. LIBRARIES.md.
+- **What a side copy cost (w-1daa).** An answer names the model, how often the copy read its context, and the runtime's cost. Usage counts it on the agent that was asked. A copy now looks things up only when the answer needs it, and all at once, because each round reads the whole context again. An answer may take 10 minutes. CONSULT.md, USAGE.md.
+- **Files with a question (w-9907).** `agent_consult` takes text files from the asker's own folder, 256 KB in all, so an agent doesn't have to shorten a draft to ask about it. A question that waits for a yes to its cost is kept. CONSULT.md.
+- **Who checks a pattern again (w-ca18).** When a decision touches a pattern after it was written, the chip says **librarian to check**, and the pattern lists the decisions. LIBRARIES.md.
+
 ## Shipped — 2026-12-24: an order for a library's patterns, notes you can see waiting, and bypass permissions for a running agent (v0.81.0)
 
 - **An order for a library's patterns (w-1d98).** Some patterns build on others, so the librarian can put them in the order to write and read them in. The Library page sorts by that order or by name, and remembers your choice. LIBRARIES.md.
