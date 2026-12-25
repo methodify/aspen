@@ -43,6 +43,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: machine notices, downloads from a phone, and a tidier Mesh setup (v0.83.0)
+
+- **Notices for a machine (w-b577).** On **Mesh**, **Machines**, you post a note for every agent on a machine. Each agent sees it once, the next time it takes a turn for any reason; a note never starts a turn. An agent that hasn't seen it when it expires, or when you retract it, never gets it. SERVICING.md §8f.
+- **Download any file (w-50e8).** Wherever a file is open there is a **download** button, also when the file is too large to show. Through a relay the console fetches it in pieces and shows its progress, so a big file no longer runs into the relay's size and time limits. On an iPhone or iPad, a second tap opens the share sheet, which has Save to Files. API.md.
+- **Nodes, in columns (w-18ae).** On **Mesh**, **Setup**, each node's name, version, state, and actions keep their places on every row, on a phone too. The less common actions are in the row's ⋯ menu, with the switch for starting at sign-in.
+- **More says why it's marked (w-b1f3).** On a phone, **More** shows how many questions your libraries have for you, and the row in its menu says so. A new console version gets a quiet dot in place of a red one.
+- **Consoles left out of update checks (w-bb03).** **Check for updates**, and an update policy for all nodes, ask nodes only.
+
 ## Shipped — 2026-12-24: pick which agents a librarian may ask (v0.82.1)
 
 - **You pick the agents (w-c10d).** **Ask the projects** and the harvest dialog list each project's Claude agents, and you tick the ones that did the work. For a team, nothing is ticked until you choose. The library keeps your choice, and **Learns from** shows it. The librarian is told to ask only those, and to ask you when you picked none. LIBRARIES.md.
