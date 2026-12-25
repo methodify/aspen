@@ -119,6 +119,10 @@ pub struct MeshState {
     /// Relay URLs learned from peers' advertisements (not configured; not
     /// persisted; the console shows them as discovered).
     pub discovered_relays: Mutex<HashMap<String, String>>,
+    /// Relay URLs that turned out to be another name for a relay this node
+    /// is already on: url → that relay's node, and this node's own relay
+    /// addresses at the time (`relay_known`).
+    pub relay_aliases: Mutex<HashMap<String, (String, Vec<String>)>>,
     /// node → how its live link was made: "direct" or "relay:<url>".
     pub link_kind: Mutex<HashMap<String, String>>,
     /// The node's measurements; set once the node has them (measure.rs).
@@ -473,6 +477,24 @@ pub fn fingerprint(key: &[u8]) -> String {
 }
 
 impl MeshState {
+    /// Whether `url` is another name for a relay this node is on, so there's
+    /// nothing to dial. For its own relay, that holds until the node's relay
+    /// addresses (`mine`) change; for another's, while a session to it
+    /// stays up.
+    pub fn relay_known(&self, url: &str, mine: &[String]) -> bool {
+        let alias = self.relay_aliases.lock().unwrap().get(url).cloned();
+        let Some((host, then)) = alias else {
+            return false;
+        };
+        if host == self.identity.node {
+            return then == mine;
+        }
+        let sessions = self.relay_sessions.lock().unwrap();
+        sessions
+            .iter()
+            .any(|(u, s)| u != url && s.host.as_ref() == Some(&host))
+    }
+
     pub fn note_relay(&self, url: &str, err: Option<String>) {
         let mut e = self.relay_errors.lock().unwrap();
         match err {
@@ -724,6 +746,7 @@ impl MeshState {
             relay_errors: Mutex::new(HashMap::new()),
             relay_sessions: Mutex::new(HashMap::new()),
             discovered_relays: Mutex::new(HashMap::new()),
+            relay_aliases: Mutex::new(HashMap::new()),
             link_kind: Mutex::new(HashMap::new()),
             measure: std::sync::OnceLock::new(),
             link_gen: Mutex::new(HashMap::new()),
@@ -1738,7 +1761,8 @@ pub fn hostname() -> Option<String> {
 ///   by a configured URL (its relay is at the same place);
 /// - the relays it is configured on (`joined`): each one we are not
 ///   configured on, so members with no path to each other still meet
-///   somewhere. A loopback URL names the peer's own machine and is skipped.
+///   somewhere. Not one in `my_hosted`: this node's own relay, or another
+///   name of one it's on. A loopback URL names the peer's own machine and is skipped.
 ///
 /// What the peer no longer advertises is dropped first.
 fn merge_peer_relays(
@@ -3350,13 +3374,24 @@ async fn link_loop(
                             .get("joined_relays")
                             .and_then(|j| serde_json::from_value(j.clone()).ok())
                             .unwrap_or_default();
+                        // Its own relay's addresses, and other names of
+                        // relays it's already on: nothing to learn.
+                        let mine = advertised(inner).relay_urls;
+                        let mut known: Vec<String> = a
+                            .relay_urls
+                            .iter()
+                            .chain(&joined)
+                            .filter(|u| mesh.relay_known(u, &mine))
+                            .cloned()
+                            .collect();
+                        known.extend(mine);
                         merge_peer_relays(
                             &mut mesh.discovered_relays.lock().unwrap(),
                             peer,
                             &a.relay_urls,
                             &joined,
                             dialed,
-                            &advertised(inner).relay_urls,
+                            &known,
                             &mesh.relay_urls(),
                         );
                     }
@@ -5792,6 +5827,10 @@ fn spawn_relay_client(inner: Arc<NodeInner>, relay_url: String) {
                 mesh.relay_running.lock().unwrap().remove(&relay_url);
                 break;
             }
+            if mesh.relay_known(&relay_url, &advertised(&inner).relay_urls) {
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                continue;
+            }
             // The relay under every name we know for it: the configured
             // URL plus the other addresses its host advertises (one relay,
             // many names — a hostname that resolves badly from here must
@@ -6760,6 +6799,11 @@ async fn relay_read_loop(
                         .any(|(u, s)| u != relay_url && s.host.as_deref() == Some(h.as_str()));
                     if dup {
                         mesh.discovered_relays.lock().unwrap().remove(relay_url);
+                        let mine = advertised(inner).relay_urls;
+                        mesh.relay_aliases
+                            .lock()
+                            .unwrap()
+                            .insert(relay_url.to_owned(), (h.clone(), mine));
                         return Err(anyhow!(
                             "relay at {relay_url} is node '{h}', already reached by another session"
                         ));
@@ -7457,6 +7501,31 @@ mod capability_tests {
         assert!(!st.relay_link_allowed("wss://b/relay", "mac"));
         st.relay_sessions.lock().unwrap().remove("wss://a/relay");
         assert!(st.relay_link_allowed("wss://b/relay", "mac"));
+
+        // Another name of a relay it's on isn't dialed (w-3968).
+        let (own, own2) = (vec!["ws://10.0.0.2/relay".to_owned()], vec![]);
+        assert!(!st.relay_known("ws://me/relay", &own));
+        let alias = |url: &str, host: &str| {
+            st.relay_aliases
+                .lock()
+                .unwrap()
+                .insert(url.into(), (host.into(), own.clone()));
+        };
+        // Its own relay: until its addresses change.
+        alias("ws://me/relay", &st.identity.node);
+        assert!(st.relay_known("ws://me/relay", &own));
+        assert!(!st.relay_known("ws://me/relay", &own2));
+        // Another node's: while the session that reached it is up.
+        alias("ws://pc/relay", "pc");
+        assert!(!st.relay_known("ws://pc/relay", &own));
+        st.relay_sessions
+            .lock()
+            .unwrap()
+            .get_mut("wss://b/relay")
+            .unwrap()
+            .host = Some("pc".into());
+        assert!(st.relay_known("ws://pc/relay", &own));
+        assert!(!st.relay_known("wss://b/relay", &own));
     }
 
     #[test]
