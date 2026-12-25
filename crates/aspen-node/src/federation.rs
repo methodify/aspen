@@ -2692,6 +2692,11 @@ struct Hello {
     /// closes; the sender installs the certificate and links again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     renew: Option<aspen_wire::identity::RenewRequest>,
+    /// Not a link: the sender is about to be restored from a backup, and
+    /// asks whether a node with its name is linked here now (`still_here`).
+    /// The receiver answers `{t: "here", nonce, up}`, sealed, and closes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    here: bool,
 }
 fn proto_one() -> u32 {
     1
@@ -2740,6 +2745,7 @@ pub async fn run_link(
             proto: PROTOCOL,
             certs: mesh.extra_certs.read().unwrap().clone(),
             renew,
+            here: false,
         })?)
         .map_err(|_| anyhow!("link closed before hello"))?;
 
@@ -2864,6 +2870,29 @@ pub async fn run_link(
         });
         bail!("{msg}");
     };
+    // Sealed to the certificate's key, so only the node itself can read it.
+    if peer_hello.here {
+        let name = &peer_cert.node;
+        let up = mesh.link_up(name)
+            || mesh
+                .relay_sessions
+                .lock()
+                .unwrap()
+                .values()
+                .any(|s| s.present.contains(name));
+        let nonce = aspen_wire::b64::encode(&peer_hello.nonce);
+        let answer = SealedEnvelope::seal(
+            &mesh.identity,
+            &peer_cert,
+            json!({ "t": "here", "nonce": nonce, "up": up })
+                .to_string()
+                .as_bytes(),
+        )?;
+        let _ = out_tx.send(serde_json::to_string(&answer)?);
+        // Let the frame go out before the link closes.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        return Ok(());
+    }
     mesh.link_mesh
         .lock()
         .unwrap()

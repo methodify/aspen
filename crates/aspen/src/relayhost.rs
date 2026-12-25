@@ -102,7 +102,10 @@ pub async fn serve(
 
     // 3. Register the connection; announce presence.
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let tx_probe = tx.clone();
+    // Weak, so that a newer socket for this name ends this one: the list
+    // holds the only sender, and `rx` closes when it's replaced. Otherwise
+    // the older node would stay on a connection that carries nothing.
+    let mine = tx.downgrade();
     let (existing, replaced): (Vec<String>, bool) = {
         let mut nodes = host.nodes.lock().await;
         let peers = nodes.keys().filter(|n| *n != &name).cloned().collect();
@@ -166,7 +169,7 @@ pub async fn serve(
     let still_ours = {
         let mut nodes = host.nodes.lock().await;
         match nodes.get(&name) {
-            Some(cur) if cur.same_channel(&tx_probe) => {
+            Some(cur) if mine.upgrade().is_some_and(|m| cur.same_channel(&m)) => {
                 nodes.remove(&name);
                 true
             }

@@ -286,6 +286,41 @@ pub fn plan(read: &Reader, id: &str, here: &Here) -> Result<Plan> {
     })
 }
 
+/// Who the node is, and the meshes it's in, to ask whether its old machine
+/// is still there. None for one that never joined a mesh.
+pub fn member(
+    read: &mut Reader,
+    id: &str,
+) -> Result<
+    Option<(
+        aspen_wire::identity::NodeIdentity,
+        Vec<crate::mesh::MeshConfig>,
+    )>,
+> {
+    let b = read.backup(id)?;
+    let mut get = |name: &str| -> Result<Option<Vec<u8>>> {
+        let Some(e) = b.files.get(name) else {
+            return Ok(None);
+        };
+        let mut out = Vec::new();
+        read.read(e, &mut out)?;
+        Ok(Some(out))
+    };
+    let (Some(who), Some(mesh)) = (get("data/identity.json")?, get("data/mesh.json")?) else {
+        return Ok(None);
+    };
+    let mut meshes = vec![serde_json::from_slice(&mesh).context("reading its mesh")?];
+    for name in b.files.keys() {
+        if name.starts_with("data/meshes/") && name.ends_with(".json") {
+            if let Some(m) = get(name)?.and_then(|m| serde_json::from_slice(&m).ok()) {
+                meshes.push(m);
+            }
+        }
+    }
+    let who = serde_json::from_slice(&who).context("reading its identity")?;
+    Ok(Some((who, meshes)))
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Done {
     /// Transcripts and memory files written.

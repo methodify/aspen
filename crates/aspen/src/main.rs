@@ -1010,18 +1010,21 @@ async fn cli_main() -> Result<()> {
             dry_run,
             yes,
             key_env,
-        } => backup::restore(
-            &cli.data_dir,
-            &from,
-            backup::Which {
-                node,
-                backup,
-                moved,
-                dry_run,
-                yes,
-                key_env,
-            },
-        ),
+        } => {
+            backup::restore(
+                &cli.data_dir,
+                &from,
+                backup::Which {
+                    node,
+                    backup,
+                    moved,
+                    dry_run,
+                    yes,
+                    key_env,
+                },
+            )
+            .await
+        }
         Command::Autostart { command } => {
             let st = match command {
                 AutostartCommand::Enable { no_start } => {

@@ -7,6 +7,7 @@ use anyhow::{bail, Context, Result};
 use aspen_node::backup::{self, Config, From};
 use aspen_node::backup_store::{backups, Reader};
 use aspen_node::restore::{self, Here, Moved};
+use aspen_node::still_here::{self, Seen};
 use aspen_node::store::{bus_db, db_dir, BusStore};
 use aspen_wire::recovery::RecoveryKey;
 use sha2::Digest as _;
@@ -234,7 +235,7 @@ fn one_node(from: &Path, node: Option<&str>) -> Result<PathBuf> {
     }
 }
 
-pub fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
+pub async fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
     if !w.dry_run && !crate::onenode::is_free(data_dir) {
         bail!(
             "a node is running from {}. Stop it first with `aspen down`",
@@ -266,6 +267,28 @@ pub fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
     let here = Here::this_machine(&std::path::absolute(data_dir)?, moved);
     let p = restore::plan(&read, &id, &here)?;
     show(&p, &here);
+    if let Some((who, meshes)) = restore::member(&mut read, &id)? {
+        println!(
+            "\nAsking the mesh whether {} is still online. This can take 40 seconds …",
+            who.node
+        );
+        match still_here::look(&who, &meshes).await {
+            Seen::Online(by) => bail!(
+                "{} is online: {by} sees it. Two nodes with one name and key would take each \
+                 other's place. Stop the old one for good first",
+                who.node
+            ),
+            Seen::Gone => println!("It isn't."),
+            Seen::Unknown(why) => {
+                println!(
+                    "Nobody could say. Make sure yourself that the old machine is off for good."
+                );
+                for w in why {
+                    println!("  {w}");
+                }
+            }
+        }
+    }
     if w.dry_run {
         return Ok(());
     }
@@ -362,7 +385,4 @@ fn show(p: &restore::Plan, here: &Here) {
             }
         }
     }
-    println!(
-        "\nThe old machine must not run this node any more. Two nodes with one name and key would\ntake each other's place in the mesh."
-    );
 }

@@ -127,7 +127,10 @@ async fn handle(relay: Relay, mut socket: WebSocket) {
 
     // 3. Register the connection; announce presence.
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let tx_probe = tx.clone();
+    // Weak, so that a newer socket for this name ends this one: the list
+    // holds the only sender, and `rx` closes when it's replaced. Otherwise
+    // the older node would stay on a connection that carries nothing.
+    let mine = tx.downgrade();
     let (existing, replaced): (Vec<String>, bool) = {
         let mut nodes = relay.nodes.lock().await;
         let peers = nodes.keys().filter(|n| *n != &node_name).cloned().collect();
@@ -193,7 +196,7 @@ async fn handle(relay: Relay, mut socket: WebSocket) {
     let still_ours = {
         let mut nodes = relay.nodes.lock().await;
         match nodes.get(&node_name) {
-            Some(cur) if cur.tx.same_channel(&tx_probe) => {
+            Some(cur) if mine.upgrade().is_some_and(|m| cur.tx.same_channel(&m)) => {
                 nodes.remove(&node_name);
                 true
             }
