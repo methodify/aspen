@@ -3972,7 +3972,10 @@ async fn serve_api_req(
             node.interrupt(agent).await?;
             Ok(json!({}))
         }
-        "queue_list" => Ok(json!({ "queue": node.inner.store.queue(agent)? })),
+        "queue_list" => Ok(json!({
+            "queue": node.inner.store.queue(agent)?,
+            "notes": crate::delivery::notes(&node.inner, agent),
+        })),
         "queue" => {
             let q = crate::queue::act(&node.inner, agent, &body).await?;
             Ok(json!({ "queue": q }))

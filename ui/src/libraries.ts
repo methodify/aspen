@@ -22,6 +22,8 @@ export interface Pattern {
   latest?: StandardVersion;
   versions: StandardVersion[];
   look: boolean;
+  /** Its place in the librarian's order, from 1. */
+  place?: number;
 }
 
 /** The newest version that a project can start from: not withdrawn and, when an
@@ -40,7 +42,7 @@ export function titleOf(title: string | undefined, name: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export function patternsOf(v: Pick<LibraryView, "standards" | "drafts">): Pattern[] {
+export function patternsOf(v: Pick<LibraryView, "standards" | "drafts" | "order">): Pattern[] {
   const byName = new Map(v.standards.map((s) => [s.name, s] as const));
   const drafted = new Set<string>();
   const out: Pattern[] = v.drafts.map((d) => {
@@ -72,7 +74,17 @@ export function patternsOf(v: Pick<LibraryView, "standards" | "drafts">): Patter
       look: !!s.look,
     });
   }
+  const places = new Map((v.order ?? []).filter((n) => out.some((p) => p.name === n && p.state !== "skipped")).map((n, i) => [n, i + 1] as const));
+  for (const p of out) if (p.state !== "skipped") p.place = places.get(p.name);
   return out.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.title.localeCompare(b.title));
+}
+
+export type PatternSort = "name" | "place";
+
+/** The list by the librarian's order, or as `patternsOf` gives it: by state,
+ *  then by name. One without a place comes after those that have one. */
+export function sortPatterns(l: Pattern[], by: PatternSort): Pattern[] {
+  return by === "place" ? [...l].sort((a, b) => (a.place ?? Infinity) - (b.place ?? Infinity) || 0) : l;
 }
 
 export type PatternFilter = "all" | "review" | "found" | "skipped";

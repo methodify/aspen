@@ -1176,6 +1176,8 @@ export interface LibraryView {
   uses: LibraryUse[];
   sources: LibrarySource[];
   notes: LibraryNote[];
+  /** The librarian's order: names, first to last. Empty: it gave none. */
+  order?: string[];
   librarian?: string | null;
   /** You may accept, publish, and answer here. */
   admin?: boolean;
@@ -1615,6 +1617,8 @@ export interface WorkSummary {
   limit?: UsageLimitState | null;
   /** Messages queued for its next turns (F3); none before v0.65.0. */
   queued?: number;
+  /** Quiet notes from Aspen that go with the next message; none before v0.81.0. */
+  notes?: number;
   /** The watchdog's mark and the last "stuck or thinking?" answer (§G3). */
   watch?: WatchState | null;
   /** Whether it takes ready work when idle (§G4); null when on no project. */
@@ -2797,7 +2801,7 @@ export const api = {
   changesDiff: (name: string, source: ChangeSource, path: string) =>
     request<ChangeDiff>(`/api/agents/${enc(name)}/changes/diff?source=${source}&path=${encodeURIComponent(path)}`),
   /** The agent's queued messages, in order. */
-  queue: (name: string) => request<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`),
+  queue: (name: string) => request<{ queue: QueuedInput[]; notes?: { at: number; text: string }[] }>(`/api/agents/${enc(name)}/queue`),
   queueAct: (name: string, act: QueueAction) => post<{ queue: QueuedInput[] }>(`/api/agents/${enc(name)}/queue`, act),
   /** Continue at the usage limit's reset, or not, for this pause. */
   limitContinue: (name: string, on: boolean) =>

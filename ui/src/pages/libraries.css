@@ -37,6 +37,7 @@
 .lib-q p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; color: var(--text-hi); }
 .lib-files { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .lib-files .btn { max-width: 100%; white-space: normal; text-align: left; height: auto; }
+.lib-sort { margin-left: auto; }
 .lib-files .btn.on { background: var(--bg-strip-2); color: var(--text-hi); }
 .lib-ask { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .lib-ask input { flex: 1 1 220px; min-width: 0; }

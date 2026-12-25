@@ -22,6 +22,9 @@ its librarian beside its patterns, or one of the two. On a phone it's one at a t
   from the original, and the whole file when you ask for it.
 - **Write it up** and **Not this** answer something that the librarian found. **Accept** says
   that a draft can be published. **Ask for a change** starts a message about it.
+- **The order of the list:** the librarian can give one, because some patterns build on others.
+  Then you can sort by **Librarian's order** or by **Name**, which puts what waits for you first.
+  Your browser remembers the choice. A pattern without a place comes last.
 - **Publish** takes everything you accepted, with one note. Before you confirm, it names the
   projects that get a work item.
 - **Learns from** lists the projects that the library reads, with their repositories and
@@ -49,6 +52,7 @@ says in the role list that the project is a library.
 | Use | the project that uses it | Which version, its hash, and what the project decided about a later one |
 | Source | the library | A project that the library harvests, with a note, and when an agent of the library last read it |
 | Note | the library | A question for you, with your answer; a decision you made; or a fault that the librarian saw in a source |
+| Order | the library | The librarian's order of the standards, written or not. The latest one counts |
 | Origin | the library | Where the files of a published version came from: repository, commit, and path |
 
 A draft's state is `found` (seen in a project, not written yet), `wanted` (you asked
@@ -64,7 +68,7 @@ time it's read.
 |---|---|
 | Make a draft, and change your own | `memory.write`, which builders have |
 | Change someone else's draft, accept, publish, withdraw | `project.admin` |
-| Write a note, answer a question | `project.admin` |
+| Write a note, answer a question, give an order | `project.admin` |
 | Add a source, or remove one | `project.admin` on the library, and `project.read` on the project you add |
 | Start using a standard, take a new version, stop using one | `project.admin` on the project, because it brings new files to every member |
 | Answer `later` or `differs` about a new version | `work.write` on the project |
@@ -165,6 +169,7 @@ nothing.
 | `library_copy` | Copies a file from a source's repository into that folder, puts the placeholders in, and keeps where it came from |
 | `library_save` | Makes the draft of what's in the folder, and says what keeps it from being published |
 | `library_note` | Keeps a question, a decision, or a fault |
+| `library_order` | Puts the standards in the order to write and read them in |
 | `library_placeholder` | Shows and changes the library's map of placeholders |
 
 - **Only a person accepts, publishes, and withdraws.** No tool does. When the agent changes
@@ -173,8 +178,9 @@ nothing.
   marked for another look until the agent saves a new draft of it or says that it needs no
   change.
 - **What you do in the list, the agent hears:** an answer, a decision, and a standard you ask
-  for reach it as a message, and wake it when it's idle. An accepted draft, and one you don't
-  want, wait for its next turn.
+  for reach it as a message, and wake it when it's idle. The rest goes with the next message it
+  gets, and starts no turn: a draft you accept, publish, delete, or don't want, and an acceptance
+  you take back. Until then, the conversation shows what waits, above the message box.
 - **When a draft was changed in two places,** the agent's save is refused, and it opens the
   draft again.
 - **The change from the source:** for a copied file, Aspen reads the original again, at the

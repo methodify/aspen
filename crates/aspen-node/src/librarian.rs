@@ -213,6 +213,25 @@ fn list(inner: &Arc<NodeInner>, lib: &Board) -> String {
             ));
         }
     }
+    let (order, names) = (library::order(&rows), library::names_in(&rows));
+    if !order.is_empty() {
+        let at: Vec<&str> = order
+            .iter()
+            .map(String::as_str)
+            .filter(|n| names.contains(n))
+            .collect();
+        out.push_str(&format!(
+            "\n\nYour order, first to last: {}.",
+            at.join(", ")
+        ));
+        let left: Vec<&str> = names.into_iter().filter(|n| !at.contains(n)).collect();
+        if !left.is_empty() {
+            out.push_str(&format!(
+                " Without a place: {}. To place them, call library_order with the whole list.",
+                left.join(", ")
+            ));
+        }
+    }
     let line = |n: &Note| {
         let mut l = format!("\n- {}: {}", n.id, n.text);
         if !n.touches.is_empty() {
@@ -574,7 +593,19 @@ fn save(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
                 ..Default::default()
             },
         )?;
-        return Ok(format!("{} is in the list as {}.", d.name, d.state));
+        let order = library::shown(inner, &lib.id);
+        let order = library::order(&order);
+        let unplaced = d.state == "found" && !order.is_empty() && !order.contains(&d.name);
+        return Ok(format!(
+            "{} is in the list as {}.{}",
+            d.name,
+            d.state,
+            if unplaced {
+                " It has no place in your order yet: see library_order."
+            } else {
+                ""
+            }
+        ));
     }
     let mut desk = f.desk().unwrap_or_else(|| fresh(inner, lib, name));
     if let Some(d) = &held {
@@ -745,7 +776,7 @@ fn note(inner: &Arc<NodeInner>, me: &str, lib: &Board, args: &Value) -> Result<S
 }
 
 /// `library_guide`, `library_list`, `library_open`, `library_copy`, `library_save`,
-/// `library_note`, and `library_placeholder`, for agent `me`.
+/// `library_note`, `library_order`, and `library_placeholder`, for agent `me`.
 pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Result<String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
     let need = |k: &str| match s(k) {
@@ -774,6 +805,17 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, tool: &str, args: &Value) -> Resul
         ),
         "library_save" => save(inner, me, &lib, args),
         "library_note" => note(inner, me, &lib, args),
+        "library_order" => {
+            let names: Vec<String> =
+                serde_json::from_value(args.get("names").cloned().unwrap_or_default())
+                    .map_err(|_| anyhow!("'names' is a list of the standards' names"))?;
+            let n = names.len();
+            library::save_order(inner, &lib.id, names, Some(&address(inner, me)))?;
+            Ok(match n {
+                0 => "The library has no order now.".into(),
+                n => format!("In order: {n}. The person can sort the list by it."),
+            })
+        }
         "library_placeholder" => placeholder(inner, &lib, args),
         other => bail!("unknown tool {other:?}"),
     }
@@ -1208,11 +1250,44 @@ pub fn person_draft(inner: &Arc<NodeInner>, lib: &str, id: &str, p: DraftPatch) 
                 ),
                 "ambient",
             ),
+            "draft" if before.as_deref() == Some("accepted") => (
+                format!(
+                    "I took back my acceptance of {}. It's a draft again.",
+                    d.name
+                ),
+                "ambient",
+            ),
+            _ if before.as_deref() == Some("skipped") => {
+                (format!("I put {} back in the list.", d.name), "ambient")
+            }
             _ => return Ok(d),
         };
         say(inner, &b, None, &text, urgency);
     }
     Ok(d)
+}
+
+/// A person deletes a draft, in the console.
+pub fn person_delete(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<()> {
+    let b = board(inner, lib)?;
+    let d = library::delete_draft(inner, lib, id)?;
+    let text = format!("I deleted the draft of {}.", d.name);
+    say(inner, &b, None, &text, "ambient");
+    Ok(())
+}
+
+/// A person publishes a draft, in the console.
+pub fn person_publish(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    id: &str,
+    note: &str,
+) -> Result<(library::Version, Option<crate::catalog::Asked>)> {
+    let b = board(inner, lib)?;
+    let (v, asked) = library::publish(inner, lib, id, note)?;
+    let text = format!("I published {} as version {}.", v.name, v.version);
+    say(inner, &b, None, &text, "ambient");
+    Ok((v, asked))
 }
 
 /// What a draft's file changed from the one it was copied from.
@@ -1439,6 +1514,91 @@ mod tests {
             .call("library_save", json!({ "name": "sign-in" }))
             .unwrap()
             .contains("Nothing was saved"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn its_order_holds_what_the_library_has_and_the_latest_stands() {
+        let r = rig();
+        let n = &r.node.inner;
+        let found = |x: &str| {
+            let a = json!({ "name": x, "state": "found", "description": "x" });
+            r.call("library_save", a).unwrap()
+        };
+        let order = |l: Value| r.call("library_order", json!({ "names": l }));
+        let list = || r.call("library_list", json!({})).unwrap();
+        found("sign-in");
+        assert!(!found("roles").contains("no place"));
+        assert!(!list().contains("Your order"));
+        for bad in [json!(["roles", "nope"]), json!(["roles", "roles"])] {
+            assert!(order(bad).is_err());
+        }
+        assert!(r.call("library_order", json!({})).is_err());
+        order(json!(["roles"])).unwrap();
+        let l = list();
+        assert!(
+            l.contains("first to last: roles. Without a place: sign-in."),
+            "{l}"
+        );
+        order(json!(["roles", "sign-in"])).unwrap();
+        assert!(list().contains("first to last: roles, sign-in."));
+        assert!(found("jobs").contains("no place in your order"));
+        let v = library::overview(n, &r.lib).unwrap();
+        assert_eq!(v["order"], json!(["roles", "sign-in"]));
+        // One that the person doesn't want is no longer in it.
+        let id = draft(n, &r.lib, "roles").unwrap().id;
+        let p = DraftPatch {
+            state: Some("skipped".into()),
+            ..Default::default()
+        };
+        person_draft(n, &r.lib, &id, p).unwrap();
+        assert!(list().contains("first to last: sign-in. Without a place: jobs."));
+        order(json!([])).unwrap();
+        assert!(!list().contains("Your order"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_hears_quietly_what_a_person_does_with_a_draft() {
+        let r = rig();
+        let n = &r.node.inner;
+        r.call(
+            "library_save",
+            json!({ "name": "sign-in", "state": "found", "description": "x" }),
+        )
+        .unwrap();
+        for state in ["accepted", "draft", "skipped", "found"] {
+            let p = DraftPatch {
+                state: Some(state.into()),
+                ..Default::default()
+            };
+            person_draft(n, &r.lib, &r.draft().id, p).unwrap();
+        }
+        person_delete(n, &r.lib, &r.draft().id).unwrap();
+        // Without the project's own notices.
+        let quiet: Vec<String> = n
+            .store
+            .pending_for("keeper@lib")
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.body.starts_with("[library"))
+            .map(|m| {
+                assert_eq!(m.urgency, "ambient");
+                m.body.split_once("] ").unwrap().1.to_owned()
+            })
+            .collect();
+        assert_eq!(
+            quiet,
+            [
+                "I accepted the draft of sign-in.",
+                "I took back my acceptance of sign-in. It's a draft again.",
+                "The library doesn't want sign-in. Don't suggest it again.",
+                "I put sign-in back in the list.",
+                "I deleted the draft of sign-in.",
+            ]
+        );
+        // What the console shows as waiting: the same lines.
+        let notes = crate::delivery::notes(n, "keeper@lib");
+        let last: Vec<&str> = notes.iter().filter_map(|v| v["text"].as_str()).collect();
+        assert!(last.ends_with(&quiet.iter().map(String::as_str).collect::<Vec<_>>()));
     }
 
     #[tokio::test(flavor = "multi_thread")]

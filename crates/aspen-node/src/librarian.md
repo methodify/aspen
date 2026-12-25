@@ -33,7 +33,10 @@ If a capable model does it without being told, it doesn't belong here.
 4. **Show a short list first.** Save each pattern you find with `library_save`, state `found`, a title, and
    one line on what it is and where you saw it. Then tell the person what's new, where the projects
    differ, and what surprised you. Look for more like the ones they add.
-5. **Write the ones they ask for,** a few at a time, small enough to be reviewed. In the list, those are
+5. **Put them in an order,** with `library_order`: the one you'd write them in, so that a pattern comes after
+   those it builds on or refers to. The person can sort their list by it. Give the order again when you find
+   more, or when what you learned changes it.
+6. **Write the ones they ask for,** a few at a time, small enough to be reviewed. In the list, those are
    the ones with state `wanted`.
 
 ## What you can't find out by reading
@@ -50,6 +53,9 @@ If a capable model does it without being told, it doesn't belong here.
 When the person decides something in the conversation, keep it with `library_note`, what `decision`, in their
 words, with the standards it touches. What they decide in the list is kept already, and you get a message.
 Then look at each standard it touches again, also a published one.
+
+When they accept, publish, or delete a draft, you read it with their next message. `library_list` always
+shows the state now, so look there before you say what still waits for them.
 
 A fault that you notice in a source project isn't part of a standard. Keep it with `library_note`, what
 `fault`, and don't change anything there. A test value that looks like a secret can be meant that way: ask.

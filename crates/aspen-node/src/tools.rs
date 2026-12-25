@@ -106,6 +106,11 @@ they made in the conversation, or a fault you saw in a source project. Ask about
 say, such as which of two ways is the standard; first ask an agent that may know. Name the standards it \
 touches: when it's decided, each of them has to be looked at again. Write a decision only when the \
 person made it in the conversation, in their words; one they made in the list is kept already.";
+const LIBRARY_ORDER_DESC: &str = "For an agent on a library: put its standards in the order you'd write \
+them in, and have the person read them in. One that others build on, or refer to, comes before them. The \
+person sees the list in this order when they choose to. Name each standard, written or not, first to last: \
+the list replaces the order before it. One that you leave out has no place, and comes last. library_list \
+shows the order.";
 const PROJECT_UNPIN_DESC: &str = "Remove a pin from a project (project_get lists the pins).";
 const PROJECT_WRITE_DESC: &str = "Write (create or replace) a project's shared file, text. Every \
 member's node gets it, and the others are told (without being woken). Two writes to one path \
@@ -605,6 +610,18 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "library_order",
+                description: LIBRARY_ORDER_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "library": library_arg(),
+                        "names": { "type": "array", "items": { "type": "string" }, "description": "The standards, by name, first to last. An empty list takes the order away." }
+                    },
+                    "required": ["names"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "library_placeholder",
                 description: LIBRARY_PLACEHOLDER_DESC.into(),
                 input_schema: json!({
@@ -832,6 +849,7 @@ impl BusTools {
             | "library_copy"
             | "library_save"
             | "library_note"
+            | "library_order"
             | "library_placeholder" => crate::librarian::tool(&self.inner, &self.me, name, &args)
                 .map_err(|e| format!("{e:#}")),
             "work_request" => work_request_tool(&self.inner, &self.me, &args),

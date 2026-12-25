@@ -8,7 +8,7 @@ import { useAppData } from "../App";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
-import { inFilter, openFaults, openQuestions, patternsOf, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter } from "../libraries";
+import { inFilter, openFaults, openQuestions, patternsOf, sortPatterns, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter, type PatternSort } from "../libraries";
 import { errText, HarvestDialog, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
@@ -81,6 +81,7 @@ export function LibrariesPage() {
 type Layout = "chat" | "both" | "list";
 type Tab = "patterns" | "learns" | "uses";
 const LAYOUT = "aspen.library.layout";
+const SORT = "aspen.library.sort";
 
 export function LibraryPage() {
   const { id = "" } = useParams();
@@ -340,7 +341,11 @@ function List({ lib, view, patterns, admin, onOpen, onDiscuss }: { lib: string; 
     ["skipped", "Not wanted"],
   ];
   const at = n(filter) || filter === "all" ? filter : "all";
-  const shown = patterns.filter((p) => inFilter(p, at));
+  // The librarian's order when it gave one, until you choose.
+  const [sort, setSort] = useState<PatternSort>(() => (localStorage.getItem(SORT) === "name" ? "name" : "place"));
+  const ordered = patterns.some((p) => p.place);
+  const by = ordered ? sort : "name";
+  const shown = sortPatterns(patterns.filter((p) => inFilter(p, at)), by);
   const questions = openQuestions(view.notes);
   const faults = openFaults(view.notes);
   const set = (p: Pattern, state: "wanted" | "skipped") => {
@@ -366,6 +371,21 @@ function List({ lib, view, patterns, admin, onOpen, onDiscuss }: { lib: string; 
                 {label} {n(f)}
               </button>
             ))}
+          {ordered && (
+            <Segmented
+              className="lib-sort"
+              label="sort the patterns"
+              value={by}
+              onChange={(s) => {
+                localStorage.setItem(SORT, s);
+                setSort(s);
+              }}
+              items={[
+                { id: "place" as const, label: "Librarian's order", title: "the order the librarian suggests, because some patterns build on others" },
+                { id: "name" as const, label: "Name", title: "by state, then by name" },
+              ]}
+            />
+          )}
         </div>
       )}
       {err && <div className="error-text">{err}</div>}
@@ -380,7 +400,7 @@ function List({ lib, view, patterns, admin, onOpen, onDiscuss }: { lib: string; 
           {shown.map((p) => (
             <li key={p.key} className={p.state}>
               <button type="button" className="lib-row" onClick={() => onOpen(p)}>
-                <span className="lib-row-title">{p.title}</span>
+                <span className="lib-row-title">{by === "place" && p.place ? `${p.place}. ` : ""}{p.title}</span>
                 <span className="lib-row-about">{p.description}</span>
               </button>
               <span className="lib-row-end">

@@ -17,7 +17,7 @@
 //!   the project's own blobs, because its other holders may not hold the
 //!   library.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -260,6 +260,22 @@ pub struct WhyNot {
     pub removed: bool,
 }
 
+/// The order in which the librarian would write a library's standards, and
+/// would have a person read them, because one builds on another. One for
+/// the library; the latest stands.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Order {
+    pub library: String,
+    /// The standards by name, first to last. One that isn't here has no
+    /// place yet.
+    pub names: Vec<String>,
+    pub at: f64,
+    pub by: By,
+    /// The agent that gave it, by its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
 /// A row of `project_standards`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -271,6 +287,7 @@ pub enum Row {
     Note(Note),
     Origin(Origin),
     WhyNot(WhyNot),
+    Order(Order),
 }
 
 impl Row {
@@ -284,6 +301,7 @@ impl Row {
             Row::Note(n) => &n.library,
             Row::Origin(o) => &o.library,
             Row::WhyNot(a) => &a.project,
+            Row::Order(o) => &o.library,
         }
     }
     pub fn id(&self) -> String {
@@ -295,6 +313,7 @@ impl Row {
             Row::Note(n) => format!("n/{}", n.id),
             Row::Origin(o) => format!("o/{}", version_id(&o.name, o.version)),
             Row::WhyNot(a) => answer_id(&a.library, &a.name),
+            Row::Order(_) => ORDER_ID.into(),
         }
     }
     pub fn files(&self) -> &[FileRef] {
@@ -318,6 +337,7 @@ impl Row {
             Row::Note(n) => n.edited.max(n.answer.as_ref().map_or(0.0, |a| a.at)),
             Row::Origin(o) => o.at,
             Row::WhyNot(a) => a.edited,
+            Row::Order(o) => o.at,
         }
     }
     /// The node its latest version was made on.
@@ -330,6 +350,7 @@ impl Row {
             Row::Note(n) => &n.edited_by.node,
             Row::Origin(o) => &o.by.node,
             Row::WhyNot(a) => &a.edited_by.node,
+            Row::Order(o) => &o.by.node,
         }
     }
     /// Whether what it says about its files holds together. A row from a
@@ -372,6 +393,9 @@ impl Row {
             }
             Row::Origin(o) => standard::name_ok(&o.name) && o.from.len() <= standard::FILES_MAX,
             Row::WhyNot(a) => standard::name_ok(&a.name) && a.note.len() <= NOTE_MAX,
+            Row::Order(o) => {
+                o.names.len() <= ORDER_MAX && o.names.iter().all(|n| standard::name_ok(n))
+            }
         }
     }
 }
@@ -379,6 +403,9 @@ impl Row {
 /// The longest note, in bytes, and the most choices a question has.
 const NOTE_MAX: usize = 4000;
 const LIST_MAX: usize = 8;
+/// The most standards an order holds.
+const ORDER_MAX: usize = 1000;
+const ORDER_ID: &str = "order";
 
 fn version_id(name: &str, version: u32) -> String {
     format!("v/{name}/{version:06}")
@@ -501,9 +528,12 @@ pub fn may_write(gate: &MergeGate, cur: Option<&Row>, inc: &Row) -> bool {
     let p = inc.project();
     let admin = || gate.may(p, Cap::ProjectAdmin);
     match inc {
-        Row::Version(_) | Row::Source(_) | Row::Note(_) | Row::Origin(_) | Row::WhyNot(_) => {
-            admin()
-        }
+        Row::Version(_)
+        | Row::Source(_)
+        | Row::Note(_)
+        | Row::Origin(_)
+        | Row::WhyNot(_)
+        | Row::Order(_) => admin(),
         Row::Draft(d) => {
             let author = match cur {
                 Some(Row::Draft(c)) => &c.by,
@@ -547,7 +577,10 @@ pub fn may_have(gate: &MergeGate, r: &Row) -> bool {
                 || gate.may(&s.library, Cap::ProjectAdmin)
                 || gate.is_person(&s.by.person)
         }
-        Row::Note(Note { library, .. }) | Row::Origin(Origin { library, .. }) => {
+        // An order names the drafts too.
+        Row::Note(Note { library, .. })
+        | Row::Origin(Origin { library, .. })
+        | Row::Order(Order { library, .. }) => {
             gate.trusted() || gate.home_of(library) || gate.may(library, Cap::ProjectAdmin)
         }
         _ => true,
@@ -740,7 +773,7 @@ pub(crate) fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
             Row::Draft(d) => !d.deleted && (admin || d.by.person == me.person),
             Row::Source(s) => !s.removed && (admin || s.by.person == me.person),
             Row::Note(n) => !n.deleted && admin,
-            Row::Origin(_) => admin,
+            Row::Origin(_) | Row::Order(_) => admin,
             _ => true,
         });
     }
@@ -836,7 +869,7 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
             .collect();
         return Ok(json!({
             "library": true, "standards": standards, "drafts": drafts, "uses": uses,
-            "sources": crate::sources::shown(inner, &rows), "notes": notes,
+            "sources": crate::sources::shown(inner, &rows), "notes": notes, "order": order(&rows),
             "librarian": crate::librarian::theirs(inner, &b),
             "admin": may(inner, project, Cap::ProjectAdmin).is_ok(),
         }));
@@ -1152,14 +1185,73 @@ pub fn save_draft(
     Ok(d)
 }
 
-pub fn delete_draft(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<()> {
+pub fn delete_draft(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<Draft> {
     // Changing nothing checks who asks.
     let mut d = save_draft(inner, lib, Some(id), DraftPatch::default())?;
     d.deleted = true;
     d.files.clear();
     d.edited = inner.store.hlc_now();
-    put(inner, Row::Draft(d))?;
+    put(inner, Row::Draft(d.clone()))?;
+    Ok(d)
+}
+
+/// The librarian's order: names, first to last. Empty: none was given.
+pub(crate) fn order(rows: &[Row]) -> &[String] {
+    rows.iter()
+        .find_map(|r| match r {
+            Row::Order(o) => Some(o.names.as_slice()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// Put the library's standards in an order, in place of the one it had. No
+/// names take the order away.
+pub fn save_order(
+    inner: &Arc<NodeInner>,
+    lib: &str,
+    names: Vec<String>,
+    agent: Option<&str>,
+) -> Result<()> {
+    library(inner, lib)?;
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let rows = shown(inner, lib);
+    let have = names_in(&rows);
+    let not: Vec<&str> = names
+        .iter()
+        .filter(|n| !have.contains(n.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !not.is_empty() {
+        bail!("the library has nothing called {}", not.join(", "));
+    }
+    let mut seen = BTreeSet::new();
+    if let Some(n) = names.iter().find(|n| !seen.insert(n.as_str())) {
+        bail!("{n} is in the order twice");
+    }
+    put(
+        inner,
+        Row::Order(Order {
+            library: lib.to_owned(),
+            names,
+            at: inner.store.hlc_now(),
+            by: crate::caller::by(inner),
+            agent: agent.map(str::to_owned),
+        }),
+    )?;
     Ok(())
+}
+
+/// The names of what's in the library, written or not, without what a
+/// person didn't want.
+pub(crate) fn names_in(rows: &[Row]) -> BTreeSet<&str> {
+    rows.iter()
+        .filter_map(|r| match r {
+            Row::Version(v) => Some(v.name.as_str()),
+            Row::Draft(d) if !d.deleted && d.state != "skipped" => Some(d.name.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Publish a draft as the next version of its standard.

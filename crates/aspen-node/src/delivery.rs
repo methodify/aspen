@@ -62,9 +62,52 @@ pub async fn run(inner: Arc<NodeInner>, mut rx: mpsc::UnboundedReceiver<String>)
     }
 }
 
-/// Write what is pending. Ambient rows alone wait (`force` writes them:
-/// an operator message is about to go, and they go first).
+/// Write what is pending, and count what still waits, so that the console
+/// can say so.
 async fn attempt(
+    inner: &Arc<NodeInner>,
+    sess: &Arc<ManagedSession>,
+    force: bool,
+) -> anyhow::Result<()> {
+    let done = write(inner, sess, force).await;
+    let n = notes(inner, &sess.name).len();
+    let had = std::mem::replace(&mut sess.summary.lock().unwrap().notes, n);
+    if had != n {
+        crate::federation::broadcast_roster(inner);
+    }
+    done
+}
+
+/// The quiet notes that wait for an agent, oldest first: what goes with
+/// the next thing written to it. Each is a line without its envelope.
+pub fn notes(inner: &NodeInner, agent: &str) -> Vec<serde_json::Value> {
+    inner
+        .store
+        .pending_for(agent)
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.urgency == "ambient")
+        .map(|m| serde_json::json!({ "at": m.created_at, "text": gist(&m.body) }))
+        .collect()
+}
+
+/// A notice's first line, without the bracket that says what it's about.
+fn gist(body: &str) -> String {
+    let l = body.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let l = match l.strip_prefix('[').and_then(|r| r.split_once("] ")) {
+        Some((_, rest)) => rest,
+        None => l,
+    };
+    let mut out: String = l.trim().chars().take(200).collect();
+    if l.trim().chars().count() > 200 {
+        out.push('\u{2026}');
+    }
+    out
+}
+
+/// Ambient rows alone wait (`force` writes them: an operator message is
+/// about to go, and they go first).
+async fn write(
     inner: &Arc<NodeInner>,
     sess: &Arc<ManagedSession>,
     force: bool,

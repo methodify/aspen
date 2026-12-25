@@ -639,7 +639,7 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         "project_remember" | "project_forget" => MW,
         // Each checks the library itself, which publishers write in.
         "library_guide" | "library_list" | "library_open" | "library_copy" => PR,
-        "library_save" | "library_note" | "library_placeholder" => MW,
+        "library_save" | "library_note" | "library_order" | "library_placeholder" => MW,
         _ => return None,
     })
 }
@@ -2441,6 +2441,7 @@ mod tests {
             "library_save",
             "library_note",
             "library_placeholder",
+            "library_order",
         ] {
             assert!(tool_need(t).is_some(), "{t}");
         }

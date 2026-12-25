@@ -3371,7 +3371,10 @@ async fn get_queue(State(s): S, AgentName(name): AgentName) -> impl IntoResponse
         return proxy(&s, &node, "queue_list", &bare, json!({})).await;
     }
     match s.node.inner.store.queue(&name) {
-        Ok(q) => Json(json!({ "queue": q })).into_response(),
+        Ok(q) => {
+            Json(json!({ "queue": q, "notes": aspen_node::delivery::notes(&s.node.inner, &name) }))
+                .into_response()
+        }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }
 }
@@ -4301,7 +4304,7 @@ async fn patch_draft(
 
 async fn delete_draft(State(s): S, Path((id, did)): Path<(String, String)>) -> impl IntoResponse {
     library_call(&s, move |n| {
-        aspen_node::library::delete_draft(n, &id, &did)?;
+        aspen_node::librarian::person_delete(n, &id, &did)?;
         Ok(json!({ "ok": true }))
     })
     .await
@@ -4336,7 +4339,7 @@ async fn publish_draft(
 ) -> impl IntoResponse {
     let note = body.map(|b| b.0.note).unwrap_or_default();
     library_call(&s, move |n| {
-        aspen_node::library::publish(n, &id, &did, &note).map(with_catalog)
+        aspen_node::librarian::person_publish(n, &id, &did, &note).map(with_catalog)
     })
     .await
 }

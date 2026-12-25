@@ -711,6 +711,9 @@
 .replies-gap:hover { color: var(--text-mid); }
 
 /* Queued messages above the composer (F3). */
+.notes-wait { flex: 1 0 100%; min-width: 0; margin: 0 0 6px; font-size: 12.5px; color: var(--text-mid); }
+.notes-wait summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-wait ul { margin: 4px 0 0; padding-left: 18px; max-height: 9em; overflow-y: auto; overflow-wrap: anywhere; }
 .queue-panel { flex: 1 0 100%; border: 1px solid var(--line); border-radius: var(--r-md); margin: 0 0 6px; padding: 4px 8px; display: grid; gap: 2px; background: var(--bg-panel); }
 .queue-head { padding: 2px 0 4px; }
 .queue-item { display: flex; align-items: center; gap: 8px; min-width: 0; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
+import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -25,6 +25,16 @@ describe("a library's patterns", () => {
     ]);
     expect(l[0].title).toBe("Sign-in");
     expect(l.filter((p) => inFilter(p, "all")).map((p) => p.key)).toEqual(["b", "a", "jobs"]);
+  });
+  it("sorts by the librarian's order, with what has no place last", () => {
+    const order = ["roles", "gone", "sign-in", "old", "zeta"];
+    const l = patternsOf({
+      standards: [{ name: "sign-in", latest: v1, versions: [v1] }],
+      drafts: [draft("a", "zeta", "draft"), draft("b", "roles", "found"), draft("c", "old", "skipped"), draft("d", "alpha", "found")],
+      order,
+    });
+    expect(sortPatterns(l, "place").map((p) => [p.name, p.place])).toEqual([["roles", 1], ["sign-in", 2], ["zeta", 3], ["alpha", undefined], ["old", undefined]]);
+    expect(sortPatterns(l, "name").map((p) => p.name)).toEqual(["zeta", "alpha", "roles", "sign-in", "old"]);
   });
   it("says when every version is withdrawn", () => {
     const w = version("x", 1, { withdrawn: { at: 2, by } });

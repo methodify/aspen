@@ -4,7 +4,7 @@ import { MoveRepoDialog } from "../moveRepo";
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { HomeBanner, useHomeless } from "../homeBanner";
 import { agentPath, ProjectCrumb, useAgentBase, useProjectId, viewPath } from "../agentRoutes";
-import { QueuePanel, useQueue } from "../queuePanel";
+import { QueuePanel, useQueue, WaitingNotes } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { WatchLine } from "../watchMark";
 import { GoalChip } from "../goalMark";
@@ -4113,6 +4113,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             {attachOver && <span className="error-text mono-meta">too large: the limit is 8 MB per file and 24 MB in total</span>}
           </div>
         )}
+        <WaitingNotes name={name} count={agent?.summary?.notes} />
         <QueuePanel name={name} items={queue} setItems={setQueue} paused={!!agent?.summary?.limit} />
         <div className="composer-box">
         <MentionField

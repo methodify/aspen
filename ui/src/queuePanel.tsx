@@ -27,6 +27,41 @@ export function useQueue(name: string, count: number | undefined) {
   return [items, setItems] as const;
 }
 
+/** What waits for the agent and doesn't wake it, such as "I accepted the
+ *  draft": without this, it looks as if the agent was never told. */
+export function WaitingNotes({ name, count }: { name: string; count: number | undefined }) {
+  const [notes, setNotes] = useState<string[]>([]);
+  useEffect(() => {
+    let off = false;
+    if (!count) {
+      setNotes([]);
+      return;
+    }
+    api
+      .queue(name)
+      .then((r) => {
+        if (!off) setNotes((r.notes ?? []).map((n) => n.text));
+      })
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [name, count]);
+  if (!notes.length) return null;
+  return (
+    <details className="notes-wait">
+      <summary title="Aspen adds these before the next message the agent gets. They don't start a turn.">
+        {notes.length === 1 ? "1 note goes" : `${notes.length} notes go`} with the next message: {notes[notes.length - 1]}
+      </summary>
+      <ul>
+        {notes.map((t, i) => (
+          <li key={i}>{t}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function QueuePanel({
   name,
   items,
