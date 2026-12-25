@@ -6,10 +6,42 @@ import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-export type FileKind = "image" | "markdown" | "pdf" | "json" | "text" | "binary";
+export type MediaKind = "audio" | "video";
+export type FileKind = "image" | "markdown" | "pdf" | "json" | "text" | "binary" | MediaKind;
+
+/** What a browser might play, by extension: a node's guess says that a
+ *  TypeScript file (.ts) is a video. */
+const MEDIA: Record<string, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  aac: "audio/aac",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  flac: "audio/flac",
+  weba: "audio/webm",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/mp4",
+  webm: "video/webm",
+  ogv: "video/ogg",
+  mkv: "video/x-matroska",
+};
+
+export function mediaType(name: string): string | null {
+  const ext = /\.([^./\\]+)$/.exec(name)?.[1].toLowerCase() ?? "";
+  return Object.hasOwn(MEDIA, ext) ? MEDIA[ext] : null;
+}
+
+export function isMedia(kind: FileKind | null): kind is MediaKind {
+  return kind === "audio" || kind === "video";
+}
 
 export function kindOf(media: string, name: string): FileKind {
   if (media.startsWith("image/")) return "image";
+  const plays = mediaType(name);
+  if (plays) return plays.startsWith("audio/") ? "audio" : "video";
   if (media === "application/pdf" || /\.pdf$/i.test(name)) return "pdf";
   if (media === "text/markdown" || /\.(md|markdown)$/i.test(name)) return "markdown";
   if (media === "application/json" || /\.json$/i.test(name)) return "json";

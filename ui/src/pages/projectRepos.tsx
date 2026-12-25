@@ -10,11 +10,12 @@ import { api, type Agent, type Board, type FileEntry, type FileListing, type Pro
 import { useAppData } from "../App";
 import { boardStatus, useBoards, projectStatus } from "../boardStatus";
 import { relTime } from "../components";
-import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
+import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import { GoToFile } from "../goToFile";
 import { viewHref } from "../pathLinks";
 import { FilesView } from "./projectViews";
 import { fmtBytes } from "./sessionExtras";
+import { AgentPlayer } from "../mediaPlayer";
 import { DownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { baseName, joinPath, normPath, relOf, resolveRel } from "../repoPaths";
 import "./files.css";
@@ -580,6 +581,7 @@ function FileOpen({
       const k = kindOf(st.media_type ?? "", path);
       setSize(n);
       setKind(k);
+      if (isMedia(k)) return;
       const asText = k === "markdown" || k === "json" || k === "text";
       if (n > VIEW_MAX || (asText && n > TEXT_MAX)) return setWhy(tooLarge(n));
       if (k === "binary") return setWhy(`There's no view for this kind of file (${fmtBytes(n)}). To open it, download it.`);
@@ -625,6 +627,7 @@ function FileOpen({
     }
   };
   const body = (() => {
+    if (isMedia(kind)) return <AgentPlayer agent={via} path={path} kind={kind} size={size ?? 0} />;
     if (blobUrl && kind === "image") return <img src={blobUrl} alt={rel} className="project-file-img" />;
     if (blobUrl && kind === "pdf") return <iframe className="view-frame project-file-frame" src={blobUrl} title={rel} />;
     if (text === null) return null;

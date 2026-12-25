@@ -275,7 +275,7 @@ export default function BoardPage() {
     const read = () =>
       void api
         .projectFiles(id)
-        .then((r) => !gone && setProjectFileCount(r.total))
+        .then((r) => !gone && setProjectFileCount(r.files.length))
         .catch(() => {});
     read();
     const t = window.setInterval(read, 60_000);

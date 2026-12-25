@@ -1,8 +1,9 @@
 // A project's views beside its desk (PROPOSALS-2026-11-A §A-6; 2026-12-D
 // W4): the Brief (charter, decisions, team, notes), Files, and Search.
+import { ProjectPlayer } from "../mediaPlayer";
 import { ProjectDownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
+import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
@@ -472,6 +473,8 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
     setErr(null);
     setEdit(null);
     const want = version ? file.history.find((h) => h.sha === version) : file;
+    const named = kindOf("", file.path);
+    if (want && isMedia(named)) return setKind(named);
     if (want && want.size > VIEW_MAX) return setErr(tooLarge(want.size));
     (want ? api.projectFileWhole(board.id, file.path, want, () => !stop) : api.projectFileBlob(board.id, file.path, version ?? undefined))
       .then(async (b) => {
@@ -505,6 +508,8 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
       .finally(() => setSaving(false));
   };
   const body = (() => {
+    const shown = version ? file.history.find((h) => h.sha === version) : file;
+    if (isMedia(kind) && shown) return <ProjectPlayer project={board.id} path={file.path} version={shown} kind={kind} />;
     if (blobUrl && kind === "image") return <img src={blobUrl} alt={file.path} className="project-file-img" />;
     if (blobUrl && kind === "pdf") return <iframe className="view-frame project-file-frame" src={blobUrl} title={file.path} />;
     if (text === null) return null;

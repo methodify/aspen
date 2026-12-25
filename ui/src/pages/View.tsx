@@ -15,8 +15,9 @@ import { ServeFolder } from "../serveFolder";
 import { canShareFiles, copyFile, prepareFile, qualifiedAgent, shareFile, TapAgain, type AspenFileRef } from "../fileActions";
 import "./view.css";
 import { fmtBytes } from "./sessionExtras";
-import { hasModes, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
+import { hasModes, isMedia, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
 import { DownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
+import { AgentPlayer } from "../mediaPlayer";
 import { PinToProject } from "./projectRepos";
 
 type Mode = "rendered" | "source";
@@ -91,7 +92,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   const tooBig = (stat?.size ?? 0) > (asText ? TEXT_MAX : VIEW_MAX);
   // The bytes are fetched only for a file there's a view of: a phone
   // shouldn't pull 30 MB to say a file is binary.
-  const wanted = viaTunnel && !!stat?.exists && !stat.is_dir && !tooBig && kind !== "binary";
+  const wanted = viaTunnel && !!stat?.exists && !stat.is_dir && !tooBig && kind !== "binary" && !isMedia(kind);
   useEffect(() => {
     setBlobUrl(null);
     setRawBlobUrl(null);
@@ -175,6 +176,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
           This is a folder. <Link to={folderPath(base, stat.path)}>Open it in Files</Link>
         </div>
       );
+    if (isMedia(kind)) return <AgentPlayer agent={name} path={path} kind={kind} size={stat.size ?? 0} />;
     if (tooBig) return <div className="dim">{tooLarge(stat.size ?? 0)}</div>;
     if (viaTunnel && !blobUrl && (kind === "image" || kind === "pdf")) return <div className="dim">loading from {node ?? "this node"}…</div>;
     switch (kind) {

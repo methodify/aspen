@@ -42,6 +42,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: play audio and video
+
+- **Audio and video files play in the console** (w-ed42): in the file viewer, a project's files, and
+  its members' repositories (`ui/src/mediaPlayer.tsx`). With a direct connection they stream. Through
+  a relay, and for a project's own files, **Play** fetches the file first and says how large it is. A
+  format the browser can't play says so.
+- A project's **Files** tab counts its files. It showed their size in bytes.
+
 ## Shipped — 2026-12-25: settings in one place, and fixes for long transcripts and Windows (v0.84.0)
 
 - **Settings** (w-ac3b, proposal 2026-12-U). A page at the foot of the rail (key `,`) holds the
