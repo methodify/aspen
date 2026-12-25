@@ -2798,6 +2798,17 @@ export async function inPieces(
   return new Blob(parts, { type: first.blob.type });
 }
 
+function tunnelPieces(url: string, size: number, onProgress?: (got: number, size: number) => boolean | void): Promise<Blob> {
+  return inPieces(
+    async (from, to) => {
+      const r = await tunnel.http("GET", url, undefined, { range: `bytes=${from}-${to - 1}` });
+      return { status: r.status, blob: tunnelBlob(r) };
+    },
+    size,
+    onProgress,
+  );
+}
+
 async function blobAt(p: string): Promise<Blob> {
   if (tunnel.enabled) return tunnelBlob(await tunnel.http("GET", p));
   const token = nodeToken();
@@ -3070,6 +3081,13 @@ export const api = {
   /** A project file's bytes (an earlier version by sha). */
   projectFileBlob: (id: string, path: string, v?: string) =>
     blobAt(`/api/boards/${enc(id)}/files/raw?path=${enc(path)}${v ? `&v=${enc(v)}` : ""}`),
+  /** One version of a project's file, by its hash, whatever its size:
+   *  through the tunnel it comes in pieces, all of that version. */
+  projectFileWhole: (id: string, path: string, v: { sha: string; size: number }, onProgress?: (got: number, size: number) => boolean | void): Promise<Blob> => {
+    const url = `/api/boards/${enc(id)}/files/raw?path=${enc(path)}&v=${enc(v.sha)}`;
+    if (!tunnel.enabled || v.size === 0) return blobAt(url);
+    return tunnelPieces(url, v.size, onProgress);
+  },
   projectFileUpload: async (id: string, path: string, data: Blob) => {
     const buf = new Uint8Array(await data.arrayBuffer());
     let bin = "";
@@ -3139,14 +3157,7 @@ export const api = {
     if (!st.exists) throw new Error("The file isn't there any more.");
     const size = st.size ?? 0;
     if (size === 0) return new Blob([], { type: st.media_type });
-    const blob = await inPieces(
-      async (from, to) => {
-        const r = await tunnel.http("GET", url, undefined, { range: `bytes=${from}-${to - 1}` });
-        return { status: r.status, blob: tunnelBlob(r) };
-      },
-      size,
-      onProgress,
-    );
+    const blob = await tunnelPieces(url, size, onProgress);
     const after = await api.fileStat(name, path);
     if (after.size !== st.size || after.mtime !== st.mtime) throw new Error("The file changed while it downloaded. Download it again.");
     return blob;

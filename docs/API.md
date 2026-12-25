@@ -360,7 +360,7 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   - `GET /api/boards/{id}/files` — `{files: [entry + here], total, limit, folder}`; an entry is
     `{project, path, rev, sha, size, by, node, at, ancestors, history: [{sha, size, by, at}],
     conflict, deleted}`.
-  - `GET /api/boards/{id}/files/raw?path=…[&v=sha]` — the bytes (fetched from a peer when missing).
+  - `GET /api/boards/{id}/files/raw?path=…[&v=sha]` — the bytes (fetched from a peer when missing); one `Range` answers 206.
   - `PUT /api/boards/{id}/files?path=…` (raw body) or `POST /api/boards/{id}/files/upload {path,
     data_b64}` — write as the operator; `DELETE /api/boards/{id}/files?path=…`;
     `POST /api/boards/{id}/files/restore {path, sha}`.

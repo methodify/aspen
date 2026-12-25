@@ -1,6 +1,6 @@
 // A project's views beside its desk (PROPOSALS-2026-11-A §A-6; 2026-12-D
 // W4): the Brief (charter, decisions, team, notes), Files, and Search.
-import { saveBlob } from "../util";
+import { ProjectDownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { hasModes, isExternal, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
@@ -471,8 +471,9 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
     setKind(null);
     setErr(null);
     setEdit(null);
-    api
-      .projectFileBlob(board.id, file.path, version ?? undefined)
+    const want = version ? file.history.find((h) => h.sha === version) : file;
+    if (want && want.size > VIEW_MAX) return setErr(tooLarge(want.size));
+    (want ? api.projectFileWhole(board.id, file.path, want, () => !stop) : api.projectFileBlob(board.id, file.path, version ?? undefined))
       .then(async (b) => {
         if (stop) return;
         const k = kindOf(b.type, file.path);
@@ -481,7 +482,7 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
           url = URL.createObjectURL(b);
           setBlobUrl(url);
         } else if (k === "markdown" || k === "json" || k === "text") {
-          if (b.size > 4 * 1024 * 1024) setErr(`over 4 MB (${size(b.size)}), too large to show as text. To see it, download it.`);
+          if (b.size > TEXT_MAX) setErr(tooLarge(b.size));
           else setText(await b.text());
         } else setErr(`a binary file (${size(b.size)}). To open it, download it.`);
       })
@@ -909,7 +910,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
               </span>
               <span className="mono-meta" title={new Date(f.at * 1000).toLocaleString()}>{relTime(f.at)}</span>
               <span style={{ flex: 1 }} />
-              <button type="button" className="btn ghost sm" onClick={() => void api.projectFileBlob(board.id, f.path).then((b) => saveBlob(b, f.path.split("/").pop() ?? "file")).catch((e) => setErr(String(e)))}>download</button>
+              <ProjectDownloadButton project={board.id} file={f} onError={setErr} />
               {f.history.length > 0 && (
                 <button type="button" className="btn ghost sm" onClick={() => setOpen({ path: f.path, version: null, history: !(isOpen && open?.history) })}>
                   history · {f.history.length}

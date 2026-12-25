@@ -5380,7 +5380,9 @@ async fn get_project_file_raw(
     State(s): S,
     Path(id): Path<String>,
     Query(q): Query<ProjectFileQuery>,
+    req_headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
+    use axum::http::header;
     let Some(path) = q.path else {
         return err(StatusCode::BAD_REQUEST, "missing path").into_response();
     };
@@ -5388,7 +5390,30 @@ async fn get_project_file_raw(
         Ok((e, bytes)) => {
             let ct = guess_type(&e.path, &bytes);
             let name = e.path.rsplit('/').next().unwrap_or("file").replace('"', "");
+            let size = bytes.len() as u64;
+            // A big file goes through a relay in pieces, as an agent's does.
+            let range = req_headers
+                .get(header::RANGE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|h| one_range(h, size));
+            let (status, of, bytes) = match range {
+                Some(Err(())) => {
+                    return (
+                        StatusCode::RANGE_NOT_SATISFIABLE,
+                        [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+                    )
+                        .into_response()
+                }
+                Some(Ok((a, b))) => (
+                    StatusCode::PARTIAL_CONTENT,
+                    Some([(header::CONTENT_RANGE, format!("bytes {a}-{}/{size}", b - 1))]),
+                    bytes[a as usize..b as usize].to_vec(),
+                ),
+                None => (StatusCode::OK, None, bytes),
+            };
             (
+                status,
+                of.map(axum::response::AppendHeaders),
                 [
                     (axum::http::header::CONTENT_TYPE, ct.to_owned()),
                     (
