@@ -25,13 +25,16 @@ The agent calls the tool `agent_consult`:
 |---|---|
 | `agent` | Who to ask: `@name`, `@name@repo`, or `@name@repo@node`. Not needed with `copy` |
 | `question` | The question, at most 32 KB |
+| `files` | Text files in the asker's own folder, such as a draft. The copy gets each one in full: 40 files and 256 KB at most |
 | `copy` | The id of an open side copy, to go on with it |
 | `close` | Close that copy |
-| `large_ok` | Go ahead although the agent holds a lot of context |
+| `large_ok` | Go ahead although the agent holds a lot of context. The question is kept, so the asker leaves it out |
 
 - **The agent can be working, idle, or stopped.** Only its node has to be on.
 - **Each question is a turn.** The copy stays open between them, until the
   asker closes it or 15 minutes pass without a question.
+- **A file that usually holds secrets isn't sent,** and neither is one outside the asker's folder.
+- **A node before v0.82.0** takes 32 KB in all, with the files.
 - **An answer may take 5 minutes.** After that, the copy is closed.
 - **A node runs 6 copies at most.**
 
@@ -40,7 +43,7 @@ The agent calls the tool `agent_consult`:
 The first question makes the model read the agent's whole context again. Later
 questions to the same copy mostly use the cache. When the agent holds more than
 100,000 tokens, the first call asks nothing: it says how many tokens it would
-read, and the asker calls again with `large_ok`. Every answer says what it used.
+read, and keeps the question. The asker calls again with only the agent and `large_ok`. Every answer says what it used.
 
 ## What a copy can do
 

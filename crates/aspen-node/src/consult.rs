@@ -9,6 +9,7 @@
 //! (`agents.side_tools`), and none at first.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -22,8 +23,13 @@ const PURPOSE: &str = "consult";
 /// An agent with more context than this is asked only when the asker says
 /// so, after reading what it costs.
 pub const LARGE: u64 = 100_000;
-/// The longest question.
+/// The longest question an agent writes, and the most its files hold.
 const QUESTION_MAX: usize = 32 * 1024;
+const FILES_MAX: usize = 256 * 1024;
+/// The most files with one question.
+const FILES_MOST: usize = 40;
+/// What the asked node takes: a question with its files, and their headings.
+const WHOLE_MAX: usize = QUESTION_MAX + FILES_MAX + 32 * 1024;
 /// How much of a question and an answer the agent's history keeps.
 const KEPT: usize = 4000;
 
@@ -32,6 +38,72 @@ const KEPT: usize = 4000;
 fn asked_from_here() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
     static A: OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> = OnceLock::new();
     A.get_or_init(Default::default)
+}
+
+/// Questions that weren't asked yet, because the agent holds a lot of
+/// context: by asker and agent, so that the asker can agree without writing
+/// the question again. The latest one for each.
+fn held() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
+    static H: OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// The question with the asker's own files after it, in full. A copy can't
+/// read the asker's folder, and a pasted draft is a shortened one.
+fn with_files(repo: &Path, question: &str, files: &[String]) -> Result<String> {
+    if question.len() > QUESTION_MAX {
+        bail!(
+            "the question is longer than {} KB. Pass what it's about in 'files'",
+            QUESTION_MAX / 1024
+        );
+    }
+    if files.is_empty() {
+        return Ok(question.to_owned());
+    }
+    if question.is_empty() {
+        bail!("ask a question about the files");
+    }
+    if files.len() > FILES_MOST {
+        bail!("{} files at most", FILES_MOST);
+    }
+    let root = repo.canonicalize()?;
+    let mut out = format!(
+        "{question}\n\nThe files that go with the question, in full. They're in the asker's folder, \
+         where you can't look."
+    );
+    let mut size = 0;
+    for f in files {
+        // Where it really is: a link can point out of the folder.
+        let at = root
+            .join(f)
+            .canonicalize()
+            .map_err(|_| anyhow!("{f}: no such file in your folder"))?;
+        let rel = at
+            .strip_prefix(&root)
+            .map_err(|_| anyhow!("{f} is outside your folder"))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        if sidecopy::secret(&rel) || rel.split('/').any(|p| p == ".git") {
+            bail!("{f}: a file like that usually holds secrets, so it isn't sent");
+        }
+        if !at.is_file() {
+            bail!("{f} is a folder. Name the files in it");
+        }
+        size += at.metadata()?.len();
+        if size > FILES_MAX as u64 {
+            bail!(
+                "the files hold more than {} KB. Leave out what the question isn't about",
+                FILES_MAX / 1024
+            );
+        }
+        let bytes = std::fs::read(&at)?;
+        let text = crate::projfiles::as_text(&bytes).ok_or_else(|| anyhow!("{f} isn't text"))?;
+        out.push_str(&format!(
+            "\n\n===== {rel} =====\n{}\n===== end of {rel} =====",
+            text.trim_end()
+        ));
+    }
+    Ok(out)
 }
 
 fn first_question(agent: &str, by: &str, transcript: &str, tools: &[String], q: &str) -> String {
@@ -75,8 +147,8 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
     if question.is_empty() {
         bail!("ask a question");
     }
-    if question.len() > QUESTION_MAX {
-        bail!("the question is longer than {} KB", QUESTION_MAX / 1024);
+    if question.len() > WHOLE_MAX {
+        bail!("the question is longer than {} KB", WHOLE_MAX / 1024);
     }
     let (id, text) = if id.is_empty() {
         let src = sidecopy::source(inner, agent).await?;
@@ -174,12 +246,34 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     if node.is_none() && agent == me {
         return Err("that's you".into());
     }
+    let yes = |k: &str| args.get(k).and_then(|v| v.as_bool()) == Some(true);
+    let files: Vec<String> = match args.get("files") {
+        None | Some(Value::Null) => vec![],
+        Some(v) => serde_json::from_value(v.clone())
+            .map_err(|_| "'files' is a list of paths in your folder".to_owned())?,
+    };
+    let repo = inner
+        .store
+        .agents()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|a| a.name == me)
+        .map(|a| a.repo)
+        .unwrap_or_default();
+    let wait = (me.to_owned(), key.clone());
+    let question = if s("question").is_empty() && files.is_empty() && yes("large_ok") {
+        held().lock().unwrap().get(&wait).cloned().ok_or_else(|| {
+            "no question of yours to that agent waits; pass 'question' too".to_owned()
+        })?
+    } else {
+        with_files(&repo, s("question"), &files).map_err(|e| format!("{e:#}"))?
+    };
     let body = json!({
         "by": format!("{me}@{here}"),
-        "question": s("question"),
+        "question": question,
         "id": s("copy"),
-        "close": args.get("close").and_then(|v| v.as_bool()).unwrap_or(false),
-        "large_ok": args.get("large_ok").and_then(|v| v.as_bool()).unwrap_or(false),
+        "close": yes("close"),
+        "large_ok": yes("large_ok"),
     });
     let r = crate::pins::block(async {
         match &node {
@@ -199,6 +293,17 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     })
     .map_err(|e| format!("{e:#}"))?
     .map_err(|e| format!("{e:#}"))?;
+    {
+        let mut held = held().lock().unwrap();
+        if r["large"] == true {
+            if held.len() > 100 {
+                held.clear();
+            }
+            held.insert(wait, question);
+        } else {
+            held.remove(&wait);
+        }
+    }
     let mut open = asked_from_here().lock().unwrap();
     if r["closed"] == true {
         open.remove(&slot);
@@ -222,7 +327,8 @@ fn told(agent: &str, r: &Value) -> String {
         return format!(
             "Not asked yet. @{agent} holds about {} tokens of context, and opening a side copy reads \
              all of it again on the operator's plan. Later questions to the same copy cost much less. \
-             If it's worth it, gather your questions and call again with large_ok: true.",
+             Your question is kept, with its files. If the answer is worth it, call again with only the \
+             agent and large_ok: true. To ask something else, pass the new question too.",
             n("tokens")
         );
     }
@@ -253,5 +359,73 @@ mod tests {
             &json!({ "id": "c-1", "answer": "Because.", "tokens_new": 9 }),
         );
         assert!(t.starts_with("Because.") && t.contains("not the agent itself"));
+    }
+
+    #[test]
+    fn files_go_with_the_question_in_full_and_only_the_askers_own() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path().join("lib");
+        std::fs::create_dir_all(repo.join("jobs/files")).unwrap();
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let long = "x".repeat(20_000);
+        std::fs::write(repo.join("jobs/SKILL.md"), &long).unwrap();
+        std::fs::write(repo.join("jobs/files/a.sql"), "select 1;\n").unwrap();
+        std::fs::write(repo.join("jobs/logo.png"), [0u8, 1, 2]).unwrap();
+        std::fs::write(repo.join(".env"), "K=v").unwrap();
+        std::fs::write(repo.join(".git/config"), "x").unwrap();
+        std::fs::write(t.path().join("other.md"), "x").unwrap();
+        std::fs::write(repo.join("big.txt"), "y".repeat(FILES_MAX)).unwrap();
+        let ask = |l: &[&str]| {
+            let l: Vec<String> = l.iter().map(|s| s.to_string()).collect();
+            with_files(&repo, "What's wrong?", &l)
+        };
+        assert_eq!(ask(&[]).unwrap(), "What's wrong?");
+        let q = ask(&["jobs/SKILL.md", "jobs/files/a.sql"]).unwrap();
+        assert!(q.starts_with("What's wrong?") && q.contains(&long));
+        assert!(q.contains("===== jobs/files/a.sql =====\nselect 1;\n====="));
+        // An absolute path to one's own file does too.
+        let own = repo.join("jobs/SKILL.md");
+        assert!(ask(&[&own.to_string_lossy()]).unwrap().contains(&long));
+        for (bad, why) in [
+            ("../other.md", "outside your folder"),
+            (".env", "secrets"),
+            (".git/config", "secrets"),
+            ("jobs", "is a folder"),
+            ("jobs/logo.png", "isn't text"),
+            ("nope.md", "no such file"),
+        ] {
+            let e = ask(&[bad]).unwrap_err().to_string();
+            assert!(e.contains(why), "{bad}: {e}");
+        }
+        assert!(ask(&["big.txt", "jobs/SKILL.md"]).is_err());
+        assert!(with_files(&repo, "", &["jobs/SKILL.md".into()]).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(t.path().join("other.md"), repo.join("in.md")).unwrap();
+            assert!(ask(&["in.md"]).is_err());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agreeing_to_the_cost_needs_no_question_again() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        for a in ["lib@one", "app@two"] {
+            let c = aspen_core::Harness::Claude;
+            n.store
+                .register_agent(a, t.path(), "x", "x", None, None, c)
+                .unwrap();
+        }
+        n.store.set_agent_consults("lib@one", true).unwrap();
+        let ok = json!({ "agent": "@app@two", "large_ok": true });
+        let e = tool(n, "lib@one", &ok).unwrap_err();
+        assert!(e.contains("pass 'question' too"), "{e}");
+        // With one that waits, it's asked: the agent here has no
+        // conversation to copy, which is as far as this goes.
+        let wait = ("lib@one".to_owned(), "app@two".to_owned());
+        held().lock().unwrap().insert(wait, "Why?".into());
+        let e = tool(n, "lib@one", &ok).unwrap_err();
+        assert!(e.contains("conversation isn't on"), "{e}");
     }
 }

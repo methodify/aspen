@@ -234,10 +234,11 @@ impl aspen_core::ToolProvider for BusTools {
                     "type": "object",
                     "properties": {
                         "agent": { "type": "string", "description": "'@name', '@name@repo', or '@name@repo@node'. Not needed with `copy`." },
-                        "question": { "type": "string", "description": "The question, with what the copy needs to answer it. Paste a draft in full." },
+                        "question": { "type": "string", "description": "The question, with what the copy needs to answer it. Pass drafts in `files`." },
+                        "files": { "type": "array", "items": { "type": "string" }, "description": "Text files in your own folder that the question is about, such as a draft. The copy gets each one in full. 256 KB at most." },
                         "copy": { "type": "string", "description": "The id of an open side copy, to go on with it." },
                         "close": { "type": "boolean", "description": "With `copy`: close it. No question is asked." },
-                        "large_ok": { "type": "boolean", "description": "Set it after you were told that this agent holds a lot of context, when the answer is worth the cost." }
+                        "large_ok": { "type": "boolean", "description": "Set it after you were told that this agent holds a lot of context, when the answer is worth the cost. Your question is kept: leave it out." }
                     }
                 }),
             },
