@@ -160,34 +160,42 @@ function EvacuateButton({ node, targets, agents }: { node: string; targets: stri
 /** Auto-start at login (PROPOSALS-2026-09-C.md §3), per node: a chip and
  *  a toggle. Enabling on a node with a supervisor restarts its daemon
  *  under it, so the chip says so before the click. */
-export function AutostartChip({ node, self }: { node: string; self: boolean }) {
+/** Whether a node starts when its person signs in, and the switch. */
+export function useAutostart(node: string, self: boolean, enabled = true) {
   const [info, setInfo] = useState<AutostartInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const load = () => api.autostart(self ? undefined : node).then(setInfo).catch(() => setInfo(null));
   useEffect(() => {
+    if (!enabled) return setInfo(null);
     void load();
     const t = window.setInterval(load, 15000);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node, self]);
-  if (!info) return null;
-  if (!info.supported) return <span className="mono-meta" title="no user-level auto-start mechanism on that platform (on WSL: enable systemd in /etc/wsl.conf)">no autostart</span>;
-  const how = info.kind === "systemd" ? "systemd --user unit" : info.kind === "launchd" ? "LaunchAgent" : info.kind === "schtasks" ? "Scheduled Task at logon" : "installed";
-  const supervised = info.kind === "systemd" || info.kind === "launchd";
+  }, [node, self, enabled]);
+  const supervised = info?.kind === "systemd" || info?.kind === "launchd";
   const toggle = async () => {
+    if (!info) return;
     setBusy(true);
     setNote(null);
     try {
       await api.setAutostart(!info.enabled, self ? undefined : node);
       setNote(info.enabled ? "removing…" : supervised ? "installing; the daemon restarts under it…" : "installing…");
-      window.setTimeout(() => void load(), 4000);
+      window.setTimeout(() => void load().then(() => setNote(null)), 4000);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "failed");
     } finally {
       setBusy(false);
     }
   };
+  return { info, busy, note, supervised, toggle };
+}
+
+export function AutostartChip({ node, self }: { node: string; self: boolean }) {
+  const { info, busy, note, supervised, toggle } = useAutostart(node, self);
+  if (!info) return null;
+  if (!info.supported) return <span className="mono-meta" title="no user-level auto-start mechanism on that platform (on WSL: enable systemd in /etc/wsl.conf)">no autostart</span>;
+  const how = info.kind === "systemd" ? "systemd --user unit" : info.kind === "launchd" ? "LaunchAgent" : info.kind === "schtasks" ? "Scheduled Task at logon" : "installed";
   return (
     <span className="mesh-autostart" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
       <span

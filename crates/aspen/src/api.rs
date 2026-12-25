@@ -585,12 +585,15 @@ pub async fn serve(
                                     });
                                 }
                             };
-                            let texty = ct
-                                .as_deref()
-                                .map(|c| {
-                                    c.starts_with("application/json") || c.starts_with("text/")
-                                })
-                                .unwrap_or(true);
+                            // A piece of a file can start or end inside a
+                            // character: as text it would lose bytes.
+                            let texty = status != 206
+                                && ct
+                                    .as_deref()
+                                    .map(|c| {
+                                        c.starts_with("application/json") || c.starts_with("text/")
+                                    })
+                                    .unwrap_or(true);
                             if texty {
                                 json!({ "status": status, "content_type": ct, "body": String::from_utf8_lossy(&bytes) })
                             } else {
@@ -1838,7 +1841,7 @@ async fn cors_middleware(
     headers.insert(axum::http::header::VARY, hv("Origin"));
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_HEADERS,
-        hv("content-type, x-aspen-token"),
+        hv("content-type, x-aspen-token, range"),
     );
     headers.insert(
         axum::http::header::ACCESS_CONTROL_ALLOW_METHODS,
@@ -2867,7 +2870,7 @@ async fn post_update_check(State(s): S, body: Option<Json<UpdateBody>>) -> impl 
             .node
             .inner
             .mesh()
-            .map(|m| m.links.lock().unwrap().keys().cloned().collect())
+            .map(|m| m.up_nodes())
             .unwrap_or_default();
         let local = aspen_node::servicing::check_async(s.node.inner.clone());
         let remote = futures_util::future::join_all(peers.iter().map(|p| {
@@ -2954,8 +2957,7 @@ async fn put_update_policy(State(s): S, Json(b): Json<PolicyBody>) -> impl IntoR
                 },
             );
             if let Some(mesh) = s.node.inner.mesh() {
-                let peers: Vec<String> = mesh.links.lock().unwrap().keys().cloned().collect();
-                for p in peers {
+                for p in mesh.up_nodes() {
                     let r = mesh
                         .api_call(
                             &p,
@@ -6495,10 +6497,40 @@ async fn get_agent_files_recent(
     }
 }
 
+/// The one range a `Range` header asks for, as `[start, end)`. `None`: no
+/// range this route answers (several ranges, another unit), so the whole
+/// file goes. `Err`: the range starts past the end of the file.
+fn one_range(h: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
+    let (a, b) = h.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    if a.is_empty() {
+        let last: u64 = b.parse().ok()?;
+        if last == 0 || size == 0 {
+            return Some(Err(()));
+        }
+        return Some(Ok((size.saturating_sub(last), size)));
+    }
+    let start: u64 = a.parse().ok()?;
+    let end = if b.is_empty() {
+        size
+    } else {
+        let last: u64 = b.parse().ok()?;
+        if last < start {
+            return None;
+        }
+        last.saturating_add(1).min(size)
+    };
+    if start >= size {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end)))
+}
+
 async fn get_agent_file(
     State(s): S,
     AgentName(name): AgentName,
     axum::extract::Query(q): axum::extract::Query<FileQuery>,
+    req_headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
     use axum::http::header;
     let want_stat = q.stat.as_deref() == Some("1");
@@ -6546,12 +6578,30 @@ async fn get_agent_file(
         return err(StatusCode::BAD_REQUEST, "that path is a directory").into_response();
     }
     let size = st.get("size").and_then(|n| n.as_u64()).unwrap_or(0);
-    if size > aspen_node::artifacts::VIEW_CAP && q.download.as_deref() != Some("1") {
+    let range = match req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| one_range(h, size))
+    {
+        Some(Err(())) => {
+            return (
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response()
+        }
+        Some(Ok(r)) => Some(r),
+        None => None,
+    };
+    if size > aspen_node::artifacts::VIEW_CAP
+        && range.is_none()
+        && q.download.as_deref() != Some("1")
+    {
         return err(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
-                "{} bytes: larger than the viewer serves; add download=1",
-                size
+                "This file is {} MB, too large to show here. To open it, download it.",
+                size.div_ceil(1024 * 1024)
             ),
         )
         .into_response();
@@ -6567,53 +6617,86 @@ async fn get_agent_file(
         .unwrap_or("file")
         .to_owned();
 
-    // Body: streamed from disk when local; in chunks over the mesh when
-    // remote, growing with what arrives (the peer's stated size used to
-    // size the allocation up front).
+    // Body: streamed from disk when local; piece by piece over the mesh
+    // when remote, passed on as each arrives, so a big download starts at
+    // once and never sits whole in memory. The first piece is read before
+    // the answer starts: a refusal is then an error, not a cut-off file.
+    let (start, end) = range.unwrap_or((0, size));
     let body: axum::body::Body = match &remote {
         Some((bare, node)) => {
-            let mesh = s.node.inner.mesh().unwrap();
-            let mut out = Vec::new();
-            let mut offset = 0u64;
-            while offset < size {
-                let chunk = match mesh
-                    .api_call(
-                        node,
-                        "file_read",
-                        bare,
-                        json!({ "path": q.path, "offset": offset, "len": aspen_node::artifacts::READ_CHUNK }),
-                        REMOTE_TIMEOUT,
-                    )
-                    .await
-                {
-                    Ok(v) => v,
-                    Err(e) => return err(StatusCode::BAD_GATEWAY, format!("via node '{node}': {e}")).into_response(),
-                };
-                let data = chunk.get("data").and_then(|d| d.as_str()).unwrap_or("");
-                let bytes = match aspen_wire::b64::decode(data) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        return err(StatusCode::BAD_GATEWAY, format!("bad chunk: {e}"))
-                            .into_response()
+            let Some(mesh) = s.node.inner.mesh() else {
+                return err(StatusCode::NOT_FOUND, "this node is not in a mesh").into_response();
+            };
+            let (node, bare, path) = (node.clone(), bare.clone(), q.path.clone());
+            let read = move |offset: u64| {
+                let (mesh, node, bare, path) =
+                    (mesh.clone(), node.clone(), bare.clone(), path.clone());
+                async move {
+                    let len = (end - offset).min(aspen_node::artifacts::READ_CHUNK);
+                    let v = mesh
+                        .api_call(
+                            &node,
+                            "file_read",
+                            &bare,
+                            json!({ "path": path, "offset": offset, "len": len }),
+                            REMOTE_TIMEOUT,
+                        )
+                        .await
+                        .map_err(|e| format!("via node '{node}': {e}"))?;
+                    let data = v.get("data").and_then(|d| d.as_str()).unwrap_or("");
+                    let mut bytes =
+                        aspen_wire::b64::decode(data).map_err(|e| format!("bad chunk: {e}"))?;
+                    bytes.truncate(len as usize);
+                    if (bytes.len() as u64) < len {
+                        return Err("the file got shorter while it was read".to_owned());
                     }
-                };
-                if bytes.is_empty() {
-                    break;
+                    Ok(bytes)
                 }
-                offset += bytes.len() as u64;
-                out.extend_from_slice(&bytes);
+            };
+            if start >= end {
+                axum::body::Body::empty()
+            } else {
+                let first = match read(start).await {
+                    Ok(b) => b,
+                    Err(e) => return err(StatusCode::BAD_GATEWAY, e).into_response(),
+                };
+                // Four at a time: over a distance, one by one is mostly
+                // waiting. `buffered` keeps them in order.
+                use futures_util::StreamExt;
+                let step = aspen_node::artifacts::READ_CHUNK as usize;
+                let rest =
+                    futures_util::stream::iter((start + first.len() as u64..end).step_by(step))
+                        .map(move |at| {
+                            let piece = read(at);
+                            async move {
+                                piece
+                                    .await
+                                    .map(axum::body::Bytes::from)
+                                    .map_err(std::io::Error::other)
+                            }
+                        })
+                        .buffered(4);
+                let head =
+                    futures_util::stream::once(async move { Ok(axum::body::Bytes::from(first)) });
+                axum::body::Body::from_stream(head.chain(rest))
             }
-            axum::body::Body::from(out)
         }
         None => {
+            use tokio::io::{AsyncReadExt, AsyncSeekExt};
             let path = match s.node.agent_file(&name, &q.path) {
                 Ok(p) => p,
                 Err(e) => return err(StatusCode::FORBIDDEN, format!("{e:#}")).into_response(),
             };
-            match tokio::fs::File::open(&path).await {
-                Ok(f) => axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(f)),
+            let mut f = match tokio::fs::File::open(&path).await {
+                Ok(f) => f,
                 Err(e) => return err(StatusCode::NOT_FOUND, format!("{e}")).into_response(),
+            };
+            if start > 0 {
+                if let Err(e) = f.seek(std::io::SeekFrom::Start(start)).await {
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+                }
             }
+            axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(f.take(end - start)))
         }
     };
     // A file an agent wrote is not the console: opened as a page (raw ↗),
@@ -6630,10 +6713,22 @@ async fn get_agent_file(
             || m.starts_with("application/xml")
     };
     let mut resp = axum::response::Response::builder()
-        .status(StatusCode::OK)
+        .status(if range.is_some() {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
         .header(header::CONTENT_TYPE, media)
+        .header(header::CONTENT_LENGTH, end - start)
+        .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "private, max-age=30")
         .header("x-content-type-options", "nosniff");
+    if range.is_some() {
+        resp = resp.header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{size}", end - 1),
+        );
+    }
     if active {
         resp = resp.header("content-security-policy", "sandbox");
     }
@@ -8677,7 +8772,7 @@ async fn post_needs_read(State(s): S, body: Option<Json<NeedsReadBody>>) -> impl
         let peers: Vec<String> = match &b.node {
             Some(n) if !local => vec![n.clone()],
             Some(_) => vec![],
-            None => mesh.links.lock().unwrap().keys().cloned().collect(),
+            None => mesh.up_nodes(),
         };
         // All of a person's mail on a node older than T7 would be its
         // owner's: only a card's own ids go to a node the viewer doesn't own.
@@ -11209,5 +11304,27 @@ mod peer_refusal_tests {
         assert_eq!(st, StatusCode::BAD_GATEWAY);
         let (st, _) = err(StatusCode::NOT_FOUND, "forbidden: x");
         assert_eq!(st, StatusCode::NOT_FOUND);
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::one_range;
+
+    #[test]
+    fn one_range_is_read_as_a_browser_and_the_console_send_it() {
+        assert_eq!(one_range("bytes=0-1", 10), Some(Ok((0, 2))));
+        assert_eq!(one_range("bytes=4-", 10), Some(Ok((4, 10))));
+        assert_eq!(one_range("bytes=-3", 10), Some(Ok((7, 10))));
+        assert_eq!(one_range("bytes=-30", 10), Some(Ok((0, 10))));
+        assert_eq!(one_range("bytes=8-99", 10), Some(Ok((8, 10))));
+        // Past the end, and any range of an empty file.
+        assert_eq!(one_range("bytes=10-", 10), Some(Err(())));
+        assert_eq!(one_range("bytes=0-", 0), Some(Err(())));
+        assert_eq!(one_range("bytes=-0", 10), Some(Err(())));
+        // Not one this route answers: the whole file goes.
+        assert_eq!(one_range("bytes=0-1,4-5", 10), None);
+        assert_eq!(one_range("bytes=5-2", 10), None);
+        assert_eq!(one_range("lines=0-1", 10), None);
     }
 }

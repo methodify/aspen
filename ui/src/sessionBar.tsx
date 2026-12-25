@@ -106,11 +106,12 @@ export function MenuGroup({ label, children }: { label: string; children: ReactN
 }
 
 /** A plain action row. */
-export function MenuRow({ label, hint, onClick, disabled, badge, live }: { label: string; hint?: string; onClick: () => void; disabled?: boolean; badge?: string | number | null; live?: boolean }) {
+export function MenuRow({ label, hint, onClick, disabled, badge, live, mark }: { /** Why this row needs you, in words, beside a dot. */ mark?: string; label: string; hint?: string; onClick: () => void; disabled?: boolean; badge?: string | number | null; live?: boolean }) {
   return (
     <button type="button" role="menuitem" className={`menu-row${live ? " live" : ""}`} onClick={onClick} disabled={disabled} title={hint}>
       <span className="menu-row-label">{label}</span>
       {badge !== undefined && badge !== null && badge !== "" && badge !== 0 && <span className="menu-badge mono">{badge}</span>}
+      {mark && <span className="menu-mark">{mark}</span>}
     </button>
   );
 }

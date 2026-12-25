@@ -11,6 +11,7 @@ import { api, type FileEntry, type FileListing, type RecentFile } from "../api";
 import { useAppData } from "../App";
 import { ErrorBar, relTime } from "../components";
 import { canShareFiles, copyFile, onFileDragStart, qualifiedAgent, shareFile, TapAgain, type AspenFileRef } from "../fileActions";
+import { DownloadButton } from "../fileDownload";
 import { viewHref } from "../pathLinks";
 import { GoToFile } from "../goToFile";
 import { PathPicker } from "../pathPicker";
@@ -192,9 +193,7 @@ export default function Files() {
 
   const actions = (r: AspenFileRef, size: number | null) => (
     <span className="fl-actions">
-      <a className="btn ghost sm" href={api.filesViaTunnel() ? undefined : api.fileUrl(name, r.path, { download: true })} onClick={api.filesViaTunnel() ? (e) => { e.preventDefault(); void downloadViaBlob(name, r); } : undefined} title="download">
-        download
-      </a>
+      <DownloadButton agent={name} path={r.path} name={r.name} onError={setNote} />
       <button className="btn ghost sm" onClick={() => void doCopy(r, size)} title="copy the image, text, or path; paste into an Aspen composer to attach the file">
         copy
       </button>
@@ -385,17 +384,6 @@ export default function Files() {
       )}
     </div>
   );
-}
-
-/** Over the relay there is no URL for the file: fetch it and save it. */
-async function downloadViaBlob(name: string, r: AspenFileRef) {
-  const blob = await api.fileBlob(name, r.path);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = r.name;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 /** A media type from the name, for the clipboard and share (the node's

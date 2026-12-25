@@ -330,7 +330,7 @@ function HarnessDefaults() {
           To set where Claude agents compact their context, enter a number of thousands of tokens, for example 400. Leave it empty to let each machine's Claude settings decide. It applies to agents as they start; to apply it to a running agent, start it again.
         </p>
       )}
-      <div className="mesh-form-row">
+      <div className="mesh-form-row hd-form">
         <select value={scope} onChange={(e) => setScope(e.target.value)} aria-label="scope" title="All nodes, or one node's override">
           <option value="mesh">all nodes</option>
           {(view?.nodes ?? []).map((n) => (
@@ -371,6 +371,7 @@ function HarnessDefaults() {
             <span>k</span>
           </label>
         )}
+        <span className="mesh-form-actions hd-acts">
         <button type="submit" className="btn sm" disabled={busy || !view}>
           {busy ? "saving…" : saved ? "saved" : "save"}
         </button>
@@ -379,9 +380,10 @@ function HarnessDefaults() {
             clear
           </button>
         )}
+        </span>
       </div>
       {view && (
-        <table className="mesh-table">
+        <table className="mesh-table hd-table">
           <thead>
             <tr>
               <th>node</th>
@@ -396,11 +398,11 @@ function HarnessDefaults() {
               <tr key={`${e.node}/${e.harness}`}>
                 <td className="mono">{e.node}</td>
                 <td className="mono">{e.harness}</td>
-                <td className="mono">{e.args || <span className="dim">—</span>}</td>
-                <td className="mono">
+                <td className={e.args ? "mono" : "mono hd-none"} data-k="starts with">{e.args || <span className="dim">—</span>}</td>
+                <td className={e.harness === "claude" ? "mono" : "mono hd-none"} data-k="compacts at">
                   {e.harness !== "claude" ? <span className="dim">—</span> : e.compact_window ? `${Math.round(e.compact_window / 1000)}k` : <span className="dim">Claude settings</span>}
                 </td>
-                <td className="dim">{e.source === "mesh" ? "all nodes" : e.source ? "this node's override" : ""}</td>
+                <td className={e.source ? "dim" : "dim hd-none"} data-k="from">{e.source === "mesh" ? "all nodes" : e.source ? `the override for ${e.node}` : ""}</td>
               </tr>
             ))}
           </tbody>

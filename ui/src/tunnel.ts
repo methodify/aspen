@@ -1399,7 +1399,8 @@ export class Tunnel {
         } else {
           const ct = r.headers.get("content-type") ?? undefined;
           const texty = !ct || ct.startsWith("application/json") || ct.startsWith("text/");
-          if (texty) return { status: r.status, content_type: ct, body: await r.text(), direct: true };
+          // A piece of a file (206) can cut a character in two: keep its bytes.
+          if (texty && r.status !== 206) return { status: r.status, content_type: ct, body: await r.text(), direct: true };
           const buf = new Uint8Array(await r.arrayBuffer());
           return { status: r.status, content_type: ct, body_b64: b64e(buf), direct: true };
         }

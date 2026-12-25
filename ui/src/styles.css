@@ -704,6 +704,34 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .mesh-step-n.done { color: var(--live); border-color: var(--live); }
 .mesh-step-body { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
 .mesh-step-title { font-size: 0.85rem; color: var(--text-hi); }
+/* Mesh, Setup: the nodes and their versions. The columns line up down the
+   panel; on a phone each node is a block with the same places in it. */
+.svc-head { display: flex; align-items: baseline; gap: 12px; }
+.svc-summary { flex: 1; min-width: 0; font: 400 0.85rem/1.5 var(--font-body); color: var(--text-hi); }
+.svc-note { display: block; }
+.svc-acts, .svc-verbs { display: flex; align-items: center; gap: 8px; }
+.svc-release { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.svc-release .svc-notes { align-self: stretch; }
+.svc-nodes { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; column-gap: 20px; }
+.svc-node { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: 40px; padding: 4px 0; border-top: 1px solid var(--line); font: 400 0.82rem/1.4 var(--font-body); }
+.svc-name { display: flex; align-items: center; gap: 10px; color: var(--text-hi); }
+.svc-version { color: var(--text-mid); }
+.svc-state { min-width: 0; overflow-wrap: anywhere; }
+.svc-failed { display: block; color: var(--sig-gate); }
+.svc-facts { color: var(--text-dim); }
+.svc-verbs { justify-content: flex-end; }
+.svc-more { height: var(--ctl-h-sm); }
+@media (max-width: 720px) {
+  .svc-head { flex-wrap: wrap; }
+  .svc-acts { flex-basis: 100%; }
+  .svc-nodes { display: block; }
+  .svc-node { grid-template: "name version verbs" auto "state state verbs" auto "facts facts facts" auto / minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 2px; padding: 10px 0; }
+  .svc-name { grid-area: name; overflow-wrap: anywhere; }
+  .svc-version { grid-area: version; }
+  .svc-state { grid-area: state; padding-left: 20px; }
+  .svc-facts { grid-area: facts; padding-left: 20px; }
+  .svc-verbs { grid-area: verbs; align-self: start; min-width: 108px; }
+}
 .svc-notes { margin: 0; padding: 8px 10px; background: var(--bg-well); border: 1px solid var(--line); font: 400 0.8rem/1.45 var(--font-mono); white-space: pre-wrap; max-height: 260px; overflow: auto; color: var(--text-mid); }
 .svc-log { margin: 0; padding: 8px 10px; background: var(--bg-well); border: 1px solid var(--line); font: 400 0.74rem/1.4 var(--font-mono); white-space: pre-wrap; word-break: break-all; max-height: 60vh; overflow: auto; color: var(--text-mid); }
 
@@ -897,7 +925,8 @@ button.link:hover { text-decoration-style: solid; }
 .ri:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ri-label { display: none; }
 .ri .pill, .ri .bell-count { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill); background: var(--sig-gate); color: light-dark(#ffffff, #080c10); font: 600 10px/16px var(--font-mono); text-align: center; }
-.ri .rail-wait-pip { position: absolute; top: 6px; right: 6px; }
+/* something to do when you like, not a thing that waits on you */
+.ri-note { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--sig-normal); }
 .ri.bell.has-unseen { color: var(--text-hi); }
 .ri-more { display: none; }
 

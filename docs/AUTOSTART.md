@@ -90,9 +90,9 @@ without it `enable` refuses and says so.
   the work runs as a detached CLI (`aspen autostart enable`), since
   enabling restarts the daemon that would otherwise be running it, and
   the answer is `{started: true}`; poll the status.
-- Mesh list view: an `autostart on|off` chip with a toggle on this node's
-  row and on every linked peer's, with the restart consequence in its
-  title before the click.
+- Mesh, Setup, Nodes: each linked node's row says whether it starts at
+  sign-in, and its ⋯ menu has the switch, which says when it restarts the
+  node.
 
 ## 6. Verified (rig, 2026-09-09)
 

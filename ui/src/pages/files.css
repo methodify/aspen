@@ -48,3 +48,10 @@ button.fl-name { background: none; border: none; padding: 0; cursor: pointer; }
 .gtf-name { white-space: nowrap; }
 .gtf-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .gtf-empty { padding: 8px 10px; }
+
+/* an open file on a phone: its path on a line of its own, then its buttons */
+@media (max-width: 720px) {
+  .pfiles-open > .project-compose-row > .pfiles-open-path { flex: 1 0 100%; overflow-wrap: anywhere; }
+  .pfiles-open > .project-compose-row > span:empty { display: none; }
+  .pfiles-open { margin-bottom: 12px; }
+}

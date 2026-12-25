@@ -16,5 +16,5 @@ export function saveBlob(blob: Blob, name: string) {
   a.href = url;
   a.download = name;
   a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

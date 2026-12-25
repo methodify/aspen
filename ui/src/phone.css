@@ -30,6 +30,7 @@
   .irail .ri-label { display: block; font: 500 11px/1 var(--font-body); }
   .irail .ri.on .ri-label { color: var(--text-hi); }
   .irail .ri .pill { top: 5px; right: calc(50% - 20px); }
+  .irail .ri-note { top: 8px; right: calc(50% - 16px); }
   .irail .ri-more { display: flex; }
 
   /* session */

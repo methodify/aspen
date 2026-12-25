@@ -2746,19 +2746,60 @@ export type OthersGet = "copy" | "fresh" | "merge";
 
 /** Bytes at an API path, as a Blob with its media type: through the
  *  tunnel when attached, else straight from the node. */
-async function blobAt(p: string): Promise<Blob> {
-  if (tunnel.enabled) {
-    const r = await tunnel.http("GET", p);
-    if (r.status < 200 || r.status >= 300) return finish<Blob>(r.status, "", r.body ?? "");
-    const type = r.content_type ?? "application/octet-stream";
-    if (r.body_b64) {
-      const bin = atob(r.body_b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return new Blob([bytes], { type });
-    }
-    return new Blob([r.body ?? ""], { type });
+/** A tunnel answer's body, as the bytes it stands for. */
+function tunnelBlob(r: { status: number; content_type?: string; body?: string; body_b64?: string }): Blob {
+  if (r.status < 200 || r.status >= 300) return finish<Blob>(r.status, "", r.body ?? "");
+  const type = r.content_type ?? "application/octet-stream";
+  if (r.body_b64) {
+    const bin = atob(r.body_b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type });
   }
+  return new Blob([r.body ?? ""], { type });
+}
+
+/** A file through the tunnel, in pieces: one answer has 20 seconds and a
+ *  size limit, which a big file on a phone's connection goes past.
+ *  `onProgress` answers false to stop. A node from before v0.83 doesn't
+ *  know pieces and sends the whole file at the first ask. */
+export async function inPieces(
+  piece: (from: number, to: number) => Promise<{ status: number; blob: Blob }>,
+  size: number,
+  onProgress?: (got: number, size: number) => boolean | void,
+): Promise<Blob> {
+  const first = await piece(0, Math.min(PIECE, size));
+  if (first.status !== 206) return first.blob;
+  const parts: Blob[] = [first.blob];
+  const starts: number[] = [];
+  for (let at = PIECE; at < size; at += PIECE) starts.push(at);
+  let got = first.blob.size;
+  let next = 0;
+  let stopped = onProgress?.(got, size) === false;
+  const lane = async () => {
+    while (!stopped && next < starts.length) {
+      const i = next++;
+      const from = starts[i];
+      const to = Math.min(from + PIECE, size);
+      try {
+        const r = await piece(from, to);
+        if (r.status !== 206 || r.blob.size !== to - from) throw new Error("The file changed while it downloaded. Download it again.");
+        parts[i + 1] = r.blob;
+      } catch (e) {
+        stopped = true;
+        throw e;
+      }
+      got += to - from;
+      if (onProgress?.(got, size) === false) stopped = true;
+    }
+  };
+  await Promise.all([lane(), lane(), lane()]);
+  if (stopped) throw new Error("stopped");
+  return new Blob(parts, { type: first.blob.type });
+}
+
+async function blobAt(p: string): Promise<Blob> {
+  if (tunnel.enabled) return tunnelBlob(await tunnel.http("GET", p));
   const token = nodeToken();
   const headers = new Headers();
   if (token) headers.set("X-Aspen-Token", token);
@@ -3089,6 +3130,27 @@ export const api = {
    *  the tunnel when attached (a plain fetch would leave for whatever
    *  origin served this page), else straight from the node. */
   fileBlob: (name: string, path: string): Promise<Blob> => blobAt(`/api/agents/${enc(name)}/file?path=${enc(path)}`),
+  /** The file's bytes whatever its size, for a download or a big preview:
+   *  through the tunnel it comes in pieces (`inPieces`). */
+  fileWhole: async (name: string, path: string, onProgress?: (got: number, size: number) => boolean | void): Promise<Blob> => {
+    const url = `/api/agents/${enc(name)}/file?path=${enc(path)}&download=1`;
+    if (!tunnel.enabled) return blobAt(url);
+    const st = await api.fileStat(name, path);
+    if (!st.exists) throw new Error("The file isn't there any more.");
+    const size = st.size ?? 0;
+    if (size === 0) return new Blob([], { type: st.media_type });
+    const blob = await inPieces(
+      async (from, to) => {
+        const r = await tunnel.http("GET", url, undefined, { range: `bytes=${from}-${to - 1}` });
+        return { status: r.status, blob: tunnelBlob(r) };
+      },
+      size,
+      onProgress,
+    );
+    const after = await api.fileStat(name, path);
+    if (after.size !== st.size || after.mtime !== st.mtime) throw new Error("The file changed while it downloaded. Download it again.");
+    return blob;
+  },
   /** The file's text (viewer). */
   fileText: async (name: string, path: string): Promise<string> => {
     const b = await api.fileBlob(name, path);

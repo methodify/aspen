@@ -98,6 +98,20 @@
   .mesh-map-bar { padding: 0 var(--sp-3) var(--sp-2); }
   .mesh-grow { min-width: 0; }
   .mesh-table { font-size: 12px; }
+  /* runtime defaults: one field to a line, then the buttons; each row of
+     the table is a block with its headings beside the values */
+  .hd-form { display: grid; grid-template-columns: 1fr 1fr; }
+  .hd-form .mesh-grow { grid-column: 1 / -1; }
+  .hd-form select, .hd-form input { min-width: 0; }
+  .hd-form .hd-acts { grid-column: 2; }
+  .hd-table thead { display: none; }
+  .hd-table, .hd-table tbody { display: block; }
+  .hd-table tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .hd-table tr:last-child { border-bottom: 0; }
+  .hd-table td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .hd-table td[data-k] { grid-column: 1 / -1; }
+  .hd-table td.hd-none { display: none; }
+  .hd-table td[data-k]::before { content: attr(data-k) " "; font-family: var(--font-body); color: var(--text-dim); }
 }
 
 /* ── Machines ────────────────────────────────────────────────────────── */

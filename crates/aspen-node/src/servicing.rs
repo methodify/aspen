@@ -718,8 +718,7 @@ fn already_announced(inner: &Arc<NodeInner>, version: &str) -> bool {
 fn hint_peers(inner: &Arc<NodeInner>, r: &ReleaseInfo) {
     let Some(mesh) = inner.mesh() else { return };
     let payload = json!({ "t": "update_hint", "version": r.version, "tag": r.tag });
-    let peers: Vec<String> = mesh.links.lock().unwrap().keys().cloned().collect();
-    for p in peers {
+    for p in mesh.up_nodes() {
         let _ = mesh.send_to(&p, &payload);
     }
 }
@@ -1310,21 +1309,9 @@ pub fn start_rollout(inner: &Arc<NodeInner>, when: &str) -> Result<Rollout> {
         .unwrap_or_else(|| "this node".into());
     let mut order: Vec<String> = mesh
         .as_ref()
-        .map(|m| {
-            // Nodes only: an attached console is a link too, and the
-            // rollout stalled waiting for it to update (the 2026-10
-            // quality pass).
-            let mut v: Vec<String> = m
-                .links
-                .lock()
-                .unwrap()
-                .keys()
-                .filter(|k| !k.starts_with("console-"))
-                .cloned()
-                .collect();
-            v.sort();
-            v
-        })
+        // Nodes only: the rollout stalled waiting for a console to update
+        // (the 2026-10 quality pass).
+        .map(|m| m.up_nodes())
         .unwrap_or_default();
     order.push(me.clone());
     let when = if when == "now" { "now" } else { "quiet" }.to_owned();

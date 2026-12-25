@@ -16,6 +16,7 @@ import { canShareFiles, copyFile, prepareFile, qualifiedAgent, shareFile, TapAga
 import "./view.css";
 import { fmtBytes } from "./sessionExtras";
 import { hasModes, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
+import { DownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { PinToProject } from "./projectRepos";
 
 type Mode = "rendered" | "source";
@@ -86,12 +87,19 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   // keeps the real type; an <img> runs no script). Direct, the node sends
   // a sandbox policy for them (the 2026-10 quality pass).
   const [rawBlobUrl, setRawBlobUrl] = useState<string | null>(null);
+  const asText = kind === "markdown" || kind === "text" || kind === "json";
+  const tooBig = (stat?.size ?? 0) > (asText ? TEXT_MAX : VIEW_MAX);
+  // The bytes are fetched only for a file there's a view of: a phone
+  // shouldn't pull 30 MB to say a file is binary.
+  const wanted = viaTunnel && !!stat?.exists && !stat.is_dir && !tooBig && kind !== "binary";
   useEffect(() => {
-    if (!viaTunnel) return;
+    setBlobUrl(null);
+    setRawBlobUrl(null);
+    if (!wanted) return;
     const urls: string[] = [];
     let cancelled = false;
     api
-      .fileBlob(name, path)
+      .fileWhole(name, path, () => !cancelled)
       .then((b) => {
         if (cancelled) return;
         const url = URL.createObjectURL(b);
@@ -105,18 +113,16 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
           setRawBlobUrl(url);
         }
       })
-      .catch(() => {
-        setBlobUrl(null);
-        setRawBlobUrl(null);
+      .catch((e) => {
+        if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
       });
     return () => {
       cancelled = true;
       for (const u of urls) URL.revokeObjectURL(u);
     };
-  }, [name, path, viaTunnel]);
+  }, [name, path, wanted, stat?.mtime]);
   const raw = viaTunnel ? (blobUrl ?? "") : api.fileUrl(name, path);
   const rawLink = viaTunnel ? (rawBlobUrl ?? "") : raw;
-  const downloadUrl = viaTunnel ? (blobUrl ?? "") : api.fileUrl(name, path, { download: true });
 
   useEffect(() => {
     let cancelled = false;
@@ -136,11 +142,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         // A folder has nothing to read here: Files opens it (below).
         if (st.is_dir) return;
         const k = kindOf(st.media_type ?? "", st.name ?? "");
-        if (k === "markdown" || k === "text" || k === "json") {
-          if ((st.size ?? 0) > 4 * 1024 * 1024) {
-            setErr("over 4 MB, too large to show as text. To see it, download it.");
-            return;
-          }
+        if ((k === "markdown" || k === "text" || k === "json") && (st.size ?? 0) <= TEXT_MAX) {
           const t = await api.fileText(name, path);
           if (!cancelled) setText(t);
         }
@@ -173,6 +175,8 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
           This is a folder. <Link to={folderPath(base, stat.path)}>Open it in Files</Link>
         </div>
       );
+    if (tooBig) return <div className="dim">{tooLarge(stat.size ?? 0)}</div>;
+    if (viaTunnel && !blobUrl && (kind === "image" || kind === "pdf")) return <div className="dim">loading from {node ?? "this node"}…</div>;
     switch (kind) {
       case "image":
         return (
@@ -206,8 +210,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
       default:
         return (
           <div className="dim">
-            {stat.media_type ?? "binary"} — no inline view.{" "}
-            <a href={downloadUrl} download={stat.name ?? undefined}>download {stat.name}</a>
+            There's no view for this kind of file ({stat.media_type ?? "binary"}). To open it, download it.
           </div>
         );
     }
@@ -247,12 +250,12 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
         )}
         {stat?.exists && !stat.is_dir && (
           <>
-            <a className="btn sm" href={rawLink} target="_blank" rel="noreferrer" title={viaTunnel ? "opens the copy this console fetched through the relay" : undefined}>
-              raw ↗
-            </a>
-            <a className="btn sm" href={downloadUrl} download={viaTunnel ? (stat.name ?? undefined) : undefined}>
-              download
-            </a>
+            {rawLink && !tooBig && (
+              <a className="btn sm" href={rawLink} target="_blank" rel="noreferrer" title={viaTunnel ? "opens the copy this console fetched through the relay" : undefined}>
+                raw ↗
+              </a>
+            )}
+            <DownloadButton agent={name} path={path} name={stat.name ?? "file"} className="btn sm" onError={setErr} />
             <button className="btn sm" onClick={() => void copyThis()} title="copy the image, text, or path; paste into an Aspen composer to attach the file">
               copy
             </button>

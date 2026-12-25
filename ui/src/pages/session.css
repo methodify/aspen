@@ -100,6 +100,8 @@
 .menu-row.live { color: var(--live); }
 .menu-row-label { flex: 1; }
 .menu-badge { font-size: 0.68rem; color: var(--text-mid); }
+.menu-mark { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--sig-normal); }
+.menu-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
 .menu-field { cursor: default; }
 .menu-field .menu-row-label { flex: 0 0 64px; color: var(--text-mid); }
 .menu-field-ctl { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }

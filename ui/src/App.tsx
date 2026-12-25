@@ -104,7 +104,7 @@ const NAV: { to: string; key: string; label: string; icon: IconName; hint: strin
 /** The phone's More sheet: every rail item that is not on the bottom bar,
  *  the palette, and this console's settings (notifications, install,
  *  version, theme). */
-function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => void; asked: number }) {
   const nav = useNavigate();
   const [theme, toggleTheme] = useTheme();
   const { node } = useAppData();
@@ -125,7 +125,7 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
       </MenuGroup>
       <MenuGroup label="Pages">
         {NAV.filter((n) => !n.phone).map((n) => (
-          <MenuRow key={n.to} label={n.label} hint={n.hint} onClick={() => go(n.to)} />
+          <MenuRow key={n.to} label={n.label} hint={n.hint} mark={n.label === "Library" && asked > 0 ? `${asked} ${asked === 1 ? "question" : "questions"} for you` : undefined} onClick={() => go(n.to)} />
         ))}
         <MenuRow label="Command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
       </MenuGroup>
@@ -134,7 +134,7 @@ function MoreSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
         <MenuRow label="Notifications and push" hint="notices, push to this device, outbound hooks" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:notices")); }} />
         {pwa.canInstall && <MenuRow label="Install as app" hint="its own window, and the needs-you count on the icon" onClick={() => { onClose(); void pwa.install(); }} />}
         {pwa.needRefresh ? (
-          <MenuRow label={`New console ready: reload (this is v${__ASPEN_UI_VERSION__})`} hint="a newer build is available; to use it, reload" onClick={() => pwa.reload()} />
+          <MenuRow label={`Console v${__ASPEN_UI_VERSION__}`} hint="a newer build is available; to use it, reload" mark="reload for the new version" onClick={() => pwa.reload()} />
         ) : (
           <MenuRow label={`Console v${__ASPEN_UI_VERSION__}${node ? ` · node v${node.version}` : ""}`} hint={`build ${__ASPEN_UI_SHA__} · tap to check for a newer console and reload`} onClick={() => { onClose(); pwa.checkAndReload(); }} />
         )}
@@ -246,6 +246,8 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
   const [moreOpen, setMoreOpen] = useState(false);
   const [pwaTick, setPwaTick] = useState({ needRefresh: pwa.needRefresh });
   useEffect(() => pwa.onChange(() => setPwaTick({ needRefresh: pwa.needRefresh })), []);
+  // What More's mark stands for; the same words mark the row in its sheet.
+  const moreWhy = [asked > 0 && `${asked} ${asked === 1 ? "question" : "questions"} for you in Library`, pwaTick.needRefresh && "a new console version is ready"].filter(Boolean).join(", ");
   const item = (n: (typeof NAV)[number]) => (
     <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `ri${isActive ? " on" : ""}${n.phone ? " ri-phone" : ""}`} title={`${n.label} · ${n.key}`} aria-label={n.label}>
       <Icon name={n.icon} size={19} />
@@ -270,12 +272,12 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       {NAV.filter((n) => !n.low).map(item)}
       <span className="irail-gap" />
       {NAV.filter((n) => n.low).map(item)}
-      <button type="button" className="ri ri-more" onClick={() => setMoreOpen(true)} title={pwaTick.needRefresh ? "More: a new console is ready" : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
+      <button type="button" className="ri ri-more" onClick={() => setMoreOpen(true)} title={moreWhy ? `More: ${moreWhy}` : "More"} aria-label={moreWhy ? `More: ${moreWhy}` : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
         <Icon name="more" size={19} />
         <span className="ri-label">More</span>
-        {(pwaTick.needRefresh || asked > 0) && <span className="rail-wait-pip" title={pwaTick.needRefresh ? "a new console is ready; to reload, open More" : "a library has a question for you: open More, then Library"} />}
+        {asked > 0 ? <span className="pill" title={moreWhy}>{asked}</span> : pwaTick.needRefresh ? <span className="ri-note" title={moreWhy} /> : null}
       </button>
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} asked={asked} />
       {!phone && (
         <>
           <span className="irail-rule" />

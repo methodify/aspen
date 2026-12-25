@@ -1235,6 +1235,17 @@ impl MeshState {
         self.links.lock().unwrap().keys().cloned().collect()
     }
 
+    /// Every node with a link up right now, by name. A console attached
+    /// through a relay is a link too, but not a node: nothing to update,
+    /// check, or set there.
+    pub fn up_nodes(&self) -> Vec<String> {
+        // The names first: `is_console` must not run under the links lock.
+        let mut up = self.up_peers();
+        up.retain(|p| !self.is_console(p));
+        up.sort();
+        up
+    }
+
     /// Every peer with a link up right now that answers `group` (see
     /// `serves`): the peers a fan-out for that group asks.
     pub fn up_serving(&self, group: &str) -> Vec<String> {

@@ -21,7 +21,8 @@ import { usePoll } from "./hooks";
 import { checkSummary, currentSummary, newerSummary } from "./updateSummary";
 import { useAppData } from "./App";
 import { ErrorBar, relTime } from "./components";
-import { AutostartChip } from "./meshPanel";
+import { useAutostart } from "./meshPanel";
+import { MenuGroup, MenuRow, SessionMenu } from "./sessionBar";
 import { Modal } from "./channels";
 
 export interface NodeRow {
@@ -169,27 +170,35 @@ function busyOn(agents: Agent[], row: NodeRow): Agent[] {
   );
 }
 
-function StateChip({ row }: { row: NodeRow }) {
-  if (!row.state || row.state === "ready") return null;
-  const color = row.detail?.startsWith("overdue") ? "var(--sig-gate)" : "var(--sig-normal)";
+/** The one thing to know about a node's version now, in one place on every
+ *  row: what it's doing, else what went wrong, else what's available. */
+function NodeState({ row, newest }: { row: NodeRow; newest: string | null }) {
+  if (!row.self && !row.link_up) return <span className="dim">not linked</span>;
+  if (row.state && row.state !== "ready") {
+    const overdue = row.detail?.startsWith("overdue");
+    return (
+      <span style={{ color: overdue ? "var(--sig-gate)" : "var(--sig-normal)" }}>
+        {row.state}
+        {row.detail ? ` · ${row.detail}` : ""}
+      </span>
+    );
+  }
+  const o = row.last_outcome;
+  const failed = o?.finished_at && (!o.ok || o.rolled_back) && Date.now() / 1000 - o.finished_at < 7 * 86400 && row.version !== o.to;
   return (
-    <span className="chip mono" style={{ color }} title={row.detail ?? undefined}>
-      {row.state}
-      {row.detail ? ` · ${row.detail.length > 70 ? `${row.detail.slice(0, 70)}…` : row.detail}` : ""}
-    </span>
-  );
-}
-
-function OutcomeChip({ o }: { o: Partial<UpdateOutcome> | null }) {
-  if (!o || !o.finished_at) return null;
-  if (Date.now() / 1000 - o.finished_at > 7 * 86400) return null;
-  const label = o.rolled_back ? "rolled back" : o.ok ? "updated" : "update failed";
-  const color = o.ok && !o.rolled_back ? "var(--live)" : "var(--sig-gate)";
-  return (
-    <span className="mono-meta" style={{ color }} title={o.error ?? undefined}>
-      {label} {o.from} → {o.to} · {relTime(o.finished_at)} ago
-      {o.error ? ` — ${o.error.length > 80 ? `${o.error.slice(0, 80)}…` : o.error}` : ""}
-    </span>
+    <>
+      {row.available ? (
+        <span style={{ color: "var(--sig-normal)" }}>v{row.available} available</span>
+      ) : row.version && row.version === newest ? (
+        <span className="dim">up to date</span>
+      ) : null}
+      {failed && (
+        <span className="svc-failed">
+          {o.rolled_back ? "rolled back" : "update failed"} {o.from} → {o.to} · {relTime(o.finished_at!)} ago
+          {o.error ? `: ${o.error}` : ""}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -265,11 +274,13 @@ function PolicyEditor({
   nodeName,
   meshed,
   onSaved,
+  onClose,
 }: {
   initial: UpdatePolicy;
   nodeName: string;
   meshed: boolean;
   onSaved: () => void;
+  onClose: () => void;
 }) {
   const [mode, setMode] = useState<"notify" | "auto">(initial.mode === "auto" ? "auto" : "notify");
   const [window_, setWindow] = useState(initial.window ?? "");
@@ -308,6 +319,8 @@ function PolicyEditor({
     <div className="mesh-inspect">
       <div className="mesh-row">
         <span className="label">Update policy · {nodeName}</span>
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn ghost sm" onClick={onClose}>close</button>
       </div>
       <div className="mesh-row">
         <span className="mono-meta" style={{ minWidth: 60 }}>mode</span>
@@ -359,85 +372,107 @@ function PolicyEditor({
   );
 }
 
+/** One node, in the panel's columns: name, version, state, how it runs,
+ *  and its actions. The action for now is a button; the rest are in ⋯, so
+ *  every row has the same shape. */
 function NodeRowView({
   row,
+  newest,
   agents,
   onAct,
-  showPolicy,
-  onTogglePolicy,
+  menuAt,
+  onMenu,
+  onPolicy,
 }: {
   row: NodeRow;
+  newest: string | null;
   agents: Agent[];
   onAct: (label: string, f: () => Promise<unknown>) => Promise<void>;
-  showPolicy: boolean;
-  onTogglePolicy: () => void;
+  menuAt: { top: number; left: number; right: number } | null;
+  onMenu: (at: { top: number; left: number; right: number } | null) => void;
+  onPolicy: () => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [logs, setLogs] = useState(false);
-  const { node: me } = useAppData();
-  const selfVersion = me?.version;
-  const skew = row.version && selfVersion && row.version !== selfVersion;
   const target = row.self ? undefined : row.node;
   const canAct = row.self || row.link_up;
+  const auto = useAutostart(row.node, row.self, canAct);
   const draining = row.state === "draining";
   const updating = row.state === "updating";
+  const inv = row.inventory;
+  const done = row.last_outcome?.ok && !row.last_outcome.rolled_back && row.last_outcome.finished_at ? row.last_outcome : null;
+  const facts = [
+    inv ? `${inv.os}, up ${fmtUptime(inv.started_at)}` : null,
+    row.policy === "auto" ? "updates itself" : null,
+    auto.note ?? (auto.info ? (!auto.info.supported ? "can't start at sign-in" : auto.info.enabled ? "starts at sign-in" : "doesn't start at sign-in") : null),
+  ].filter(Boolean);
+  const pick = (f: () => void) => () => {
+    onMenu(null);
+    f();
+  };
   return (
-    <>
-      <div className="mesh-peer">
+    <div className="svc-node">
+      <span className="svc-name mono">
         <span className={`dot ${row.link_up ? "dot-idle" : "dot-down"}`} aria-hidden />
-        <span className="mono" style={{ color: "var(--text-hi)", minWidth: 120 }}>
-          {row.node}
-          {row.self ? <span className="mono-meta"> · this node</span> : null}
-        </span>
-        <span className="mono-meta" style={{ color: skew ? "var(--sig-normal)" : undefined }}>
-          {row.version ? `v${row.version}` : "v?"}
-          {skew ? " (skew)" : ""}
-        </span>
-        {row.available && (
-          <span className="chip mono" style={{ color: "var(--sig-normal)" }} title="a newer release is published">
-            v{row.available} available
-          </span>
-        )}
-        {row.inventory && (
-          <span className="mono-meta" title={`${row.inventory.os}/${row.inventory.arch} · pid ${row.inventory.pid}`}>
-            up {fmtUptime(row.inventory.started_at)} · {row.inventory.os}
-          </span>
-        )}
-        {row.policy && <span className="mono-meta" title="update policy">policy {row.policy}</span>}
-        {(row.self || row.link_up) && <AutostartChip node={row.node} self={row.self} />}
-        <StateChip row={row} />
-        <OutcomeChip o={row.last_outcome} />
-        <span style={{ flex: 1 }} />
+        {row.node}
+      </span>
+      <span className="svc-version mono" title={done ? `updated from v${done.from} ${relTime(done.finished_at!)} ago` : undefined}>
+        {row.version ? `v${row.version}` : "—"}
+      </span>
+      <span className="svc-state">
+        <NodeState row={row} newest={newest} />
+      </span>
+      <span className="svc-facts" title={inv ? `${inv.os}/${inv.arch} · pid ${inv.pid}` : undefined}>
+        {facts.join(" · ")}
+      </span>
+      <span className="svc-verbs">
         {canAct && !draining && !updating && row.available && (
-          <>
-            <button className="btn sm" onClick={() => void onAct("update", () => api.requestUpdate("quiet", target))} title="refuse new agents, wait until every agent is idle, then update and start the agents again">
-              update
-            </button>
-            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="update without waiting; interrupts agents in the middle of a turn">
-              update now
-            </button>
-          </>
-        )}
-        {canAct && draining && (
-          <>
-            <button className="btn ghost sm" onClick={() => setConfirm(true)} title="stop waiting and update; interrupts agents in the middle of a turn">
-              now
-            </button>
-            {!row.by_org && <button className="btn ghost sm" onClick={() => void onAct("cancel", () => api.cancelUpdate(target))}>cancel</button>}
-          </>
-        )}
-        {canAct && !updating && (
-          <button className="btn ghost sm" onClick={() => void onAct("check", () => api.checkUpdate(target))} title="ask this node to check the release channel now">
-            check
+          <button className="btn sm" onClick={() => void onAct("update", () => api.requestUpdate("quiet", target))} title="refuse new agents, wait until every agent is idle, then update and start the agents again">
+            update
           </button>
         )}
-        {canAct && <button className="btn ghost sm" onClick={() => setLogs(true)}>logs</button>}
-        {row.self && (
-          <button className="btn ghost sm" onClick={onTogglePolicy} aria-expanded={showPolicy}>
-            policy {showPolicy ? "▴" : "▾"}
+        {canAct && draining && !row.by_org && (
+          <button className="btn sm" onClick={() => void onAct("cancel", () => api.cancelUpdate(target))}>
+            cancel
           </button>
         )}
-      </div>
+        {canAct && (
+          <button
+            type="button"
+            className="btn ghost sm bar-menu-btn svc-more"
+            aria-haspopup="menu"
+            aria-expanded={!!menuAt}
+            aria-label={`more for ${row.node}`}
+            onClick={(e) => {
+              if (menuAt) return onMenu(null);
+              const r = e.currentTarget.getBoundingClientRect();
+              onMenu({ top: Math.min(r.bottom + 4, window.innerHeight - 280), left: r.left, right: window.innerWidth - r.right });
+            }}
+          >
+            ⋯
+          </button>
+        )}
+      </span>
+      {menuAt && (
+        <SessionMenu open onClose={() => onMenu(null)} anchor={menuAt}>
+          <MenuGroup label={row.node}>
+            {(draining || (row.available && !updating)) && (
+              <MenuRow label="Update now…" hint="update without waiting; interrupts agents in the middle of a turn" onClick={pick(() => setConfirm(true))} />
+            )}
+            {!updating && <MenuRow label="Check for updates" hint={`ask ${row.node} to check the release channel now`} onClick={pick(() => void onAct("check", () => api.checkUpdate(target)))} />}
+            {row.self && <MenuRow label="Update policy…" hint="notify or auto, and when" onClick={pick(onPolicy)} />}
+            {auto.info?.supported && (
+              <MenuRow
+                label={auto.info.enabled ? "Don't start at sign-in" : auto.supervised ? "Start at sign-in (restarts the node)" : "Start at sign-in"}
+                hint={auto.info.enabled ? "removes the unit; nothing running stops" : "installs a unit for the user, never a system service"}
+                disabled={auto.busy}
+                onClick={pick(() => void auto.toggle())}
+              />
+            )}
+            <MenuRow label="Logs" hint="the end of its aspen.log" onClick={pick(() => setLogs(true))} />
+          </MenuGroup>
+        </SessionMenu>
+      )}
       {confirm && (
         <ConfirmNow
           row={row}
@@ -450,7 +485,7 @@ function NodeRowView({
         />
       )}
       {logs && <LogsDrawer node={row.node} self={row.self} onClose={() => setLogs(false)} />}
-    </>
+    </div>
   );
 }
 
@@ -490,6 +525,7 @@ export function ServicingPanel() {
   const [showNotes, setShowNotes] = useState(false);
   const [checked, setChecked] = useState<{ count: number; failed: [string, string | undefined][] } | null>(null);
   const [checking, setChecking] = useState(false);
+  const [menu, setMenu] = useState<{ node: string; at: { top: number; left: number; right: number } } | null>(null);
   async function act(label: string, f: () => Promise<unknown>) {
     setErr(null);
     try {
@@ -529,48 +565,56 @@ export function ServicingPanel() {
   const checkNote = checked && checkSummary(fs.behind.length, checked.count, checked.failed);
   return (
     <div className="strip mesh-panel" id="nodes">
-      <div className="mesh-head">
+      <div className="svc-head">
         <span className="label">Nodes</span>
-        <span className="mono">{summary}</span>
-        {checkNote && <span className="mono-meta" style={{ color: checked?.failed.length ? "var(--text-mid)" : "var(--live)" }}>{checkNote}</span>}
-        <span style={{ flex: 1 }} />
-        <button className="btn ghost sm" disabled={checking} onClick={() => void checkAll()} title="ask every node to check the release channel now">
-          {checking ? "checking…" : "check for updates"}
-        </button>
-        {self?.available && !self.skipped && (
-          <>
+        <span className="svc-summary">
+          {summary}
+          {checkNote && <span className="svc-note" style={{ color: checked?.failed.length ? "var(--text-mid)" : "var(--live)" }}>{checkNote}</span>}
+        </span>
+        <span className="svc-acts">
+          {self?.available && !self.skipped && meshed && !(fs.rollout && !fs.rollout.finished) && (
+            <button className="btn primary sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title={`update one node at a time, each when its agents are idle, ${fs.mesh?.node ?? "the attached node"} last`}>
+              update fleet
+            </button>
+          )}
+          <button className="btn ghost sm" disabled={checking} onClick={() => void checkAll()} title="ask every node to check the release channel now">
+            {checking ? "checking…" : "check for updates"}
+          </button>
+          {self?.available && !self.skipped && (
             <button className="btn ghost sm" onClick={() => setShowNotes((v) => !v)} aria-expanded={showNotes}>
               notes {showNotes ? "▴" : "▾"}
             </button>
-            {meshed && !(fs.rollout && !fs.rollout.finished) && (
-              <button className="btn primary sm" onClick={() => void act("update fleet", () => api.updateFleet("quiet"))} title="update one node at a time, each when its agents are idle, this node last">
-                update fleet
-              </button>
-            )}
-            <button
-              className="btn ghost sm"
-              onClick={() => void act("skip", () => api.setUpdatePolicy({ ...self.policy, skip: self.available!.version }, meshed ? "*" : undefined))}
-              title="skip this version on every node"
-            >
-              skip v{self.available.version}
-            </button>
-          </>
-        )}
+          )}
+        </span>
       </div>
       <ErrorBar error={err ?? fs.error} />
-      {showNotes && self?.available?.notes && <pre className="svc-notes">{self.available.notes}</pre>}
+      {showNotes && self?.available && (
+        <div className="svc-release">
+          <pre className="svc-notes">{self.available.notes ?? "(no notes)"}</pre>
+          <button
+            className="btn ghost sm"
+            onClick={() => void act("skip", () => api.setUpdatePolicy({ ...self.policy, skip: self.available!.version }, meshed ? "*" : undefined))}
+            title="stop offering this version, on every node"
+          >
+            skip v{self.available.version}
+          </button>
+        </div>
+      )}
       {fs.rollout && <RolloutLine r={fs.rollout} onStop={() => void act("stop rollout", api.stopFleet)} />}
-      <div className="mesh-section" style={{ borderTop: "none", paddingTop: 0 }}>
+      <div className="svc-nodes">
         {fs.rows.map((r) => (
           <NodeRowView
             key={r.node}
             row={r}
+            newest={self?.latest ?? null}
             agents={agents}
             onAct={act}
-            showPolicy={r.self && showPolicy}
-            onTogglePolicy={() => setShowPolicy((v) => !v)}
+            menuAt={menu?.node === r.node ? menu.at : null}
+            onMenu={(at) => setMenu(at && { node: r.node, at })}
+            onPolicy={() => setShowPolicy(true)}
           />
         ))}
+      </div>
         {showPolicy && self && (
           <PolicyEditor
             key={JSON.stringify(self.policy)}
@@ -578,9 +622,9 @@ export function ServicingPanel() {
             nodeName={fs.mesh?.node ?? "this node"}
             meshed={meshed}
             onSaved={() => void fs.refresh()}
+            onClose={() => setShowPolicy(false)}
           />
         )}
-      </div>
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { GoToFile } from "../goToFile";
 import { viewHref } from "../pathLinks";
 import { FilesView } from "./projectViews";
 import { fmtBytes } from "./sessionExtras";
-import { saveBlob } from "../util";
+import { DownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { baseName, joinPath, normPath, relOf, resolveRel } from "../repoPaths";
 import "./files.css";
 
@@ -546,11 +546,16 @@ function FileOpen({
   onOpenPath: (abs: string) => void;
   onClose?: () => void;
 }) {
+  const [size, setSize] = useState<number | null>(null);
+  const [copying, setCopying] = useState(false);
+  // The file's bytes, once a preview has them, so a copy needn't fetch again.
   const [blob, setBlob] = useState<Blob | null>(null);
   const [text, setText] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [kind, setKind] = useState<FileKind | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Why there is no preview, when that is not a failure.
+  const [why, setWhy] = useState<string | null>(null);
   const [mode, setMode] = useState<"rendered" | "source">("rendered");
   const [copy, setCopy] = useState<{ name: string; replaces: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -562,24 +567,33 @@ function FileOpen({
     setKind(null);
     setErr(null);
     setBlob(null);
+    setSize(null);
+    setWhy(null);
     setCopy(null);
     setNote(null);
-    api
-      .fileBlob(via, path)
-      .then(async (b) => {
-        if (stop) return;
-        setBlob(b);
-        const k = kindOf(b.type, path);
-        setKind(k);
-        if (k === "image" || k === "pdf") {
-          url = URL.createObjectURL(b);
-          setBlobUrl(url);
-        } else if (k === "markdown" || k === "json" || k === "text") {
-          if (b.size > 4 * 1024 * 1024) setErr(`Over 4 MB (${fmtBytes(b.size)}), too large to show as text. To see it, download it.`);
-          else setText(await b.text());
-        } else setErr(`A binary file (${fmtBytes(b.size)}). To open it, download it.`);
-      })
-      .catch((e) => !stop && setErr(e instanceof Error ? e.message : String(e)));
+    // What the file is comes first: one there's no view of isn't fetched.
+    (async () => {
+      const st = await api.fileStat(via, path);
+      if (stop) return;
+      if (!st.exists) throw new Error("There's no file here any more.");
+      const n = st.size ?? 0;
+      const k = kindOf(st.media_type ?? "", path);
+      setSize(n);
+      setKind(k);
+      const asText = k === "markdown" || k === "json" || k === "text";
+      if (n > VIEW_MAX || (asText && n > TEXT_MAX)) return setWhy(tooLarge(n));
+      if (k === "binary") return setWhy(`There's no view for this kind of file (${fmtBytes(n)}). To open it, download it.`);
+      const b = await api.fileWhole(via, path, () => !stop);
+      if (stop) return;
+      setBlob(b);
+      if (asText) {
+        const t = await b.text();
+        if (!stop) setText(t);
+      } else {
+        url = URL.createObjectURL(b);
+        setBlobUrl(url);
+      }
+    })().catch((e) => !stop && setErr(e instanceof Error ? e.message : String(e)));
     return () => {
       stop = true;
       if (url) URL.revokeObjectURL(url);
@@ -596,15 +610,18 @@ function FileOpen({
     }
   };
   const doCopy = async () => {
-    if (!copy || !blob) return;
+    if (!copy) return;
     const target = copy.name.trim();
     if (!target) return;
+    setCopying(true);
     try {
-      await api.projectFileUpload(board.id, target, blob);
+      await api.projectFileUpload(board.id, target, blob ?? (await api.fileWhole(via, path)));
       setNote(`Copied to the project's files as ${target}. The copy doesn't follow later changes.`);
       setCopy(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCopying(false);
     }
   };
   const body = (() => {
@@ -654,7 +671,7 @@ function FileOpen({
             {pinned ? "unpin" : "pin"}
           </button>
         )}
-        {!readOnly && blob && (
+        {!readOnly && size !== null && size <= VIEW_MAX && (
           <button type="button" className="btn ghost sm" onClick={() => void startCopy()} title="Save a copy as one of the project's files. The copy doesn't follow later changes.">
             copy to project
           </button>
@@ -662,11 +679,7 @@ function FileOpen({
         <Link className="btn ghost sm" to={viewHref(via, path)}>
           open in viewer
         </Link>
-        {blob && (
-          <button type="button" className="btn ghost sm" onClick={() => saveBlob(blob, baseName(path))}>
-            download
-          </button>
-        )}
+        <DownloadButton agent={via} path={path} name={baseName(path)} onError={setErr} />
         {onClose && (
           <button type="button" className="btn ghost sm" onClick={onClose} aria-label="close the file">
             close
@@ -682,8 +695,8 @@ function FileOpen({
           }}
         >
           <input className="input mono" value={copy.name} onChange={(e) => setCopy({ ...copy, name: e.target.value })} aria-label="name in the project's files" autoFocus />
-          <button type="submit" className="btn primary sm">
-            {copy.replaces && copy.name === baseName(path) ? "replace" : "copy"}
+          <button type="submit" className="btn primary sm" disabled={copying}>
+            {copying ? "copying…" : copy.replaces && copy.name === baseName(path) ? "replace" : "copy"}
           </button>
           <button type="button" className="btn ghost sm" onClick={() => setCopy(null)}>
             cancel
@@ -693,6 +706,7 @@ function FileOpen({
       )}
       {note && <div className="mono-meta">{note}</div>}
       {err && <div className="mono-meta error-text">{err}</div>}
+      {why && <div className="dim">{why}</div>}
       {body && <div className="project-file-body view-body">{body}</div>}
     </div>
   );
