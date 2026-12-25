@@ -37,7 +37,11 @@ const HEAD: u64 = (MARK.len() + SEALED) as u64;
 /// A transcript only grows, so its full pieces stay the same from one backup
 /// to the next, and only its last piece is saved again.
 /// Tests use small ones, to be quick.
-const PIECE: usize = if cfg!(test) { 64 * 1024 } else { 4 * 1024 * 1024 };
+const PIECE: usize = if cfg!(test) {
+    64 * 1024
+} else {
+    4 * 1024 * 1024
+};
 /// A sealed piece: its length before compression, how it's packed, its tag,
 /// and what little a piece that doesn't compress grows by.
 const PIECE_MAX: usize = PIECE + 64 * 1024;
@@ -332,6 +336,15 @@ impl<'a> Writer<'a> {
             Err(e) => return Err(e),
         }
         Ok(())
+    }
+
+    /// Note something the backup doesn't have.
+    pub fn miss(&mut self, name: &str, why: &str) {
+        self.out.missed.push((name.to_owned(), why.to_owned()));
+    }
+
+    pub fn missed(&self) -> &[(String, String)] {
+        &self.out.missed
     }
 
     fn read_file(&mut self, name: &str, path: &Path) -> Result<std::io::Result<Entry>> {

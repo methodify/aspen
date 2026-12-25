@@ -1440,6 +1440,30 @@ impl BusStore {
         Ok(())
     }
 
+    /// Write a copy of the database as of now to a new file, for a backup.
+    /// Phones' sign-ups for notices stay out of it: they're made again.
+    pub fn copy_to(&self, to: &Path) -> Result<()> {
+        // Our own connection stays free while the copy is written.
+        let from = self.conn.lock().unwrap().path().map(str::to_owned);
+        match from.filter(|p| !p.is_empty()) {
+            Some(p) => {
+                let c = Connection::open(p)?;
+                c.busy_timeout(std::time::Duration::from_secs(30))?;
+                c.execute("VACUUM INTO ?1", [to.to_string_lossy()])
+            }
+            None => self
+                .conn
+                .lock()
+                .unwrap()
+                .execute("VACUUM INTO ?1", [to.to_string_lossy()]),
+        }
+        .context("copying the database")?;
+        let copy = Connection::open(to)?;
+        copy.pragma_update(None, "secure_delete", "ON")?;
+        copy.execute("DELETE FROM push_subs", [])?;
+        Ok(())
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
