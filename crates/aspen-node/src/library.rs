@@ -157,6 +157,10 @@ pub struct Source {
     /// What the person said about it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The agents of the project that the person picked for side copies, by
+    /// full address. None: they didn't pick yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ask: Vec<String>,
     pub at: f64,
     pub by: By,
     pub edited: f64,
@@ -382,7 +386,10 @@ impl Row {
                     && (u.removed || (files(&u.files) && hash_of(&u.files) == u.hash))
             }
             Row::Source(s) => {
-                !s.project.is_empty() && s.project != s.library && s.note.len() <= NOTE_MAX
+                !s.project.is_empty()
+                    && s.project != s.library
+                    && s.note.len() <= NOTE_MAX
+                    && asks(&s.ask)
             }
             Row::Note(n) => {
                 NOTES.contains(&n.what.as_str())
@@ -1762,6 +1769,7 @@ pub fn add_source(inner: &Arc<NodeInner>, lib: &str, project: &str, note: &str) 
         project: project.into(),
         name: p.name.clone(),
         note: note.into(),
+        ask: kept.map_or_else(Vec::new, |o| o.ask.clone()),
         at: kept.map_or(now, |o| o.at),
         by: kept.map_or_else(|| me.clone(), |o| o.by.clone()),
         edited: now,
@@ -1770,6 +1778,38 @@ pub fn add_source(inner: &Arc<NodeInner>, lib: &str, project: &str, note: &str) 
         removed: false,
     };
     put(inner, Row::Source(s.clone()))?;
+    Ok(s)
+}
+
+/// Whether a list of agents to ask can be kept: addresses, and not text.
+fn asks(ask: &[String]) -> bool {
+    ask.len() <= LIST_MAX
+        && ask
+            .iter()
+            .all(|a| a.len() <= 200 && a.contains('@') && !a.contains(char::is_whitespace))
+}
+
+/// Keep which agents of a source the librarian may ask side copies of.
+pub fn set_ask(inner: &Arc<NodeInner>, lib: &str, project: &str, ask: &[String]) -> Result<Source> {
+    may(inner, lib, Cap::ProjectAdmin)?;
+    let mut s = source_row(inner, lib, project)?
+        .filter(|s| !s.removed)
+        .ok_or_else(|| anyhow!("no source {project:?} in this library"))?;
+    let mut ask: Vec<String> = ask
+        .iter()
+        .map(|a| a.trim().trim_start_matches('@').to_owned())
+        .collect();
+    ask.sort();
+    ask.dedup();
+    if !asks(&ask) {
+        bail!("the agents to ask are {LIST_MAX} addresses at most, such as main@app@laptop");
+    }
+    if s.ask != ask {
+        s.ask = ask;
+        s.edited = inner.store.hlc_now();
+        s.edited_by = crate::caller::by(inner);
+        put(inner, Row::Source(s.clone()))?;
+    }
     Ok(s)
 }
 

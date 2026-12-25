@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
-import { askable, bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
+import { askable, bodyOf, decisionsOn, firstPick, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -107,6 +107,9 @@ describe("what can be harvested", () => {
     const bench = ["a@app@far", "b@app@far", "c@app@far", "gone@app@far"].map((agent) => ({ agent }));
     expect(askable(b("app", { bench } as unknown as Partial<Board>), agents).map((x) => x.name)).toEqual(["b@app@far", "a@app@far"]);
     expect(askable(undefined, agents)).toEqual([]);
+    expect(firstPick(undefined, agents)).toEqual([]);
+    expect(firstPick(undefined, agents.slice(0, 1))).toEqual(["a@app@far"]);
+    expect(firstPick(["gone@app@far"], agents)).toEqual(["gone@app@far"]);
   });
 });
 

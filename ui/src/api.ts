@@ -1159,6 +1159,8 @@ export interface LibrarySource {
   project: string;
   name: string;
   note?: string;
+  /** The agents you picked for side copies, by full address. */
+  ask?: string[];
   at: number;
   read_at?: number | null;
   repos: { repo: string; node: string; state: "on" | "off" | "others" }[];
@@ -1242,7 +1244,7 @@ export interface ProjectUses {
 /** Which text: a draft by its id, a version of a standard, or a project's copy. */
 export type StandardWhich = { draft: string } | { name: string; version: number } | { name: string; library: string };
 export interface HarvestAsk {
-  projects: { project: string; note?: string }[];
+  projects: { project: string; note?: string; ask?: string[] }[];
   look_for?: string;
   consult?: boolean;
   /** Counts only when the library has no librarian yet. */
@@ -2974,8 +2976,8 @@ export const api = {
     request<unknown>(`/api/boards/${enc(id)}/standards/sources`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ project }) }).then(saidLibraries),
   libraryHarvest: (id: string, ask: HarvestAsk) =>
     post<{ librarian: string; started: boolean }>(`/api/boards/${enc(id)}/standards/harvest`, ask).then(saidLibraries),
-  /** The librarian has the source projects' agents read its drafts. */
-  libraryAsk: (id: string) => post<{ librarian: string }>(`/api/boards/${enc(id)}/standards/ask`, {}),
+  /** The librarian has these agents read its drafts: by project, their addresses. */
+  libraryAsk: (id: string, ask: Record<string, string[]>) => post<{ librarian: string }>(`/api/boards/${enc(id)}/standards/ask`, { ask }).then(saidLibraries),
   standardChanges: (id: string, library: string, name: string) =>
     request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
   /** The project uses a version of a standard from now on. */

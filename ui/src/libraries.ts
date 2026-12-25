@@ -4,7 +4,7 @@ import { useCallback, useEffect } from "react";
 import { api, type Agent, type Board, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type ProjectUse, type StandardDraft, type StandardVersion } from "./api";
 import { panesOf } from "./boardOps";
 import { projectStatus, isLibrary } from "./boardStatus";
-import { findAgent } from "./agentAddr";
+import { addressOf, findAgent } from "./agentAddr";
 import { usePoll } from "./hooks";
 
 export type PatternState = "draft" | "accepted" | "wanted" | "found" | "published" | "withdrawn" | "skipped";
@@ -162,6 +162,13 @@ export function askable(board: Board | undefined, agents: Agent[]): Agent[] {
   }
   const held = (a: Agent) => a.summary?.context_tokens ?? 0;
   return [...found.values()].sort((a, b) => held(b) - held(a) || a.name.localeCompare(b.name));
+}
+
+/** Who is ticked before you choose: the ones you picked last time, or the
+ *  only one there is. With more, it's yours to say who did the work. */
+export function firstPick(kept: string[] | undefined, who: Agent[]): string[] {
+  if (kept?.length) return kept;
+  return who.length === 1 ? [addressOf(who[0])] : [];
 }
 
 /** The projects a library can learn from: those of its mesh that aren't

@@ -4427,8 +4427,12 @@ async fn post_harvest(
     }
 }
 
-async fn post_ask_projects(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
-    match aspen_node::librarian::ask_projects(&s.node, &id).await {
+async fn post_ask_projects(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<aspen_node::librarian::Ask>,
+) -> impl IntoResponse {
+    match aspen_node::librarian::ask_projects(&s.node, &id, b).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }

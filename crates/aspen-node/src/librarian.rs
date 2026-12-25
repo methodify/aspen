@@ -936,6 +936,17 @@ pub struct Harvested {
     pub project: String,
     #[serde(default)]
     pub note: String,
+    /// The agents to ask side copies of. Absent: as the library has it.
+    #[serde(default)]
+    pub ask: Option<Vec<String>>,
+}
+
+/// Agents by address, for a sentence.
+pub fn names(ask: &[String]) -> String {
+    ask.iter()
+        .map(|a| format!("@{a}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A harvest, as the person asks for it.
@@ -964,21 +975,26 @@ fn charter(lib: &Board) -> String {
 }
 
 /// The words that open a harvest in the conversation.
-fn chapter(lib: &Board, projects: &[(String, String)], h: &Harvest) -> String {
+fn chapter(lib: &Board, projects: &[library::Source], h: &Harvest) -> String {
     let mut t = format!(
         "Harvest for the library \u{201c}{}\u{201d}.\n\nProjects:",
         lib.name
     );
-    for (name, note) in projects {
-        t.push_str(&format!("\n- {name}"));
-        if !note.trim().is_empty() {
-            t.push_str(&format!(": {}", note.trim()));
+    for s in projects {
+        t.push_str(&format!("\n- {}", s.name));
+        if !s.note.trim().is_empty() {
+            t.push_str(&format!(": {}", s.note.trim()));
+        }
+        if h.consult && !s.ask.is_empty() {
+            t.push_str(&format!("\n  Ask: {}", names(&s.ask)));
         }
     }
     if !h.look_for.trim().is_empty() {
         t.push_str(&format!("\n\nWhat to look for: {}", h.look_for.trim()));
     }
-    t.push_str(if h.consult {
+    t.push_str(if h.consult && projects.iter().any(|s| !s.ask.is_empty()) {
+        "\n\nYou can ask side copies of the agents named there, and of no others, with agent_consult, also to read your drafts before I review them."
+    } else if h.consult {
         "\n\nYou can ask side copies of these projects' agents, with agent_consult, also to read your drafts before I review them."
     } else {
         "\n\nDon't ask side copies of agents for this harvest."
@@ -1009,8 +1025,11 @@ pub async fn harvest(node: &Node, lib: &str, h: Harvest) -> Result<Value> {
             ("", Some(s)) => &s.note,
             _ => &p.note,
         };
-        let s = library::add_source(inner, lib, &p.project, note)?;
-        projects.push((s.name, s.note));
+        let mut s = library::add_source(inner, lib, &p.project, note)?;
+        if let Some(ask) = &p.ask {
+            s = library::set_ask(inner, lib, &p.project, ask)?;
+        }
+        projects.push(s);
     }
     let text = chapter(&b, &projects, &h);
     if let Some(a) = librarian(inner, &b, None) {
@@ -1040,24 +1059,44 @@ pub async fn harvest(node: &Node, lib: &str, h: Harvest) -> Result<Value> {
     Ok(json!({ "librarian": a, "started": true }))
 }
 
-/// What **Ask the projects** says to the librarian. Whom it asks, about
-/// which drafts, and what, is the librarian's to decide.
-const ASK: &str = "Let the agents that built these projects read your drafts, as side copies, with \
-                   agent_consult. You decide whom you ask, about what, and what you change. Then tell \
-                   me what you learned.";
+/// The agents that the person picked, for each source project.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Ask {
+    pub ask: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+/// What **Ask the projects** says to the librarian. The person picks the
+/// agents; about which drafts, and what, is the librarian's to decide.
+fn ask_text(picked: &[library::Source]) -> String {
+    let mut t = "Let these agents read your drafts, as side copies, with agent_consult:".to_owned();
+    for s in picked {
+        t.push_str(&format!("\n- {}: {}", s.name, names(&s.ask)));
+    }
+    t.push_str(
+        "\n\nYou decide what you ask them, and what you change. Then tell me what you learned.",
+    );
+    t
+}
 
 /// Ask the librarian to have the source projects' agents read its drafts.
 /// It allows the librarian to consult, which the person agreed to by asking.
-pub async fn ask_projects(node: &Node, lib: &str) -> Result<Value> {
+pub async fn ask_projects(node: &Node, lib: &str, ask: Ask) -> Result<Value> {
     let inner = &node.inner;
     let b = board(inner, lib)?;
     library::may(inner, lib, crate::authz::Cap::ProjectAdmin)?;
-    if library::sources(inner, lib).is_empty() {
-        bail!("the library learns from no project yet");
+    if ask.ask.values().all(|a| a.is_empty()) {
+        bail!("pick an agent to ask");
     }
     let a =
         librarian(inner, &b, None).ok_or_else(|| anyhow!("the library has no librarian yet"))?;
-    reach(node, &a, ASK, true).await?;
+    let mut picked = Vec::new();
+    for (project, who) in &ask.ask {
+        let s = library::set_ask(inner, lib, project, who)?;
+        if !s.ask.is_empty() {
+            picked.push(s);
+        }
+    }
+    reach(node, &a, &ask_text(&picked), true).await?;
     Ok(json!({ "librarian": a }))
 }
 
@@ -1713,11 +1752,30 @@ mod tests {
             consult,
             start: Start::default(),
         };
-        let ps = [("App".to_owned(), "the best one".to_owned())];
+        let mut s = library::add_source(n, &r.lib, "app", "the best one").unwrap();
+        let ps = [s.clone()];
         let t = chapter(&lib, &ps, &h(true));
         assert!(t.contains("- App: the best one") && t.contains("What to look for: Sign-in"));
         assert!(t.contains("You can ask side copies"));
         assert!(chapter(&lib, &ps, &h(false)).contains("Don't ask side copies"));
+
+        // The person's pick is kept, also when the note changes, and named.
+        assert!(library::set_ask(n, &r.lib, "app", &["not an address".into()]).is_err());
+        let who = ["@ana@app@one".to_owned(), "ana@app@one".to_owned()];
+        library::set_ask(n, &r.lib, "app", &who).unwrap();
+        s = library::add_source(n, &r.lib, "app", "still the best").unwrap();
+        assert_eq!(s.ask, ["ana@app@one"]);
+        let ps = [s];
+        let t = chapter(&lib, &ps, &h(true));
+        assert!(
+            t.contains("Ask: @ana@app@one") && t.contains("no others"),
+            "{t}"
+        );
+        assert!(!chapter(&lib, &ps, &h(false)).contains("@ana"));
+        assert!(ask_text(&ps).contains("- App: @ana@app@one"));
+        let me = "keeper@lib";
+        let told = sources::for_library(n, me, &lib).join("\n");
+        assert!(told.contains("agent_consult: @ana@app@one"), "{told}");
         let guide = r.call("library_guide", json!({})).unwrap();
         assert!(guide.contains("\"Rust apps\""));
     }

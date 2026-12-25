@@ -125,6 +125,12 @@ pub fn for_library(inner: &Arc<NodeInner>, me: &str, b: &Board) -> Vec<String> {
         if !f.source.note.is_empty() {
             l.push_str(&format!("\n  {}", f.source.note.replace('\n', "\n  ")));
         }
+        if !f.source.ask.is_empty() {
+            l.push_str(&format!(
+                "\n  To ask with agent_consult: {}",
+                crate::librarian::names(&f.source.ask)
+            ));
+        }
         out.push(l);
     }
     out.push(
@@ -1237,6 +1243,7 @@ mod tests {
             at: 1.0,
             by: Default::default(),
             edited: 1.0,
+            ask: vec![],
             edited_by: Default::default(),
             read_at: None,
             removed: false,

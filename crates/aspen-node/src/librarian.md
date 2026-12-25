@@ -39,8 +39,9 @@ If a capable model does it without being told, it doesn't belong here.
 6. **Write the ones they ask for,** a few at a time, small enough to be reviewed. In the list, those are
    the ones with state `wanted`.
 7. **Let an agent that built it read them,** before the person reviews, when side copies are allowed. Pass
-   the drafts to `agent_consult` with `files`, once for each source project. What you ask, and what you do
-   with the answer, is up to you.
+   the drafts to `agent_consult` with `files`, once for each source project. The person picks the agents, and
+   `project_get` on the library names them. When they picked none for a project, ask them whom to ask. What
+   you ask, and what you do with the answer, is up to you.
 
 ## What you can't find out by reading
 
@@ -48,7 +49,7 @@ If a capable model does it without being told, it doesn't belong here.
   which way is right. Keep a question with `library_note`, with the choices, and the standards it touches.
   Don't pick a default yourself: often the answer is that each project decides.
 - **Why.** If the reason isn't in a commit, a decision, or a document, don't invent one. When side copies are
-  allowed, ask a side copy of an agent of that project first, with `agent_consult`. Put your questions
+  allowed, ask a side copy of the agent they picked for that project first, with `agent_consult`. Put your questions
   together, because the first one costs the most. Otherwise ask the person. In the text, mark a reason that
   is your own guess as a guess, until someone confirms it.
 - **Check what you wrote from memory** against the code, above all in **Where it differs**.

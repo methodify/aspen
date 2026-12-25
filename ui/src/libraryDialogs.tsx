@@ -1,13 +1,14 @@
 // The Library page's dialogs: a new library, a harvest, and publishing
 // (docs/LIBRARIES.md).
 import { useEffect, useMemo, useState } from "react";
+import { addressOf } from "./agentAddr";
 import { api, type Harness, type LibraryView, type MeshRepoNode } from "./api";
 import { passOn } from "./catalogAsk";
 import { useAppData } from "./App";
 import { useBoards } from "./boardStatus";
 import { Modal } from "./channels";
 import { relTime } from "./components";
-import { askable, harvestable, publishPlan, type Pattern } from "./libraries";
+import { askable, firstPick, harvestable, publishPlan, type Pattern } from "./libraries";
 import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
 import { fmtTokens } from "./pages/sessionExtras";
 import { RuntimeOptions } from "./runtimeOptions";
@@ -96,19 +97,65 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
   );
 }
 
-/** Have the source projects' agents read the librarian's drafts. What it
- *  costs is said first; whom it asks, and what, is the librarian's to decide. */
-export function AskDialog({ lib, view, onClose, onAsked }: { lib: string; view: LibraryView; onClose: () => void; onAsked: () => void }) {
-  const { agents, refreshAgents } = useAppData();
+type Picks = Record<string, string[]>;
+
+/** Which agents of each project the librarian may ask. You know who did the
+ *  work, so nothing is ticked for a team until you say. */
+function AskPicks({ projects, picks, onPick }: { projects: { id: string; name: string }[]; picks: Picks; onPick: (project: string, ask: string[]) => void }) {
+  const { agents } = useAppData();
   const boards = useBoards();
+  return (
+    <div className="lib-pick">
+      {projects.map((p) => {
+        const who = askable(boards.find((b) => b.id === p.id), agents);
+        const on = picks[p.id] ?? [];
+        const known = new Set(who.map(addressOf));
+        const row = (address: string, name: string, about: string) => (
+          <label key={address}>
+            <input type="checkbox" checked={on.includes(address)} onChange={() => onPick(p.id, on.includes(address) ? on.filter((a) => a !== address) : [...on, address])} />
+            <span className="lib-pick-name">{name}</span>
+            <span className="mono-meta">{about}</span>
+          </label>
+        );
+        return (
+          <div key={p.id} className="lib-pick-row" role="group" aria-label={`agents of ${p.name}`}>
+            <span className="label">{p.name}</span>
+            {who.map((a) => {
+              const held = a.summary?.context_tokens;
+              return row(addressOf(a), `@${a.name}`, [a.title, held ? `holds ${fmtTokens(held)} tokens` : a.live ? "size not known yet" : "stopped, size not known"].filter(Boolean).join(" · "));
+            })}
+            {on.filter((a) => !known.has(a)).map((a) => row(a, `@${a}`, "can't be reached now"))}
+            {!who.length && !on.length && <span className="np-hint">No Claude agent to ask.</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** What you ticked, and for a project you didn't touch, what was kept. */
+function usePicks(view: LibraryView) {
+  const { agents } = useAppData();
+  const boards = useBoards();
+  const [picks, setPicks] = useState<Picks>({});
+  const of = (project: string) => picks[project] ?? firstPick(view.sources.find((s) => s.project === project)?.ask, askable(boards.find((b) => b.id === project), agents));
+  return { of, all: (ids: string[]): Picks => Object.fromEntries(ids.map((id) => [id, of(id)])), pick: (project: string, ask: string[]) => setPicks((cur) => ({ ...cur, [project]: ask })) };
+}
+
+/** Have agents of the source projects read the librarian's drafts. You pick
+ *  whom; what to ask is the librarian's to decide. */
+export function AskDialog({ lib, view, onClose, onAsked }: { lib: string; view: LibraryView; onClose: () => void; onAsked: () => void }) {
+  const { refreshAgents } = useAppData();
+  const { all, pick } = usePicks(view);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const rows = view.sources.map((s) => ({ s, who: askable(boards.find((b) => b.id === s.project), agents) }));
+  const picks = all(view.sources.map((s) => s.project));
+  const n = Object.values(picks).reduce((sum, a) => sum + a.length, 0);
   const go = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api.libraryAsk(lib);
+      await api.libraryAsk(lib, picks);
       await refreshAgents();
       onAsked();
     } catch (e) {
@@ -119,28 +166,16 @@ export function AskDialog({ lib, view, onClose, onAsked }: { lib: string; view: 
   return (
     <Modal title="Ask the projects" onClose={onClose}>
       <div className="np-dialog np-form">
-        <p className="np-hint">The librarian lets side copies of these agents read its drafts. It decides whom it asks, and what. The agents themselves aren't interrupted.</p>
-        <div className="lib-pick">
-          {rows.map(({ s, who }) => (
-            <div key={s.project} className="lib-pick-row">
-              <span className="lib-pick-name">{s.name}</span>
-              {who.map((a) => (
-                <span key={a.name} className="mono-meta">
-                  @{a.name} · {a.summary?.context_tokens ? `holds ${fmtTokens(a.summary.context_tokens)} tokens` : a.live ? "size not known yet" : "stopped, size not known"}
-                </span>
-              ))}
-              {!who.length && <span className="np-hint">No Claude agent to ask.</span>}
-            </div>
-          ))}
-        </div>
-        <p className="np-hint">Each question uses your plan. A side copy reads everything its agent holds, once for the question and again after each round of look-ups. This also turns on consult for the librarian, until you turn it off in its setup menu.</p>
+        <p className="np-hint">Pick the agents that did the work. The librarian lets side copies of them read its drafts, and decides what to ask. The agents themselves aren't interrupted.</p>
+        <AskPicks projects={view.sources.map((s) => ({ id: s.project, name: s.name }))} picks={picks} onPick={pick} />
+        <p className="np-hint">Each question uses your plan. A side copy reads everything its agent holds, once for the question and again after each round of look-ups. The library keeps your choice. This also turns on consult for the librarian, until you turn it off in its setup menu.</p>
         {err && <div className="error-text">{err}</div>}
         <div className="np-actions">
           <button type="button" className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={busy || !rows.some((r) => r.who.length)} onClick={() => void go()}>
-            {busy ? "Telling the librarian…" : "Ask the projects"}
+          <button type="button" className="btn primary" disabled={busy || !n} onClick={() => void go()}>
+            {busy ? "Telling the librarian…" : n > 1 ? `Ask ${n} agents` : "Ask 1 agent"}
           </button>
         </div>
       </div>
@@ -157,6 +192,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
   const [find, setFind] = useState("");
   const [look, setLook] = useState("");
   const [consult, setConsult] = useState(false);
+  const { all, pick } = usePicks(view);
   const [nodes, setNodes] = useState<MeshRepoNode[]>([]);
   const [where, setWhere] = useState("");
   const [harness, setHarness] = useState<Harness>("claude");
@@ -178,6 +214,8 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
       .catch(() => setNodes([]));
   }, [first]);
   const ids = Object.keys(picked);
+  const asked = all(ids);
+  const nobody = consult && ids.length > 0 && !Object.values(asked).some((a) => a.length);
   const shown = projects.filter((p) => p.id in picked || p.name.toLowerCase().includes(find.trim().toLowerCase()));
   const here = !where || !!nodes.find((n) => n.node === where)?.self;
   const go = async () => {
@@ -185,7 +223,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
     setErr(null);
     try {
       await api.libraryHarvest(lib, {
-        projects: ids.map((project) => ({ project, note: picked[project].trim() || undefined })),
+        projects: ids.map((project) => ({ project, note: picked[project].trim() || undefined, ask: consult ? asked[project] : undefined })),
         look_for: look.trim() || undefined,
         consult,
         start: first ? { node: here ? undefined : where, harness, model: model.trim() || undefined, effort: effort || undefined, skip_permissions: skip || undefined } : undefined,
@@ -239,10 +277,12 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
         <label className="lib-check">
           <input type="checkbox" checked={consult} onChange={(e) => setConsult(e.target.checked)} />
           <span>
-            Let it ask side copies of the projects' agents
+            Let it ask side copies of agents you pick
             <span className="np-hint">They know why things are the way they are, and can read its drafts before you do. Each question uses your plan as a turn of that agent does. The agent itself isn't interrupted.</span>
           </span>
         </label>
+        {consult && ids.length > 0 && <AskPicks projects={projects.filter((p) => ids.includes(p.id))} picks={asked} onPick={pick} />}
+        {nobody && <p className="np-hint">Pick at least one agent, or clear the box.</p>}
         {first && (
           <div className="np-field">
             <span className="label">Its librarian starts now, and stays with the library</span>
@@ -293,7 +333,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
           <button type="button" className="btn ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn primary" disabled={busy || ids.length === 0} onClick={() => void go()}>
+          <button type="button" className="btn primary" disabled={busy || ids.length === 0 || nobody} onClick={() => void go()}>
             {busy ? (first ? "Starting the librarian…" : "Telling the librarian…") : "Harvest"}
           </button>
         </div>

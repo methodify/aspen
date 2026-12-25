@@ -344,7 +344,7 @@ function More({ id, onStart, onAsk }: { id: string; onStart?: () => void; onAsk?
         {onAsk && (
           <MenuRow
             label="Ask the projects"
-            hint="the agents that built them read the librarian's drafts"
+            hint="agents you pick read the librarian's drafts"
             onClick={() => {
               setAt(null);
               onAsk();
@@ -612,6 +612,7 @@ function Learns({ lib, view, admin, onHarvest }: { lib: string; view: LibraryVie
                 <td>
                   <Link to={`/project/${encodeURIComponent(s.project)}`}>{s.name}</Link>
                   {s.note && <div className="np-hint">{s.note}</div>}
+                  {s.ask?.length ? <div className="np-hint">Side copies of {s.ask.map((a) => `@${a}`).join(", ")}</div> : null}
                 </td>
                 <td>
                   {s.unreadable ? (
