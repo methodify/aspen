@@ -331,6 +331,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/signin/code", TRUST),
     ("POST", "/signin/cancel", TRUST),
     ("POST", "/signin/confirm", TRUST),
+    ("GET", "/machine/notices", NR),
+    ("POST", "/machine/notices", NW),
+    ("DELETE", "/machine/notices/{id}", NW),
     ("GET", "/runtimes", UR),
     ("POST", "/runtimes/check", UW),
     ("POST", "/runtimes/update", UW),
@@ -589,12 +592,14 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "adoptions"
         | "node_logs"
         // The code itself, so the node's owner only (sources.rs).
-        | "repo_look" => NR,
+        | "repo_look"
+        | "machine_notices" => NR,
         "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
         | "signin_check" | "node_autostart_set" | "node_update_policy" | "trust_seen"
+        | "machine_notice_post" | "machine_notice_retract"
         | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" => UR,
         "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"

@@ -31,6 +31,7 @@ pub mod instructions;
 pub mod librarian;
 pub mod library;
 pub mod limits;
+pub mod machine_notes;
 pub mod mcc;
 pub mod measure;
 pub mod memory;

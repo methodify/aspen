@@ -14,7 +14,8 @@
 //! longer changes timing — except **ambient** (PROPOSALS-2026-11-A §A-3),
 //! Aspen's own notices that can wait: they never wake anyone, and go out
 //! with the next thing written to the agent. Agents cannot send ambient. Everything pending delivers together, in send
-//! order. What a mid-turn write does *not* guarantee is a wake at the
+//! order. A machine notice (machine_notes.rs) goes the same way, once to
+//! each agent. What a mid-turn write does *not* guarantee is a wake at the
 //! boundary when the harness has no further model request in that turn:
 //! node.rs watches the replay acks and nudges at the boundary for
 //! anything still held (the record of every write is `inputs`).
@@ -88,7 +89,41 @@ pub fn notes(inner: &NodeInner, agent: &str) -> Vec<serde_json::Value> {
         .iter()
         .filter(|m| m.urgency == "ambient")
         .map(|m| serde_json::json!({ "at": m.created_at, "text": gist(&m.body) }))
+        .chain(crate::machine_notes::unseen(inner, agent).iter().map(|n| {
+            serde_json::json!({ "at": n.at, "text": format!("Machine notice: {}", gist(&n.text)) })
+        }))
         .collect()
+}
+
+/// A turn that the runtime started by itself, for example when a command
+/// in the background ended, has no write of Aspen's for a machine notice to
+/// go with. At its first tool call another model request is certain, and a
+/// notice written now is part of it, so it starts no turn of its own.
+pub fn join_turn(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) {
+    use aspen_core::Harness;
+    if !matches!(sess.harness, Harness::Claude | Harness::Codex) {
+        return;
+    }
+    let Some(began) = sess.presence_detail().0 else {
+        return;
+    };
+    let waits = crate::machine_notes::unseen(inner, &sess.name);
+    if !waits.iter().any(|n| n.at <= began)
+        || crate::signin::hold(inner, sess.harness.as_str()).is_some()
+    {
+        return;
+    }
+    let (inner, sess) = (inner.clone(), sess.clone());
+    tokio::spawn(async move {
+        let notes = crate::machine_notes::take(&inner, &sess.name, Some(began));
+        if notes.is_empty() {
+            return;
+        }
+        if let Err(e) = put(&inner, &sess, Vec::new(), Vec::new(), notes).await {
+            tracing::warn!(agent = %sess.name, error = %e, "machine notice not written");
+        }
+        crate::machine_notes::recount(&inner);
+    });
 }
 
 /// A notice's first line, without the bracket that says what it's about.
@@ -113,7 +148,8 @@ async fn write(
     force: bool,
 ) -> anyhow::Result<()> {
     let pending = inner.store.pending_for(&sess.name)?;
-    if pending.is_empty() || (!force && pending.iter().all(|m| m.urgency == "ambient")) {
+    let quiet = |p: &[StoredMessage]| !force && p.iter().all(|m| m.urgency == "ambient");
+    if quiet(&pending) {
         return Ok(());
     }
     // The node's sign-in waits for the owner to confirm a new account:
@@ -124,20 +160,44 @@ async fn write(
     // A sender whose role doesn't allow agent.message reaches it only as a
     // work request (Part 2 §5.5); the rest carry their sender's label.
     let (pending, labels) = prepare(inner, &sess.name, pending);
-    if pending.is_empty() || (!force && pending.iter().all(|m| m.urgency == "ambient")) {
+    if quiet(&pending) {
         return Ok(());
     }
+    let notes = crate::machine_notes::take(inner, &sess.name, None);
+    if pending.is_empty() && notes.is_empty() {
+        return Ok(());
+    }
+    put(inner, sess, pending, labels, notes).await
+}
+
+/// Write these messages, and the machine notices taken for this agent, as
+/// one text.
+async fn put(
+    inner: &Arc<NodeInner>,
+    sess: &Arc<ManagedSession>,
+    pending: Vec<StoredMessage>,
+    mut labels: Vec<Option<String>>,
+    notes: Vec<crate::machine_notes::MachineNote>,
+) -> anyhow::Result<()> {
     let busy = sess.turn_state() == TurnState::Busy;
     let via = if busy { "mid-turn" } else { "wake" };
-    let text = compose_labeled(&pending, &labels);
+    // The notices first: they are about where the agent works.
+    let here = inner.node_name();
+    let mut all: Vec<StoredMessage> = notes
+        .iter()
+        .map(|n| crate::machine_notes::message(&here, &sess.name, n))
+        .collect();
+    labels.splice(0..0, all.iter().map(|_| None));
+    all.extend(pending.iter().cloned());
+    let text = compose_labeled(&all, &labels);
     sess.mark_busy();
     let _ = inner.store.record_event(
         &sess.name,
         "ask",
         serde_json::json!({
             "from": "bus",
-            "senders": pending.iter().map(|m| m.sender.clone()).collect::<std::collections::BTreeSet<_>>(),
-            "count": pending.len(),
+            "senders": all.iter().map(|m| m.sender.clone()).collect::<std::collections::BTreeSet<_>>(),
+            "count": all.len(),
             "mid_turn": busy,
         }),
     );
@@ -152,7 +212,9 @@ async fn write(
             "@{}: the session did not accept input within 30s",
             sess.name
         )
-    })??;
+    })?
+    // After the 30 s it may still arrive, so only a refusal gives them back.
+    .inspect_err(|_| crate::machine_notes::give_back(inner, &sess.name, &notes))?;
     sess.sent(&ingest_uuid, &text);
     if !busy {
         // A bus row woke it: the turn is started by the first sender's
@@ -178,7 +240,7 @@ pub async fn flush_notices(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) {
     let Ok(pending) = inner.store.pending_for(&sess.name) else {
         return;
     };
-    if pending.is_empty() {
+    if pending.is_empty() && crate::machine_notes::unseen(inner, &sess.name).is_empty() {
         return;
     }
     if let Err(e) = attempt(inner, sess, true).await {

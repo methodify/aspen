@@ -318,6 +318,7 @@ pub fn spawn_activity_loop(inner: Arc<NodeInner>) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            crate::machine_notes::recount(&inner);
             let live: Vec<Arc<ManagedSession>> =
                 inner.sessions.lock().unwrap().values().cloned().collect();
             for s in live {
@@ -5722,6 +5723,7 @@ async fn pump(
                     }
                 }
                 sess.mark_busy();
+                delivery::join_turn(&inner, &sess);
                 *sess.last_tool.lock().unwrap() = Some(tool_name.clone());
             }
             SessionEvent::PermissionAsked {

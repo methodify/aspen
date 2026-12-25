@@ -265,6 +265,11 @@ pub async fn serve(
         .route("/signin/code", post(post_signin_code))
         .route("/signin/cancel", post(post_signin_cancel))
         .route("/signin/confirm", post(post_signin_confirm))
+        .route(
+            "/machine/notices",
+            get(get_machine_notices).post(post_machine_notice),
+        )
+        .route("/machine/notices/{id}", delete(delete_machine_notice))
         .route("/runtimes", get(get_runtimes))
         .route("/runtimes/check", post(post_runtimes_check))
         .route("/runtimes/update", post(post_runtimes_update))
@@ -2643,6 +2648,62 @@ async fn runtime_elsewhere(
 ) -> Option<axum::response::Response> {
     let node = b.node.as_deref().filter(|n| !is_self_node(s, n))?;
     Some(signin_proxy(s, node, op, body).await)
+}
+
+/// A machine notice call, here or on the node it names.
+async fn machine_notice(
+    s: &AppState,
+    node: Option<&str>,
+    op: &str,
+    body: Value,
+    here: impl FnOnce() -> anyhow::Result<Value>,
+) -> axum::response::Response {
+    let r = match node.filter(|n| !is_self_node(s, n)) {
+        Some(n) => aspen_node::machine_notes::elsewhere(&s.node.inner, n, op, body).await,
+        None => here(),
+    };
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/machine/notices?node=: what every agent there is told, and
+/// which ones got it.
+async fn get_machine_notices(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    machine_notice(&s, q.node.as_deref(), "machine_notices", json!({}), || {
+        aspen_node::machine_notes::list(&s.node.inner)
+    })
+    .await
+}
+
+/// POST /api/machine/notices {node?, text, expires?}
+async fn post_machine_notice(
+    State(s): S,
+    Json(b): Json<aspen_node::machine_notes::Post>,
+) -> impl IntoResponse {
+    let body = json!({ "text": b.text, "expires": b.expires });
+    machine_notice(&s, b.node.as_deref(), "machine_notice_post", body, || {
+        aspen_node::machine_notes::post(&s.node.inner, &b)
+    })
+    .await
+}
+
+/// DELETE /api/machine/notices/{id}?node=: whoever didn't get it yet, won't.
+async fn delete_machine_notice(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<NodeQuery>,
+) -> impl IntoResponse {
+    let body = json!({ "id": id });
+    machine_notice(
+        &s,
+        q.node.as_deref(),
+        "machine_notice_retract",
+        body,
+        || aspen_node::machine_notes::retract(&s.node.inner, &id),
+    )
+    .await
 }
 
 /// GET /api/runtimes?node=: a node's runtimes and their updates.

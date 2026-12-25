@@ -427,6 +427,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         // Runtime versions and updates (runtimes.rs, v0.75.0).
         "runtime_status" | "runtime_check" | "runtime_update" | "runtime_again"
         | "runtime_dismiss" => "runtimes",
+        // Machine notices (machine_notes.rs): for a node that runs agents.
+        "machine_notices" | "machine_notice_post" | "machine_notice_retract" => "agents",
         _ => return None,
     })
 }
@@ -3847,6 +3849,9 @@ fn exposure_precheck(
                 | "runtime_update"
                 | "runtime_again"
                 | "runtime_dismiss"
+                | "machine_notices"
+                | "machine_notice_post"
+                | "machine_notice_retract"
         )
     {
         return Err(anyhow!(
@@ -5307,6 +5312,13 @@ async fn serve_api_req(
                 body.get("as").and_then(|a| a.as_str()),
             )
             .await
+        }
+        "machine_notices" => crate::machine_notes::list(inner),
+        "machine_notice_post" => {
+            crate::machine_notes::post(inner, &serde_json::from_value(body.clone())?)
+        }
+        "machine_notice_retract" => {
+            crate::machine_notes::retract(inner, body["id"].as_str().unwrap_or_default())
         }
         "runtime_status" => Ok(crate::runtimes::status_json(inner)),
         "runtime_check" => {

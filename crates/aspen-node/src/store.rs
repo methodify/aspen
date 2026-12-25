@@ -1081,6 +1081,12 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);
+         CREATE TABLE IF NOT EXISTS machine_notes(
+           id TEXT PRIMARY KEY, note TEXT NOT NULL, at REAL NOT NULL,
+           ends REAL);
+         CREATE TABLE IF NOT EXISTS machine_note_told(
+           note TEXT NOT NULL, agent TEXT NOT NULL, at REAL NOT NULL,
+           PRIMARY KEY(note, agent));
          CREATE TABLE IF NOT EXISTS desks(
            project TEXT NOT NULL, person TEXT NOT NULL, desk TEXT NOT NULL,
            updated_at REAL NOT NULL, PRIMARY KEY(project, person));
@@ -3899,6 +3905,94 @@ impl BusStore {
         Ok(())
     }
 
+    // ---------------------------------------- machine notices (w-b577)
+
+    /// Keep a machine notice, and drop the ones that ended long ago.
+    pub fn add_machine_note(&self, n: &crate::machine_notes::MachineNote) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let old = n.at - crate::machine_notes::KEEP_SECS;
+        conn.execute(
+            "DELETE FROM machine_note_told WHERE note IN (SELECT id FROM machine_notes WHERE ends < ?1)",
+            params![old],
+        )?;
+        conn.execute("DELETE FROM machine_notes WHERE ends < ?1", params![old])?;
+        conn.execute(
+            "INSERT INTO machine_notes(id, note, at, ends) VALUES(?1, ?2, ?3, ?4)",
+            params![n.id, serde_json::to_string(n)?, n.at, n.expires],
+        )?;
+        Ok(())
+    }
+
+    /// End a notice now; false when it isn't in effect.
+    pub fn retract_machine_note(&self, id: &str, now: f64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE machine_notes SET ends = ?2 WHERE id = ?1 AND (ends IS NULL OR ends > ?2)",
+            params![id, now],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// The notices in effect, oldest first.
+    pub fn machine_notes(&self, now: f64) -> Result<Vec<crate::machine_notes::MachineNote>> {
+        self.machine_notes_for("", now)
+    }
+
+    /// The notices in effect that `agent` didn't get, oldest first.
+    pub fn machine_notes_for(
+        &self,
+        agent: &str,
+        now: f64,
+    ) -> Result<Vec<crate::machine_notes::MachineNote>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT note FROM machine_notes n WHERE (ends IS NULL OR ends > ?2)
+               AND NOT EXISTS (SELECT 1 FROM machine_note_told t WHERE t.note = n.id AND t.agent = ?1)
+             ORDER BY at",
+        )?;
+        let rows = stmt.query_map(params![agent, now], |r| r.get::<_, String>(0))?;
+        Ok(rows
+            .flatten()
+            .filter_map(|t| serde_json::from_str(&t).ok())
+            .collect())
+    }
+
+    /// Note that `agent` gets a notice now: false when it had it, or when
+    /// the notice isn't in effect any more.
+    pub fn tell_machine_note(&self, id: &str, agent: &str, now: f64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO machine_note_told(note, agent, at)
+             SELECT id, ?2, ?3 FROM machine_notes WHERE id = ?1 AND (ends IS NULL OR ends > ?3)",
+            params![id, agent, now],
+        )?;
+        Ok(n > 0)
+    }
+
+    pub fn untell_machine_note(&self, id: &str, agent: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM machine_note_told WHERE note = ?1 AND agent = ?2",
+            params![id, agent],
+        )?;
+        Ok(())
+    }
+
+    /// The agents that got a notice, first one first.
+    pub fn machine_note_told(&self, id: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT agent FROM machine_note_told WHERE note = ?1 ORDER BY at, agent")?;
+        let rows = stmt.query_map(params![id], |r| r.get(0))?;
+        Ok(rows.flatten().collect())
+    }
+
+    #[cfg(test)]
+    pub fn rename_agent_for_test(&self, old: &str, new: &str) {
+        let conn = self.conn.lock().unwrap();
+        Self::rewrite_agent_key(&conn, old, new, None, 1.0).unwrap();
+    }
+
     /// The newest undelivered ambient message to `recipient` on `thread`
     /// whose body starts with `prefix`, to grow in place (§5's digest).
     pub fn pending_ambient(
@@ -4399,6 +4493,7 @@ impl BusStore {
             ("notices", "agent"),
             ("inputs", "agent"),
             ("queued_inputs", "agent"),
+            ("machine_note_told", "agent"),
             ("replicas", "agent"),
             ("adoptions", "of_agent"),
             ("adoptions", "resolved_as"),

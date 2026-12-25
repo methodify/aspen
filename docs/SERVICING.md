@@ -377,6 +377,29 @@ answers 60 calls an hour for each address without a sign-in. With
 `GITHUB_TOKEN` set, it uses the API. In tests, `ASPEN_RELEASE_BASE` stands in
 for `https://github.com`, and `ASPEN_FLEET_SPREAD` for the 300 seconds.
 
+## 8f. Machine notices (w-b577)
+
+Mesh → **Machines** → **Post a notice** tells every agent on a machine something, such as "the GPU is
+in use until 5". The node side is `machine_notes.rs`.
+
+- **When an agent sees it.** With its next turn, whatever starts the turn: your message, a queued
+  one, a peer's, a work item, or Aspen's own. A notice starts no turn. When the runtime starts a turn
+  by itself, for example because a command in the background ended, the notice goes in at the turn's
+  first tool call. If such a turn makes no tool call, the notice waits for the next one. agy gets
+  notices only with what Aspen writes to it.
+- **A turn that was running** when you posted doesn't get it, unless something else is written to the
+  agent during that turn.
+- **At most once.** The node records who got a notice before it writes it. If the runtime refuses the
+  write, the record goes. If the write gets no answer within 30 seconds, the record stays, because the
+  notice may have arrived. A renamed agent is the same agent. An agent made while the notice is in
+  effect gets it with its first turn.
+- **It ends** at the time you pick, or when you retract it. The node looks for notices only when it
+  writes, so an agent that hasn't seen it by then never does. The ones that have aren't told.
+- **Until then** it's among the notes above the agent's message box, and the card says how many
+  agents have seen it. Agents that are stopped count as still to go.
+- **Who may:** the machine's owner. The text stays on that machine, and isn't in its roster. A notice
+  is 4 KB at most, and 20 can be in effect.
+
 ## 9. Version skew and compatibility
 
 During a rollout the mesh runs mixed versions for hours; that is normal

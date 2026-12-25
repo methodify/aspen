@@ -51,6 +51,13 @@ pub fn local_stamp() -> String {
     ZonedDateTime::now().strftime("%Y%m%d-%H%M").to_string()
 }
 
+/// `2026-12-23 14:02 -08:00`, on this machine's clock.
+pub fn local_time(secs: i64) -> Option<String> {
+    let t = Timestamp::from_second(secs).ok()?;
+    let z = t.to_zoned_datetime(jiff::tz::TimeZone::system());
+    Some(z.strftime("%Y-%m-%d %H:%M %:z").to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

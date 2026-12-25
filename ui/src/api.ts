@@ -843,6 +843,23 @@ export interface MeshHostNode {
   /** The node's runtimes; null from a node before v0.75. */
   runtimes?: RuntimeStatus[] | null;
 }
+/** What the owner tells every agent on a machine (SERVICING.md §8f). */
+export interface MachineNotice {
+  id: string;
+  text: string;
+  at: number;
+  /** Null: until it's retracted. */
+  expires: number | null;
+  by: { name: string };
+  /** The agents that got it. */
+  told: string[];
+  /** How many agents there would still get it. */
+  waiting: number;
+}
+export interface MachineNotices {
+  node: string;
+  notices: MachineNotice[];
+}
 /** One update of a runtime on one node (PROPOSALS-2026-12-M). */
 export interface RuntimeRun {
   id: string;
@@ -3127,6 +3144,9 @@ export const api = {
     post<{ name: string; revived: boolean; revive_note: string | null; warnings: string[] }>(`/api/agents/${enc(name)}/move-repo`, b),
   /** Model sign-in on a node (PROPOSALS-2026-12-I §I2). */
   runtimesCheck: () => post<{ ok: boolean }>("/api/runtimes/check", {}),
+  machineNotices: (node: string) => request<MachineNotices>(`/api/machine/notices?node=${enc(node)}`),
+  machineNoticePost: (node: string, text: string, expires: number | null) => post<MachineNotices>("/api/machine/notices", { node, text, expires }),
+  machineNoticeRetract: (node: string, id: string) => request<MachineNotices>(`/api/machine/notices/${enc(id)}?node=${enc(node)}`, { method: "DELETE" }),
   runtimeUpdate: (node: string, harness: string) => post<{ run: RuntimeRun }>("/api/runtimes/update", { node, harness }),
   runtimeAgain: (node: string, harness: string) => post<{ again: RuntimeStatus["again"] }>("/api/runtimes/again", { node, harness }),
   runtimeDismiss: (node: string, harness: string) => post<{ ok: boolean }>("/api/runtimes/dismiss", { node, harness }),

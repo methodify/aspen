@@ -10,6 +10,7 @@ import { useSearchParams } from "react-router-dom";
 import { SignInDialog, SignInRows, signInLevel } from "../signIn";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
+import { MachineNoticeRows } from "../machineNoticesCard";
 import { RuntimeTable } from "./RuntimeTable";
 import { moving } from "../runtimeCell";
 import { fmtBytes } from "./sessionExtras";
@@ -131,11 +132,13 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
       <SignInRows node={n.node} self={n.self} list={n.signin} onSignIn={onSignIn} />
     </div>
   ) : null;
+  const notices = n.link_up !== false && (!n.serves || n.serves.includes("agents")) ? <MachineNoticeRows node={n.node} /> : null;
   if (!last) {
     return (
       <section className="mach mach-none">
         {name}
         {signin}
+        {notices}
         <Answers n={n} />
         <p className="mach-note">
           {older(n.version)
@@ -154,6 +157,7 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
     <section className={`mach mach-${lv}${stale ? " mach-stale" : ""}`}>
       {name}
       {signin}
+      {notices}
       <Answers n={n} />
       <div className="mach-body">
         <div className="mach-cpu-now" title={`CPU across ${last.cores} cores`}>
