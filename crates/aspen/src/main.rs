@@ -14,6 +14,7 @@ use aspen_node::{Node, SpawnOpts};
 
 mod api;
 mod autostart;
+mod keeper;
 #[cfg(unix)]
 mod litestream;
 mod login;
@@ -167,6 +168,10 @@ enum Command {
     /// agent outlives its node. Started by the node, never by hand.
     #[command(hide = true)]
     Host,
+    /// Starts a detached node again when it stops unexpectedly (keeper.rs).
+    /// Started by `up -d`, never by hand.
+    #[command(hide = true)]
+    Keep,
     /// Claude Code hooks that let Aspen notice sessions started, resumed, or
     /// forked outside it (SessionStart/SessionEnd → the local daemon).
     Hooks {
@@ -922,6 +927,7 @@ async fn cli_main() -> Result<()> {
             Ok(())
         }
         Command::Restart => restart_daemon(&cli.data_dir),
+        Command::Keep => keeper::run(&cli.data_dir),
         #[cfg(not(unix))]
         Command::Litestream { .. } => anyhow::bail!("aspen litestream runs on Linux and macOS"),
         #[cfg(unix)]
@@ -1372,6 +1378,7 @@ pub(crate) fn write_daemon_state(
     headless: bool,
 ) {
     std::fs::create_dir_all(data_dir).ok();
+    aspen_node::stops::forget_ask(data_dir);
     let state = serde_json::json!({
         "pid": std::process::id(),
         "listen": listen.to_string(),
@@ -1387,6 +1394,8 @@ pub(crate) fn write_daemon_state(
         // Set by the autostart unit (autostart.rs): down/restart/update go
         // through the supervisor instead of signalling and re-spawning.
         "supervisor": std::env::var("ASPEN_SUPERVISOR").ok().filter(|s| !s.is_empty()),
+        // Started with `up -d`: a keeper may start it again (keeper.rs).
+        "detached": std::env::var_os("ASPEN_DETACHED").is_some(),
         "version": env!("CARGO_PKG_VERSION"),
         "started_at": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1460,20 +1469,6 @@ fn auto_revive(data_dir: &std::path::Path, node: Node) {
 fn restart_daemon(data_dir: &std::path::Path) -> Result<()> {
     let state = read_daemon_state(data_dir)
         .ok_or_else(|| anyhow::anyhow!("no running daemon found (nothing to restart)"))?;
-    // The requested address (may be port 0 = ephemeral), not the specific
-    // port the OS handed out.
-    let listen: std::net::SocketAddr = state["requested"]
-        .as_str()
-        .or_else(|| state["listen"].as_str())
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 7420)));
-    let tls_listen: Option<std::net::SocketAddr> = state["tls_requested"]
-        .as_str()
-        .or_else(|| state["tls_listen"].as_str())
-        .and_then(|s| s.parse().ok());
-    let ui = state["ui"].as_str().map(PathBuf::from);
-    let headless = state["headless"].as_bool().unwrap_or(false);
-
     if let Some(sup) = state["supervisor"].as_str() {
         // Supervised: the supervisor stops and starts; re-spawning here
         // would leave two owners of one daemon.
@@ -1499,6 +1494,31 @@ fn restart_daemon(data_dir: &std::path::Path) -> Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    start_with(data_dir, &state)
+}
+
+/// Starts a detached node the way the one that wrote `daemon.json` was
+/// started.
+pub(crate) fn start_as_before(data_dir: &std::path::Path) -> Result<()> {
+    let state = read_daemon_state(data_dir)
+        .ok_or_else(|| anyhow::anyhow!("nothing says how the node was started"))?;
+    start_with(data_dir, &state)
+}
+
+fn start_with(data_dir: &std::path::Path, state: &serde_json::Value) -> Result<()> {
+    // The requested address (may be port 0 = ephemeral), not the specific
+    // port the OS handed out.
+    let listen: std::net::SocketAddr = state["requested"]
+        .as_str()
+        .or_else(|| state["listen"].as_str())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 7420)));
+    let tls_listen: Option<std::net::SocketAddr> = state["tls_requested"]
+        .as_str()
+        .or_else(|| state["tls_listen"].as_str())
+        .and_then(|s| s.parse().ok());
+    let ui = state["ui"].as_str().map(PathBuf::from);
+    let headless = state["headless"].as_bool().unwrap_or(false);
     spawn_detached(data_dir, listen, tls_listen, ui.as_deref(), false, headless)
 }
 
@@ -2238,6 +2258,7 @@ fn spawn_detached(
         std::thread::sleep(std::time::Duration::from_millis(150));
     }
     std::fs::write(pidfile(data_dir), child.id().to_string())?;
+    keeper::start(data_dir);
     // Port 0 means the OS chose — read the actual address the child bound.
     let actual = read_daemon_state(data_dir)
         .and_then(|s| s.get("listen").and_then(|l| l.as_str().map(str::to_owned)))
@@ -2381,10 +2402,22 @@ pub(crate) fn stop_detached(data_dir: &std::path::Path) -> Result<()> {
         return Ok(());
     }
 
+    // Its keeper leaves it stopped, however it ends.
+    aspen_node::stops::ask(data_dir, pid);
+    let r = stop_running(data_dir, state.as_ref(), pid);
+    if r.is_err() {
+        aspen_node::stops::forget_ask(data_dir);
+    }
+    r
+}
+
+fn stop_running(
+    data_dir: &std::path::Path,
+    state: Option<&serde_json::Value>,
+    pid: u32,
+) -> Result<()> {
     // 1. Graceful, over the API.
-    let listen = state
-        .as_ref()
-        .and_then(|s| s["listen"].as_str().map(str::to_owned));
+    let listen = state.and_then(|s| s["listen"].as_str().map(str::to_owned));
     let mut graceful = false;
     if let Some(listen) = &listen {
         let req = crate::status::with_token(

@@ -67,6 +67,7 @@ pub mod skilllib;
 pub mod skills;
 pub mod sources;
 pub mod standards;
+pub mod stops;
 pub mod store;
 pub mod take;
 pub mod terms;

@@ -12,7 +12,7 @@ theirs.
 |---|---|---|
 | Linux, WSL with systemd | `~/.config/systemd/user/aspen.service` (`XDG_CONFIG_HOME` honoured); `Type=simple`, the daemon in the foreground; `Restart=on-failure`; `KillMode=process`; `WantedBy=default.target` | yes |
 | macOS | `~/Library/LaunchAgents/dev.aspen.aspen.plist`; `RunAtLoad`; `KeepAlive` on failure only; `AbandonProcessGroup` | yes |
-| Windows | Scheduled Task "Aspen", at logon, as the user, limited rights; runs `conhost.exe --headless aspen up -d` so no window flashes; allowed on battery, no time limit | no |
+| Windows | Scheduled Task "Aspen", at logon, as the user, limited rights; runs `conhost.exe --headless aspen up -d` so no window flashes; allowed on battery, no time limit | no; a keeper starts the node again after a crash (§3) |
 
 A data dir other than the default gets a suffixed unit (`aspen-1a2b3c4d`),
 so two nodes under one login do not collide. The unit's command line is
@@ -70,6 +70,36 @@ The CLI reads it and routes around the supervisor rather than fighting it:
 A daemon started by hand while a unit exists is not supervised (its
 daemon.json has no `supervisor`); `aspen status` and the Mesh chip say so,
 and `aspen restart` brings it under.
+
+### On Windows: the keeper
+
+A scheduled task starts the node at sign-in and doesn't look at it again.
+So on Windows, `aspen up -d` also starts a small process, the keeper
+(`aspen/src/keeper.rs`), whether or not start at sign-in is on.
+
+- **What it does.** Every two seconds, it checks whether the node still runs.
+  When the node stopped unexpectedly, the keeper waits five seconds and
+  starts it with the same options. If that fails, it tries again after 15
+  and 40 seconds.
+- **When it gives up.** After three failed tries, or at the fourth stop
+  within 10 minutes. The node then stays stopped until you start it.
+- **When it leaves the node alone.** After `aspen down`, `aspen restart`, or
+  an update. A node that runs in a terminal has no keeper.
+- **What you see.** Once the node is back, it raises a notice (**node
+  stopped**) with the time, and the log line that says why if there is one.
+  The keeper's own lines are in `aspen.log`, and `stops.json` in the data
+  folder has the last 20 stops.
+- **Agents** keep running under their hosts meanwhile, and the node takes
+  them back.
+
+To run without a keeper, set `ASPEN_KEEPER=0` before `aspen up -d`. To have
+one on Linux or macOS for a node that no service manager started, set
+`ASPEN_KEEPER=1`.
+
+How it tells the two kinds of stop apart: a node holds `node.lock` until its
+process ends, and removes `daemon.json` when it stops on request. A free lock
+beside a `daemon.json` means that it stopped unexpectedly. `aspen down` also
+leaves its request in `stop-asked`, for a node it has to end by force.
 
 ## 4. Lingering, and a headless box
 

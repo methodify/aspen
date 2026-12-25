@@ -907,7 +907,7 @@ pub fn autostart_json(inner: &Arc<NodeInner>) -> Value {
 /// new session (process group on Windows, no window), output to
 /// aspen.log. Shared by launch_cli and the updater, which carried two
 /// copies of it (the 2026-10 quality pass).
-fn detached_cli(
+pub fn detached_cli(
     exe: &std::path::Path,
     data_dir: &std::path::Path,
     args: &[&str],
@@ -1106,6 +1106,7 @@ fn tell_of_org_update(inner: &Arc<NodeInner>, o: &Outcome) {
 /// At daemon start: report what the previous updater did (once).
 pub fn on_start(inner: &Arc<NodeInner>) {
     consume_outcome(inner);
+    crate::stops::tell(inner);
 }
 
 /// The two loops: periodic/hinted release checks, and the drain ticker.

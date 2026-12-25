@@ -23,6 +23,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "turn_ended", label: "turn ended", hint: "an agent finished a turn" },
   { kind: "activity_settled", label: "background done", hint: "a background task, subagent or workflow finished" },
   { kind: "exited", label: "exits", hint: "an agent stopped or crashed" },
+  { kind: "node_stopped", label: "node stopped", hint: "a node stopped unexpectedly and was started again" },
   { kind: "usage_limit", label: "usage limits", hint: "a usage limit stopped agents until it resets" },
   { kind: "sign_in", label: "sign-in", hint: "a node's model sign-in ended or ends soon" },
   { kind: "runtime_update", label: "runtime updates", hint: "an update of Claude, Codex, or agy on a node failed or was cut off" },
@@ -221,6 +222,7 @@ function kindGlyph(kind: string): string {
     case "mcp_recovered":
       return "↻";
     case "exited":
+    case "node_stopped":
       return "×";
     case "usage_limit":
       return "⏸";

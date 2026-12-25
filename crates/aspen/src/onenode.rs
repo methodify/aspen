@@ -17,6 +17,16 @@ const WAIT: Duration = Duration::from_secs(10);
 /// Held while the node runs. Empty where the folder can't be locked.
 pub struct OneNode(#[allow(dead_code)] Option<File>);
 
+/// Whether no node holds the folder now. A folder that can't be locked
+/// never counts as free.
+pub fn is_free(data_dir: &Path) -> bool {
+    let lock = data_dir.join("node.lock");
+    match File::options().write(true).open(lock) {
+        Ok(f) => f.try_lock().is_ok(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 pub fn hold(data_dir: &Path) -> Result<OneNode> {
     // A workspace's folder can be a network share, where a container that
     // was lost keeps its lock for minutes. Its organization's controller
@@ -38,6 +48,9 @@ fn hold_for(data_dir: &Path, wait: Duration) -> Result<OneNode> {
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
     let until = Instant::now() + wait;
+    // A keeper that looks holds the lock for a moment (`is_free`), and a
+    // node that stopped unexpectedly leaves its state.
+    let sure = Instant::now() + wait.min(Duration::from_millis(300));
     loop {
         match f.try_lock() {
             Ok(()) => return Ok(OneNode(Some(f))),
@@ -51,7 +64,8 @@ fn hold_for(data_dir: &Path, wait: Duration) -> Result<OneNode> {
             Err(TryLockError::WouldBlock) => {}
         }
         let dir = data_dir.display();
-        if let Some(st) = crate::read_daemon_state(data_dir) {
+        let state = crate::read_daemon_state(data_dir).filter(|_| Instant::now() >= sure);
+        if let Some(st) = state {
             bail!(
                 "a node already runs on {dir} (pid {}, http://{}). To stop it, run `aspen --data-dir {dir} down`. To run another one beside it, give it its own `--data-dir`.",
                 st["pid"],
