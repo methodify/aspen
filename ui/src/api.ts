@@ -1885,11 +1885,12 @@ export interface DiscoveredRepo {
   added: boolean;
 }
 
-/** Node settings (GET/PUT /api/settings). PUT merges top-level keys. */
+/** Node settings (GET/PUT /api/settings). PUT changes only the fields it is
+ *  sent, in each section too; null clears one. */
 export interface NotifySettings {
-  webhook?: string;
-  command?: string;
-  kinds?: string[];
+  webhook?: string | null;
+  command?: string | null;
+  kinds?: string[] | null;
 }
 export interface ReplicationSettings {
   to?: string | null;

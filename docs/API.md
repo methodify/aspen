@@ -106,7 +106,7 @@ whoever messaged you are always allowed.
 | `POST /api/signin/cancel` | `{node?, id}` | `{ job }` | stop the sign-in |
 | `GET /api/mesh/repos` | — | `{ nodes: [{node, self, reachable, repos}] }` | mesh-wide repo registry grouped by node (this node + each peer); an unreachable peer lists no repos |
 | `GET /api/settings` | — | `Settings` | node settings: per-harness default CLI args, daemon defaults, topology, `update` policy |
-| `PUT /api/settings` | partial `Settings` | `{ ok }` | **merge**: only the top-level keys present change; arg strings and the update policy are validated |
+| `PUT /api/settings` | partial `Settings` | `{ ok }` | **merge**: only the fields present change, in each section too, and `null` clears one; arg strings and the update policy are validated |
 | `GET /api/measurements?weeks=` | — | `{ on, list: [{name, unit, ranges[], labels[], asks}], weeks: [{v, week, os, arch, saved_at, stopped, by_version: {<version>: {since, until, figures: {<name>: {<labels>: {n, sum?, ranges?}}}}}}] }` | how this node behaves, newest week first; 4 weeks unless `weeks` says otherwise ([MEASUREMENTS.md](MEASUREMENTS.md)) |
 | `POST /api/measure` | `{ items: [{name, labels[], value?}] }`, at most 500 | `{ on, kept }` | what a console timed and counted. The node keeps only names and labels on its list, and turns a called path into its route's pattern. `on: false`: stop sending |
 | `GET /api/mesh/measurements?weeks=` | — | `{ this_week, last_week, list, nodes: [{node, self, age, linked?, answered?, older?, on, weeks}] }` | the same from this node and each linked one, for Mesh → Health. `older`: the node's version doesn't measure |

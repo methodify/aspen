@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// The console origins a node answers cross-origin by default: the
@@ -98,6 +98,23 @@ impl NotifySettings {
 }
 
 impl Settings {
+    /// These settings with a patch over them. A section (`replication`,
+    /// `update`) is patched field by field, so a caller that sets one field
+    /// keeps the ones it doesn't know about. Null clears a field.
+    pub fn patched(&self, patch: &serde_json::Value) -> Result<Settings> {
+        let patch = patch.as_object().context("settings must be an object")?;
+        let mut all = serde_json::to_value(self)?;
+        for (key, new) in patch {
+            match (all.get_mut(key).and_then(|v| v.as_object_mut()), new) {
+                (Some(section), serde_json::Value::Object(fields)) => {
+                    section.extend(fields.iter().map(|(k, v)| (k.clone(), v.clone())));
+                }
+                _ => all[key.as_str()] = new.clone(),
+            }
+        }
+        serde_json::from_value(all).context("bad settings shape")
+    }
+
     pub fn measures(&self) -> bool {
         self.measure.unwrap_or(true)
     }
@@ -315,6 +332,44 @@ pub struct PluginSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_keeps_the_rest_of_its_section() {
+        let had: Settings = serde_json::from_value(serde_json::json!({
+            "replication": { "to": "a", "repos": ["hub"], "accept": false, "keep_days": 90 },
+            "notify": { "webhook": "http://x", "command": "c" },
+            "harness": { "claude": { "args": "--one" }, "codex": { "args": "--two" } },
+            "owner_name": "Ana",
+        }))
+        .unwrap();
+        let now = had
+            .patched(&serde_json::json!({
+                "replication": { "to": null },
+                "notify": { "webhook": null },
+                "harness": { "claude": { "args": "--three" } },
+                "memory": { "sync": true },
+            }))
+            .unwrap();
+        assert_eq!(now.replication.to, None);
+        assert_eq!(now.replication.repos, Some(vec!["hub".to_owned()]));
+        assert_eq!(now.replication.accept, Some(false));
+        assert_eq!(now.replication.keep_days, Some(90));
+        assert_eq!(now.notify.webhook, None);
+        assert_eq!(now.notify.command.as_deref(), Some("c"));
+        assert_eq!(now.harness["claude"].args, "--three");
+        assert_eq!(now.harness["codex"].args, "--two");
+        assert_eq!(now.memory.sync, Some(true));
+        assert_eq!(now.owner_name.as_deref(), Some("Ana"));
+
+        let now = had
+            .patched(&serde_json::json!({ "owner_name": null }))
+            .unwrap();
+        assert_eq!(now.owner_name, None);
+        assert!(had.patched(&serde_json::json!([])).is_err());
+        assert!(had
+            .patched(&serde_json::json!({ "replication": { "keep_days": "x" } }))
+            .is_err());
+    }
 
     #[test]
     fn durations() {

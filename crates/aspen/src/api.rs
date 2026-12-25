@@ -1598,26 +1598,15 @@ async fn get_settings(State(s): S) -> impl IntoResponse {
     Json(serde_json::to_value(settings).unwrap_or_default())
 }
 
-/// Merge semantics: only the top-level keys present in the body change
-/// (so a console saving harness args doesn't wipe the update policy).
+/// Only the fields in the body change, in each section too; null clears one
+/// (`Settings::patched`).
 async fn put_settings(State(s): S, Json(body): Json<Value>) -> impl IntoResponse {
     let Some(dir) = s.node.inner.data_dir.as_deref() else {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "node has no data dir").into_response();
     };
-    let mut merged = serde_json::to_value(aspen_node::settings::load(dir)).unwrap_or_default();
-    let Some(obj) = body.as_object() else {
-        return err(StatusCode::BAD_REQUEST, "settings must be an object").into_response();
-    };
-    if let Some(m) = merged.as_object_mut() {
-        for (k, v) in obj {
-            m.insert(k.clone(), v.clone());
-        }
-    }
-    let settings: aspen_node::settings::Settings = match serde_json::from_value(merged) {
+    let settings = match aspen_node::settings::load(dir).patched(&body) {
         Ok(v) => v,
-        Err(e) => {
-            return err(StatusCode::BAD_REQUEST, format!("bad settings shape: {e}")).into_response()
-        }
+        Err(e) => return err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     };
     // Validate now so a typo surfaces here, not at next spawn / next check.
     for (harness, h) in &settings.harness {

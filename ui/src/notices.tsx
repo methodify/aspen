@@ -327,7 +327,7 @@ export function NoticesBell({ rail = false }: { rail?: boolean } = {}) {
       .map((k) => k.trim())
       .filter(Boolean);
     try {
-      await api.saveSettings({ notify: { webhook: hook.webhook.trim() || undefined, command: hook.command.trim() || undefined, kinds: kinds.length ? kinds : undefined } });
+      await api.saveSettings({ notify: { webhook: hook.webhook.trim() || null, command: hook.command.trim() || null, kinds: kinds.length ? kinds : null } });
       setHookNote(`saved on ${here}`);
     } catch (e) {
       setHookNote(e instanceof Error ? e.message : String(e));
