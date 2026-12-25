@@ -384,6 +384,7 @@ pub async fn serve(
         )
         .route("/boards/{id}/standards/review", post(review_standard))
         .route("/boards/{id}/standards/harvest", post(post_harvest))
+        .route("/boards/{id}/standards/ask", post(post_ask_projects))
         .route("/boards/{id}/standards/origin", get(draft_origin))
         .route("/boards/{id}/standards/notes", post(post_library_note))
         .route(
@@ -4421,6 +4422,13 @@ async fn post_harvest(
     Json(b): Json<aspen_node::librarian::Harvest>,
 ) -> impl IntoResponse {
     match aspen_node::librarian::harvest(&s.node, &id, b).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+async fn post_ask_projects(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    match aspen_node::librarian::ask_projects(&s.node, &id).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }

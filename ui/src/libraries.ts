@@ -149,6 +149,21 @@ export function usersOf(uses: LibraryUse[]): { project: string; name: string; us
   return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const refsOf = (b: Board) => [...panesOf(b.layout).flatMap((p) => (p.kind === "session" && p.agent ? [p.agent] : [])), ...(b.bench ?? []).map((e) => e.agent)];
+
+/** The agents of a project that a side copy can answer for (CONSULT.md),
+ *  which only Claude agents can. The one that holds the most comes first;
+ *  what a stopped one holds isn't known here. */
+export function askable(board: Board | undefined, agents: Agent[]): Agent[] {
+  const found = new Map<string, Agent>();
+  for (const r of board ? refsOf(board) : []) {
+    const a = findAgent(agents, r);
+    if (a && !a.moved_to && (a.harness ?? "claude") === "claude") found.set(a.name, a);
+  }
+  const held = (a: Agent) => a.summary?.context_tokens ?? 0;
+  return [...found.values()].sort((a, b) => held(b) - held(a) || a.name.localeCompare(b.name));
+}
+
 /** The projects a library can learn from: those of its mesh that aren't
  *  libraries, with the machines their agents are on. */
 export function harvestable(boards: Board[], agents: Agent[], mesh: string | null | undefined, here: string | undefined): { id: string; name: string; nodes: string[] }[] {
@@ -156,8 +171,7 @@ export function harvestable(boards: Board[], agents: Agent[], mesh: string | nul
     .filter((b) => !b.deleted && !b.query && !isLibrary(b) && (!mesh || !b.mesh || b.mesh === mesh))
     .sort((a, b) => Number(projectStatus(a) !== "active") - Number(projectStatus(b) !== "active") || a.name.localeCompare(b.name))
     .map((b) => {
-      const refs = [...panesOf(b.layout).flatMap((p) => (p.kind === "session" && p.agent ? [p.agent] : [])), ...(b.bench ?? []).map((e) => e.agent)];
-      const nodes = refs.map((r) => {
+      const nodes = refsOf(b).map((r) => {
         const a = findAgent(agents, r);
         return a ? (a.remote ? a.node : (here ?? a.node)) : r.split("@")[2];
       });

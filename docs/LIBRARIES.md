@@ -155,6 +155,11 @@ starts it:
 - **Side copies are your choice** for each harvest, because they use your plan. When you allow
   them, Aspen turns on **consult** for the librarian. It stays on until you turn it off in its
   setup menu. For a harvest without them, the librarian is told not to ask.
+- **The agents that built it read the drafts.** When side copies are allowed, the guide asks the
+  librarian to have an agent of each source project read its drafts before you review them. It
+  decides what to ask, and what to change. To ask for it yourself, also for patterns you
+  accepted, open the page's **⋯** menu, and then select **Ask the projects**. The dialog shows
+  how much context each agent holds, which is most of what a question costs.
 
 ## The librarian's tools
 
@@ -381,6 +386,7 @@ every holder fetches them, also with no agent there.
 | `POST /api/boards/{project}/standards/review` `{ library, name, word, note?, until? }` | Answers about the newest version |
 | `POST`, `DELETE /api/boards/{id}/standards/sources` `{ project, note? }` | Adds a source, changes its note, or removes it |
 | `POST /api/boards/{id}/standards/harvest` `{ projects: [{ project, note? }], look_for?, consult?, start?: { node?, harness?, model?, effort? } }` | Harvests projects. `start` counts only when the library has no librarian yet |
+| `POST /api/boards/{id}/standards/ask` | Asks the librarian to have the source projects' agents read its drafts, and allows it to consult |
 | `POST /api/boards/{id}/standards/notes` `{ what, text, choices?, touches?, project? }` | Writes a note |
 | `POST /api/boards/{id}/standards/notes/{note}` `{ answer?, text?, touches?, looked?, sent?, drop? }` | Answers a question, or changes a note |
 | `GET /api/boards/{id}/standards/origin?draft=&path=` | What a draft's file changed from the one it was copied from |

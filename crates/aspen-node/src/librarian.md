@@ -38,6 +38,9 @@ If a capable model does it without being told, it doesn't belong here.
    more, or when what you learned changes it.
 6. **Write the ones they ask for,** a few at a time, small enough to be reviewed. In the list, those are
    the ones with state `wanted`.
+7. **Let an agent that built it read them,** before the person reviews, when side copies are allowed. Pass
+   the drafts to `agent_consult` with `files`, once for each source project. What you ask, and what you do
+   with the answer, is up to you.
 
 ## What you can't find out by reading
 

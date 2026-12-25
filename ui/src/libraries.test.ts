@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
+import { askable, bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -100,6 +100,13 @@ describe("what can be harvested", () => {
       ["app", ["far"]],
       ["old", ["far"]],
     ]);
+  });
+  it("finds the agents a side copy can answer for, the largest first", () => {
+    const a = (name: string, extra = {}) => ({ name, remote: true, node: "far", ...extra });
+    const agents = [a("a@app@far"), a("b@app@far", { summary: { context_tokens: 9 } }), a("c@app@far", { harness: "codex" })] as unknown as Agent[];
+    const bench = ["a@app@far", "b@app@far", "c@app@far", "gone@app@far"].map((agent) => ({ agent }));
+    expect(askable(b("app", { bench } as unknown as Partial<Board>), agents).map((x) => x.name)).toEqual(["b@app@far", "a@app@far"]);
+    expect(askable(undefined, agents)).toEqual([]);
   });
 });
 

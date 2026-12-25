@@ -2974,6 +2974,8 @@ export const api = {
     request<unknown>(`/api/boards/${enc(id)}/standards/sources`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ project }) }).then(saidLibraries),
   libraryHarvest: (id: string, ask: HarvestAsk) =>
     post<{ librarian: string; started: boolean }>(`/api/boards/${enc(id)}/standards/harvest`, ask).then(saidLibraries),
+  /** The librarian has the source projects' agents read its drafts. */
+  libraryAsk: (id: string) => post<{ librarian: string }>(`/api/boards/${enc(id)}/standards/ask`, {}),
   standardChanges: (id: string, library: string, name: string) =>
     request<StandardChanges>(`/api/boards/${enc(id)}/standards/changes?library=${enc(library)}&name=${enc(name)}`),
   /** The project uses a version of a standard from now on. */

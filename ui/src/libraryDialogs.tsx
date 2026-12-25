@@ -7,8 +7,9 @@ import { useAppData } from "./App";
 import { useBoards } from "./boardStatus";
 import { Modal } from "./channels";
 import { relTime } from "./components";
-import { harvestable, publishPlan, type Pattern } from "./libraries";
+import { askable, harvestable, publishPlan, type Pattern } from "./libraries";
 import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
+import { fmtTokens } from "./pages/sessionExtras";
 import { RuntimeOptions } from "./runtimeOptions";
 import { EFFORTS } from "./startDialog";
 
@@ -88,6 +89,58 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
           </button>
           <button type="button" className="btn primary" disabled={busy || !name.trim()} onClick={() => void make()}>
             Create library
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Have the source projects' agents read the librarian's drafts. What it
+ *  costs is said first; whom it asks, and what, is the librarian's to decide. */
+export function AskDialog({ lib, view, onClose, onAsked }: { lib: string; view: LibraryView; onClose: () => void; onAsked: () => void }) {
+  const { agents, refreshAgents } = useAppData();
+  const boards = useBoards();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const rows = view.sources.map((s) => ({ s, who: askable(boards.find((b) => b.id === s.project), agents) }));
+  const go = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.libraryAsk(lib);
+      await refreshAgents();
+      onAsked();
+    } catch (e) {
+      setErr(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Ask the projects" onClose={onClose}>
+      <div className="np-dialog np-form">
+        <p className="np-hint">The librarian lets side copies of these agents read its drafts. It decides whom it asks, and what. The agents themselves aren't interrupted.</p>
+        <div className="lib-pick">
+          {rows.map(({ s, who }) => (
+            <div key={s.project} className="lib-pick-row">
+              <span className="lib-pick-name">{s.name}</span>
+              {who.map((a) => (
+                <span key={a.name} className="mono-meta">
+                  @{a.name} · {a.summary?.context_tokens ? `holds ${fmtTokens(a.summary.context_tokens)} tokens` : a.live ? "size not known yet" : "stopped, size not known"}
+                </span>
+              ))}
+              {!who.length && <span className="np-hint">No Claude agent to ask.</span>}
+            </div>
+          ))}
+        </div>
+        <p className="np-hint">Each question uses your plan. A side copy reads everything its agent holds, once for the question and again after each round of look-ups. This also turns on consult for the librarian, until you turn it off in its setup menu.</p>
+        {err && <div className="error-text">{err}</div>}
+        <div className="np-actions">
+          <button type="button" className="btn ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn primary" disabled={busy || !rows.some((r) => r.who.length)} onClick={() => void go()}>
+            {busy ? "Telling the librarian…" : "Ask the projects"}
           </button>
         </div>
       </div>
@@ -187,7 +240,7 @@ export function HarvestDialog({ lib, mesh, view, onClose, onStarted }: { lib: st
           <input type="checkbox" checked={consult} onChange={(e) => setConsult(e.target.checked)} />
           <span>
             Let it ask side copies of the projects' agents
-            <span className="np-hint">They know why things are the way they are. Each question uses your plan as a turn of that agent does. The agent itself isn't interrupted.</span>
+            <span className="np-hint">They know why things are the way they are, and can read its drafts before you do. Each question uses your plan as a turn of that agent does. The agent itself isn't interrupted.</span>
           </span>
         </label>
         {first && (

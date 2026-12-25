@@ -9,7 +9,7 @@ import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
 import { inFilter, openFaults, openQuestions, patternsOf, sortPatterns, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter, type PatternSort } from "../libraries";
-import { errText, HarvestDialog, lookHint, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
+import { AskDialog, errText, HarvestDialog, lookHint, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
 import { scoped } from "../profiles";
@@ -119,6 +119,7 @@ function OneLibrary({ id }: { id: string }) {
     setKept(l);
   };
   const [publishing, setPublishing] = useState(false);
+  const [asking, setAsking] = useState(false);
   const patterns = useMemo(() => (data ? patternsOf(data) : []), [data]);
   const librarian = data?.librarian ? findAgent(agents, data.librarian) : undefined;
   const key = params.get("pattern");
@@ -145,6 +146,11 @@ function OneLibrary({ id }: { id: string }) {
     }, 300);
   };
 
+  // One change to the address: two would each start from the old one.
+  const toChat = () => {
+    setParams({}, { replace: true });
+    if (layout === "list") setLayout(narrow ? "chat" : "both");
+  };
   const start = () => openNewProject({ library: id, mesh: info?.mesh ?? undefined });
   const build = (p: Pattern) => {
     const v = usableOf(p.versions);
@@ -223,7 +229,11 @@ function OneLibrary({ id }: { id: string }) {
                 Publish{accepted ? ` ${accepted}` : ""}
               </button>
             )}
-            <More id={id} onStart={data?.standards.some((s) => s.latest) ? start : undefined} />
+            <More
+              id={id}
+              onStart={data?.standards.some((s) => s.latest) ? start : undefined}
+              onAsk={admin && data?.librarian && data.sources.length && patterns.length ? () => setAsking(true) : undefined}
+            />
           </>
         }
       />
@@ -280,10 +290,17 @@ function OneLibrary({ id }: { id: string }) {
           mesh={info?.mesh}
           view={data}
           onClose={() => put("harvest", null)}
-          onStarted={() => {
-            // One change to the address: two would each start from the old one.
-            setParams({}, { replace: true });
-            if (layout === "list") setLayout(narrow ? "chat" : "both");
+          onStarted={toChat}
+        />
+      )}
+      {asking && data && (
+        <AskDialog
+          lib={id}
+          view={data}
+          onClose={() => setAsking(false)}
+          onAsked={() => {
+            setAsking(false);
+            toChat();
           }}
         />
       )}
@@ -293,7 +310,7 @@ function OneLibrary({ id }: { id: string }) {
 }
 
 /** The page's ⋯: a library is a project, so its people and settings are where a project's are. */
-function More({ id, onStart }: { id: string; onStart?: () => void }) {
+function More({ id, onStart, onAsk }: { id: string; onStart?: () => void; onAsk?: () => void }) {
   const nav = useNavigate();
   const btn = useRef<HTMLButtonElement | null>(null);
   const [at, setAt] = useState<{ top: number; left: number; right: number } | null>(null);
@@ -321,6 +338,16 @@ function More({ id, onStart }: { id: string; onStart?: () => void }) {
             onClick={() => {
               setAt(null);
               onStart();
+            }}
+          />
+        )}
+        {onAsk && (
+          <MenuRow
+            label="Ask the projects"
+            hint="the agents that built them read the librarian's drafts"
+            onClick={() => {
+              setAt(null);
+              onAsk();
             }}
           />
         )}

@@ -979,7 +979,7 @@ fn chapter(lib: &Board, projects: &[(String, String)], h: &Harvest) -> String {
         t.push_str(&format!("\n\nWhat to look for: {}", h.look_for.trim()));
     }
     t.push_str(if h.consult {
-        "\n\nYou can ask side copies of these projects' agents, with agent_consult."
+        "\n\nYou can ask side copies of these projects' agents, with agent_consult, also to read your drafts before I review them."
     } else {
         "\n\nDon't ask side copies of agents for this harvest."
     });
@@ -1038,6 +1038,27 @@ pub async fn harvest(node: &Node, lib: &str, h: Harvest) -> Result<Value> {
         Some(n) => format!("{key}@{n}"),
     };
     Ok(json!({ "librarian": a, "started": true }))
+}
+
+/// What **Ask the projects** says to the librarian. Whom it asks, about
+/// which drafts, and what, is the librarian's to decide.
+const ASK: &str = "Let the agents that built these projects read your drafts, as side copies, with \
+                   agent_consult. You decide whom you ask, about what, and what you change. Then tell \
+                   me what you learned.";
+
+/// Ask the librarian to have the source projects' agents read its drafts.
+/// It allows the librarian to consult, which the person agreed to by asking.
+pub async fn ask_projects(node: &Node, lib: &str) -> Result<Value> {
+    let inner = &node.inner;
+    let b = board(inner, lib)?;
+    library::may(inner, lib, crate::authz::Cap::ProjectAdmin)?;
+    if library::sources(inner, lib).is_empty() {
+        bail!("the library learns from no project yet");
+    }
+    let a =
+        librarian(inner, &b, None).ok_or_else(|| anyhow!("the library has no librarian yet"))?;
+    reach(node, &a, ASK, true).await?;
+    Ok(json!({ "librarian": a }))
 }
 
 fn older(node: &str, e: anyhow::Error) -> anyhow::Error {
