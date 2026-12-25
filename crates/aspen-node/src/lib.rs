@@ -12,6 +12,7 @@ pub mod adoption;
 pub mod artifacts;
 pub mod attention;
 pub mod authz;
+pub mod backup_store;
 pub mod boards;
 pub mod caller;
 pub mod catalog;
