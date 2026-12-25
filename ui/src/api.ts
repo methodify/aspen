@@ -1152,6 +1152,8 @@ export interface LibraryNote {
   agent?: string;
   answer?: { text: string; at: number; by: EditedBy; agent?: string };
   sent?: string;
+  /** The patterns that the librarian checked against it since. */
+  looked?: string[];
 }
 export interface LibrarySource {
   project: string;

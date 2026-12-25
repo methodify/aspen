@@ -7,8 +7,8 @@ import { passOn } from "../catalogAsk";
 import { RequiredList } from "./requiredList";
 import { relTime } from "../components";
 import { isExternal, kindOf, MarkdownBody, Numbered } from "../fileBody";
-import { bodyOf, decisionsOn, originOf, stateWord, titleOf, usableOf, type Pattern } from "../libraries";
-import { errText, lookWord } from "../libraryDialogs";
+import { bodyOf, decisionsOn, originOf, stateWord, titleOf, toCheck, usableOf, type Pattern } from "../libraries";
+import { errText, lookHint, lookWord } from "../libraryDialogs";
 import { Segmented } from "../pageHead";
 import { diffClass } from "./standardAnswer";
 
@@ -270,6 +270,7 @@ export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, onBuild, 
   const files = d ? d.files : (shownVersion?.files ?? []);
   const text = useAsync(written ? `${files.find((f) => f.path === MAIN)?.sha ?? p.key}` : "none", async () => (written ? ((await api.libraryText(lib, which)).text ?? "") : ""));
   const decided = decisionsOn(notes, p.name);
+  const checks = toCheck(notes, p.name);
   const check = d?.check;
   const set = (state: "found" | "wanted" | "draft" | "accepted" | "skipped", then?: () => void) => {
     setBusy(true);
@@ -363,14 +364,31 @@ export function PatternView({ lib, p, notes, admin, onBack, onDiscuss, onBuild, 
         <div className="lib-chips">
           <Chip p={p} />
           {p.look && (
-            <span className="chip waiting" title="You decided something about it after it was written.">
+            <span className="chip idle" title={lookHint}>
               {lookWord}
             </span>
           )}
-          {written && <span className="chip idle">{!d && shownVersion?.built ? "a project was built from it" : "copied, not built"}</span>}
+          {written && !d && <span className="chip idle">{shownVersion?.built ? "a project was built from it" : "no project built from it yet"}</span>}
           <span className="mono-meta">{p.name}</span>
         </div>
       </header>
+      {written && checks.length > 0 && (
+        <section className="lib-check">
+          <p className="np-hint">
+            The librarian still has to check the text against what you decided:
+          </p>
+          <ul>
+            {checks.map((n) => (
+              <li key={n.id} title={n.text}>
+                {n.answer?.text ?? n.text}
+              </li>
+            ))}
+          </ul>
+          <p className="np-hint">
+            {p.state === "accepted" ? "If the text has to change, your acceptance no longer counts, and the draft waits for you again." : d ? "If the text has to change, the draft here changes." : "If the text has to change, you get a new draft to review."}
+          </p>
+        </section>
+      )}
       {!written && (
         <p className="np-hint">
           {p.state === "wanted" ? "The librarian has it on its list to write." : p.state === "skipped" ? "You said that the library doesn't want it, so the librarian doesn't suggest it again." : "The librarian saw this in a project, and hasn't written it up."}

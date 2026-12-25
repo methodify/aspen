@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
-import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, usableOf, usersOf } from "./libraries";
+import { bodyOf, decisionsOn, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -72,6 +72,8 @@ describe("a library's notes", () => {
     const l = [note("q1", "question", { touches: ["a"] }), note("q2", "question", { touches: ["a"], answer }), note("d", "decision", { touches: ["b"] })];
     expect(openQuestions(l).map((n) => n.id)).toEqual(["q1"]);
     expect(decisionsOn(l, "a").map((n) => n.id)).toEqual(["q2"]);
+    expect(toCheck(l, "a").map((n) => n.id)).toEqual(["q2"]);
+    expect(toCheck(l.map((n) => ({ ...n, looked: ["a"] })), "a")).toEqual([]);
   });
   it("leaves out a fault that was sent", () => {
     expect(openFaults([note("f1", "fault", { sent: "w-1" }), note("f2", "fault")]).map((n) => n.id)).toEqual(["f2"]);

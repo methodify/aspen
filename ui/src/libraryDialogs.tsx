@@ -294,7 +294,7 @@ export function PublishDialog({ lib, view, patterns, onClose }: { lib: string; v
             <li key={i.pattern.key}>
               {i.pattern.title}
               <span className="chip">{done.includes(i.pattern.key) ? "published" : i.from ? `version ${i.from} to ${i.from + 1}` : "new"}</span>
-              {i.pattern.look && <span className="chip waiting">{lookWord}</span>}
+              {i.pattern.look && <span className="chip idle" title="Something you decided touches this pattern, and the librarian hasn't checked the text against it yet. To have it checked first, publish later.">{lookWord}</span>}
             </li>
           ))}
         </ul>
@@ -323,4 +323,7 @@ export function PublishDialog({ lib, view, patterns, onClose }: { lib: string; v
   );
 }
 
-export const lookWord = "look again";
+/** Something you decided touches the pattern, and the librarian hasn't said
+ *  yet that the text fits it. The librarian's turn, not yours. */
+export const lookWord = "librarian to check";
+export const lookHint = "Something you decided touches this pattern, and the librarian hasn't checked the text against it yet. There's nothing for you to do.";

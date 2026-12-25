@@ -123,6 +123,9 @@ export const openFaults = (notes: LibraryNote[]) => notes.filter((n) => n.what =
 export const decisionsOn = (notes: LibraryNote[], name: string) =>
   notes.filter((n) => (n.what === "decision" || (n.what === "question" && n.answer)) && (n.touches ?? []).includes(name)).sort((a, b) => b.at - a.at);
 
+/** What the librarian still has to check the pattern's text against. */
+export const toCheck = (notes: LibraryNote[], name: string) => decisionsOn(notes, name).filter((n) => !(n.looked ?? []).includes(name));
+
 /** What publishing does: each draft with the version it becomes, and the
  *  projects that get a work item, because they use a pattern that changes. */
 export function publishPlan(patterns: Pattern[], uses: LibraryUse[]) {

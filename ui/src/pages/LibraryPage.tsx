@@ -9,7 +9,7 @@ import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
 import { inFilter, openFaults, openQuestions, patternsOf, sortPatterns, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter, type PatternSort } from "../libraries";
-import { errText, HarvestDialog, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
+import { errText, HarvestDialog, lookHint, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
 import { scoped } from "../profiles";
@@ -404,7 +404,7 @@ function List({ lib, view, patterns, admin, onOpen, onDiscuss }: { lib: string; 
                 <span className="lib-row-about">{p.description}</span>
               </button>
               <span className="lib-row-end">
-                {p.look && <span className="chip waiting">{lookWord}</span>}
+                {p.look && <span className="chip idle" title={lookHint}>{lookWord}</span>}
                 {admin && p.state === "found" ? (
                   <>
                     <button type="button" className="btn sm" onClick={() => set(p, "wanted")}>

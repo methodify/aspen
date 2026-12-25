@@ -176,7 +176,8 @@ nothing.
   an accepted draft, the draft waits for you again.
 - **A decision names the standards it touches.** Each of them, also a published one, is
   marked for another look until the agent saves a new draft of it or says that it needs no
-  change.
+  change. Until then the console shows **librarian to check** on it, with what you decided. You
+  have nothing to do: if the text of an accepted draft changes, it waits for you again.
 - **What you do in the list, the agent hears:** an answer, a decision, and a standard you ask
   for reach it as a message, and wake it when it's idle. The rest goes with the next message it
   gets, and starts no turn: a draft you accept, publish, delete, or don't want, and an acceptance
@@ -232,7 +233,7 @@ under the permissions you give it, in a folder of its own. At the end it sends i
 librarian, which fixes the pattern in a new draft.
 
 When you're satisfied, select **It was built** on the version. The pattern then says so in place of
-"copied, not built".
+"no project built from it yet".
 
 ## A new version
 
