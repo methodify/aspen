@@ -43,6 +43,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Shipped — 2026-12-24: pick which agents a librarian may ask (v0.82.1)
+
+- **You pick the agents (w-c10d).** **Ask the projects** and the harvest dialog list each project's Claude agents, and you tick the ones that did the work. For a team, nothing is ticked until you choose. The library keeps your choice, and **Learns from** shows it. The librarian is told to ask only those, and to ask you when you picked none. LIBRARIES.md.
+
 ## Shipped — 2026-12-24: the agents that built it read a librarian's drafts, and side copies that say what they cost (v0.82.0)
 
 - **The agents that built it read the drafts (w-c10d).** When you allow side copies, the librarian has an agent of each source project read its drafts before you review them. It decides what to ask, and what to change. To ask for it yourself, open the library's **⋯** menu, and then select **Ask the projects**. The dialog first shows how much context each running agent holds. LIBRARIES.md.
