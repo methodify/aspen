@@ -20,6 +20,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use aspen_core::lines::{each_json, Followed};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -226,19 +227,24 @@ fn resume_agent(
 }
 
 /// Replay a transcript's lines into a ledger.
-pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>) -> Vec<Activity> {
-    let mut acts: Vec<Activity> = Vec::new();
-    // `SendMessage` calls by tool_use id: (to, summary). Their results say
-    // whether the message resumed a stopped agent.
-    #[allow(clippy::type_complexity)]
-    let mut sends: std::collections::HashMap<String, (String, Option<String>)> =
-        std::collections::HashMap::new();
-    for line in lines {
-        let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            continue;
+/// A transcript's background work as far as it has been read, one line at
+/// a time, so a transcript that grew is read from where it stopped.
+#[derive(Default)]
+struct Ledger {
+    acts: Vec<Activity>,
+    /// `SendMessage` calls by tool_use id: (to, summary). Their results say
+    /// whether the message resumed a stopped agent.
+    sends: std::collections::HashMap<String, (String, Option<String>)>,
+}
+
+impl Ledger {
+    fn line(&mut self, line: &str) {
+        let Self { acts, sends } = self;
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            return;
         };
         if v.get("isSidechain").and_then(|b| b.as_bool()) == Some(true) {
-            continue;
+            return;
         }
         let ts = v
             .get("timestamp")
@@ -261,15 +267,13 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
         match ty {
             "attachment" => {
                 if let Some(p) = v.pointer("/attachment/prompt").and_then(|p| p.as_str()) {
-                    apply_notification(&mut acts, p, &ts);
+                    apply_notification(acts, p, &ts);
                 }
-                continue;
             }
             "queue-operation" => {
                 if let Some(c) = v.get("content").and_then(|c| c.as_str()) {
-                    apply_notification(&mut acts, c, &ts);
+                    apply_notification(acts, c, &ts);
                 }
-                continue;
             }
             "user"
                 if v.pointer("/message/content")
@@ -280,8 +284,7 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
                     .pointer("/message/content")
                     .and_then(|c| c.as_str())
                     .unwrap_or("");
-                apply_notification(&mut acts, text, &ts);
-                continue;
+                apply_notification(acts, text, &ts);
             }
             "assistant" => {
                 for b in &blocks {
@@ -414,7 +417,7 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
                         let is_err = b.get("is_error").and_then(|e| e.as_bool()) == Some(true);
                         if let Some((_to, summary)) = sends.remove(tuid) {
                             if !is_err {
-                                resume_agent(&mut acts, &text, summary, tuid, &ts);
+                                resume_agent(acts, &text, summary, tuid, &ts);
                             }
                             continue;
                         }
@@ -523,44 +526,56 @@ pub fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>)
                         }
                     } else if bt == Some("text") || b.is_string() {
                         let text = text_of(&Value::Array(vec![b.clone()]));
-                        apply_notification(&mut acts, &text, &ts);
+                        apply_notification(acts, &text, &ts);
                     }
                 }
             }
             _ => {}
         }
     }
-    if let Some(dir) = subagents_dir {
-        // meta.json files map a tool_use id to the agent id the harness
-        // chose — the only way to find a synchronous agent's transcript.
-        let mut by_tool: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
-        if let Ok(rd) = std::fs::read_dir(dir) {
-            for e in rd.flatten() {
-                let n = e.file_name().to_string_lossy().into_owned();
-                if let Some(stem) = n
-                    .strip_prefix("agent-")
-                    .and_then(|r| r.strip_suffix(".meta.json"))
-                {
-                    if let Ok(b) = std::fs::read(e.path()) {
-                        if let Ok(v) = serde_json::from_slice::<Value>(&b) {
-                            if let Some(t) = v.get("toolUseId").and_then(|t| t.as_str()) {
-                                by_tool.insert(t.to_owned(), stem.to_owned());
+
+    /// The work so far, with the ids and transcripts found on disk.
+    fn finish(&self, subagents_dir: Option<&Path>) -> Vec<Activity> {
+        let mut acts = self.acts.clone();
+        if let Some(dir) = subagents_dir {
+            // meta.json files map a tool_use id to the agent id the harness
+            // chose — the only way to find a synchronous agent's transcript.
+            let mut by_tool: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if let Some(stem) = n
+                        .strip_prefix("agent-")
+                        .and_then(|r| r.strip_suffix(".meta.json"))
+                    {
+                        if let Ok(b) = std::fs::read(e.path()) {
+                            if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                                if let Some(t) = v.get("toolUseId").and_then(|t| t.as_str()) {
+                                    by_tool.insert(t.to_owned(), stem.to_owned());
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        for a in acts.iter_mut().filter(|a| a.kind == "agent") {
-            if let Some(id) = by_tool.get(&a.tool_use_id) {
-                a.id = id.clone();
+            for a in acts.iter_mut().filter(|a| a.kind == "agent") {
+                if let Some(id) = by_tool.get(&a.tool_use_id) {
+                    a.id = id.clone();
+                }
+                a.has_transcript = dir.join(format!("agent-{}.jsonl", a.id)).is_file();
             }
-            a.has_transcript = dir.join(format!("agent-{}.jsonl", a.id)).is_file();
         }
+        fold_workflow_resumes(&mut acts);
+        acts
     }
-    fold_workflow_resumes(&mut acts);
-    acts
+}
+
+#[cfg(test)]
+fn derive(lines: impl Iterator<Item = String>, subagents_dir: Option<&Path>) -> Vec<Activity> {
+    let mut l = Ledger::default();
+    lines.for_each(|x| l.line(&x));
+    l.finish(subagents_dir)
 }
 
 /// A resumed workflow (`resumeFromRunId`) is the same run under a new task
@@ -753,7 +768,6 @@ fn agent_file_summary(path: &Path) -> Option<Value> {
             return Some(v.clone());
         }
     }
-    let text = std::fs::read_to_string(path).ok()?;
     let mut first: Option<String> = None;
     let mut model: Option<String> = None;
     let mut tools = 0u64;
@@ -763,10 +777,7 @@ fn agent_file_summary(path: &Path) -> Option<Value> {
     // The agent's task: its first user message (the prompt the workflow
     // gave it), for the phase view when there is no live progress.
     let mut prompt: Option<String> = None;
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
+    each_json(path, |v| {
         if prompt.is_none() && v.get("type").and_then(|t| t.as_str()) == Some("user") {
             let c = v.get("message").and_then(|m| m.get("content"));
             prompt = match c {
@@ -784,7 +795,7 @@ fn agent_file_summary(path: &Path) -> Option<Value> {
                 .map(str::to_owned);
         }
         if v.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-            continue;
+            return;
         }
         let m = v.get("message").cloned().unwrap_or(Value::Null);
         if let Some(md) = m.get("model").and_then(|x| x.as_str()) {
@@ -819,7 +830,8 @@ fn agent_file_summary(path: &Path) -> Option<Value> {
                 .map(|x| snippet(x, 60));
             }
         }
-    }
+    })
+    .ok()?;
     let v = serde_json::json!({
         "started_at": first.as_deref().and_then(parse_iso).map(|t| (t * 1000.0) as u64),
         "model": model,
@@ -1269,11 +1281,13 @@ pub fn activities(project_path: &Path, session_id: &str) -> Arc<Vec<Activity>> {
             return c.acts.clone();
         }
     }
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut derived = derive(
-        text.lines().map(str::to_owned),
-        Some(&subagents_dir(project_path, session_id)),
-    );
+    static READ: OnceLock<Followed<Ledger>> = OnceLock::new();
+    let mut derived = READ
+        .get_or_init(|| Followed::new(64))
+        .read(&path, Ledger::line, |l| {
+            l.finish(Some(&subagents_dir(project_path, session_id)))
+        })
+        .unwrap_or_default();
     apply_workflow_states(&mut derived, project_path, session_id);
     let acts = Arc::new(derived);
     let mut c = cache().lock().unwrap();

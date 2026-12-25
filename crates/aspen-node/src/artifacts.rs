@@ -54,9 +54,19 @@ fn touched_paths_acp(path: &Path) -> Vec<Artifact> {
 
 fn touched_paths_codex(path: &Path) -> Vec<Artifact> {
     let store = aspen_codex::CodexStore::new();
-    let Ok(lines) = aspen_codex::store::read_lines_with_history(&store, path, 0) else {
+    // Only the lines that name files, newest first below.
+    let mut lines: Vec<Value> = Vec::new();
+    let read = aspen_codex::store::each_with_history(&store, path, |line| {
+        if matches!(
+            line.pointer("/payload/item/type").and_then(|t| t.as_str()),
+            Some("FileChange" | "CommandExecution")
+        ) {
+            lines.push(named_only(line));
+        }
+    });
+    if read.is_err() {
         return Vec::new();
-    };
+    }
     let mut out: Vec<Artifact> = Vec::new();
     for line in lines.iter().rev() {
         if line.get("type").and_then(|t| t.as_str()) != Some("event_msg") {
@@ -127,120 +137,168 @@ fn touched_paths_codex(path: &Path) -> Vec<Artifact> {
     out
 }
 
-/// Files named by a session's tool calls, newest first, deduplicated to
-/// the strongest kind seen (wrote > edited > read).
-pub fn touched_paths(path: &Path) -> Vec<Artifact> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    // Calls the harness refused or that failed named nothing real.
-    let mut failed: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for line in text.lines() {
+/// A rollout line without what its file changes and commands contain.
+fn named_only(line: &Value) -> Value {
+    let item = &line["payload"]["item"];
+    let changes = item["changes"].as_object().map(|c| {
+        c.iter()
+            .map(|(p, ch)| (p.clone(), serde_json::json!({ "type": ch["type"] })))
+            .collect::<serde_json::Map<_, _>>()
+    });
+    serde_json::json!({
+        "type": line["type"],
+        "timestamp": line["timestamp"],
+        "payload": {
+            "type": line["payload"]["type"],
+            "item": {
+                "type": item["type"],
+                "status": item["status"],
+                "changes": changes,
+                "parsed_cmd": item["parsed_cmd"],
+            },
+        },
+    })
+}
+
+/// What a Claude transcript says of the files and folders a session worked
+/// with, one line at a time.
+#[derive(Default)]
+struct Touches {
+    /// Each file call, in order: its id, and the file.
+    calls: Vec<(Option<String>, Artifact)>,
+    /// Calls the harness refused or that failed: they named nothing real.
+    failed: std::collections::HashSet<String>,
+    /// See `shell_dirs`.
+    dirs: Vec<PathBuf>,
+}
+
+/// Reads what a transcript gained since the last look.
+fn touches<R>(path: &Path, done: impl FnOnce(&Touches) -> R) -> Option<R> {
+    static READ: std::sync::OnceLock<aspen_core::lines::Followed<Touches>> =
+        std::sync::OnceLock::new();
+    READ.get_or_init(|| aspen_core::lines::Followed::new(512))
+        .read(path, Touches::line, done)
+}
+
+impl Touches {
+    fn line(&mut self, line: &str) {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
+            return;
         };
-        if v.get("type").and_then(|t| t.as_str()) != Some("user") {
-            continue;
+        let cwd = v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from);
+        if let Some(c) = &cwd {
+            self.dir(c.clone());
         }
-        if let Some(blocks) = v
-            .get("message")
-            .and_then(|m| m.get("content"))
+        let blocks = v
+            .pointer("/message/content")
             .and_then(|c| c.as_array())
-        {
-            for b in blocks {
-                if b.get("type").and_then(|t| t.as_str()) == Some("tool_result")
-                    && b.get("is_error").and_then(|e| e.as_bool()) == Some(true)
-                {
-                    if let Some(id) = b.get("tool_use_id").and_then(|i| i.as_str()) {
-                        failed.insert(id.to_owned());
+            .into_iter()
+            .flatten();
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("user") => {
+                for b in blocks {
+                    if b.get("type").and_then(|t| t.as_str()) == Some("tool_result")
+                        && b.get("is_error").and_then(|e| e.as_bool()) == Some(true)
+                    {
+                        if let Some(id) = b.get("tool_use_id").and_then(|i| i.as_str()) {
+                            self.failed.insert(id.to_owned());
+                        }
                     }
                 }
             }
+            Some("assistant") => {
+                let at = v.get("timestamp").and_then(|t| t.as_str());
+                for b in blocks {
+                    if b.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
+                        self.call(b, at, cwd.as_deref());
+                    }
+                }
+            }
+            _ => {}
         }
     }
-    let mut seen: std::collections::HashMap<String, Artifact> = std::collections::HashMap::new();
-    let mut order: Vec<String> = Vec::new();
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
+
+    fn call(&mut self, b: &Value, at: Option<&str>, cwd: Option<&Path>) {
+        let tool = b.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let input = |k: &str| {
+            b.get("input")
+                .and_then(|i| i.get(k))
+                .and_then(|x| x.as_str())
         };
-        if v.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-            continue;
-        }
-        let at = v
-            .get("timestamp")
-            .and_then(|t| t.as_str())
-            .map(str::to_owned);
-        let Some(blocks) = v
-            .get("message")
-            .and_then(|m| m.get("content"))
-            .and_then(|c| c.as_array())
-        else {
-            continue;
-        };
-        for b in blocks {
-            if b.get("type").and_then(|t| t.as_str()) != Some("tool_use") {
-                continue;
-            }
-            if b.get("id")
-                .and_then(|i| i.as_str())
-                .is_some_and(|id| failed.contains(id))
-            {
-                continue;
-            }
-            let tool = b.get("name").and_then(|n| n.as_str()).unwrap_or("");
-            let input = b.get("input");
-            let (kind, key) = match tool {
-                "Write" => ("wrote", "file_path"),
-                "Edit" | "MultiEdit" => ("edited", "file_path"),
-                "NotebookEdit" => ("edited", "notebook_path"),
-                "Read" => ("read", "file_path"),
-                _ => continue,
-            };
-            let Some(p) = input
-                .and_then(|i| i.get(key))
-                .and_then(|p| p.as_str())
-                .filter(|p| !p.is_empty())
-            else {
-                continue;
-            };
-            let p = p.to_owned();
-            let rank = |k: &str| match k {
-                "wrote" => 3,
-                "edited" => 2,
-                _ => 1,
-            };
-            match seen.get_mut(&p) {
-                Some(a) => {
-                    if rank(kind) >= rank(&a.kind) {
-                        a.kind = kind.to_owned();
-                        a.tool = tool.to_owned();
-                        a.at = at.clone();
+        let (kind, key) = match tool {
+            "Write" => ("wrote", "file_path"),
+            "Edit" | "MultiEdit" => ("edited", "file_path"),
+            "NotebookEdit" => ("edited", "notebook_path"),
+            "Read" => ("read", "file_path"),
+            "Bash" => {
+                for d in input("command").map(command_dirs).unwrap_or_default() {
+                    let p = expand_home(&d);
+                    if p.is_absolute() {
+                        self.dir(p);
+                    } else if let Some(c) = cwd {
+                        self.dir(c.join(p));
                     }
-                    // Move to the front of recency.
-                    order.retain(|x| x != &p);
-                    order.push(p);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let Some(p) = input(key).filter(|p| !p.is_empty()) else {
+            return;
+        };
+        self.calls.push((
+            b.get("id").and_then(|i| i.as_str()).map(str::to_owned),
+            Artifact {
+                path: p.to_owned(),
+                kind: kind.to_owned(),
+                at: at.map(str::to_owned),
+                tool: tool.to_owned(),
+            },
+        ));
+    }
+
+    fn dir(&mut self, d: PathBuf) {
+        if !self.dirs.contains(&d) {
+            self.dirs.push(d);
+        }
+    }
+
+    /// The files, newest first, deduplicated to the strongest kind seen
+    /// (wrote > edited > read).
+    fn files(&self) -> Vec<Artifact> {
+        let rank = |k: &str| match k {
+            "wrote" => 3,
+            "edited" => 2,
+            _ => 1,
+        };
+        // Each file, with the place of the last call that named it.
+        let mut seen: std::collections::HashMap<&str, (usize, Artifact)> =
+            std::collections::HashMap::new();
+        for (n, (id, a)) in self.calls.iter().enumerate() {
+            if id.as_ref().is_some_and(|id| self.failed.contains(id)) {
+                continue;
+            }
+            match seen.get_mut(a.path.as_str()) {
+                Some((last, was)) => {
+                    *last = n;
+                    if rank(&a.kind) >= rank(&was.kind) {
+                        *was = a.clone();
+                    }
                 }
                 None => {
-                    seen.insert(
-                        p.clone(),
-                        Artifact {
-                            path: p.clone(),
-                            kind: kind.to_owned(),
-                            at: at.clone(),
-                            tool: tool.to_owned(),
-                        },
-                    );
-                    order.push(p);
+                    seen.insert(&a.path, (n, a.clone()));
                 }
             }
         }
+        let mut out: Vec<_> = seen.into_values().collect();
+        out.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        out.into_iter().map(|(_, a)| a).collect()
     }
-    order
-        .into_iter()
-        .rev()
-        .filter_map(|p| seen.remove(&p))
-        .collect()
+}
+
+/// Files named by a session's tool calls, newest first.
+pub fn touched_paths(path: &Path) -> Vec<Artifact> {
+    touches(path, Touches::files).unwrap_or_default()
 }
 
 /// Where a session's pasted attachments land on its home node.
@@ -489,53 +547,7 @@ pub fn session_work(harness: aspen_core::Harness, main: &Path) -> (Vec<Artifact>
 /// Directories a session's shell calls ran in: each line's `cwd`, and in
 /// Bash commands every `cd <dir>`, `pushd <dir>` and `git -C <dir>`.
 fn shell_dirs(transcript: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(transcript) else {
-        return Vec::new();
-    };
-    let mut out: Vec<PathBuf> = Vec::new();
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let cwd = v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from);
-        if let Some(c) = &cwd {
-            if !out.contains(c) {
-                out.push(c.clone());
-            }
-        }
-        if v.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-            continue;
-        }
-        for b in v
-            .pointer("/message/content")
-            .and_then(|c| c.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if b.get("type").and_then(|t| t.as_str()) != Some("tool_use")
-                || b.get("name").and_then(|n| n.as_str()) != Some("Bash")
-            {
-                continue;
-            }
-            let Some(cmd) = b.pointer("/input/command").and_then(|c| c.as_str()) else {
-                continue;
-            };
-            for d in command_dirs(cmd) {
-                let p = expand_home(&d);
-                let p = if p.is_absolute() {
-                    p
-                } else if let Some(c) = &cwd {
-                    c.join(p)
-                } else {
-                    continue;
-                };
-                if !out.contains(&p) {
-                    out.push(p);
-                }
-            }
-        }
-    }
-    out
+    touches(transcript, |t| t.dirs.clone()).unwrap_or_default()
 }
 
 /// The directory arguments of `cd`, `pushd` and `git -C` in a shell

@@ -990,7 +990,14 @@ pub fn stage_bundle(data_dir: &Path, r: &Replica) -> Result<PathBuf> {
             || rel.ends_with(".json")
             || rel.ends_with(".md")
             || rel.ends_with(".txt");
-        if texty {
+        if rel.ends_with(".jsonl") {
+            crate::migrate::rewrite_jsonl_file(
+                &src,
+                &out,
+                &|s| crate::migrate::canonicalize_str(s, &ctx),
+                |_| (),
+            )?;
+        } else if texty {
             let text = std::fs::read_to_string(&src).unwrap_or_default();
             let canon = crate::migrate::rewrite_jsonl(&text, &|s| {
                 crate::migrate::canonicalize_str(s, &ctx)

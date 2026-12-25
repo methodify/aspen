@@ -1389,15 +1389,28 @@ pub fn split_segments(text: &str) -> Vec<(bool, String)> {
 /// A transcript read straight from the harness's store, for looking at a
 /// session without resuming it (the Mesh list's *preview*): the same
 /// items the session view shows, minus the node's input record (there is
-/// no agent row to have one).
+/// no agent row to have one). With `recent`, only the newest part of a long
+/// one, as `{items, earlier, title, messages}`; `earlier` says that there is
+/// more before it.
 pub fn session_preview(
     inner: &Arc<NodeInner>,
     repo: &Path,
     session_id: &str,
     harness: Harness,
-) -> Result<Vec<serde_json::Value>> {
+    recent: bool,
+) -> Result<serde_json::Value> {
+    const RECENT: u64 = 24 << 20;
     let st = inner.store_for(harness);
-    let raw = st.rehydrate(repo, session_id)?;
+    let tail = recent
+        .then(|| st.rehydrate_tail(&st.main_path(repo, session_id), None, RECENT, RECENT / 2))
+        .flatten();
+    let (raw, earlier) = match tail {
+        Some(page) => {
+            let (items, start) = page?;
+            (items, start.is_some())
+        }
+        None => (st.rehydrate(repo, session_id)?, false),
+    };
     let mut items: Vec<serde_json::Value> = Vec::new();
     for it in &raw {
         if it.get("role").and_then(|r| r.as_str()) == Some("user") {
@@ -1406,7 +1419,20 @@ pub fn session_preview(
             items.push(it.clone());
         }
     }
-    Ok(items)
+    if !recent {
+        return Ok(serde_json::json!(items));
+    }
+    let info = st
+        .enumerate(repo)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|s| s.session_id == session_id);
+    Ok(serde_json::json!({
+        "items": items,
+        "earlier": earlier,
+        "title": info.as_ref().and_then(|i| i.title.clone()),
+        "messages": info.map(|i| i.user_messages),
+    }))
 }
 
 /// The most recent part of a transcript, at most about `budget` bytes of

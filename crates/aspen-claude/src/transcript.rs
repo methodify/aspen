@@ -7,8 +7,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
+use aspen_core::lines::Followed;
 use serde_json::{json, Value};
 
 /// Slug derivation (reference §10.1): the project path exactly as the CLI
@@ -55,41 +57,66 @@ pub fn transcript_path(project_path: &Path, session_id: &str) -> PathBuf {
 /// that nobody deleted. Both end with the process, so only what was asked
 /// since `since` counts.
 pub fn wakes_itself(project_path: &Path, session_id: &str, since: f64, now: f64) -> bool {
-    std::fs::read_to_string(transcript_path(project_path, session_id))
-        .is_ok_and(|t| wakes(t.lines(), since, now))
+    static READ: OnceLock<Followed<Vec<(f64, Wake)>>> = OnceLock::new();
+    READ.get_or_init(|| Followed::new(64))
+        .read(
+            &transcript_path(project_path, session_id),
+            wake_line,
+            |asked| wakes(asked, since, now),
+        )
+        .unwrap_or(false)
 }
 
-fn wakes<'a>(lines: impl Iterator<Item = &'a str>, since: f64, now: f64) -> bool {
+/// What a session asked of the runtime's own clock.
+enum Wake {
+    Schedule,
+    Unschedule,
+    /// A wake-up at this time; `None` stops the one to come.
+    At(Option<f64>),
+}
+
+/// Adds what one transcript line asks for, and when it asked.
+fn wake_line(asked: &mut Vec<(f64, Wake)>, l: &str) {
+    if !l.contains("ScheduleWakeup") && !l.contains("\"Cron") {
+        return;
+    }
+    let Ok(v) = serde_json::from_str::<Value>(l) else {
+        return;
+    };
+    let Some(at) = v["timestamp"]
+        .as_str()
+        .and_then(aspen_core::time::parse_iso)
+    else {
+        return;
+    };
+    for b in v["message"]["content"].as_array().into_iter().flatten() {
+        if b["type"] != "tool_use" {
+            continue;
+        }
+        let wake = match b["name"].as_str() {
+            Some("CronCreate") => Wake::Schedule,
+            Some("CronDelete") => Wake::Unschedule,
+            Some("ScheduleWakeup") => Wake::At((b["input"]["stop"] != true).then(|| {
+                // The runtime keeps the delay between these.
+                at + b["input"]["delaySeconds"]
+                    .as_f64()
+                    .unwrap_or(3600.0)
+                    .clamp(60.0, 3600.0)
+            })),
+            _ => continue,
+        };
+        asked.push((at, wake));
+    }
+}
+
+fn wakes(asked: &[(f64, Wake)], since: f64, now: f64) -> bool {
     let mut schedules = 0i64;
     let mut wake_at = None::<f64>;
-    for l in lines.filter(|l| l.contains("ScheduleWakeup") || l.contains("\"Cron")) {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(l) else {
-            continue;
-        };
-        let at = v["timestamp"]
-            .as_str()
-            .and_then(aspen_core::time::parse_iso);
-        let Some(at) = at.filter(|t| *t >= since) else {
-            continue;
-        };
-        for b in v["message"]["content"].as_array().into_iter().flatten() {
-            if b["type"] != "tool_use" {
-                continue;
-            }
-            match b["name"].as_str() {
-                Some("CronCreate") => schedules += 1,
-                Some("CronDelete") => schedules -= 1,
-                Some("ScheduleWakeup") => {
-                    wake_at = (b["input"]["stop"] != true).then(|| {
-                        // The runtime keeps the delay between these.
-                        at + b["input"]["delaySeconds"]
-                            .as_f64()
-                            .unwrap_or(3600.0)
-                            .clamp(60.0, 3600.0)
-                    });
-                }
-                _ => {}
-            }
+    for (_, w) in asked.iter().filter(|(at, _)| *at >= since) {
+        match w {
+            Wake::Schedule => schedules += 1,
+            Wake::Unschedule => schedules -= 1,
+            Wake::At(t) => wake_at = *t,
         }
     }
     // A minute more: a wake-up can come a little late.
@@ -98,7 +125,7 @@ fn wakes<'a>(lines: impl Iterator<Item = &'a str>, since: f64, now: f64) -> bool
 
 #[cfg(test)]
 mod wake_tests {
-    use super::wakes;
+    use super::{wake_line, wakes};
 
     fn line(at: &str, name: &str, input: &str) -> String {
         format!(
@@ -109,8 +136,11 @@ mod wake_tests {
     #[test]
     fn a_wake_up_or_a_schedule_still_to_come() {
         let t0 = aspen_core::time::parse_iso("2026-12-24T10:00:00Z").unwrap();
-        let on =
-            |ls: &[String], since: f64, now: f64| wakes(ls.iter().map(|s| s.as_str()), since, now);
+        let on = |ls: &[String], since: f64, now: f64| {
+            let mut asked = Vec::new();
+            ls.iter().for_each(|l| wake_line(&mut asked, l));
+            wakes(&asked, since, now)
+        };
         let wake = line(
             "2026-12-24T10:00:00Z",
             "ScheduleWakeup",
@@ -214,40 +244,53 @@ pub fn enumerate_sessions(project_path: &Path) -> Result<Vec<SessionInfo>> {
 
 /// Title chain (custom-title → ai-title → first real user message), the
 /// entrypoint stamp, and a count of real user messages.
-fn scan_transcript(path: &Path) -> (Option<String>, Option<String>, usize) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return (None, None, 0);
-    };
-    let mut custom = None;
-    let mut ai = None;
-    let mut first_user: Option<String> = None;
-    let mut entrypoint = None;
-    let mut user_count = 0usize;
-    for line in text.lines() {
+fn scan_transcript(path: &Path) -> Scanned {
+    static READ: OnceLock<Followed<Scan>> = OnceLock::new();
+    READ.get_or_init(|| Followed::new(256))
+        .read(path, Scan::line, |s| {
+            let title = s
+                .custom
+                .as_ref()
+                .or(s.ai.as_ref())
+                .or(s.first_user.as_ref());
+            (title.cloned(), s.entrypoint.clone(), s.user_count)
+        })
+        .unwrap_or_default()
+}
+
+#[derive(Default)]
+struct Scan {
+    custom: Option<String>,
+    ai: Option<String>,
+    first_user: Option<String>,
+    entrypoint: Option<String>,
+    user_count: usize,
+}
+
+impl Scan {
+    fn line(&mut self, line: &str) {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
+            return;
         };
         match v.get("type").and_then(|t| t.as_str()) {
-            Some("custom-title") => custom = str_field(&v, "customTitle").or(custom),
-            Some("ai-title") => ai = str_field(&v, "aiTitle").or(ai),
+            Some("custom-title") => {
+                self.custom = str_field(&v, "customTitle").or(self.custom.take())
+            }
+            Some("ai-title") => self.ai = str_field(&v, "aiTitle").or(self.ai.take()),
             Some("user") => {
-                if entrypoint.is_none() {
-                    entrypoint = str_field(&v, "entrypoint");
+                if self.entrypoint.is_none() {
+                    self.entrypoint = str_field(&v, "entrypoint");
                 }
                 if is_real_user_line(&v) {
-                    user_count += 1;
-                    if first_user.is_none() {
-                        first_user = extract_text(&v).map(|t| {
-                            let t: String = t.chars().take(80).collect();
-                            t
-                        });
+                    self.user_count += 1;
+                    if self.first_user.is_none() {
+                        self.first_user = extract_text(&v).map(|t| t.chars().take(80).collect());
                     }
                 }
             }
             _ => {}
         }
     }
-    (custom.or(ai).or(first_user), entrypoint, user_count)
 }
 
 fn str_field(v: &Value, key: &str) -> Option<String> {
@@ -419,8 +462,6 @@ pub fn rehydrate(project_path: &Path, session_id: &str) -> Result<Vec<Value>> {
 /// Rehydrate any transcript file — the session's, or a subagent's
 /// sidechain (activity.rs), which has the same line shapes.
 pub fn rehydrate_file(path: &Path) -> Result<Vec<Value>> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading transcript {}", path.display()))?;
     // A subagent's file is all sidechain lines; only skip sidechains in a
     // main transcript (where they are the odd stray).
     // Anywhere under subagents/: a workflow's agents sit deeper
@@ -430,7 +471,10 @@ pub fn rehydrate_file(path: &Path) -> Result<Vec<Value>> {
         .ancestors()
         .skip(1)
         .any(|a| a.file_name().is_some_and(|n| n == "subagents"));
-    Ok(rehydrate_text(&text, sidechain_file))
+    let mut h = History::new(sidechain_file);
+    aspen_core::lines::each_line(path, |l| h.line(l))
+        .with_context(|| format!("reading transcript {}", path.display()))?;
+    Ok(h.items)
 }
 
 /// Rehydrate transcript lines (a whole file, or a slice of one that starts
@@ -441,53 +485,86 @@ pub fn rehydrate_file(path: &Path) -> Result<Vec<Value>> {
 /// cards. A tool result follows its call, so a slice holds the result of
 /// every call in it.
 pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
-    let mut items: Vec<Value> = Vec::new();
-    let mut last_assistant_id: Option<String> = None;
-    // Pass 1: tool results, keyed by tool_use_id. They ride user lines that
-    // follow the assistant's call; the card wants them attached to the call.
-    let mut results: std::collections::HashMap<String, (String, bool)> =
-        std::collections::HashMap::new();
-    for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if v.get("type").and_then(|t| t.as_str()) != Some("user")
-            || (!sidechain_file && v.get("isSidechain").and_then(|b| b.as_bool()) == Some(true))
-        {
-            continue;
+    let mut h = History::new(sidechain_file);
+    text.lines().for_each(|l| h.line(l));
+    h.items
+}
+
+/// The displayable items of a transcript, folded one line at a time.
+struct History {
+    sidechain_file: bool,
+    items: Vec<Value>,
+    last_assistant_id: Option<String>,
+    /// Where each tool call is, by its id: the item, and its place in the
+    /// item's tools. Its result comes on a later user line.
+    calls: HashMap<String, Vec<(usize, usize)>>,
+}
+
+impl History {
+    fn new(sidechain_file: bool) -> Self {
+        Self {
+            sidechain_file,
+            items: Vec::new(),
+            last_assistant_id: None,
+            calls: HashMap::new(),
         }
-        if let Some(blocks) = v
-            .get("message")
-            .and_then(|m| m.get("content"))
-            .and_then(|c| c.as_array())
-        {
-            for b in blocks {
-                if b.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
-                    continue;
-                }
-                if let Some(id) = b.get("tool_use_id").and_then(|i| i.as_str()) {
-                    let is_error = b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
-                    results.insert(
-                        id.to_owned(),
-                        (cap_text(&tool_result_text(b), REHYDRATE_TOOL_CAP), is_error),
-                    );
-                }
+    }
+
+    fn place(
+        calls: &mut HashMap<String, Vec<(usize, usize)>>,
+        item: usize,
+        from: usize,
+        tools: &[Value],
+    ) {
+        for (n, t) in tools.iter().enumerate() {
+            if let Some(id) = t["id"].as_str() {
+                calls
+                    .entry(id.to_owned())
+                    .or_default()
+                    .push((item, from + n));
             }
         }
     }
 
-    for line in text.lines() {
+    /// Puts the results on a user line with their calls.
+    fn results(&mut self, v: &Value) {
+        let blocks = v.pointer("/message/content").and_then(|c| c.as_array());
+        for b in blocks.into_iter().flatten() {
+            if b.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+                continue;
+            }
+            let id = b.get("tool_use_id").and_then(|i| i.as_str()).unwrap_or("");
+            let Some(at) = self.calls.get(id) else {
+                continue;
+            };
+            let is_error = b.get("is_error").and_then(|e| e.as_bool()).unwrap_or(false);
+            let text = cap_text(&tool_result_text(b), REHYDRATE_TOOL_CAP);
+            for (item, n) in at {
+                let tool = &mut self.items[*item]["tools"][*n];
+                tool["result"] = json!(text);
+                tool["is_error"] = json!(is_error);
+            }
+        }
+    }
+
+    fn line(&mut self, line: &str) {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
+            return;
         };
+        if v.get("type").and_then(|t| t.as_str()) == Some("user")
+            && (self.sidechain_file || v.get("isSidechain").and_then(|b| b.as_bool()) != Some(true))
+        {
+            self.results(&v);
+        }
         // A compaction (PROPOSALS-2026-10-Q.md Q-1): the boundary line is a
         // history item; the summary line after it is its text, never
         // something the operator typed.
-        if !sidechain_file && v.get("subtype").and_then(|t| t.as_str()) == Some("compact_boundary")
+        if !self.sidechain_file
+            && v.get("subtype").and_then(|t| t.as_str()) == Some("compact_boundary")
         {
             let meta = v.get("compactMetadata");
             let num = |k: &str| meta.and_then(|m| m.get(k)).and_then(|x| x.as_u64());
-            items.push(json!({
+            self.items.push(json!({
                 "role": "compaction",
                 "uuid": str_field(&v, "uuid"),
                 "timestamp": str_field(&v, "timestamp"),
@@ -496,11 +573,11 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                 "post_tokens": num("postTokens"),
                 "summary": Value::Null,
             }));
-            last_assistant_id = None;
-            continue;
+            self.last_assistant_id = None;
+            return;
         }
         if v.get("isCompactSummary").and_then(|b| b.as_bool()) == Some(true) {
-            if let Some(last) = items.last_mut() {
+            if let Some(last) = self.items.last_mut() {
                 if last.get("role").and_then(|r| r.as_str()) == Some("compaction")
                     && last.get("summary").is_none_or(|s| s.is_null())
                 {
@@ -509,12 +586,12 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                     }
                 }
             }
-            continue;
+            return;
         }
-        if (!sidechain_file && v.get("isSidechain").and_then(|b| b.as_bool()) == Some(true))
+        if (!self.sidechain_file && v.get("isSidechain").and_then(|b| b.as_bool()) == Some(true))
             || v.get("isMeta").and_then(|b| b.as_bool()) == Some(true)
         {
-            continue;
+            return;
         }
         let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let timestamp = str_field(&v, "timestamp");
@@ -524,20 +601,20 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
         let cwd = str_field(&v, "cwd");
         match ty {
             "user" => {
-                if !is_real_user_line_in(&v, sidechain_file) {
-                    continue;
+                if !is_real_user_line_in(&v, self.sidechain_file) {
+                    return;
                 }
                 let Some(text) = extract_text(&v) else {
-                    continue;
+                    return;
                 };
                 let is_bus = text.trim_start().starts_with("[aspen bus]");
                 let images = user_images(&v);
-                items.push(json!({
+                self.items.push(json!({
                     "role": "user", "bus": is_bus, "text": text,
                     "images": images,
                     "uuid": uuid, "timestamp": timestamp, "cwd": cwd,
                 }));
-                last_assistant_id = None;
+                self.last_assistant_id = None;
             }
             "assistant" => {
                 let msg_id = v
@@ -568,25 +645,21 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                 {
                     for b in blocks {
                         if b.get("type").and_then(|t| t.as_str()) == Some("tool_use") {
-                            let id = b.get("id").and_then(|i| i.as_str()).unwrap_or("");
-                            let (result, is_error) = results
-                                .get(id)
-                                .map(|(r, e)| (Value::String(r.clone()), *e))
-                                .unwrap_or((Value::Null, false));
                             tools.push(json!({
                                 "id": b.get("id"),
                                 "name": b.get("name"),
                                 "input": b.get("input").map(|i| cap_value(i, REHYDRATE_TOOL_CAP)),
-                                "result": result,
-                                "is_error": is_error,
+                                "result": Value::Null,
+                                "is_error": false,
                             }));
                         }
                     }
                 }
                 // Merge consecutive lines sharing message.id.
-                let same = msg_id.is_some() && msg_id == last_assistant_id;
+                let at = self.items.len();
+                let same = msg_id.is_some() && msg_id == self.last_assistant_id;
                 if same {
-                    if let Some(last) = items.last_mut() {
+                    if let Some(last) = self.items.last_mut() {
                         if let Some(t) = &text {
                             let prev = last["text"].as_str().unwrap_or("").to_owned();
                             last["text"] = json!(if prev.is_empty() {
@@ -596,6 +669,7 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                             });
                         }
                         if let Some(arr) = last["tools"].as_array_mut() {
+                            Self::place(&mut self.calls, at - 1, arr.len(), &tools);
                             arr.extend(tools);
                         }
                         if let Some(u) = &usage {
@@ -605,11 +679,12 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
                                 last["usage"][k] = json!(a + b);
                             }
                         }
-                        continue;
+                        return;
                     }
                 }
-                last_assistant_id = msg_id.clone();
-                items.push(json!({
+                self.last_assistant_id = msg_id;
+                Self::place(&mut self.calls, at, 0, &tools);
+                self.items.push(json!({
                     "role": "assistant", "text": text.unwrap_or_default(),
                     "tools": tools, "uuid": uuid, "timestamp": timestamp,
                     "usage": usage, "model": model, "cwd": cwd,
@@ -618,7 +693,6 @@ pub fn rehydrate_text(text: &str, sidechain_file: bool) -> Vec<Value> {
             _ => {}
         }
     }
-    items
 }
 
 /// Read `[start, end)` of a file.
@@ -946,14 +1020,14 @@ pub fn session_origin(project_path: &Path, session_id: &str) -> Origin {
 /// metadata lines have none). A fork's list starts with its parent's.
 pub fn conversation_uuids(project_path: &Path, session_id: &str) -> Vec<String> {
     let path = transcript_path(project_path, session_id);
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v.get("type").and_then(|t| t.as_str()).is_some())
-        .filter_map(|v| str_field(&v, "uuid"))
-        .collect()
+    let mut out = Vec::new();
+    // A file that can't be read has none.
+    let _ = aspen_core::lines::each_json(&path, |v| {
+        if v.get("type").and_then(|t| t.as_str()).is_some() {
+            out.extend(str_field(&v, "uuid"));
+        }
+    });
+    out
 }
 
 /// How many leading uuids `child` shares with `parent` — the fork point.

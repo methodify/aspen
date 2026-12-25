@@ -1529,6 +1529,9 @@ export interface HistoryImage {
 }
 
 /** REST `TranscriptItem`: rehydrated history from the runtime's on-disk transcript. */
+/** The newest part of a transcript; `earlier` when there is more before it. */
+export type SessionPreview = { items: HistoryItem[]; earlier: boolean; title?: string | null; messages?: number | null };
+
 export interface HistoryItem {
   /** `compaction` (v0.49.2): the harness replaced its context here. */
   role: "user" | "assistant" | "compaction";
@@ -3380,9 +3383,10 @@ export const api = {
   bundleImport: (req: BundleImportRequest & { staging_id: string }) => post<BundleImportReport>("/api/repos/import", req),
   /** A transcript read without resuming it (Mesh list → preview). */
   sessionPreview: (q: { repo: string; session: string; harness?: string | null; node?: string | null }) =>
-    request<HistoryItem[]>(
-      `/api/sessions/preview?repo=${enc(q.repo)}&session=${enc(q.session)}${q.harness ? `&harness=${enc(q.harness)}` : ""}${q.node ? `&node=${enc(q.node)}` : ""}`,
-    ),
+    request<HistoryItem[] | SessionPreview>(
+      `/api/sessions/preview?recent=true&repo=${enc(q.repo)}&session=${enc(q.session)}${q.harness ? `&harness=${enc(q.harness)}` : ""}${q.node ? `&node=${enc(q.node)}` : ""}`,
+      // An older node sends the whole transcript, as a list.
+    ).then((v): SessionPreview => (Array.isArray(v) ? { items: v, earlier: false } : v)),
   tlsTrust: (stores?: string[], remove?: boolean) =>
     post<{ ok: boolean; results: TrustOutcome[]; stores: TrustStore[] }>("/api/tls/trust", { stores: stores ?? [], remove: !!remove }),
 

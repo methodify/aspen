@@ -252,6 +252,30 @@ pub fn rewrite_jsonl(text: &str, f: &dyn Fn(&str) -> String) -> String {
     out
 }
 
+/// `rewrite_jsonl` from one file to another, a line at a time; `seen` gets
+/// each line written.
+pub fn rewrite_jsonl_file(
+    from: &Path,
+    to: &Path,
+    f: &dyn Fn(&str) -> String,
+    mut seen: impl FnMut(&str),
+) -> std::io::Result<()> {
+    use std::io::Write;
+    // Opened first: a source that can't be read leaves the target alone.
+    std::fs::File::open(from)?;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(to)?);
+    let mut wrote = Ok(());
+    aspen_core::lines::until(from, |l| {
+        let l = rewrite_jsonl(l, f);
+        seen(&l);
+        // An empty line is no line to `rewrite_jsonl`.
+        wrote = out.write_all(if l.is_empty() { b"\n" } else { l.as_bytes() });
+        wrote.is_ok()
+    })?;
+    wrote?;
+    out.flush()
+}
+
 /// Text as bytes, rewritten where it is UTF-8 and kept byte for byte where
 /// it is not. A harness cuts long tool output at a byte limit, sometimes
 /// inside a character; such a file is text everywhere but at the cut, and
@@ -638,11 +662,9 @@ pub fn export(
         }
         let size = match kind.as_str() {
             "jsonl" => {
-                let text = std::fs::read_to_string(&src)
-                    .with_context(|| format!("reading {}", src.display()))?;
-                let c = rewrite_jsonl(&text, &canon);
-                std::fs::write(&out, &c)?;
-                c.len() as u64
+                rewrite_jsonl_file(&src, &out, &canon, |_| ())
+                    .with_context(|| format!("copying {}", src.display()))?;
+                std::fs::metadata(&out)?.len()
             }
             "text" => {
                 let text = std::fs::read_to_string(&src).unwrap_or_default();
@@ -720,8 +742,7 @@ pub fn export(
 
 /// The harness version stamped on the transcript's newest line.
 fn harness_version_of(transcript: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(transcript).ok()?;
-    text.lines().rev().find_map(|l| {
+    aspen_core::lines::newest(transcript, |l| {
         serde_json::from_str::<Value>(l)
             .ok()
             .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(str::to_owned))
@@ -879,12 +900,11 @@ pub fn import(
         }
         match f.kind.as_str() {
             "jsonl" => {
-                let text = std::fs::read_to_string(&src)?;
-                let out = rewrite_jsonl(&text, &local);
-                if !foreign.home.is_empty() {
-                    residue += out.matches(&foreign.home).count();
-                }
-                std::fs::write(&target, out)?;
+                rewrite_jsonl_file(&src, &target, &local, |l| {
+                    if !foreign.home.is_empty() {
+                        residue += l.matches(&foreign.home).count();
+                    }
+                })?;
             }
             "text" => {
                 let text = std::fs::read_to_string(&src).unwrap_or_default();

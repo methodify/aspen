@@ -1107,9 +1107,12 @@ struct PreviewQuery {
     /// The node the repo lives on; absent or this node = local.
     #[serde(default)]
     node: Option<String>,
+    /// The newest part of a long one, not all of it.
+    #[serde(default)]
+    recent: bool,
 }
 
-/// GET /api/sessions/preview?repo&session&harness&node — a transcript
+/// GET /api/sessions/preview?repo&session&harness&node&recent — a transcript
 /// read without resuming it (the Mesh list's *preview*), local or from a
 /// peer over the `session_preview` op.
 async fn get_session_preview(
@@ -1128,7 +1131,7 @@ async fn get_session_preview(
                 node,
                 "session_preview",
                 "",
-                json!({ "repo": q.repo, "session": q.session, "harness": q.harness }),
+                json!({ "repo": q.repo, "session": q.session, "harness": q.harness, "recent": q.recent }),
                 std::time::Duration::from_secs(20),
             )
             .await
@@ -1146,13 +1149,14 @@ async fn get_session_preview(
                 .as_deref()
                 .and_then(aspen_core::Harness::parse)
                 .unwrap_or_default();
-            aspen_node::node::session_preview(
-                &s.node.inner,
-                std::path::Path::new(&q.repo),
-                &q.session,
-                harness,
-            )
-            .map(|v| Json(json!(v)))
+            let inner = s.node.inner.clone();
+            tokio::task::spawn_blocking(move || {
+                let repo = std::path::Path::new(&q.repo);
+                aspen_node::node::session_preview(&inner, repo, &q.session, harness, q.recent)
+            })
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .map(Json)
             .map_err(|e| bad(format!("{e:#}")))
         }
     }
@@ -7254,6 +7258,26 @@ async fn get_transcript(
             if let Some(r) = aspen_node::replicate::find(&s.node.inner, &node, &bare) {
                 if let Some(main) = r.main.as_deref() {
                     let st = s.node.inner.store_for(r.harness);
+                    // A page is read from the end of the file, when the
+                    // store can.
+                    let from = q.before.as_deref().map(|b| b.strip_prefix("o:"));
+                    if let (Some(budget), None | Some(Some(_))) = (q.tail_bytes, from) {
+                        let budget = budget.clamp(256 * 1024, 48 * 1024 * 1024) as u64;
+                        let from = from.flatten().and_then(|n| n.parse().ok());
+                        let (st, main) = (st.clone(), main.to_owned());
+                        let page = tokio::task::spawn_blocking(move || {
+                            st.rehydrate_tail(&main, from, budget * 4, 1024 * 1024)
+                        })
+                        .await;
+                        if let Ok(Some(Ok((items, start)))) = page {
+                            return Json(json!({
+                                "items": items,
+                                "after_found": false,
+                                "earlier": start.map(|o| format!("o:{o}")),
+                            }))
+                            .into_response();
+                        }
+                    }
                     let all = st.rehydrate_file(main).unwrap_or_default();
                     // With paging asked, the whole file is the input (a
                     // delta is cut from it below); without, as before.

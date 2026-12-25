@@ -105,12 +105,10 @@ impl Journal {
 
 /// Every line of a journal (bad lines skipped).
 pub fn read(path: &Path) -> Result<Vec<Value>> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    Ok(text
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect())
+    let mut out = Vec::new();
+    aspen_core::lines::each_json(path, |v| out.push(v))
+        .with_context(|| format!("reading {}", path.display()))?;
+    Ok(out)
 }
 
 /// The `meta` mark (the first line), cheaply: only the first line is read.

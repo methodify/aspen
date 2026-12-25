@@ -16,9 +16,6 @@ use crate::node::NodeInner;
 
 /// Hits per session, so one long session cannot crowd out the rest.
 const PER_SESSION: usize = 5;
-/// Files bigger than this are skipped: a runaway transcript should not
-/// hold the search for everyone else.
-const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub struct SearchResult {
@@ -69,8 +66,8 @@ pub fn search_local(
         if !file_mentions(&main, &needle_lc) {
             continue;
         }
-        let items = st.rehydrate(&repo, &si.session_id).unwrap_or_default();
-        let hits = hits_in(&items, &needle_lc);
+        let whole = || st.rehydrate(&repo, &si.session_id).unwrap_or_default();
+        let hits = hits_of(st.as_ref(), &main, whole, &needle_lc);
         if hits.is_empty() {
             continue;
         }
@@ -111,8 +108,8 @@ pub fn search_local(
                 continue;
             }
             let st = inner.store_for(r.harness);
-            let items = st.rehydrate_file(main).unwrap_or_default();
-            let hits = hits_in(&items, &needle_lc);
+            let whole = || st.rehydrate_file(main).unwrap_or_default();
+            let hits = hits_of(st.as_ref(), main, whole, &needle_lc);
             if hits.is_empty() {
                 continue;
             }
@@ -641,21 +638,53 @@ pub fn search_cancel(id: &str) -> Option<Value> {
 
 /// The cheap gate: does the file contain the needle at all, case-folded?
 fn file_mentions(path: &Path, needle_lc: &str) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    if meta.len() > MAX_FILE_BYTES {
-        return false;
-    }
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
     // JSON escapes newlines and quotes, so a needle with either would miss
     // here; the item pass below sees the real text. Gate on the first
     // "word" then, which is never escaped.
     let probe = needle_lc.split_whitespace().next().unwrap_or(needle_lc);
-    let text = String::from_utf8_lossy(&bytes).to_lowercase();
-    text.contains(probe)
+    let mut found = false;
+    let read = aspen_core::lines::until(path, |l| {
+        found = l.to_lowercase().contains(probe);
+        !found
+    });
+    read.is_ok() && found
+}
+
+/// The newest hits in a transcript. A store that can reads it from the end
+/// a page at a time, so a long one is never whole in memory; for others,
+/// `whole` gives the items.
+fn hits_of(
+    st: &dyn aspen_core::SessionStore,
+    main: &Path,
+    whole: impl FnOnce() -> Vec<Value>,
+    needle_lc: &str,
+) -> Vec<Value> {
+    const PAGE: u64 = 8 << 20;
+    let mut hits: Vec<Value> = Vec::new();
+    let mut before = None;
+    loop {
+        let (items, earlier) = match st.rehydrate_tail(main, before, PAGE, PAGE / 2) {
+            None => return hits_in(&whole(), needle_lc),
+            Some(Err(_)) => break,
+            Some(Ok(page)) => page,
+        };
+        let mut page = hits_in(&items, needle_lc);
+        page.append(&mut hits);
+        hits = page;
+        if hits.len() >= PER_SESSION {
+            hits.drain(..hits.len() - PER_SESSION);
+            break;
+        }
+        before = match earlier {
+            // A line longer than a page: go on before it.
+            Some(at) if before.is_some_and(|b| at >= b) => Some(at.saturating_sub(PAGE)),
+            at => at,
+        };
+        if before.is_none_or(|b| b == 0) {
+            break;
+        }
+    }
+    hits
 }
 
 /// The items carrying the needle, newest first, capped. Text is the user
@@ -734,6 +763,32 @@ fn snippet_around(text: &str, byte_pos: usize, needle_len: usize) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hits_come_from_every_page_of_a_long_transcript() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        let line = |n: usize, text: &str| json!({ "type": "user", "uuid": format!("u{n}"), "message": { "role": "user", "content": text } });
+        let pad = "x".repeat(1 << 20);
+        // 30 MB: four pages, with a match in the first, a line longer than
+        // a page, and three matches near the end.
+        let mut all = String::new();
+        for n in 0..30 {
+            let text = match n {
+                2 | 25 | 28 | 29 => format!("Needle {pad}"),
+                12 => pad.repeat(9),
+                _ => pad.clone(),
+            };
+            all += &format!("{}\n", line(n, &text));
+        }
+        std::fs::write(&p, all).unwrap();
+        assert!(file_mentions(&p, "needle"));
+        assert!(!file_mentions(&p, "haystack"));
+        let st = aspen_claude::ClaudeStore;
+        let hits = hits_of(&st, &p, || unreachable!(), "needle");
+        let at: Vec<_> = hits.iter().map(|h| h["uuid"].as_str().unwrap()).collect();
+        assert_eq!(at, ["u2", "u25", "u28", "u29"]);
+    }
 
     #[test]
     fn finds_in_text_and_tools() {

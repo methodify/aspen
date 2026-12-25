@@ -13,10 +13,10 @@
 //! turn ends; the reader keeps its place per transcript and reads only
 //! what was added since.
 
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::path::Path;
+use std::sync::OnceLock;
 
+use aspen_core::lines::Followed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -115,60 +115,13 @@ pub fn apply_line(goal: &mut Option<Goal>, line: &str) {
     }
 }
 
-struct Place {
-    offset: u64,
-    /// A line cut off at the end of the last read.
-    partial: String,
-    goal: Option<Goal>,
-}
-
-fn places() -> &'static Mutex<std::collections::HashMap<PathBuf, Place>> {
-    static P: OnceLock<Mutex<std::collections::HashMap<PathBuf, Place>>> = OnceLock::new();
-    P.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
-}
-
 /// The goal in a transcript file, reading only what was added since the
 /// last call for the same file.
 pub fn goal_in(path: &Path) -> Option<Goal> {
-    let mut map = places().lock().unwrap();
-    let place = map.entry(path.to_owned()).or_insert(Place {
-        offset: 0,
-        partial: String::new(),
-        goal: None,
-    });
-    let Ok(mut f) = std::fs::File::open(path) else {
-        return place.goal.clone();
-    };
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    if len < place.offset {
-        // Rewritten from the start: read it again.
-        place.offset = 0;
-        place.partial.clear();
-        place.goal = None;
-    }
-    if len > place.offset && f.seek(SeekFrom::Start(place.offset)).is_ok() {
-        let mut buf = Vec::with_capacity((len - place.offset) as usize);
-        if f.take(len - place.offset).read_to_end(&mut buf).is_ok() {
-            place.offset += buf.len() as u64;
-            let mut text = std::mem::take(&mut place.partial);
-            text.push_str(&String::from_utf8_lossy(&buf));
-            let complete = text.ends_with('\n');
-            let mut lines: Vec<&str> = text.split('\n').collect();
-            if !complete {
-                place.partial = lines.pop().unwrap_or("").to_owned();
-            }
-            for l in lines {
-                apply_line(&mut place.goal, l);
-            }
-        }
-    }
-    if map.len() > 128 {
-        let victim = map.keys().find(|k| k.as_path() != path).cloned();
-        if let Some(k) = victim {
-            map.remove(&k);
-        }
-    }
-    map.get(path).and_then(|p| p.goal.clone())
+    static READ: OnceLock<Followed<Option<Goal>>> = OnceLock::new();
+    READ.get_or_init(|| Followed::new(128))
+        .read(path, apply_line, Option::clone)
+        .flatten()
 }
 
 /// The goal of a Claude session, by repo and session id.

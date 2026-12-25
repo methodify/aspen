@@ -10,9 +10,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use anyhow::{Context, Result};
+use aspen_core::lines::Followed;
 use serde_json::{json, Value};
 
 use aspen_core::{Harness, ProjectDirs, SessionInfo, SessionOrigin, SessionStore};
@@ -144,22 +145,29 @@ pub fn read_meta(path: &Path) -> Option<RolloutMeta> {
     })
 }
 
-/// A subagent's state from its own rollout: (running, ended at, its task).
-/// Running while its last `task_started` has no `task_complete` after it.
-fn subagent_state(lines: &[Value]) -> (bool, Option<String>, Option<String>) {
-    let mut running = false;
-    let mut ended: Option<String> = None;
-    let mut task: Option<String> = None;
-    for l in lines {
+/// (running, ended at, its task). Running while its last `task_started` has
+/// no `task_complete` after it.
+type SubagentState = (bool, Option<String>, Option<String>);
+
+/// A subagent's state from its own rollout.
+fn subagent_state(path: &Path) -> SubagentState {
+    static READ: OnceLock<Followed<SubagentState>> = OnceLock::new();
+    READ.get_or_init(|| Followed::new(256))
+        .read(path, subagent_line, Clone::clone)
+        .unwrap_or_default()
+}
+
+fn subagent_line((running, ended, task): &mut SubagentState, line: &str) {
+    if let Ok(l) = serde_json::from_str::<Value>(line) {
         if l.get("type").and_then(|t| t.as_str()) != Some("event_msg") {
-            continue;
+            return;
         }
         let p = &l["payload"];
         match p.get("type").and_then(|t| t.as_str()) {
-            Some("task_started") => running = true,
+            Some("task_started") => *running = true,
             Some("task_complete") | Some("turn_aborted") => {
-                running = false;
-                ended = l
+                *running = false;
+                *ended = l
                     .get("timestamp")
                     .and_then(|t| t.as_str())
                     .map(str::to_owned);
@@ -170,13 +178,12 @@ fn subagent_state(lines: &[Value]) -> (bool, Option<String>, Option<String>) {
             {
                 let t = item_text(&p["item"]);
                 if !t.trim().is_empty() {
-                    task = Some(t.trim().chars().take(300).collect());
+                    *task = Some(t.trim().chars().take(300).collect());
                 }
             }
             _ => {}
         }
     }
-    (running, ended, task)
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -265,12 +272,17 @@ impl CodexStore {
     /// a fork through it (PROPOSALS-2026-12-B §B-6).
     pub fn turn_of(&self, thread_id: &str, item_id: &str) -> Option<String> {
         let path = self.rollout_path(thread_id)?;
-        let lines = read_lines_with_history(self, &path, 0).ok()?;
-        lines.iter().find_map(|l| {
-            let p = l.get("payload")?;
-            (p.pointer("/item/id")?.as_str()? == item_id)
-                .then(|| p.get("turn_id")?.as_str().map(str::to_owned))?
+        let mut found = None;
+        each_with_history(self, &path, |l| {
+            if found.is_none() && l.pointer("/payload/item/id").is_some_and(|i| i == item_id) {
+                found = l
+                    .pointer("/payload/turn_id")
+                    .and_then(|t| t.as_str())
+                    .map(str::to_owned);
+            }
         })
+        .ok()?;
+        found
     }
 
     /// The repo's sessions: its rollouts without Codex's own subagents.
@@ -291,8 +303,7 @@ impl CodexStore {
             let Some(sp) = meta.spawned_by.as_ref().filter(|sp| sp.parent == sid) else {
                 continue;
             };
-            let lines = read_lines(&path).unwrap_or_default();
-            let (running, ended, task) = subagent_state(&lines);
+            let (running, ended, task) = subagent_state(&path);
             let started = meta.timestamp.clone();
             let stale = running
                 && since.is_some_and(|s| {
@@ -343,54 +354,69 @@ impl CodexStore {
     }
 }
 
-/// A rollout with its inherited history: a fork's rollout starts where
-/// the parent's `history_base` ends, so the parent's lines up to that
-/// ordinal come first (recursively — a fork of a fork).
-pub fn read_lines_with_history(
-    store: &CodexStore,
-    path: &Path,
-    depth: usize,
-) -> Result<Vec<Value>> {
-    let own = read_lines(path)?;
-    if depth > 8 {
-        return Ok(own);
+/// Each line of a rollout with its inherited history: a fork's rollout
+/// starts where the parent's `history_base` ends, so the parent's lines up
+/// to that ordinal come first (and its own parent's before them).
+pub fn each_with_history(store: &CodexStore, path: &Path, mut f: impl FnMut(&Value)) -> Result<()> {
+    // The rollouts to read, the newest first, each with the ordinal its
+    // own lines stop at.
+    let mut chain = vec![(path.to_owned(), None)];
+    while let Some((parent, end)) = store
+        .meta_cached(&chain[chain.len() - 1].0)
+        .filter(|_| chain.len() <= 9)
+        .and_then(|m| m.history_base)
+    {
+        let Some(p) = store.rollout_path(&parent) else {
+            break;
+        };
+        chain.push((p, Some(end)));
     }
-    let Some(meta) = store.meta_cached(path) else {
-        return Ok(own);
-    };
-    let Some((parent, end)) = meta.history_base else {
-        return Ok(own);
-    };
-    let Some(parent_path) = store.rollout_path(&parent) else {
-        return Ok(own);
-    };
-    let mut lines: Vec<Value> = read_lines_with_history(store, &parent_path, depth + 1)?
-        .into_iter()
-        .filter(|l| {
-            // Inherited lines keep their own ordinals; only the parent's
-            // own lines are bounded by the fork point.
-            l.get("ordinal")
-                .and_then(|o| o.as_u64())
-                .is_none_or(|o| o < end)
-                || l.get("__inherited").is_some()
-        })
-        .map(|mut l| {
-            l["__inherited"] = json!(true);
-            l
-        })
-        .collect();
-    lines.extend(own);
-    Ok(lines)
+    for (p, end) in chain.iter().rev() {
+        each_rollout_line(p, |l| {
+            let own = l.get("ordinal").and_then(|o| o.as_u64());
+            if end.is_none_or(|end| own.is_none_or(|o| o < end)) {
+                f(&l);
+            }
+        })?;
+    }
+    Ok(())
 }
 
-/// Read every line of a rollout as JSON, in order.
-pub fn read_lines(path: &Path) -> Result<Vec<Value>> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading rollout {}", path.display()))?;
-    Ok(text
-        .lines()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .collect())
+/// Each line of one rollout, in order.
+fn each_rollout_line(path: &Path, f: impl FnMut(Value)) -> Result<()> {
+    aspen_core::lines::each_json(path, f)
+        .with_context(|| format!("reading rollout {}", path.display()))
+}
+
+/// A thread's title (its first message that isn't from the bus), and how
+/// many messages it was sent.
+fn asked(path: &Path) -> (Option<String>, usize) {
+    static READ: OnceLock<Followed<(Option<String>, usize)>> = OnceLock::new();
+    READ.get_or_init(|| Followed::new(256))
+        .read(
+            path,
+            |(title, n), l| {
+                let Ok(l) = serde_json::from_str::<Value>(l) else {
+                    return;
+                };
+                let p = &l["payload"];
+                if l["type"] != "event_msg"
+                    || p["type"] != "item_completed"
+                    || p["item"]["type"] != "UserMessage"
+                {
+                    return;
+                }
+                *n += 1;
+                if title.is_none() {
+                    let t = item_text(&p["item"]);
+                    if !t.trim_start().starts_with("[aspen bus]") {
+                        *title = Some(t.lines().next().unwrap_or("").chars().take(80).collect());
+                    }
+                }
+            },
+            Clone::clone,
+        )
+        .unwrap_or_default()
 }
 
 fn item_text(item: &Value) -> String {
@@ -425,12 +451,24 @@ fn command_string(item: &Value) -> String {
     }
 }
 
-/// Fold a rollout into the console's rehydrated item shape (the same one
+/// Folds a rollout into the console's rehydrated item shape (the same one
 /// the Claude store produces: `{role, text, tools[], usage, timestamp, uuid}`).
-pub fn rehydrate_lines(lines: &[Value]) -> Vec<Value> {
-    let mut items: Vec<Value> = Vec::new();
-    let mut model: Option<String> = None;
-    for line in lines {
+#[derive(Default)]
+struct History {
+    items: Vec<Value>,
+    model: Option<String>,
+}
+
+impl History {
+    /// The items of one rollout file.
+    fn of(path: &Path) -> Result<Vec<Value>> {
+        let mut h = Self::default();
+        each_rollout_line(path, |l| h.line(&l))?;
+        Ok(h.items)
+    }
+
+    fn line(&mut self, line: &Value) {
+        let Self { items, model } = self;
         let ts = line
             .get("timestamp")
             .and_then(|t| t.as_str())
@@ -462,18 +500,18 @@ pub fn rehydrate_lines(lines: &[Value]) -> Vec<Value> {
         };
         match ty {
             "compacted" => {
-                compaction(&mut items, payload.get("message").and_then(|m| m.as_str()));
+                compaction(items, payload.get("message").and_then(|m| m.as_str()));
             }
             "turn_context" => {
                 if let Some(m) = payload.get("model").and_then(|m| m.as_str()) {
-                    model = Some(m.to_owned());
+                    *model = Some(m.to_owned());
                 }
             }
             "event_msg" => {
                 let pt = payload.get("type").and_then(|t| t.as_str()).unwrap_or("");
                 if pt == "context_compacted" {
-                    compaction(&mut items, None);
-                    continue;
+                    compaction(items, None);
+                    return;
                 }
                 match pt {
                     "item_completed" => {
@@ -565,7 +603,6 @@ pub fn rehydrate_lines(lines: &[Value]) -> Vec<Value> {
             _ => {}
         }
     }
-    items
 }
 
 /// A rollout item as a tool card: (name, input, result, is_error).
@@ -661,7 +698,7 @@ fn lower_camel(s: &str) -> String {
 }
 
 /// Usage folded from `token_count` lines, in the console's SessionUsage shape.
-pub fn usage_of(lines: &[Value], thread_id: &str) -> Value {
+fn usage_of(thread_id: &str, each: impl FnOnce(&mut dyn FnMut(&Value))) -> Value {
     let mut input = 0u64;
     let mut output = 0u64;
     let mut cache_read = 0u64;
@@ -671,7 +708,7 @@ pub fn usage_of(lines: &[Value], thread_id: &str) -> Value {
     let mut model = String::from("codex");
     let mut first_ts: Option<String> = None;
     let mut last_ts: Option<String> = None;
-    for line in lines {
+    each(&mut |line: &Value| {
         let ts = line
             .get("timestamp")
             .and_then(|t| t.as_str())
@@ -679,7 +716,7 @@ pub fn usage_of(lines: &[Value], thread_id: &str) -> Value {
         if first_ts.is_none() {
             first_ts = ts.clone();
         }
-        last_ts = ts.or(last_ts);
+        last_ts = ts.or(last_ts.take());
         let payload = line.get("payload").cloned().unwrap_or(Value::Null);
         match line.get("type").and_then(|t| t.as_str()).unwrap_or("") {
             "turn_context" => {
@@ -704,7 +741,7 @@ pub fn usage_of(lines: &[Value], thread_id: &str) -> Value {
             },
             _ => {}
         }
-    }
+    });
     let per = json!({
         "input": input, "output": output, "cache_read": cache_read, "cache_create": cache_create,
         "calls": calls, "cost_usd": null,
@@ -737,26 +774,7 @@ impl SessionStore for CodexStore {
     fn enumerate(&self, repo: &Path) -> Result<Vec<SessionInfo>> {
         let mut out = Vec::new();
         for (path, meta) in self.sessions_for(repo) {
-            let lines = read_lines(&path).unwrap_or_default();
-            let mut user_messages = 0usize;
-            let mut title: Option<String> = None;
-            for l in &lines {
-                if l.get("type").and_then(|t| t.as_str()) != Some("event_msg") {
-                    continue;
-                }
-                let p = &l["payload"];
-                if p.get("type").and_then(|t| t.as_str()) == Some("item_completed")
-                    && p["item"].get("type").and_then(|t| t.as_str()) == Some("UserMessage")
-                {
-                    user_messages += 1;
-                    if title.is_none() {
-                        let t = item_text(&p["item"]);
-                        if !t.trim_start().starts_with("[aspen bus]") {
-                            title = Some(t.lines().next().unwrap_or("").chars().take(80).collect());
-                        }
-                    }
-                }
-            }
+            let (title, user_messages) = asked(&path);
             out.push(SessionInfo {
                 session_id: meta.thread_id.clone(),
                 title: title.filter(|t| !t.is_empty()),
@@ -773,7 +791,9 @@ impl SessionStore for CodexStore {
         let path = self
             .rollout_path(sid)
             .with_context(|| format!("no rollout for thread {sid}"))?;
-        Ok(rehydrate_lines(&read_lines_with_history(self, &path, 0)?))
+        let mut h = History::default();
+        each_with_history(self, &path, |l| h.line(l))?;
+        Ok(h.items)
     }
     fn rehydrate_after(&self, repo: &Path, sid: &str, after: &str) -> Result<(Vec<Value>, bool)> {
         let items = self.rehydrate(repo, sid)?;
@@ -787,35 +807,37 @@ impl SessionStore for CodexStore {
         }
     }
     fn rehydrate_file(&self, path: &Path) -> Result<Vec<Value>> {
-        Ok(rehydrate_lines(&read_lines(path)?))
+        History::of(path)
     }
     fn rehydrate_slice(&self, _path: &Path, text: &str) -> Option<Vec<Value>> {
-        let lines: Vec<Value> = text
-            .lines()
+        let mut h = History::default();
+        text.lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-            .collect();
-        Some(rehydrate_lines(&lines))
+            .for_each(|l| h.line(&l));
+        Some(h.items)
     }
     fn origin(&self, _repo: &Path, sid: &str) -> Option<SessionOrigin> {
         let path = self.rollout_path(sid)?;
         let meta = self.meta_cached(&path)?;
-        let lines = read_lines(&path).ok()?;
-        let first_ref = lines.iter().find_map(|l| {
-            let p = l.get("payload")?;
-            if l.get("type")?.as_str()? == "event_msg"
-                && p.get("type")?.as_str()? == "item_completed"
-                && p["item"].get("type")?.as_str()? == "UserMessage"
-            {
-                p["item"].get("id")?.as_str().map(str::to_owned)
-            } else {
-                None
-            }
+        let mut first_ref = None;
+        aspen_core::lines::until(&path, |l| {
+            first_ref = serde_json::from_str::<Value>(l).ok().and_then(|l| {
+                let p = l.get("payload")?;
+                (l.get("type")? == "event_msg"
+                    && p.get("type")? == "item_completed"
+                    && p["item"].get("type")? == "UserMessage")
+                    .then(|| p["item"].get("id")?.as_str().map(str::to_owned))?
+            });
+            first_ref.is_none()
+        })
+        .ok()?;
+        let last_ts = aspen_core::lines::newest(&path, |l| {
+            serde_json::from_str::<Value>(l)
+                .ok()?
+                .get("timestamp")?
+                .as_str()
+                .and_then(aspen_core::time::parse_iso)
         });
-        let last_ts = lines
-            .last()
-            .and_then(|l| l.get("timestamp"))
-            .and_then(|t| t.as_str())
-            .and_then(aspen_core::time::parse_iso);
         Some(SessionOrigin {
             forked_from: meta.forked_from.map(|p| (p, None)),
             first_ref,
@@ -857,13 +879,12 @@ impl SessionStore for CodexStore {
             .unwrap_or_else(|| sessions_dir().join(format!("rollout-{sid}.jsonl")))
     }
     fn usage(&self, _repo: &Path, sid: &str) -> Value {
-        match self
-            .rollout_path(sid)
-            .and_then(|p| read_lines_with_history(self, &p, 0).ok())
-        {
-            Some(lines) => usage_of(&lines, sid),
-            None => Value::Null,
-        }
+        let Some(path) = self.rollout_path(sid) else {
+            return Value::Null;
+        };
+        let mut read = Ok(());
+        let usage = usage_of(sid, |f| read = each_with_history(self, &path, f));
+        read.map_or(Value::Null, |()| usage)
     }
     fn activities(&self, repo: &Path, sid: &str, since: Option<f64>) -> Vec<Value> {
         self.subagent_activities(repo, sid, since)
@@ -875,7 +896,7 @@ impl SessionStore for CodexStore {
             .rollout_path(agent_id)
             .with_context(|| format!("no rollout for subagent {agent_id}"))?;
         match self.meta_cached(&path).and_then(|m| m.spawned_by) {
-            Some(sp) if sp.parent == sid => Ok(rehydrate_lines(&read_lines(&path)?)),
+            Some(sp) if sp.parent == sid => History::of(&path),
             _ => anyhow::bail!("{agent_id} is not a subagent of this session"),
         }
     }
@@ -918,6 +939,12 @@ mod tests {
 
     use super::*;
 
+    fn rehydrate_lines(lines: &[Value]) -> Vec<Value> {
+        let mut h = History::default();
+        lines.iter().for_each(|l| h.line(l));
+        h.items
+    }
+
     #[test]
     fn a_subagent_rollout_names_its_parent_and_says_when_it_is_done() {
         // Line shapes from a real `spawn_agent` run (codex-cli 0.153.4).
@@ -943,12 +970,12 @@ mod tests {
         assert_eq!(sp.parent, "P");
         assert_eq!(sp.nickname.as_deref(), Some("Plato"));
         assert_eq!(sp.path.as_deref(), Some("/root/sleep_command"));
-        let (running, ended, task) = subagent_state(&read_lines(&p).unwrap());
+        let (running, ended, task) = subagent_state(&p);
         assert!(running);
         assert!(ended.is_none());
         assert_eq!(task.as_deref(), Some("run sleep 20"));
         write(&[&meta, &started, &asked, &done]);
-        let (running, ended, _) = subagent_state(&read_lines(&p).unwrap());
+        let (running, ended, _) = subagent_state(&p);
         assert!(!running);
         assert_eq!(ended.as_deref(), Some("2026-12-07T18:39:02Z"));
     }
@@ -984,7 +1011,7 @@ mod tests {
         assert_eq!(items[1]["tools"][0]["input"]["command"], "echo x");
         assert_eq!(items[1]["usage"]["input"], 10);
         assert_eq!(items[1]["model"], "gpt-6");
-        let u = usage_of(&lines, "th");
+        let u = usage_of("th", |f| lines.iter().for_each(f));
         assert_eq!(u["total"]["input"], 10);
     }
 

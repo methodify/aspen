@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type Harness, type HistoryItem } from "../api";
+import { api, type Harness, type SessionPreview } from "../api";
 import { ErrorBar } from "../components";
 import { useTrustedStart } from "../trust";
 import { slugify } from "../sessionRows";
@@ -18,13 +18,14 @@ export default function Preview() {
   const session = sp.get("session") ?? "";
   const harness = sp.get("harness");
   const node = sp.get("node");
-  const [items, setItems] = useState<HistoryItem[] | null>(null);
+  const [seen, setSeen] = useState<SessionPreview | null>(null);
+  const items = seen?.items ?? null;
   const [err, setErr] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [starting, setStarting] = useState(false);
   const trust = useTrustedStart();
   useEffect(() => {
-    setItems(null);
+    setSeen(null);
     setErr(null);
     if (!repo || !session) {
       setErr("preview needs a repo and a session id");
@@ -32,10 +33,10 @@ export default function Preview() {
     }
     api
       .sessionPreview({ repo, session, harness, node })
-      .then((v) => setItems(v))
+      .then(setSeen)
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   }, [repo, session, harness, node]);
-  const firstUser = items?.find((i) => i.role === "user" && !i.bus)?.text ?? "";
+  const firstUser = seen?.title || (items?.find((i) => i.role === "user" && !i.bus)?.text ?? "");
   const title = firstUser.split("\n")[0].slice(0, 120);
   const base = repo.split(/[\\/]/).filter(Boolean).pop() ?? repo;
   async function resume() {
@@ -58,7 +59,7 @@ export default function Preview() {
         {node && <span className="chip mono">{node}</span>}
         {harness && harness !== "claude" && <span className="chip mono">{harness}</span>}
         <span className="mono-meta" title={session}>{session.slice(0, 8)}</span>
-        {items && <span className="mono-meta">{items.filter((i) => i.role === "user" && !i.bus).length} msgs</span>}
+        {items && <span className="mono-meta">{seen?.messages ?? items.filter((i) => i.role === "user" && !i.bus).length} msgs</span>}
         <span className="chip mono" title="a read-only view of the transcript; no agent is running">preview</span>
         <span style={{ flex: 1 }} />
         <input className="mono" value={name} onChange={(e) => setName(e.target.value)} placeholder={slugify(title) || "name"} style={{ width: 160 }} spellCheck={false} onKeyDown={(e) => e.key === "Enter" && void resume()} />
@@ -68,6 +69,7 @@ export default function Preview() {
       <ErrorBar error={err} />
       {items === null && !err && <div className="dim">loading…</div>}
       {items && items.length === 0 && <div className="empty">this transcript has no turns</div>}
+      {seen?.earlier && <div className="dim">This transcript is long, so you see the most recent part. To see all of it, resume it.</div>}
       <div className="preview-body">
         {items?.map((it, i) =>
           it.role === "compaction" ? (

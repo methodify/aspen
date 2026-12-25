@@ -11,6 +11,7 @@ pub mod harness;
 pub mod host;
 pub mod ids;
 pub mod jsonrpc;
+pub mod lines;
 pub mod paths;
 pub mod permission;
 pub mod process;

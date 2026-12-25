@@ -5115,12 +5115,16 @@ async fn serve_api_req(
                 .and_then(|h| h.as_str())
                 .and_then(aspen_core::Harness::parse)
                 .unwrap_or_default();
-            Ok(json!(crate::node::session_preview(
-                &node.inner,
-                std::path::Path::new(repo),
-                session,
-                harness
-            )?))
+            let recent = body["recent"] == true;
+            let (inner, repo, session) = (
+                node.inner.clone(),
+                std::path::PathBuf::from(repo),
+                session.to_owned(),
+            );
+            tokio::task::spawn_blocking(move || {
+                crate::node::session_preview(&inner, &repo, &session, harness, recent)
+            })
+            .await?
         }
         "node_sessions" => {
             let repo = body
