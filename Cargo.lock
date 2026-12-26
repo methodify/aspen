@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "aspen"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "aspen-claude",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-acp"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "agent-client-protocol-schema",
  "anyhow",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-claude"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "aspen-core",
@@ -244,7 +244,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-codex"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "aspen-core",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-core"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-node"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-relay"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "aspen-wire",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "aspen-wire"
-version = "0.84.0"
+version = "0.85.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: backups, and playing audio and video
+## Shipped — 2026-12-25: backups, playing audio and video, and forgetting an agent (v0.85.0)
 
 - **Backups** (w-90f1, w-d008, w-e993, proposal 2026-12-T, BACKUP.md). Every machine backs up its own
   part each night, encrypted with a recovery key that only you hold. **Settings**, **Backup** sets it
@@ -52,7 +52,6 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   machine, and you can undo that. An administrator does the same for an organization's project home.
 - **A relay closes a connection that a newer one replaces.** It took the older one off its list and
   left it open.
-
 - **Audio and video files play in the console** (w-ed42): in the file viewer, a project's files, and
   its members' repositories (`ui/src/mediaPlayer.tsx`). With a direct connection they stream. Through
   a relay, and for a project's own files, **Play** fetches the file first and says how large it is. A
