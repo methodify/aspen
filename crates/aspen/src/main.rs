@@ -113,8 +113,10 @@ enum Command {
     /// Back up this node to a folder: its keys, agents, transcripts, and
     /// projects, sealed with a recovery key that you keep.
     Backup {
-        /// The folder, such as an external disk. Each node has its own
-        /// folder in it. Remembered for the next time.
+        /// A folder, such as an external disk, or s3://bucket/folder or
+        /// azure://account/container/folder with the storage's keys in the
+        /// environment. Each node has its own folder in it. Remembered for
+        /// the next time.
         #[arg(long)]
         to: Option<PathBuf>,
         /// Make a new recovery key for the backups from now on. The earlier
@@ -138,7 +140,8 @@ enum Command {
     },
     /// Bring a node back from its backup, on a new or wiped machine.
     Restore {
-        /// The backup folder, or one node's folder in it.
+        /// The backup folder, or one node's folder in it. It can be
+        /// s3://bucket/folder or azure://account/container/folder.
         from: PathBuf,
         /// Which node, when the folder has several.
         #[arg(long)]

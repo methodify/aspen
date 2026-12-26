@@ -81,7 +81,7 @@ export const CATALOG = {
 
   "backup-key": { section: "backup", label: "Recovery key", words: "encryption password restore open" },
   "backup-machines": { section: "backup", label: "Your machines' backups", words: "back up now last save copy" },
-  "backup-dir": { section: "backup", label: "Folder", words: "where disk drive onedrive network share path" },
+  "backup-dir": { section: "backup", label: "Where they go", words: "folder place disk drive onedrive network share path s3 azure cloud storage bucket machine" },
   "backup-nightly": { section: "backup", label: "Every night", words: "nightly schedule automatic daily" },
   "backup-keep": { section: "backup", label: "How many to keep", words: "retention daily weekly old" },
   "backup-work": { section: "backup", label: "Include work that isn't pushed", words: "uncommitted unpushed git repositories env" },

@@ -17,9 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{bail, Context, Result};
-use base64::Engine;
-use hmac::{Hmac, Mac};
-use sha2::Sha256;
+use aspen_node::place::{http, shared_key, why};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
@@ -125,83 +123,6 @@ fn azure_parts(copy: &str) -> Result<Option<(String, String)>> {
         account.to_owned(),
         format!("/{}/writer.lock", path.join("/")),
     )))
-}
-
-/// Trust the certificates the program carries, and those in `SSL_CERT_FILE`,
-/// as Litestream does: a company's proxy may have its own.
-fn http() -> Result<ureq::Agent> {
-    use rustls::pki_types::pem::PemObject;
-    use tokio_rustls::rustls;
-    let mut roots = rustls::RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    if let Some(f) = var("SSL_CERT_FILE") {
-        for c in rustls::pki_types::CertificateDer::pem_file_iter(&f)
-            .with_context(|| format!("reading {f}"))?
-            .flatten()
-        {
-            let _ = roots.add(c);
-        }
-    }
-    let tls = rustls::ClientConfig::builder_with_provider(aspen_node::tls::provider())
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .tls_config(Arc::new(tls))
-        .build())
-}
-
-/// The `Authorization` of a request signed with the account's key. `headers`
-/// are the `x-ms-` ones, sorted; `query` is sorted too.
-#[allow(clippy::too_many_arguments)]
-fn shared_key(
-    key: &str,
-    account: &str,
-    verb: &str,
-    path: &str,
-    query: &[(&str, &str)],
-    headers: &[(String, String)],
-    if_none_match: &str,
-    length: usize,
-) -> Result<String> {
-    let len = if length == 0 {
-        String::new()
-    } else {
-        length.to_string()
-    };
-    let mut s = format!("{verb}\n\n\n{len}\n\n\n\n\n\n{if_none_match}\n\n\n");
-    for (k, v) in headers {
-        s.push_str(&format!("{k}:{v}\n"));
-    }
-    s.push_str(&format!("/{account}{path}"));
-    for (k, v) in query {
-        s.push_str(&format!("\n{k}:{v}"));
-    }
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let key = b64
-        .decode(key.trim())
-        .context("LITESTREAM_AZURE_ACCOUNT_KEY isn't a storage account key")?;
-    let mut mac = Hmac::<Sha256>::new_from_slice(&key)?;
-    mac.update(s.as_bytes());
-    Ok(format!(
-        "SharedKey {account}:{}",
-        b64.encode(mac.finalize().into_bytes())
-    ))
-}
-
-/// What went wrong with a connection, without the address: it can hold a
-/// SAS token.
-fn why(e: &ureq::Transport) -> String {
-    let mut s = e.kind().to_string();
-    if let Some(m) = e.message() {
-        s.push_str(&format!(": {m}"));
-    }
-    if let Some(c) = std::error::Error::source(e) {
-        s.push_str(&format!(": {c}"));
-    }
-    s
 }
 
 impl AzureLease {
@@ -322,16 +243,19 @@ impl AzureLease {
         }
         let auth = if let Some(key) = var("LITESTREAM_AZURE_ACCOUNT_KEY") {
             headers.sort();
-            Some(shared_key(
-                &key,
-                &self.account,
-                verb,
-                &self.path,
-                query,
-                &headers,
-                if_none_match,
-                body.len(),
-            )?)
+            Some(
+                shared_key(
+                    &key,
+                    &self.account,
+                    verb,
+                    &self.path,
+                    query,
+                    &headers,
+                    if_none_match,
+                    body.len() as u64,
+                )
+                .context("LITESTREAM_AZURE_ACCOUNT_KEY")?,
+            )
         } else if let Some(sas) = var("LITESTREAM_AZURE_SAS_TOKEN") {
             url.push(if lease_call { '&' } else { '?' });
             url.push_str(sas.trim_start_matches('?'));
@@ -596,7 +520,7 @@ pub async fn run(data_dir: &Path, command: Vec<String>) -> Result<i32> {
             account,
             path,
             id: uuid::Uuid::new_v4().to_string(),
-            http: http()?,
+            http: http(Some(Duration::from_secs(8)))?,
             token: Default::default(),
         })),
         None => {
@@ -848,15 +772,5 @@ mod tests {
         assert!(t.path().join("index.db").exists());
         move_db(&to.join("bus.db"), t.path()).unwrap();
         assert_eq!(db_files(&db).len(), 3);
-    }
-
-    #[test]
-    fn a_signed_request_has_the_accounts_name_and_changes_with_its_parts() {
-        let key = base64::engine::general_purpose::STANDARD.encode("secret");
-        let h = [("x-ms-date".to_owned(), "d".to_owned())];
-        let s = |verb: &str| shared_key(&key, "acct", verb, "/c/b", &[], &h, "", 0).unwrap();
-        assert!(s("PUT").starts_with("SharedKey acct:"));
-        assert_ne!(s("PUT"), s("GET"));
-        assert!(shared_key("not base64!", "a", "GET", "/", &[], &h, "", 0).is_err());
     }
 }

@@ -5,7 +5,7 @@ its agents, their transcripts, and its projects. It's always encrypted, with a r
 keep. The design and the decisions are in the aspen project, `proposals/2026-12-T-mesh-backup.md`.
 
 Code: `aspen-wire/src/recovery.rs` (the key), `aspen-node/src/backup_store.rs` (the sealed files),
-`backup.rs` (what a backup holds), `restore.rs`, `still_here.rs` (is the old machine online?), and
+`place.rs` (where they go), `backup.rs` (what a backup holds), `restore.rs`, `still_here.rs` (is the old machine online?), and
 `aspen/src/backup.rs` (the commands).
 
 ## 1. Make a backup
@@ -93,8 +93,8 @@ that stopped leaves the earlier ones whole.
 
 ## 6. Every machine, every night
 
-In the console, open **Settings**, then **Backup**. You make the recovery key there, pick each
-machine's folder, and see how the last backup went on every machine.
+In the console, open **Settings**, then **Backup**. You make the recovery key there, pick where
+each machine's backups go, and see how the last backup went on every machine.
 
 - **Every night** is on once a machine has a folder and a key. It runs at 03:00 in the machine's own
   time. A machine that was off makes its backup when it's on again. If one fails, the node tries
@@ -166,6 +166,28 @@ For a caller such as a controller. Each takes `?node=`, and API.md has the rest.
 The node's owner may make these calls. So may an administrator's console, on a project home
 (`Rule::Updates`).
 
-## 11. Not built yet
+## 11. Places that aren't a folder
 
-Backups to S3 or Azure, and sending one machine's part to another.
+`place.rs` gives a folder, another machine, and cloud storage the same few operations, so everything
+above works in each. In Settings, **Where they go** takes any of them.
+
+| Place | Address | Keys |
+|---|---|---|
+| Another of your machines | `node:<name>` | none: the link's certificates |
+| Amazon S3, or a store like it | `s3://<bucket>/<folder>` | access key ID and secret; a region, and an address if it isn't Amazon's |
+| Azure Blob Storage | `azure://<account>/<container>/<folder>` | the account key, or a SAS token with read, write, delete, and list |
+
+- **When you save a place, the node tries it**: it writes, reads, and deletes a small file. A wrong
+  key is reported then, not at night.
+- **The storage's keys stay on the machine**, in `backup.json`, which only its user can read. The
+  console never gets the secret back. The file is in the backup too, sealed like the rest.
+- **A machine that keeps another's backups** puts them beside its own (op `node_backup_keep`). Each
+  machine reaches only the folder named for its own certificate, and the keeping machine can't open
+  them. It must have a folder of its own, and be on at the time.
+- **For the commands**, the keys come from the environment: `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and `AWS_ENDPOINT_URL`, or `AZURE_STORAGE_KEY`,
+  `AZURE_STORAGE_SAS_TOKEN`, and `AZURE_STORAGE_ENDPOINT`. For example,
+  `aspen restore s3://my-bucket/aspen --node laptop`. To restore a machine whose backups are on
+  another one, give `aspen restore` a copy of its folder from there.
+
+A cloud identity, such as an Azure managed identity, isn't supported yet.

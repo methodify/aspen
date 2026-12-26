@@ -17,6 +17,7 @@ use crate::backup::{self, About, Config};
 use crate::backup_store::{Backup, Reader};
 use crate::goback::{self, Pick, Went};
 use crate::node::NodeInner;
+use crate::place::Place;
 use crate::restore::{self, Here, Moved};
 use crate::store::{now_epoch, BusStore, Template};
 
@@ -98,22 +99,17 @@ fn here(inner: &NodeInner) -> Result<Here> {
 }
 
 /// Other machines' folders in the same place, and older ones of this one.
-pub fn others(dir: &Path, mine: &Path) -> Vec<Value> {
-    let mut out: Vec<(String, Vec<String>)> = std::fs::read_dir(dir)
+pub fn others(root: &Place, mine: &str) -> Vec<Value> {
+    let mut parts = root.parts().unwrap_or_default();
+    parts.sort();
+    parts
         .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path() != mine && e.path().join("backups").is_dir())
-        .map(|e| {
-            let mut ids = crate::backup_store::backups(&e.path());
+        .filter(|p| p != mine)
+        .filter_map(|p| {
+            let mut ids = crate::backup_store::backups(root.join(&p));
             ids.reverse();
-            (e.file_name().to_string_lossy().into_owned(), ids)
+            (!ids.is_empty()).then(|| json!({ "part": p, "ids": ids }))
         })
-        .filter(|(_, ids)| !ids.is_empty())
-        .collect();
-    out.sort();
-    out.into_iter()
-        .map(|(part, ids)| json!({ "part": part, "ids": ids }))
         .collect()
 }
 
@@ -124,18 +120,18 @@ pub fn open(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let s = |k: &str| body[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let dir = inner.data_dir.as_deref().context("node has no data dir")?;
     let cfg = Config::load(dir)?;
-    let root = cfg.dir.as_deref().context("no backup folder is set")?;
+    let root = cfg.place(Some(inner))?;
     let key = RecoveryKey::parse(s("key").context("the recovery key is missing")?)?;
     let from = match s("part") {
         Some(p) if p.contains(['/', '\\']) || p.starts_with('.') => bail!("no such folder"),
         Some(p) => root.join(p),
         None => {
             let (node, node_key, _) = crate::backup_run::who(dir)?;
-            backup::folder(root, &node, &node_key)
+            root.join(&backup::part(&node, &node_key))
         }
     };
     let id = s("id").context("say which backup")?;
-    if !crate::backup_store::backups(&from).iter().any(|b| b == id) {
+    if !crate::backup_store::list(&from)?.iter().any(|b| b == id) {
         bail!("there's no backup {id}");
     }
     let mut read = Reader::new(&from, key);
@@ -430,7 +426,7 @@ fn go(inner: &Arc<NodeInner>, ask: &Ask, by: crate::caller::By, out: &mut Restor
     if ask.back {
         step(inner, "Backing up how things are now");
         let why = format!("before going back to {when}");
-        let r = crate::backup_run::run(dir, &inner.store, &out.run, Some(&why), None)
+        let r = crate::backup_run::run(dir, &inner.store, Some(inner), &out.run, Some(&why), None)
             .context("nothing changed, because the backup of how things are now didn't work")?;
         out.safety = Some(r.saved.id);
     }
@@ -538,7 +534,7 @@ mod tests {
 
         fn save(&self) -> String {
             let dir = self.n().data_dir.clone().unwrap();
-            let r = crate::backup_run::run(&dir, &self.n().store, "r", None, None).unwrap();
+            let r = crate::backup_run::run(&dir, &self.n().store, None, "r", None, None).unwrap();
             r.saved.id
         }
 

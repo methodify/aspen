@@ -46,7 +46,8 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 - **Backups** (w-90f1, w-d008, w-e993, proposal 2026-12-T, BACKUP.md). Every machine backs up its own
   part each night, encrypted with a recovery key that only you hold. **Settings**, **Backup** sets it
-  up and shows how it went. `aspen restore` brings back a whole machine, also with new keys after a
+  up and shows how it went. They go to a folder, another of your machines, S3, or Azure (w-9d15).
+  `aspen restore` brings back a whole machine, also with new keys after a
   theft. **Open a backup** fills in what's missing, or takes a project back to how it was, on every
   machine, and you can undo that. An administrator does the same for an organization's project home.
 - **A relay closes a connection that a newer one replaces.** It took the older one off its list and

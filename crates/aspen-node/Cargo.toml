@@ -16,6 +16,8 @@ tokio = { workspace = true }
 shell-words = "1"
 dunce = "1"
 sha2 = "0.10"
+hmac = "0.12"
+webpki-roots = "0.26"
 serde_json = { workspace = true }
 uuid = { workspace = true }
 diffy = "0.4"

@@ -606,7 +606,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         // The code itself, so the node's owner only (sources.rs).
         | "repo_look"
         | "machine_notices" => NR,
-        "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
+        "node_backup_keep" | "mcp_auth" | "mcp_add" | "memory_resolve" | "replica_append" | "project_link_act"
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
@@ -2039,6 +2039,7 @@ mod tests {
             "node_autostart_set",
             "node_settings_set",
             "node_backup_work",
+            "node_backup_keep",
             "node_logs",
             "runtime_again",
             "runtime_dismiss",

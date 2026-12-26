@@ -25,15 +25,21 @@ use serde::{Deserialize, Serialize};
 use crate::backup_store::{Saved, Sent, Writer};
 use crate::gitstate::quiet_command;
 use crate::migrate::PathCtx;
+use crate::place::{Cloud, Place};
 use crate::store::BusStore;
 
 /// What this node was told about its backups: `backup.json` in its data
 /// folder.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// The folder the backups go to. Each node has its own folder in it.
+    /// Where the backups go (`Place`): a folder's path, `s3://bucket/folder`,
+    /// `azure://account/container/folder`, or `node:name`. Each node has its
+    /// own folder in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<PathBuf>,
+    /// The keys of cloud storage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<Cloud>,
     /// The public half of the recovery key. It seals a backup and can't
     /// open one.
     #[serde(
@@ -70,6 +76,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             dir: None,
+            cloud: None,
             key: Vec::new(),
             work: BTreeSet::new(),
             key_at: None,
@@ -84,6 +91,13 @@ impl Config {
     /// It knows where to and for which key.
     pub fn ready(&self) -> bool {
         self.dir.is_some() && !self.key.is_empty()
+    }
+
+    /// Where they go, and this node's own part there. `inner`: the running
+    /// node, for backups on another machine.
+    pub fn place(&self, inner: Option<&std::sync::Arc<crate::node::NodeInner>>) -> Result<Place> {
+        let dir = self.dir.as_deref().context("no backup folder is set")?;
+        Place::at(dir, self.cloud.as_ref(), inner)
     }
 
     pub fn nightly(&self) -> bool {
@@ -296,7 +310,7 @@ fn only_theirs(from: &From, ids: &[String]) -> Result<HashSet<PathBuf>> {
 /// How a backup went, for the person who asked.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
-    pub folder: PathBuf,
+    pub folder: String,
     #[serde(flatten)]
     pub saved: Saved,
     pub about: About,
@@ -318,15 +332,17 @@ pub struct From<'a> {
     pub done: Option<Arc<AtomicU64>>,
     /// Why it's made, when that isn't the usual reason (`Note::why`).
     pub why: Option<&'a str>,
+    /// The running node, for a backup that goes to another machine.
+    pub inner: Option<&'a Arc<crate::node::NodeInner>>,
 }
 
 /// A node's own folder in a backup folder: its name for people, and the
 /// start of its key, so that two nodes with one name don't share it.
-pub fn folder(dir: &Path, node: &str, node_key: &[u8]) -> PathBuf {
+pub fn part(node: &str, node_key: &[u8]) -> String {
     let name: String = node
         .chars()
         .map(|c| {
-            if c.is_alphanumeric() || "-_".contains(c) {
+            if c.is_ascii_alphanumeric() || "-_".contains(c) {
                 c
             } else {
                 '-'
@@ -338,7 +354,7 @@ pub fn folder(dir: &Path, node: &str, node_key: &[u8]) -> PathBuf {
         .take(4)
         .map(|b| format!("{b:02x}"))
         .collect();
-    dir.join(format!("{name}-{id}"))
+    format!("{name}-{id}")
 }
 
 /// One backup at a time: the node and the command line can each start one.
@@ -356,21 +372,26 @@ pub fn lock(data_dir: &Path) -> Result<Option<std::fs::File>> {
 /// Save this node's part, with `lock` held. It reads and writes for a while:
 /// not on an async thread.
 pub fn save(from: &From, cfg: &Config) -> Result<Report> {
-    let dir = cfg.dir.as_deref().context("no backup folder is set")?;
+    let root = cfg.place(from.inner)?;
     if cfg.key.is_empty() {
         bail!("no recovery key is set");
     }
     let to = RecoveryPublic::from_bytes(&cfg.key)?;
-    usable(from.data_dir, dir)?;
-    let (here, there) = (real(from.data_dir), real(dir));
-    let to_dir = folder(dir, from.node, from.node_key);
-    std::fs::create_dir_all(&to_dir).with_context(|| format!("making {}", to_dir.display()))?;
+    let (here, mut there) = (real(from.data_dir), PathBuf::new());
+    if let Place::Folder(dir) = &root {
+        usable(from.data_dir, dir)?;
+        there = real(dir);
+    }
+    let place = root.join(&part(from.node, from.node_key));
+    if let Place::Folder(d) = &place {
+        std::fs::create_dir_all(d).with_context(|| format!("making {}", d.display()))?;
+    }
 
     let sent_path = from.data_dir.join("backup-sent.json");
     let mut sent = Sent::load(&sent_path);
     let now = crate::store::now_epoch();
-    let id = new_id(now, &to_dir);
-    let mut w = Writer::new(&to_dir, &id, to, &mut sent)?;
+    let id = new_id(now, &place)?;
+    let mut w = Writer::new(&place, &id, to, &mut sent)?;
     w.done = from.done.clone();
     let about = gather(from, cfg, now, &there, &mut w);
     let saved = about.and_then(|mut about| {
@@ -382,16 +403,16 @@ pub fn save(from: &From, cfg: &Config) -> Result<Report> {
     sent.save(&sent_path)?;
     let (saved, about) = saved?;
     // The backup is made: old ones that can't be removed don't undo that.
-    let removed = clean(&to_dir, cfg, now).unwrap_or_else(|e| {
+    let removed = clean(&place, cfg, now).unwrap_or_else(|e| {
         tracing::warn!("removing old backups: {e:#}");
         Vec::new()
     });
     Ok(Report {
         removed,
-        folder: to_dir,
+        folder: place.label(),
         saved,
         about,
-        same_disk: same_disk(&here, &there),
+        same_disk: matches!(place, Place::Folder(_)) && same_disk(&here, &there),
     })
 }
 
@@ -410,14 +431,14 @@ pub fn usable(data_dir: &Path, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn clean(dir: &Path, cfg: &Config, now: f64) -> Result<Vec<String>> {
-    let notes = crate::backup_store::notes(dir)?;
+fn clean(place: &Place, cfg: &Config, now: f64) -> Result<Vec<String>> {
+    let notes = crate::backup_store::notes(place)?;
     let all: Vec<(String, bool)> = notes
         .into_iter()
         .map(|(id, n)| (id, n.is_some_and(|n| n.why.is_some())))
         .collect();
     let keep = keep(&all, now, cfg, &jiff::tz::TimeZone::system());
-    crate::backup_store::prune(dir, &keep)
+    crate::backup_store::prune(place, &keep)
 }
 
 /// When a backup was made, from its id.
@@ -461,8 +482,8 @@ fn keep(
 }
 
 /// A backup's id is when it was made, in UTC.
-fn new_id(now: f64, dir: &Path) -> String {
-    let taken = crate::backup_store::backups(dir);
+fn new_id(now: f64, place: &Place) -> Result<String> {
+    let taken = crate::backup_store::list(place)?;
     let mut t = now as i64;
     loop {
         let id = jiff::Timestamp::from_second(t)
@@ -470,7 +491,7 @@ fn new_id(now: f64, dir: &Path) -> String {
             .strftime("%Y%m%dT%H%M%SZ")
             .to_string();
         if !taken.contains(&id) {
-            return id;
+            return Ok(id);
         }
         t += 1;
     }
@@ -829,6 +850,7 @@ mod tests {
             roots: vec!["m".into()],
             done: None,
             why: None,
+            inner: None,
         };
         let r = save(&from, &cfg).unwrap();
         assert!(r.folder.ends_with("a-b-01020304"));
@@ -842,9 +864,9 @@ mod tests {
         // Its work goes along when it's picked, and nothing git ignores.
         cfg.work.insert(found.path.clone());
         let r = save(&from, &cfg).unwrap();
-        let ids = backups(&r.folder);
+        let ids = backups(Path::new(&r.folder));
         assert_eq!(ids.len(), 2);
-        let mut read = Reader::new(&r.folder, key);
+        let mut read = Reader::new(Path::new(&r.folder), key);
         let b = read.backup(&ids[1]).unwrap();
         let names: Vec<&str> = b.files.keys().map(String::as_str).collect();
         assert_eq!(
@@ -929,10 +951,11 @@ mod tests {
             roots: vec![],
             done: None,
             why: None,
+            inner: None,
         };
         let r = save(&from, &cfg).unwrap();
         assert_eq!(r.about.theirs, [("work".to_owned(), "acme".to_owned())]);
-        let mut read = Reader::new(&r.folder, key);
+        let mut read = Reader::new(Path::new(&r.folder), key);
         let b = read.backup(&r.saved.id).unwrap();
         let has = |sha: &str| b.files.keys().any(|k| k.ends_with(sha));
         assert!(has(&shas[0]) && has(&shas[1]), "{:?}", b.files.keys());
@@ -962,6 +985,7 @@ mod tests {
             roots: vec![],
             done: None,
             why: None,
+            inner: None,
         };
         let mut cfg = Config {
             key: RecoveryKey::create().public().bytes().to_vec(),

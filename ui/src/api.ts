@@ -2752,8 +2752,11 @@ export interface BackupState {
   /** An organization's project home. */
   home: boolean;
   dir: string | null;
-  /** Whether the folder is there now. */
+  /** Whether the folder is there now, and why it can't be read. */
   there: boolean | null;
+  place_error: string | null;
+  /** How it reaches cloud storage, without the secret. */
+  cloud: { endpoint: string | null; region: string | null; id: string | null } | null;
   same_disk: boolean | null;
   /** The recovery key's id, and its public half. */
   key: string | null;
@@ -3503,7 +3506,7 @@ export const api = {
   closeBackup: (node?: string) => post<{ ok: boolean }>(`/api/backup/close${node ? `?node=${enc(node)}` : ""}`),
   backUp: (node?: string) => post<{ run: string }>(`/api/backup/run${node ? `?node=${enc(node)}` : ""}`),
   backupWork: (node?: string) => request<{ repos: BackupWork[] }>(`/api/backup/work${node ? `?node=${enc(node)}` : ""}`),
-  saveBackup: (patch: { dir?: string | null; key?: string; nightly?: boolean; days?: number; weeks?: number; work?: string[] }, node?: string) =>
+  saveBackup: (patch: { dir?: string | null; cloud?: { endpoint: string | null; region: string | null; id: string | null; secret: string } | null; key?: string; nightly?: boolean; days?: number; weeks?: number; work?: string[] }, node?: string) =>
     request<{ ok: boolean }>(`/api/backup${node ? `?node=${enc(node)}` : ""}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) }),
   fsList: (node?: string | null, dir?: string | null) => {
     const q = new URLSearchParams();

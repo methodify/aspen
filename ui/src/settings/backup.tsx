@@ -9,8 +9,9 @@ import { usePoll } from "../hooks";
 import { fmtBytes } from "../pages/sessionExtras";
 import { PathPicker } from "../pathPicker";
 import { keyText, newKey, publicHalf } from "../recoveryKey";
-import { Act, Block, Card, errText, Pick, Row, Switch, Text, useSearching, Which } from "./kit";
+import { Act, Block, Card, errText, Pick, Row, Switch, useSearching, Which } from "./kit";
 import { whyNot } from "./machines";
+import { PlaceDialog, placeKind, placeWords } from "./backupPlace";
 import { RestoreDialog, restoredLine, type RestoreAt } from "./restore";
 
 type Part = MeshBackup["nodes"][number];
@@ -35,7 +36,7 @@ export const onlyHere = (w: BackupWork): string =>
 export function partLine(s: BackupState): { text: string; bad?: boolean } {
   if (s.running) return { text: `Backing up: ${fmtBytes(s.running.bytes)} so far` };
   if (!s.key) return { text: "It doesn't have your recovery key yet.", bad: true };
-  if (!s.dir) return { text: "Pick a folder for its backups.", bad: true };
+  if (!s.dir) return { text: "Pick a place for its backups.", bad: true };
   if (!s.last) return { text: "No backup yet." };
   const good = s.good ? `The last good one is from ${relTime(s.good)} ago.` : "None has worked yet.";
   if (s.last.error) return { text: `The last backup didn't work: ${s.last.error}. ${good}`, bad: true };
@@ -181,7 +182,7 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
         )}
         {line && <p className={line.bad ? "bk-bad" : undefined}>{line.text}</p>}
         {s?.dir && s.same_disk && s.there && <p className="bk-bad">The folder is on the same disk as Aspen, so it doesn't help if that disk fails.</p>}
-        {s?.dir && s.there === false && !s.last?.error && <p className="bk-bad">The folder isn't there now: {s.dir}</p>}
+        {s?.dir && s.there === false && !s.last?.error && <p className="bk-bad">{s.place_error ?? `The folder isn't there now: ${s.dir}`}</p>}
         {left.length > 0 && (
           <details>
             <summary>{count(left.length, "repository has", "repositories have")} work that's only on {p.node}, and not in the backup</summary>
@@ -207,10 +208,11 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
   );
 }
 
-function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
+function OnePart({ p, peers, reload }: { p: Part; peers: string[]; reload: () => Promise<unknown> }) {
   const searching = useSearching();
   const s = p.said!;
   const [browsing, setBrowsing] = useState(false);
+  const [placing, setPlacing] = useState(false);
   const [work, setWork] = useState(false);
   const [restore, setRestore] = useState<RestoreAt | null>(null);
   const last = s.restored;
@@ -227,14 +229,10 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
   return (
     <>
       <Card title={`On ${p.node}`}>
-        <Row id="backup-dir" help={s.dir ? <span className="mono">{s.dir}</span> : "An external disk, a network share, or a folder that OneDrive or another service syncs. Each machine gets its own folder in it."} off={err}>
-          {s.home ? (
-            <Text value={s.dir ?? ""} mono placeholder="/mnt/backups" save={(dir) => save({ dir })} />
-          ) : (
-            <button type="button" className="btn" onClick={() => setBrowsing(true)}>{s.dir ? "Change" : "Pick a folder"}</button>
-          )}
+        <Row id="backup-dir" help={s.dir ? <span className="mono">{placeWords(s.dir)}</span> : "A folder, another of your machines, or cloud storage. Each machine gets its own folder there."} off={err}>
+          <button type="button" className="btn" onClick={() => setPlacing(true)}>{s.dir ? "Change" : "Pick a place"}</button>
         </Row>
-        <Row id="backup-nightly" help={`At 03:00 in ${p.node}'s own time, or once it's on again.`} off={s.dir && s.key ? undefined : "This starts once the machine has a folder and your key."}>
+        <Row id="backup-nightly" help={`At 03:00 in ${p.node}'s own time, or once it's on again.`} off={s.dir && s.key ? undefined : "This starts once the machine has a place for them and your key."}>
           <Switch on={s.nightly} save={(v) => save({ nightly: v })} />
         </Row>
         <Row id="backup-keep" help={`The last backup of each of ${s.days} days, and of each of ${s.weeks} weeks. What hasn't changed is stored once.`}>
@@ -269,7 +267,7 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
         )}
       </Card>
       <Block id="backup-history">
-        <Card title={s.size ? `Backups made · ${fmtBytes(s.size)} in the folder` : "Backups made"}>
+        <Card title={s.size ? `Backups made · ${fmtBytes(s.size)} stored` : "Backups made"}>
           <div className="set-row wide">
             {s.history.length === 0 ? (
               <p className="set-note">{s.dir && s.there === false ? "The folder isn't there, so its backups can't be listed." : "None yet."}</p>
@@ -287,11 +285,12 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
           </div>
         </Card>
       </Block>
+      {placing && <PlaceDialog node={arg(p)} name={p.node} s={s} peers={peers} onBrowse={() => { setPlacing(false); setBrowsing(true); }} onClose={() => setPlacing(false)} onDone={() => { setPlacing(false); void reload(); }} />}
       {browsing && (
         <PathPicker
           node={arg(p)}
           mode="dir"
-          start={s.dir ?? undefined}
+          start={(placeKind(s.dir) === "dir" && s.dir) || undefined}
           title="Where backups go"
           onClose={() => setBrowsing(false)}
           onPick={async (dir) => {
@@ -401,7 +400,7 @@ export function Backup() {
           onPick={pick}
         />
       )}
-      {cur && <OnePart key={cur.node} p={cur} reload={refresh} />}
+      {cur && <OnePart key={cur.node} p={cur} peers={mine.filter((x) => x.node !== cur.node && !x.said!.home && x.said!.dir && placeKind(x.said!.dir) === "dir").map((x) => x.node)} reload={refresh} />}
       {making && <KeyDialog parts={group} home={home} had={!!main} onClose={() => setMaking(false)} onDone={() => { setMaking(false); void refresh(); }} />}
     </>
   );

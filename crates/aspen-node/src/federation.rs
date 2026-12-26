@@ -433,7 +433,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "node_backup_open"
         | "node_backup_plan"
         | "node_backup_restore"
-        | "node_backup_close" => "host",
+        | "node_backup_close"
+        | "node_backup_keep" => "host",
         "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
         | "trust_seen" => "trust",
         // Runtime versions and updates (runtimes.rs, v0.75.0).
@@ -3928,6 +3929,7 @@ fn exposure_precheck(
                 | "node_backup_plan"
                 | "node_backup_restore"
                 | "node_backup_close"
+                | "node_backup_keep"
                 | "node_evacuate"
                 | "adoption"
                 | "adoptions"
@@ -5545,7 +5547,8 @@ async fn serve_api_req(
         | "node_backup_open"
         | "node_backup_plan"
         | "node_backup_restore"
-        | "node_backup_close" => crate::backup_run::serve(inner, op, &body).await,
+        | "node_backup_close"
+        | "node_backup_keep" => crate::backup_run::serve(inner, op, &body).await,
         "node_update_policy" => {
             let policy: crate::settings::UpdateSettings =
                 serde_json::from_value(body.get("policy").cloned().unwrap_or(Value::Null))

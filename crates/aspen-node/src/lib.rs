@@ -49,6 +49,7 @@ pub mod pending;
 pub mod people;
 pub mod permit;
 pub mod pins;
+pub mod place;
 pub mod placeholders;
 pub mod plugins;
 pub mod procs;

@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use aspen_node::backup::{self, Config};
 use aspen_node::backup_run;
-use aspen_node::backup_store::{backups, Reader};
+use aspen_node::backup_store::{list, Reader};
+use aspen_node::place::{is_far, Cloud, Place};
 use aspen_node::restore::{self, Here, Moved};
 use aspen_node::still_here::{self, Seen};
 use aspen_node::store::{bus_db, db_dir, BusStore};
@@ -149,20 +150,25 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
     let mut cfg = Config::load(data_dir)?;
     let had = cfg.clone();
     if let Some(to) = ask.to {
-        let to = std::path::absolute(to)?;
-        if !to.is_dir() {
-            bail!("{} isn't a folder", to.display());
+        if is_far(&to) {
+            cfg.cloud = Some(cloud_keys(&to)?);
+            cfg.dir = Some(to);
+        } else {
+            let to = std::path::absolute(to)?;
+            if !to.is_dir() {
+                bail!("{} isn't a folder", to.display());
+            }
+            (cfg.dir, cfg.cloud) = (Some(to), None);
         }
-        cfg.dir = Some(to);
     }
     let Some(dir) = cfg.dir.clone() else {
         bail!("say where the backup goes the first time: `aspen backup --to <folder>`");
     };
     let (node, node_key, _) = backup_run::who(data_dir)?;
     if ask.list {
-        let mine = backup::folder(&dir, &node, &node_key);
-        println!("{}", mine.display());
-        for id in backups(&mine) {
+        let mine = cfg.place(None)?.join(&backup::part(&node, &node_key));
+        println!("{}", mine.label());
+        for id in list(&mine)? {
             println!("  {id}");
         }
         return Ok(());
@@ -186,11 +192,15 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
         cfg.key = new_key()?;
     }
     if cfg != had {
+        if is_far(&dir) && (&cfg.dir, &cfg.cloud) != (&had.dir, &had.cloud) {
+            let part = backup::part(&node, &node_key);
+            cfg.place(None)?.join(&part).try_out()?;
+        }
         backup_run::apply(data_dir, &had, cfg)?;
     }
 
     println!("Backing up {node} to {} …", dir.display());
-    let r = backup_run::run(data_dir, &store, "command", None, None)?;
+    let r = backup_run::run(data_dir, &store, None, "command", None, None)?;
     println!(
         "Saved {} files ({}) as {}. New in the folder: {}.",
         r.saved.files,
@@ -198,7 +208,7 @@ pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
         r.saved.id,
         size(r.saved.written)
     );
-    println!("  {}", r.folder.display());
+    println!("  {}", r.folder);
     if !r.removed.is_empty() {
         println!("Removed {} older.", r.removed.len());
     }
@@ -255,40 +265,45 @@ pub struct Which {
     pub key_env: Option<String>,
 }
 
-/// One node's folder: the one given, or the one in it that's meant.
-fn one_node(from: &Path, node: Option<&str>) -> Result<PathBuf> {
-    if from.join("backups").is_dir() {
-        return Ok(from.to_owned());
+/// Cloud storage's keys, from the environment.
+fn cloud_keys(at: &Path) -> Result<Cloud> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let need = |k: &str| var(k).with_context(|| format!("set {k} to use this storage"));
+    let azure = at.to_str().is_some_and(|d| d.starts_with("azure:"));
+    if at.to_str().is_some_and(|d| d.starts_with("node:")) {
+        bail!("to keep backups on another machine, pick it in Settings, Backup");
     }
-    let mut all: Vec<PathBuf> = std::fs::read_dir(from)
-        .with_context(|| format!("reading {}", from.display()))?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.join("backups").is_dir())
-        .collect();
+    Ok(if azure {
+        Cloud {
+            endpoint: var("AZURE_STORAGE_ENDPOINT"),
+            secret: var("AZURE_STORAGE_SAS_TOKEN").map_or_else(|| need("AZURE_STORAGE_KEY"), Ok)?,
+            ..Default::default()
+        }
+    } else {
+        Cloud {
+            endpoint: var("AWS_ENDPOINT_URL"),
+            region: var("AWS_REGION").or_else(|| var("AWS_DEFAULT_REGION")),
+            id: Some(need("AWS_ACCESS_KEY_ID")?),
+            secret: need("AWS_SECRET_ACCESS_KEY")?,
+        }
+    })
+}
+
+/// One node's folder: the one given, or the one in it that's meant.
+fn one_node(from: &Place, node: Option<&str>) -> Result<Place> {
+    if !from.list("backups")?.is_empty() {
+        return Ok(from.clone());
+    }
+    let mut all = from.parts()?;
     all.sort();
-    let name = |p: &PathBuf| {
-        p.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-    let named: Vec<&PathBuf> = all
+    let named: Vec<&String> = all
         .iter()
-        .filter(|p| {
-            node.is_none_or(|n| {
-                let p = name(p);
-                p == n || p.rsplit_once('-').is_some_and(|(a, _)| a == n)
-            })
-        })
+        .filter(|p| node.is_none_or(|n| *p == n || p.rsplit_once('-').is_some_and(|(a, _)| a == n)))
         .collect();
     match named[..] {
-        [one] => Ok(one.clone()),
-        [] if all.is_empty() => bail!("{} has no backups in it", from.display()),
-        _ => bail!(
-            "say which node with --node: {}",
-            all.iter().map(name).collect::<Vec<_>>().join(", ")
-        ),
+        [one] => Ok(from.join(one)),
+        [] if all.is_empty() => bail!("{} has no backups in it", from.label()),
+        _ => bail!("say which node with --node: {}", all.join(", ")),
     }
 }
 
@@ -299,15 +314,20 @@ pub async fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
             data_dir.display()
         );
     }
-    let dir = one_node(from, w.node.as_deref())?;
-    let all = backups(&dir);
+    let from = if is_far(from) {
+        Place::at(from, Some(&cloud_keys(from)?), None)?
+    } else {
+        Place::from(from)
+    };
+    let dir = one_node(&from, w.node.as_deref())?;
+    let all = list(&dir)?;
     let id = match w.backup {
         Some(id) if all.contains(&id) => id,
         Some(id) => bail!("there's no backup {id}. These are: {}", all.join(", ")),
         None => all
             .last()
             .cloned()
-            .with_context(|| format!("{} has no finished backup", dir.display()))?,
+            .with_context(|| format!("{} has no finished backup", dir.label()))?,
     };
     let key = match &w.key_env {
         Some(n) => std::env::var(n).map_err(|_| anyhow::anyhow!("${n} is not set"))?,
