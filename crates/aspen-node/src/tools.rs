@@ -169,7 +169,9 @@ that agent knows and can read its repository, and nothing else. The agent itself
 never sees it, and it can be stopped. Go on with the same copy by passing its id as `copy`. The first \
 question rereads that agent's whole context on the operator's plan, so put your questions together, and \
 close the copy when you're done. An answer is what a copy remembers or infers, not a ruling: check what \
-matters. To ask for work, or to reach the agent itself, use bus_send.";
+matters. To ask another person's agent, pass a `project` you're both on: with no question you get the \
+agents that answer for it and when to ask each, at no cost, and their person's plan pays for an answer. \
+To ask for work, or to reach the agent itself, use bus_send.";
 
 fn library_arg() -> Value {
     json!({ "type": "string", "description": "The library's name or id; leave it out when you are on just one." })
@@ -234,6 +236,7 @@ impl aspen_core::ToolProvider for BusTools {
                     "type": "object",
                     "properties": {
                         "agent": { "type": "string", "description": "'@name', '@name@repo', or '@name@repo@node'. Not needed with `copy`." },
+                        "project": { "type": "string", "description": "Ask an agent that answers for this project: its name or id. Leave out `question` to see who answers." },
                         "question": { "type": "string", "description": "The question, with what the copy needs to answer it. Pass drafts in `files`." },
                         "files": { "type": "array", "items": { "type": "string" }, "description": "Text files in your own folder that the question is about, such as a draft. The copy gets each one in full. 256 KB at most." },
                         "copy": { "type": "string", "description": "The id of an open side copy, to go on with it." },

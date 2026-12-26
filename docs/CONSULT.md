@@ -23,6 +23,7 @@ The agent calls the tool `agent_consult`:
 
 | Field | Meaning |
 |---|---|
+| `project` | Ask another person's agent, through a project ([ASKING.md](ASKING.md)) |
 | `agent` | Who to ask: `@name`, `@name@repo`, or `@name@repo@node`. Not needed with `copy` |
 | `question` | The question, at most 32 KB |
 | `files` | Text files in the asker's own folder, such as a draft. The copy gets each one in full: 40 files and 256 KB at most |
@@ -74,8 +75,9 @@ costs. The Usage page says how many questions there were ([USAGE.md](USAGE.md)).
   and an event in the history of the agent that was asked.
 
 A copy can still repeat anything its agent has seen, including a secret that a
-command once printed. So a node answers only for its own owner: another
-person's agent is refused (`authz.rs`).
+command once printed. So a node answers its own owner, and another person only
+through a project that the agent's person let it answer for
+([ASKING.md](ASKING.md)).
 
 Not every server is offered. A plugin's servers and claude.ai connectors can't
 be used, because their settings aren't in the agent's own files. Neither can a
@@ -97,7 +99,6 @@ All features share the limit of 6 copies on a node.
 ## Not yet
 
 - Codex and agy agents can't be asked. They can ask.
-- Another person's agent, with that person's permission and a budget.
 
 ## Verified (rig, 2026-12-23)
 

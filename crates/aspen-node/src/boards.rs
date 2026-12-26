@@ -200,7 +200,7 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
         {
             if matches!(
                 f.as_str(),
-                "id" | "edited_by" | "mesh" | "creator" | "agents"
+                "id" | "edited_by" | "mesh" | "creator" | "agents" | "answers"
             ) {
                 continue;
             }

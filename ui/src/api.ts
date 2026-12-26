@@ -1572,6 +1572,63 @@ export interface ForgetPlan {
   blockers: string[];
 }
 
+/** An agent that answers other people's questions about a project
+ *  (docs/ASKING.md). */
+export interface ProjectAnswer {
+  /** Its full address. */
+  id: string;
+  agent: string;
+  node: string;
+  person_name: string;
+  /** When to ask it. */
+  text: string;
+  text_by?: string | null;
+  mine: boolean;
+  /** Its machine is on. */
+  up: boolean;
+  /** Its person allows it there. Null when the machine can't say. */
+  holds: boolean | null;
+  answered: number | null;
+  /** Only its own person gets these two. */
+  allowance: number | null;
+  used: number | null;
+}
+export interface ProjectAnswers {
+  answers: ProjectAnswer[];
+  /** The project's agents on your machines. */
+  yours: string[];
+  /** Someone else is on the project. */
+  shared: boolean;
+  may_list: boolean;
+  admin: boolean;
+}
+/** One question from another person, as the agent's person sees it. */
+export interface AskedOnce {
+  agent: string;
+  project: string;
+  project_name: string;
+  copy: string;
+  ts: number;
+  person: string;
+  person_name: string;
+  role: string;
+  by: string;
+  question: string;
+  answer: string;
+  refused?: string;
+  counted: number;
+  cost?: number;
+}
+export interface AgentAnswers {
+  /** What a first question reads now. */
+  tokens: number | null;
+  /** Why it can't answer. */
+  why_not: string | null;
+  permits: { project: string; allowance: number; used: number }[];
+  projects: { id: string; name: string }[];
+  log: AskedOnce[];
+}
+
 export interface SessionInfo {
   session_id: string;
   title: string | null;
@@ -3359,6 +3416,16 @@ export const api = {
   /** Where the agent that had this address is now; null when none left it. */
   agentMoved: (name: string) => request<{ to: string | null }>(`/api/agents/${enc(name)}/moved`),
   /** Forget a stopped agent: the plan, then the act (w-0c31). */
+  projectAnswers: (id: string) => request<ProjectAnswers>(`/api/boards/${enc(id)}/answers`),
+  answerText: (id: string, entry: string, text: string) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/answers`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry, text }) }),
+  answerRemove: (id: string, entry: string) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/answers`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry }) }),
+  agentAnswers: (agent: string) => request<AgentAnswers>(`/api/agents/${enc(agent)}/answers`),
+  answersSet: (agent: string, body: { project: string; allowance: number; text?: string }) =>
+    request<{ ok: boolean }>(`/api/agents/${enc(agent)}/answers`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  answersStop: (agent: string, project: string) =>
+    request<{ ok: boolean }>(`/api/agents/${enc(agent)}/answers?project=${encodeURIComponent(project)}`, { method: "DELETE" }),
   forgetPlan: (name: string) => request<{ plan: ForgetPlan }>(`/api/agents/${enc(name)}/forget`),
   forgetAgent: (name: string) => post<{ forgotten: ForgetPlan }>(`/api/agents/${enc(name)}/forget`, {}),
   /** Move an agent to another repo on its node (PROPOSALS-2026-12-I §I4). */

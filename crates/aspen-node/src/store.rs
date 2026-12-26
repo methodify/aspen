@@ -407,6 +407,11 @@ pub struct Board {
     /// the key; a set merged by id like the decisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<serde_json::Value>,
+    /// Who answers for the project (asking.rs): `[{id, agent, node, person,
+    /// person_name, text, text_by, at, edited, removed?}]`, a set merged by
+    /// id. An entry permits nothing by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<serde_json::Value>,
     /// Who made the last change: person, console, and node
     /// (PROPOSALS-2026-12-I Part 2 §5.2). Merged like any field; a write
     /// that changes nothing else doesn't change it.
@@ -461,6 +466,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "pins",
     "settings",
     "memory",
+    "answers",
     "edited_by",
     "deleted",
 ];
@@ -469,6 +475,40 @@ pub const BOARD_FIELDS: &[&str] = &[
 /// project, kept in `desks`, not in the project record. `bench` keeps
 /// only where a benched pane sat; who is on the bench is derived.
 pub const DESK_FIELDS: &[&str] = &["layout", "tab_order", "rail", "pairs", "bench"];
+
+/// An agent's person lets it answer other people for a project (asking.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permit {
+    pub agent: String,
+    pub project: String,
+    pub allowance: u64,
+}
+
+/// One question from another person, as the agent's person sees it.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Asked {
+    pub agent: String,
+    pub project: String,
+    pub project_name: String,
+    pub copy: String,
+    pub ts: f64,
+    pub person: String,
+    pub person_name: String,
+    pub role: String,
+    /// The asking agent, by its node's word.
+    pub by: String,
+    pub question: String,
+    #[serde(default)]
+    pub answer: String,
+    /// Why there's no answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+    /// What it counts for against the allowance.
+    #[serde(default)]
+    pub counted: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+}
 
 /// The desk key of the mesh's owner (and of everyone before people).
 pub const OWNER_DESK: &str = "owner";
@@ -668,7 +708,9 @@ pub fn merge_board_json(
             cs
         };
         let present = inc.get(f).is_some();
-        let (v, t) = if matches!(f, "decisions" | "pins" | "memory" | "agents") && cur.is_some() {
+        let (v, t) = if matches!(f, "decisions" | "pins" | "memory" | "agents" | "answers")
+            && cur.is_some()
+        {
             // A set: whoever sends it adds to it.
             let v = merge_decisions(cv, iv);
             let t = if v == *cv {
@@ -1046,6 +1088,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN creator TEXT",
         // Which agents are on the project (§4.4).
         "ALTER TABLE boards ADD COLUMN agents TEXT",
+        // Who answers for the project (asking.rs).
+        "ALTER TABLE boards ADD COLUMN answers TEXT",
     ] {
         if let Err(e) = conn.execute(stmt, []) {
             if !e.to_string().contains("duplicate column") {
@@ -1087,6 +1131,14 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS machine_note_told(
            note TEXT NOT NULL, agent TEXT NOT NULL, at REAL NOT NULL,
            PRIMARY KEY(note, agent));
+         CREATE TABLE IF NOT EXISTS answer_permits(
+           agent TEXT NOT NULL, project TEXT NOT NULL, allowance INTEGER NOT NULL,
+           at REAL NOT NULL, PRIMARY KEY(agent, project));
+         CREATE TABLE IF NOT EXISTS asked(
+           id INTEGER PRIMARY KEY, agent TEXT NOT NULL, project TEXT NOT NULL,
+           ts REAL NOT NULL, counted INTEGER NOT NULL, refused INTEGER NOT NULL,
+           rec TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS asked_by_agent ON asked(agent, project, ts);
          CREATE TABLE IF NOT EXISTS desks(
            project TEXT NOT NULL, person TEXT NOT NULL, desk TEXT NOT NULL,
            updated_at REAL NOT NULL, PRIMARY KEY(project, person));
@@ -1803,6 +1855,116 @@ impl BusStore {
             "UPDATE agents SET side_tools=?2 WHERE name=?1",
             params![name, text],
         )? > 0)
+    }
+
+    /// How many tokens a day the agent's person lets other people's
+    /// questions use, for a project (asking.rs). None: it doesn't answer.
+    pub fn answer_permit(&self, agent: &str, project: &str) -> Option<u64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT allowance FROM answer_permits WHERE agent=?1 AND project=?2",
+            params![agent, project],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+        .map(|n| n.max(0) as u64)
+    }
+
+    pub fn set_answer_permit(&self, agent: &str, project: &str, allowance: u64) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO answer_permits(agent, project, allowance, at) VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(agent, project) DO UPDATE SET allowance=?3",
+            params![
+                agent,
+                project,
+                allowance.min(i64::MAX as u64) as i64,
+                now_epoch()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn drop_answer_permit(&self, agent: &str, project: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM answer_permits WHERE agent=?1 AND project=?2",
+            params![agent, project],
+        )?;
+        Ok(())
+    }
+
+    /// Every permission here, or one agent's.
+    pub fn answer_permits(&self, agent: Option<&str>) -> Result<Vec<Permit>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT agent, project, allowance FROM answer_permits
+             WHERE ?1 IS NULL OR agent=?1 ORDER BY at",
+        )?;
+        let rows = stmt.query_map(params![agent], |r| {
+            Ok(Permit {
+                agent: r.get(0)?,
+                project: r.get(1)?,
+                allowance: r.get::<_, i64>(2)?.max(0) as u64,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Keep a question of another person's, answered or refused, for the
+    /// agent's person. Of the refused ones, the last 200.
+    pub fn record_asked(&self, a: &Asked) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO asked(agent, project, ts, counted, refused, rec) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                a.agent,
+                a.project,
+                a.ts,
+                a.counted.min(i64::MAX as u64) as i64,
+                a.refused.is_some() as i64,
+                serde_json::to_string(a)?
+            ],
+        )?;
+        // One that used tokens counts against its day, so it stays.
+        conn.execute(
+            "DELETE FROM asked WHERE agent=?1 AND refused=1 AND counted=0 AND id NOT IN
+               (SELECT id FROM asked WHERE agent=?1 AND refused=1 AND counted=0 ORDER BY id DESC LIMIT 200)",
+            params![a.agent],
+        )?;
+        Ok(())
+    }
+
+    /// What questions counted for since `since`.
+    pub fn answers_used(&self, agent: &str, project: &str, since: f64) -> Result<u64> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COALESCE(SUM(counted), 0) FROM asked WHERE agent=?1 AND project=?2 AND ts>=?3",
+            params![agent, project, since],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
+    }
+
+    /// How many questions it has answered for a project.
+    pub fn answered(&self, agent: &str, project: &str) -> Result<u64> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM asked WHERE agent=?1 AND project=?2 AND refused=0",
+            params![agent, project],
+            |r| r.get::<_, i64>(0),
+        )? as u64)
+    }
+
+    /// An agent's exchanges with other people, newest first.
+    pub fn asked_log(&self, agent: &str, limit: usize) -> Result<Vec<Asked>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT rec FROM asked WHERE agent=?1 ORDER BY id DESC LIMIT ?2")?;
+        let rows = stmt.query_map(params![agent, limit as i64], |r| r.get::<_, String>(0))?;
+        Ok(rows
+            .flatten()
+            .filter_map(|t| serde_json::from_str(&t).ok())
+            .collect())
     }
 
     pub fn set_fork_pending(&self, name: &str, pending: bool) -> Result<()> {
@@ -3081,7 +3243,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -3144,6 +3306,9 @@ impl BusStore {
                     creator: r.get::<_, Option<String>>(22)?,
                     agents: r
                         .get::<_, Option<String>>(23)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    answers: r
+                        .get::<_, Option<String>>(24)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -3567,10 +3732,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24, answers=?25",
             params![
                 b.id,
                 b.name,
@@ -3595,7 +3760,8 @@ impl BusStore {
                 j(&b.edited_by),
                 b.mesh,
                 b.creator,
-                j(&b.agents)
+                j(&b.agents),
+                j(&b.answers)
             ],
         )?;
         Ok(())
@@ -4474,6 +4640,8 @@ impl BusStore {
             |r| r.get::<_, i64>(0),
         )? as usize;
         tx.execute("DELETE FROM agents WHERE name=?1", params![old])?;
+        // Its person lets it answer where it is, not wherever it goes.
+        tx.execute("DELETE FROM answer_permits WHERE agent=?1", params![old])?;
         if here {
             // An earlier version copied the bookmarks as it moved.
             tx.execute(
@@ -4614,6 +4782,8 @@ impl BusStore {
             "DELETE FROM bookmarks WHERE agent=?1",
             "DELETE FROM queued_inputs WHERE agent=?1",
             "DELETE FROM machine_note_told WHERE agent=?1",
+            "DELETE FROM answer_permits WHERE agent=?1",
+            "DELETE FROM asked WHERE agent=?1",
             "DELETE FROM channel_members WHERE member=?1",
             "DELETE FROM messages WHERE recipient=?1 AND delivered_at IS NULL",
             "DELETE FROM adoptions WHERE of_agent=?1 AND resolved IS NULL",
@@ -4777,6 +4947,13 @@ impl BusStore {
             )?;
             conn.execute(&format!("DELETE FROM {table} WHERE {col}=?1"), params![old])?;
         }
+        // Its person let the old name answer (asking.rs), so a new agent of
+        // that name mustn't, and the new name is asked about again.
+        conn.execute("DELETE FROM answer_permits WHERE agent=?1", params![old])?;
+        conn.execute(
+            "UPDATE asked SET agent=?2 WHERE agent=?1",
+            params![old, new],
+        )?;
         conn.execute(
             "UPDATE messages SET to_display=?2 WHERE to_display=?1",
             params![
@@ -5894,6 +6071,7 @@ mod plugin_library_tests {
             pins: None,
             settings: None,
             memory: None,
+            answers: None,
             edited_by: None,
             updated_at: 1.0,
             deleted: false,

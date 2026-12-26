@@ -334,3 +334,11 @@
 .use-row .use-blocked { color: var(--sig-normal); }
 .use-row .brief-decision-main > .work-actions { margin-left: -8px; }
 .use-text { max-height: 50vh; overflow: auto; padding: 10px 12px; border-radius: var(--r-sm); background: var(--bg-strip); overflow-wrap: anywhere; }
+/* Who answers (projectAnswers.tsx). */
+.work-form .use-warn { color: var(--text-hi); }
+.use-row textarea { width: 100%; resize: vertical; font: 14px/1.5 var(--font-body); }
+.asked-log { max-height: 70vh; overflow: auto; }
+.asked-one { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.asked-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; color: var(--text-hi); }
+.asked-answer { padding-left: 12px; border-left: 2px solid var(--line); }
+.use-row .use-blocked, .asked-one .use-blocked { color: var(--sig-normal); }

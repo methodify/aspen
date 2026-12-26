@@ -73,6 +73,9 @@ pub enum Cap {
     /// Run your own agents on the project: add them to it or take them
     /// off (Proposal J §4.4).
     AgentRun,
+    /// Ask the project a question that a side copy of an agent answers
+    /// (asking.rs).
+    ConsultAsk,
 }
 
 impl Cap {
@@ -90,6 +93,7 @@ impl Cap {
             Cap::DeskRead => "desk.read",
             Cap::DeskControl => "desk.control",
             Cap::AgentRun => "agent.run.write",
+            Cap::ConsultAsk => "consult.ask",
         }
     }
 }
@@ -146,6 +150,8 @@ const fn ctl(rule: Rule) -> Need {
         class: Capability::Control,
     }
 }
+const RUN: Need = ctl(Project(AgentRun));
+const ASK: Need = ctl(Project(ConsultAsk));
 const TRUST: Need = Need {
     rule: Rule::NodeOwner,
     class: Capability::Trust,
@@ -297,6 +303,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/mcp", NW),
     ("POST", "/agents/{name}/recap", AM),
     ("POST", "/agents/{name}/consults", NW),
+    ("GET", "/agents/{name}/answers", NR),
+    ("PUT", "/agents/{name}/answers", NW),
+    ("DELETE", "/agents/{name}/answers", NW),
     ("PUT", "/agents/{name}/side-tools", NW),
     ("POST", "/agents/{name}/glance", AM),
     ("POST", "/agents/{name}/take", AW),
@@ -413,6 +422,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
         ctl(Project(ProposalApprove)),
     ),
     ("GET", "/boards/{id}/pins", PR),
+    ("GET", "/boards/{id}/answers", PR),
+    ("PUT", "/boards/{id}/answers", RUN),
+    ("DELETE", "/boards/{id}/answers", PA),
     ("POST", "/boards/{id}/pins", FW),
     ("DELETE", "/boards/{id}/pins/{pid}", FW),
     ("GET", "/boards/{id}/work", PR),
@@ -562,7 +574,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
-        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" => PR,
+        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" => PR,
         // A project's home (Proposal J §4.6): on the project, then the
         // handler's own check (whose agent, whose transcript).
         "project_replica_offsets"
@@ -571,6 +583,8 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "project_transcript" => PR,
         "fleet_activities" | "search" => NR,
         "project_link_remove" => PA,
+        // Then the handler's own checks (asking.rs).
+        "project_ask" => ASK,
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,
@@ -606,6 +620,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_backup_work"
         | "adoptions"
         | "node_logs"
+        | "answers_get"
         // The code itself, so the node's owner only (sources.rs).
         | "repo_look"
         | "machine_notices" => NR,
@@ -617,6 +632,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_update_policy"
         | "trust_seen"
         | "machine_notice_post" | "machine_notice_retract"
+        | "answers_set" | "answers_stop"
         | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" | "node_backup" => UR,
         "node_backup_set" | "node_backup_now" | "node_backup_open" | "node_backup_plan"
@@ -651,8 +667,8 @@ pub fn tool_need(tool: &str) -> Option<Need> {
     Some(match tool {
         "bus_status" | "bus_inbox" => MR,
         "bus_send" | "project_post" => PM,
-        // A side copy can repeat anything its agent has seen, so only the
-        // node's owner's agents may ask one (consult.rs).
+        // Each question can use a model plan, so the node's owner's agents
+        // only. Another person's node makes its own checks (asking.rs).
         "agent_consult" => NW,
         "work_request" => ctl(Project(WorkRequest)),
         "project_list" | "project_get" | "project_files" | "project_read" | "work_list"
@@ -1250,6 +1266,8 @@ pub fn board_field_cap(field: &str) -> Option<Cap> {
         "pins" => Some(FilesWrite),
         // Checked entry by entry: see [`agent_entry_allowed`].
         "agents" => None,
+        // Too: see [`crate::asking::entry_allowed`].
+        "answers" => None,
         _ => Some(ProjectAdmin),
     }
 }

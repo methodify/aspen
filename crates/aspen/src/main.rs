@@ -906,6 +906,7 @@ async fn cli_main() -> Result<()> {
                         "finished moves an earlier version left half done"
                     );
                 }
+                aspen_node::asking::tidy(&node.inner);
                 auto_revive(&cli.data_dir, node.clone());
                 aspen_node::plugins::spawn_sync_timer(node.inner.clone());
                 aspen_node::replicate::spawn_replicator(node.inner.clone());

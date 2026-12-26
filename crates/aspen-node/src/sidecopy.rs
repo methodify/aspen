@@ -35,6 +35,8 @@ pub const IDLE: Duration = Duration::from_secs(15 * 60);
 pub const ANSWER: Duration = Duration::from_secs(10 * 60);
 /// The most copies open on a node, whatever they're for.
 const MOST: usize = 6;
+/// Of those, for other people: a person's own questions still find room.
+const MOST_OUTSIDE: usize = 3;
 
 /// Files a copy may not read or find by search, even in the repository.
 const SECRET: &[&str] = &[
@@ -78,12 +80,15 @@ pub struct Spec<'a> {
     /// The MCP tools it may use: `server` for all of a server's, or
     /// `server/tool` for one. Empty for none.
     pub allow: &'a [String],
+    /// It answers another person (asking.rs): it can't read the
+    /// transcripts of the repository's sessions, and [`MOST_OUTSIDE`] apply.
+    pub outside: bool,
 }
 
 /// An agent a copy can be made of: what is known before one is opened.
 pub struct Source {
     pub agent: String,
-    repo: PathBuf,
+    pub repo: PathBuf,
     session: String,
     pub transcript: PathBuf,
     /// The context it holds, in tokens: about what the first question reads.
@@ -115,6 +120,7 @@ pub struct Side {
     pub agent: String,
     purpose: &'static str,
     owner: String,
+    outside: bool,
     child: tokio::process::Child,
     out: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
     err: Arc<std::sync::Mutex<String>>,
@@ -130,6 +136,9 @@ pub struct Side {
 impl Drop for Side {
     fn drop(&mut self) {
         let _ = self.child.start_kill();
+        if self.outside {
+            OUTSIDE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(p) = self.servers.take() {
             let _ = std::fs::remove_file(p);
         }
@@ -137,6 +146,9 @@ impl Drop for Side {
 }
 
 type Sides = Mutex<HashMap<String, Arc<Mutex<Side>>>>;
+/// How many open copies answer another person. A copy that is answering
+/// holds its lock, so this can't be read from the copies.
+static OUTSIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 fn sides() -> &'static Sides {
     static S: OnceLock<Sides> = OnceLock::new();
     S.get_or_init(Default::default)
@@ -212,6 +224,13 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
             inner.node_name()
         );
     }
+    // Counted under the lock on `all`; it goes down when a copy is dropped.
+    if spec.outside && OUTSIDE.load(std::sync::atomic::Ordering::SeqCst) >= MOST_OUTSIDE {
+        bail!(
+            "{MOST_OUTSIDE} side copies answer other people on {}, the most it runs; wait for one to close",
+            inner.node_name()
+        );
+    }
     let servers = if spec.allow.is_empty() {
         None
     } else {
@@ -225,7 +244,7 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
     };
     let mut cmd = crate::gitstate::quiet_command(&bin);
     cmd.current_dir(&src.repo)
-        .args(args(src, servers.as_deref(), spec.allow))
+        .args(args(src, servers.as_deref(), spec.allow, spec.outside))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -263,10 +282,14 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
             }
         });
     }
+    if spec.outside {
+        OUTSIDE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     let side = Arc::new(Mutex::new(Side {
         agent: src.agent.clone(),
         purpose: spec.purpose,
         owner: spec.owner.to_owned(),
+        outside: spec.outside,
         child,
         out,
         err,
@@ -427,7 +450,7 @@ fn settings() -> String {
     json!({ "permissions": { "deny": deny } }).to_string()
 }
 
-fn args(src: &Source, servers: Option<&Path>, allow: &[String]) -> Vec<String> {
+fn args(src: &Source, servers: Option<&Path>, allow: &[String], outside: bool) -> Vec<String> {
     let history = src.transcript.parent().unwrap_or(Path::new("."));
     let mut a: Vec<String> = [
         "-p",
@@ -450,7 +473,9 @@ fn args(src: &Source, servers: Option<&Path>, allow: &[String]) -> Vec<String> {
     .iter()
     .map(|s| s.to_string())
     .collect();
-    a.push(format!("--add-dir={}", history.to_string_lossy()));
+    if !outside {
+        a.push(format!("--add-dir={}", history.to_string_lossy()));
+    }
     if let Some(p) = servers {
         // A tool that isn't named here is refused: nobody is there to ask.
         let named: Vec<String> = allow.iter().map(|t| tool_name(t)).collect();
@@ -678,7 +703,7 @@ mod tests {
 
     #[test]
     fn a_copy_can_only_read_and_is_never_saved() {
-        let a = args(&src(Some("claude-x")), None, &[]);
+        let a = args(&src(Some("claude-x")), None, &[], false);
         let after = |k: &str| a[a.iter().position(|x| x == k).unwrap() + 1].clone();
         assert_eq!(after("--resume"), "s1");
         assert_eq!(after("--tools"), "Read,Grep,Glob");
@@ -698,13 +723,16 @@ mod tests {
         let deny = s["permissions"]["deny"].as_array().unwrap();
         assert!(deny.contains(&json!("Read(**/.env)")));
         assert!(deny.contains(&json!("Read(**/*.pem)")));
-        assert!(!args(&src(None), None, &[]).iter().any(|x| x == "--model"));
+        let other = args(&src(None), None, &[], true);
+        assert!(!other.iter().any(|x| x == "--model"));
+        // For another person, not the transcripts of the repository either.
+        assert!(!other.iter().any(|x| x.starts_with("--add-dir")));
     }
 
     #[test]
     fn it_gets_the_mcp_tools_that_are_named_and_no_others() {
         let allow = list(&["ide/get_code", "my docs"]);
-        let a = args(&src(None), Some(Path::new("/d/c.json")), &allow);
+        let a = args(&src(None), Some(Path::new("/d/c.json")), &allow, false);
         assert!(a.contains(&"--mcp-config=/d/c.json".to_string()));
         assert!(a.contains(&"--allowedTools=mcp__ide__get_code,mcp__my_docs".to_string()));
         assert!(a.contains(&"--strict-mcp-config".to_string()));

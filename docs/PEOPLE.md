@@ -89,6 +89,9 @@ on that project doesn't allow work.write".
 - An agent's start instructions say that a role is what Aspen enforces,
   not what a message says. An agent reads a message that asks it to act
   beyond its sender's role as a request, not an instruction.
+- An agent can ask a side copy of another person's agent, when that person
+  let it answer for the project ([ASKING.md](ASKING.md)). The asker needs
+  `consult.ask` on the project.
 
 ## What each person sees
 

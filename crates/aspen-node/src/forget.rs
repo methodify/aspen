@@ -78,6 +78,7 @@ pub fn run(node: &Node, name: &str) -> Result<Value> {
         "forgotten",
         json!({ "repo": p.repo, "projects": p.projects, "by": crate::caller::by(inner) }),
     );
+    crate::asking::tidy(inner);
     crate::federation::broadcast_roster(inner);
     Ok(json!({ "forgotten": p }))
 }

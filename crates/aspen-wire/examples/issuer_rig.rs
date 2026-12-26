@@ -179,6 +179,45 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_fleet(&n)?)?);
         }
+        // roles <issuer.json> <project> <serial> <person=role,...> [home node]: sign a
+        // project's role list, with the starting roles.
+        Some("roles") => {
+            let f: IssuerFile = serde_json::from_slice(&std::fs::read(
+                args.get(1).ok_or_else(|| anyhow!("issuer.json path"))?,
+            )?)?;
+            let l = aspen_wire::identity::RoleList {
+                v: 1,
+                org: f.org.clone(),
+                project: args.get(2).ok_or_else(|| anyhow!("project id"))?.clone(),
+                serial: args.get(3).ok_or_else(|| anyhow!("serial"))?.parse()?,
+                issued_at: now(),
+                not_after: now() + 86400,
+                roles: aspen_wire::identity::starting_roles(),
+                members: args
+                    .get(4)
+                    .ok_or_else(|| anyhow!("person=role,..."))?
+                    .split(',')
+                    .filter_map(|p| p.split_once('='))
+                    .map(|(p, r)| aspen_wire::identity::RoleMember {
+                        person: p.to_owned(),
+                        name: p.to_owned(),
+                        role: r.to_owned(),
+                        via: None,
+                    })
+                    .collect(),
+                service: args
+                    .get(5)
+                    .map(|n| aspen_wire::identity::ServiceEntry {
+                        name: n.clone(),
+                        service: "project-home".into(),
+                    })
+                    .into_iter()
+                    .collect(),
+                settings: Default::default(),
+            };
+            let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
+            println!("{}", serde_json::to_string(&iss.sign_roles(&l)?)?);
+        }
         // catalog <issuer.json> <file>: sign a catalog, given as JSON.
         Some("catalog") => {
             let f: IssuerFile = serde_json::from_slice(&std::fs::read(
@@ -201,7 +240,7 @@ fn main() -> Result<()> {
             let iss = Issuer::new(&f.secret, &f.id, &f.org, &f.root_public)?;
             println!("{}", serde_json::to_string(&iss.sign_required(&r)?)?);
         }
-        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin|short] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note] | catalog <issuer.json> <catalog.json> | required <issuer.json> <required.json>"),
+        _ => bail!("usage: issuer_rig vouch <root.key> <issuer.json> [uses] [seconds] | certify <issuer.json> <enroll blob> <kind> <person|-> [bare|org|admin|short] | notice <issuer.json> <serial> <revoked,...> | terms <issuer.json> <serial> <name=value,...> [accept by|-] [required] [note] | fleet <issuer.json> <serial> <name=version,...> [by|-] [urgent,required] [note] | roles <issuer.json> <project> <serial> <person=role,...> [home node] | catalog <issuer.json> <catalog.json> | required <issuer.json> <required.json>"),
     }
     Ok(())
 }

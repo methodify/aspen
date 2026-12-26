@@ -12,6 +12,7 @@ import { api, type Agent, type Board, type ProjectLink, type ProjectActivityItem
 import { IndexResults, SearchWaiting } from "../searchResults";
 import { streamSearch, type SearchStream } from "../searchStream";
 import { MemoryCard } from "./projectMemory";
+import { AnswersCard } from "./projectAnswers";
 import { PatternsCard } from "./projectPatterns";
 import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
@@ -411,6 +412,7 @@ export function BriefView({
           onRemove={onRemove}
           onAdd={onAdd}
         />
+        <AnswersCard board={board} agents={agents} readOnly={readOnly} reloadKey={reloadKey} />
         {board.settings?.work && <WorkBriefCard board={board} reloadKey={reloadKey} />}
         <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />
       </div>

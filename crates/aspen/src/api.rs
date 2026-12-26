@@ -232,6 +232,18 @@ pub async fn serve(
         .route("/agents/{name}/glance", post(post_glance))
         .route("/agents/{name}/consults", post(post_consults))
         .route("/agents/{name}/side-tools", put(put_side_tools))
+        .route(
+            "/agents/{name}/answers",
+            get(get_agent_answers)
+                .put(put_agent_answers)
+                .delete(delete_agent_answers),
+        )
+        .route(
+            "/boards/{id}/answers",
+            get(get_project_answers)
+                .put(put_project_answer)
+                .delete(delete_project_answer),
+        )
         .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
         .route(
@@ -5721,6 +5733,7 @@ async fn put_board(
         "pins",
         "memory",
         "agents",
+        "answers",
         "creator",
     ] {
         o.remove(k);
@@ -11142,6 +11155,104 @@ async fn put_side_tools(
         Ok(v) => Json(v).into_response(),
         Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
+}
+
+// ------------------------------------ who answers for a project (docs/ASKING.md)
+
+fn answered(r: anyhow::Result<Value>) -> axum::response::Response {
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) if e.to_string().starts_with("forbidden") => {
+            err(StatusCode::FORBIDDEN, format!("{e:#}")).into_response()
+        }
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/agents/{name}/answers: for the agent's person. What a first
+/// question costs now, the projects it answers for, and what other people
+/// asked it, in full.
+async fn get_agent_answers(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy_agent(&s, &node, "answers_get", &bare, json!({})).await;
+    }
+    answered(aspen_node::asking::of_agent(&s.node.inner, &name).await)
+}
+
+/// PUT /api/agents/{name}/answers `{project, allowance, text?}`: let the
+/// agent answer other people's questions about a project.
+async fn put_agent_answers(
+    State(s): S,
+    AgentName(name): AgentName,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy_agent(&s, &node, "answers_set", &bare, b).await;
+    }
+    answered(aspen_node::asking::allow(&s.node.inner, &name, &b))
+}
+
+#[derive(Deserialize)]
+struct AnswersQuery {
+    project: String,
+}
+
+/// DELETE /api/agents/{name}/answers?project=: it stops answering at once.
+async fn delete_agent_answers(
+    State(s): S,
+    AgentName(name): AgentName,
+    Query(q): Query<AnswersQuery>,
+) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        let body = json!({ "project": q.project });
+        return proxy_agent(&s, &node, "answers_stop", &bare, body).await;
+    }
+    answered(aspen_node::asking::stop(&s.node.inner, &name, &q.project))
+}
+
+/// GET /api/boards/{id}/answers: who answers for the project.
+async fn get_project_answers(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    answered(aspen_node::asking::report(&s.node.inner, &board).await)
+}
+
+#[derive(Deserialize)]
+struct AnswerText {
+    /// The entry: the agent's full address.
+    id: String,
+    #[serde(default)]
+    text: String,
+}
+
+/// PUT /api/boards/{id}/answers `{id, text}`: when to ask that agent.
+async fn put_project_answer(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<AnswerText>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    answered(
+        aspen_node::asking::set_text(&s.node.inner, &board, &b.id, &b.text)
+            .map(|()| json!({ "ok": true })),
+    )
+}
+
+/// DELETE /api/boards/{id}/answers `{id}`: take an agent off the list.
+async fn delete_project_answer(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<AnswerText>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    answered(
+        aspen_node::asking::remove(&s.node.inner, &board, &b.id).map(|()| json!({ "ok": true })),
+    )
 }
 
 #[derive(Deserialize)]

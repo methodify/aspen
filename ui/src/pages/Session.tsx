@@ -3562,7 +3562,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           )}
           <MenuField
             label="consult"
-            hint="lets it ask read-only side copies of your other agents, which don't see it; each first question rereads that agent's context on your plan"
+            hint="lets it ask read-only side copies of your other agents, which don't see it; each first question rereads that agent's context on your plan. In a shared project, it can also ask the agents under Who answers, on their person's plan"
           >
             <div className="seg" role="group" aria-label="may consult other agents">
               {([false, true] as const).map((on) => (

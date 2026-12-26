@@ -29,14 +29,28 @@ const FILES_MAX: usize = 256 * 1024;
 /// The most files with one question.
 const FILES_MOST: usize = 40;
 /// What the asked node takes: a question with its files, and their headings.
-const WHOLE_MAX: usize = QUESTION_MAX + FILES_MAX + 32 * 1024;
+pub(crate) const WHOLE_MAX: usize = QUESTION_MAX + FILES_MAX + 32 * 1024;
 /// How much of a question and an answer the agent's history keeps.
 const KEPT: usize = 4000;
 
+/// Who a question goes to.
+#[derive(Debug, Clone)]
+enum To {
+    /// An agent of the same person, by its key.
+    Own(String),
+    /// Another person's, through a project (asking.rs).
+    Project {
+        project: String,
+        node: String,
+        agent: String,
+        person: String,
+    },
+}
+
 /// Which agent each copy asked for from this node is of, so that a
 /// follow-up needs only the copy's id. By asker and id.
-fn asked_from_here() -> &'static std::sync::Mutex<HashMap<(String, String), String>> {
-    static A: OnceLock<std::sync::Mutex<HashMap<(String, String), String>>> = OnceLock::new();
+fn asked_from_here() -> &'static std::sync::Mutex<HashMap<(String, String), To>> {
+    static A: OnceLock<std::sync::Mutex<HashMap<(String, String), To>>> = OnceLock::new();
     A.get_or_init(Default::default)
 }
 
@@ -166,6 +180,7 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
                 purpose: PURPOSE,
                 owner: &by,
                 allow: &allow,
+                outside: false,
             },
         )
         .await?;
@@ -228,12 +243,46 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
     let slot = (me.to_owned(), s("copy").to_owned());
     let known = asked_from_here().lock().unwrap().get(&slot).cloned();
-    let key = match (known, s("agent")) {
-        (Some(k), _) => k,
-        (None, "") => return Err("say which agent, with 'agent'".into()),
-        (None, to) => crate::tools::resolve_agent(inner, me, to)?,
+    let yes = |k: &str| args.get(k).and_then(|v| v.as_bool()) == Some(true);
+    let asks_nothing = s("question").is_empty()
+        && args.get("files").is_none_or(|f| f.is_null())
+        && !yes("large_ok")
+        && !yes("close");
+    let to = match (known, s("project"), s("agent")) {
+        (Some(t), _, _) => t,
+        (None, "", "") => return Err("say which agent, with 'agent', or a 'project'".into()),
+        (None, "", to) => To::Own(crate::tools::resolve_agent(inner, me, to)?),
+        (None, _, _) if !s("copy").is_empty() => {
+            return Err("that side copy is closed; leave out 'copy' to open a new one".into())
+        }
+        (None, p, which) => {
+            let b = crate::projects::pick(inner, me, Some(p))?;
+            if asks_nothing {
+                let r = crate::pins::block(crate::asking::report(inner, &b))
+                    .map_err(|e| format!("{e:#}"))?
+                    .map_err(|e| format!("{e:#}"))?;
+                return Ok(crate::asking::told(inner, &b, &r));
+            }
+            match crate::asking::target(inner, &b, which)? {
+                crate::asking::Target::Own(k) => To::Own(k),
+                crate::asking::Target::Other {
+                    node,
+                    agent,
+                    person,
+                } => To::Project {
+                    project: b.id,
+                    node,
+                    agent,
+                    person,
+                },
+            }
+        }
     };
     let here = inner.node_name();
+    let key = match &to {
+        To::Own(k) => k.clone(),
+        To::Project { node, agent, .. } => format!("{agent}@{node}"),
+    };
     let (agent, node) = match crate::addr::node_of(&key) {
         Some(n) if n != here => (
             key.strip_suffix(&format!("@{n}"))
@@ -251,7 +300,6 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     if node.is_none() && agent == me {
         return Err("that's you".into());
     }
-    let yes = |k: &str| args.get(k).and_then(|v| v.as_bool()) == Some(true);
     let files: Vec<String> = match args.get("files") {
         None | Some(Value::Null) => vec![],
         Some(v) => serde_json::from_value(v.clone())
@@ -265,7 +313,10 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
         .find(|a| a.name == me)
         .map(|a| a.repo)
         .unwrap_or_default();
-    let wait = (me.to_owned(), key.clone());
+    let wait = match &to {
+        To::Own(k) => (me.to_owned(), k.clone()),
+        To::Project { project, .. } => (me.to_owned(), format!("{project} {key}")),
+    };
     let question = if s("question").is_empty() && files.is_empty() && yes("large_ok") {
         held().lock().unwrap().get(&wait).cloned().ok_or_else(|| {
             "no question of yours to that agent waits; pass 'question' too".to_owned()
@@ -273,7 +324,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     } else {
         with_files(&repo, s("question"), &files).map_err(|e| format!("{e:#}"))?
     };
-    let body = json!({
+    let mut body = json!({
         "by": format!("{me}@{here}"),
         "question": question,
         "id": s("copy"),
@@ -281,6 +332,19 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
         "large_ok": yes("large_ok"),
     });
     let r = crate::pins::block(async {
+        if let To::Project { project, node, .. } = &to {
+            body["project"] = json!(project);
+            body["agent"] = json!(agent);
+            let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+            let wait = crate::sidecopy::ANSWER + Duration::from_secs(20);
+            return mesh
+                .api_call(node, "project_ask", "", body, wait)
+                .await
+                .map_err(|e| match crate::federation::is_unknown_op(&e.to_string()) {
+                    true => anyhow!("{node} runs an older version of Aspen, which can't answer for a project"),
+                    false => e,
+                });
+        }
         match &node {
             None => serve(inner, &agent, &body).await,
             Some(n) => {
@@ -293,6 +357,10 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
                     crate::sidecopy::ANSWER + Duration::from_secs(20),
                 )
                 .await
+                .map_err(|e| match e.to_string().starts_with("forbidden: only this node's owner") {
+                    true => anyhow!("@{agent} is another person's. To ask it, pass a 'project' that lists it"),
+                    false => e,
+                })
             }
         }
     })
@@ -318,14 +386,18 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
         if open.len() > 1000 {
             open.clear();
         }
-        open.insert((me.to_owned(), id.to_owned()), key);
+        open.insert((me.to_owned(), id.to_owned()), to.clone());
     }
     drop(open);
-    Ok(told(&agent, &r))
+    let plan = match &to {
+        To::Own(_) => "the operator's plan".to_owned(),
+        To::Project { person, .. } => format!("{person}'s plan, not your operator's"),
+    };
+    Ok(told(&agent, &r, &plan))
 }
 
 /// The answer as the asking agent reads it.
-fn told(agent: &str, r: &Value) -> String {
+fn told(agent: &str, r: &Value, plan: &str) -> String {
     let n = |k: &str| r[k].as_u64().unwrap_or(0);
     let id = r["id"].as_str().unwrap_or("");
     let on = match r["model"].as_str() {
@@ -335,7 +407,7 @@ fn told(agent: &str, r: &Value) -> String {
     if r["large"] == true {
         return format!(
             "Not asked yet. @{agent} holds about {} tokens of context{on}, and opening a side copy reads \
-             all of it again on the operator's plan. Later questions to the same copy cost much less. \
+             all of it again on {plan}. Later questions to the same copy cost much less. \
              Your question is kept, with its files. If the answer is worth it, call again with only the \
              agent and large_ok: true. To ask something else, pass the new question too.",
             n("tokens")
@@ -374,15 +446,20 @@ mod tests {
 
     #[test]
     fn a_large_agent_is_asked_only_after_the_cost_is_said() {
-        let t = told("ana@web", &json!({ "large": true, "tokens": 320000 }));
+        let t = told(
+            "ana@web",
+            &json!({ "large": true, "tokens": 320000 }),
+            "the operator's plan",
+        );
         assert!(t.contains("320000") && t.contains("large_ok"));
         let t = told(
             "ana@web",
             &json!({ "id": "c-1", "answer": "Because.", "tokens_new": 9 }),
+            "",
         );
         assert!(!t.contains("context") && !t.contains('$'));
         let r = json!({ "id": "c-1", "answer": "So.", "rounds": 15, "model": "claude-x", "cost_usd": 4.257 });
-        let said = told("ana@web", &r);
+        let said = told("ana@web", &r, "");
         assert!(
             said.contains("on claude-x:") && said.contains("15 times; $4.26"),
             "{said}"

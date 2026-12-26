@@ -334,6 +334,9 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "recap"
         | "glance"
         | "consult"
+        | "answers_get"
+        | "answers_set"
+        | "answers_stop"
         | "set_consults"
         | "set_side_tools"
         | "take"
@@ -413,6 +416,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_pull"
         | "desk_pull"
         | "project_activity"
+        | "project_answers"
+        | "project_ask"
         | "memory_files"
         | "memory_conflicts"
         | "memory_resolve" => "projects",
@@ -3908,6 +3913,8 @@ fn exposure_precheck(
             | "project_transcript"
             | "project_blob"
             | "project_activity"
+            | "project_answers"
+            | "project_ask"
             | "project_links"
             | "project_link_add"
             | "project_link_remove"
@@ -4248,6 +4255,15 @@ async fn serve_api_req(
         "recap" => node.recap(agent).await,
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
+        "project_ask" => crate::asking::serve(&node.inner, &body).await,
+        "project_answers" => {
+            crate::asking::status(&node.inner, body["project"].as_str().unwrap_or(""))
+        }
+        "answers_get" => crate::asking::of_agent(&node.inner, agent).await,
+        "answers_set" => crate::asking::allow(&node.inner, agent, &body),
+        "answers_stop" => {
+            crate::asking::stop(&node.inner, agent, body["project"].as_str().unwrap_or(""))
+        }
         "librarian_start" => crate::librarian::serve_start(&node, &body).await,
         "repo_look" => crate::sources::serve(&node.inner, agent, body).await,
         "set_side_tools" => {
@@ -6113,6 +6129,41 @@ fn gate_board(
             })
             .collect();
         o.insert("agents".into(), Value::Array(kept));
+    }
+    // The same for who answers (asking.rs).
+    if let Some(Value::Array(theirs)) = o.get("answers").cloned() {
+        let ours: Vec<Value> = cur
+            .get("answers")
+            .and_then(|a| a.as_array().cloned())
+            .unwrap_or_default();
+        let sender_key = crate::boards::holder_key(&crate::holders::peer(inner, &gate.peer));
+        let is_senders = |node: &str| {
+            node == gate.peer
+                || (node != inner.node_name() && crate::boards::node_key(inner, node) == sender_key)
+        };
+        let may_run = gate.may(id, crate::authz::Cap::AgentRun);
+        let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
+        let kept: Vec<Value> = theirs
+            .into_iter()
+            .filter_map(|e| {
+                let held = ours.iter().find(|x| x.get("id") == e.get("id"));
+                if held == Some(&e)
+                    || crate::asking::entry_allowed(
+                        &e,
+                        held,
+                        &sender_key,
+                        &is_senders,
+                        may_run,
+                        may_admin,
+                    )
+                {
+                    return Some(e);
+                }
+                // An older version of what's held isn't a change to refuse.
+                held.cloned()
+            })
+            .collect();
+        o.insert("answers".into(), Value::Array(kept));
     }
     for &f in crate::store::BOARD_FIELDS {
         let Some(cap) = crate::authz::board_field_cap(f) else {

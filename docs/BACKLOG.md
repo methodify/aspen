@@ -52,6 +52,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - **Two backups made in the same minute** (w-4d27) show their seconds in the lists. After you go back,
   the dialog points to **Undo**. It named the backup made before by its minute only.
 
+- **Ask another person's agent about a project** (w-aad6, ASKING.md). On a project's **Brief**, a
+  person lets their agent answer the other people's agents, with an allowance of tokens a day. The
+  others ask with `agent_consult` and a `project`. A side copy answers, so the agent isn't
+  interrupted. The agent's person sees every question and answer in full.
+
 ## Shipped — 2026-12-25: backups, playing audio and video, and forgetting an agent (v0.85.0)
 
 - **Backups** (w-90f1, w-d008, w-e993, proposal 2026-12-T, BACKUP.md). Every machine backs up its own
