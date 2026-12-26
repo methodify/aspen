@@ -119,8 +119,8 @@ const PROJECT_DELETE_DESC: &str = "Delete a project's shared file (its history i
 operator to restore).";
 
 const WORK_LIST_DESC: &str = "The project's work ledger: the items the team works from, shared \
-on every node. `which` is 'ready' (open, nothing blocking, not deferred, unassigned or yours; \
-the default), 'mine' (assigned to you, any status but done), or 'all' (everything not done; add \
+on every node. `which` is 'ready' (open, nothing blocking, not deferred, no part of it left to do, not an outline, unassigned or \
+yours; the default), 'mine' (assigned to you, any status but done), or 'all' (everything not done; add \
 status 'done' for finished ones), 'requests' (requests other projects sent yours, waiting for an \
 answer), or 'sent' (requests you sent to other projects, and where each stands). Each line is `id [status priority kind] title (@assignee)`; \
 priority 0 is most urgent.";
@@ -128,7 +128,10 @@ const WORK_GET_DESC: &str = "One work item in full: its body and notes, status, 
 it waits on (blocks), its parent, and labels.";
 const WORK_ADD_DESC: &str = "Add an item to the project's work ledger, for you or a teammate. \
 Add what the team should do, not every step you take yourself. `blocks` lists ids it waits on; \
-`found_from` is the item you were on when you found this one.";
+`found_from` is the item you were on when you found this one. An item with others under it \
+(their `parent`) is a heading: nobody is given it until they're all done, and then its assignee \
+gets it, to check the whole. For work that is planned and not detailed enough to start, add the \
+label 'outline': nobody is given it until you take the label off or add its parts.";
 const WORK_UPDATE_DESC: &str = "Change a work item: status (open, in_progress, blocked, \
 deferred, done), a note (appended to the body with your name and the time; use it for progress \
 worth keeping), priority, assignee (an agent's address or 'operator'; '' clears it), blocks, \
@@ -138,7 +141,7 @@ item's id, or 'next' for the best ready one (assigned to you first, then unassig
 priority). Two members who claim one item at once on different nodes: the earlier claim keeps \
 it, and the other is told.";
 const WORK_CLOSE_DESC: &str = "Finish a work item, with a short reason (what was done, or why \
-it won't be). Items it blocked become ready.";
+it won't be). Items it blocked become ready, and so does its heading when this was the last part.";
 const WORK_REQUEST_DESC: &str = "Ask another project for work, without joining it. `project` is \
 the project you ask (its name or id); the request lands in its ledger as kind 'request', and \
 nobody there takes it until a member accepts it. You are told when it's accepted or declined, \
@@ -1193,7 +1196,15 @@ fn work_tool(
             } else {
                 format!(" Now ready: {}.", freed.join(", "))
             };
-            Ok(format!("Closed {}.{tail}", w.line()))
+            let all = work::items(inner, &b.id);
+            let whole = w
+                .parent
+                .as_ref()
+                .and_then(|p| all.iter().find(|x| &x.id == p))
+                .filter(|p| p.status != "done" && !p.has_open_parts(&all))
+                .map(|p| format!(" That was the last part of {}.", p.line()))
+                .unwrap_or_default();
+            Ok(format!("Closed {}.{tail}{whole}", w.line()))
         }
         "work_accept" => {
             let w = work::accept(

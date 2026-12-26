@@ -66,6 +66,10 @@ pub struct About<'a> {
     pub taker: bool,
 }
 
+fn has_parts(w: &WorkItem, a: &About) -> bool {
+    a.all.values().any(|c| c.parent.as_deref() == Some(&w.id))
+}
+
 /// Whose turn an open item is, and why, as a word the console puts in a
 /// sentence.
 pub fn turn(w: &WorkItem, a: &About) -> (Turn, &'static str) {
@@ -99,6 +103,10 @@ pub fn turn(w: &WorkItem, a: &About) -> (Turn, &'static str) {
     // Also a blocked one: agents hand an item over and leave it blocked.
     if who.is_some_and(|x| a.you.iter().any(|y| y == x)) {
         return (Turn::You, "assigned");
+    }
+    if w.status == "open" && w.labels.iter().any(|l| l == crate::work::OUTLINE) && !has_parts(w, a)
+    {
+        return (Turn::Waiting, "outline");
     }
     if w.status == "blocked" {
         // Its items may be done while its agent still waits for an answer.
@@ -551,6 +559,15 @@ mod tests {
             json!({ "id": "b", "parent": "a" }),
         ]);
         assert_eq!(c.turn(), (Turn::Waiting, "parts"));
+        // An outline waits for detail; once it has parts, for them.
+        let o = json!({ "id": "a", "assignee": "x@r", "labels": ["outline"] });
+        assert_eq!(one(o.clone()).turn(), (Turn::Waiting, "outline"));
+        let mut c = Case::of(vec![
+            o,
+            json!({ "id": "b", "parent": "a", "status": "done" }),
+        ]);
+        c.takes = true;
+        assert_eq!(c.turn(), (Turn::Next, "assigned"));
     }
 
     #[test]

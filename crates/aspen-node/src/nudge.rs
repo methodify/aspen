@@ -123,10 +123,7 @@ fn keep(inner: &NodeInner, agent: &str, asked: Asked) -> anyhow::Result<()> {
 pub fn in_hand(all: &[WorkItem], agent: &str) -> Vec<WorkItem> {
     all.iter()
         .filter(|w| w.status == "in_progress" && w.assignee.as_deref() == Some(agent))
-        .filter(|w| {
-            !all.iter()
-                .any(|c| c.parent.as_deref() == Some(&w.id) && !c.deleted && c.status != "done")
-        })
+        .filter(|w| !w.has_open_parts(all))
         .cloned()
         .collect()
 }
@@ -228,6 +225,9 @@ async fn look(
             // Sending counts as the operator's last word: start after it.
             asked.at = crate::store::now_epoch();
             keep(inner, name, asked)?;
+            inner
+                .measure
+                .count(&crate::measure::WORK_STOPPED, &["asked"]);
             tracing::info!(agent = %name, item = %first.id, times, "told that it stopped with work in hand");
             let _ = inner.store.record_event(
                 name,
@@ -236,6 +236,9 @@ async fn look(
             );
         }
         Next::Tell => {
+            inner
+                .measure
+                .count(&crate::measure::WORK_STOPPED, &["operator_told"]);
             let b = before.unwrap_or_default();
             keep(
                 inner,

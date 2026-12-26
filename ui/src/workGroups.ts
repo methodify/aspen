@@ -74,6 +74,8 @@ export function whyText(w: OpenWork, who: string, titleOf: (id: string) => strin
     }
     case "parts":
       return "Waits on its parts";
+    case "outline":
+      return `An outline: it needs detail or parts before ${who === "nobody" ? "anyone" : who} gets it`;
     case "unblocked":
       return "Still blocked, but what it waited on is done";
     case "said":

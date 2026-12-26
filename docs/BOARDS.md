@@ -378,7 +378,11 @@ with both on, and one from before starts with both off.
 - **Taking work.** To have members start on the next item themselves, turn on **Members take ready work** in the project's settings, and choose what they take:
   assigned, then ready, or assigned only. An agent's ⋯ menu can set it on or off for that agent.
   A member takes one item at a time. An item with parts that aren't done is a heading, so holding
-  it in progress doesn't stop the member from taking the parts.
+  it in progress doesn't stop the member from taking the parts. No member is given a heading while a
+  part is open. When the last part is done, the heading's assignee gets it, to check the whole and
+  close it, or to add what's missing.
+- **Outlines.** For work that is planned and not detailed enough to start, give the item the label
+  `outline`. No member is given it until someone takes the label off or adds its parts.
 - **Members that stop.** An agent can end its turn with "next I'll do X" and then wait, with
   nothing to wake it. To have Aspen ask it to go on, turn on **Ask a member who stopped partway to go
   on** in the project's settings, and choose how long the member is idle first

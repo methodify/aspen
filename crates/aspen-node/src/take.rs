@@ -108,7 +108,7 @@ pub fn set_choice(inner: &Arc<NodeInner>, agent: &str, choice: &str) -> Result<u
 }
 
 /// The text an agent gets with its next item.
-fn message(b: &Board, w: &crate::work::WorkItem) -> String {
+fn message(b: &Board, w: &crate::work::WorkItem, parts: usize) -> String {
     let mut out = format!(
         "[work] Your next item on the project \u{201c}{}\u{201d}: {} \u{2014} {} (priority {}, {}).",
         b.name, w.id, w.title, w.priority, w.kind
@@ -119,6 +119,13 @@ fn message(b: &Board, w: &crate::work::WorkItem) -> String {
     }
     if crate::standards::about(w).is_some() {
         out.push_str("\n\nIt is now in progress and assigned to you. It closes when you answer with standards_review.");
+        return out;
+    }
+    if parts > 0 {
+        out.push_str(&format!(
+            "\n\nThis is a heading, and everything under it is done ({parts} {}). Check the whole against what it says. If it's all there, close it with work_close and a short reason. If something is missing, add it with work_add and this item as its parent, and set this one back to open: you get it again when those are done.\n\nIt is now in progress and assigned to you.",
+            if parts == 1 { "part" } else { "parts" }
+        ));
         return out;
     }
     out.push_str(
@@ -181,7 +188,11 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
         let node = Node {
             inner: inner.clone(),
         };
-        if let Err(e) = node.send_operator_message(name, message(&b, &item)).await {
+        let parts = item.parts(&crate::work::items(inner, &b.id));
+        if let Err(e) = node
+            .send_operator_message(name, message(&b, &item, parts))
+            .await
+        {
             // Not sent: give the item back.
             let _ = crate::work::update(
                 inner,
@@ -196,6 +207,10 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
             );
             return Err(e);
         }
+        inner.measure.count(
+            &crate::measure::WORK_GIVEN,
+            &[if parts > 0 { "heading" } else { "item" }],
+        );
         let _ = inner.store.record_event(
             name,
             "work_taken",
@@ -363,6 +378,17 @@ mod tests {
         let b = board(json!({ "work": true, "take_agents": { "b@r": true } }));
         assert!(on_for(&b, "b@r"));
         assert!(!on_for(&b, "c@r"));
+    }
+
+    #[test]
+    fn a_heading_asks_for_a_check_of_the_whole() {
+        let w: crate::work::WorkItem = serde_json::from_value(json!({
+            "id": "w-1", "project": "p", "title": "Stage 1", "by": "a@r", "at": 0.0,
+        }))
+        .unwrap();
+        let b = board(json!({}));
+        assert!(message(&b, &w, 3).contains("done (3 parts). Check the whole"));
+        assert!(!message(&b, &w, 0).contains("heading"));
     }
 
     #[test]

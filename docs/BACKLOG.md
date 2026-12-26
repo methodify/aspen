@@ -42,6 +42,17 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **A heading isn't given out before its parts are done** (w-be63). An agent that takes work by itself
+  was given an item such as "Stage 1" while its parts were open, and then the next one. Now a heading
+  is ready once every part is done. Its assignee gets it then, to check the whole and close it, or to
+  add what's missing.
+- **Outlines** (w-be63): an item with the label `outline` is planned and not detailed enough to start.
+  No agent is given it until the label comes off or it has parts.
+- Two measurements, `work.given` and `work.stopped`: how much work agents take by themselves, and
+  whether asking a stopped agent to go on helps.
+
 ## Shipped — 2026-12-26: files that git ignores show (v0.86.1)
 
 - **Files that git ignores show in the file views** (w-6d2c), marked **not in git**. They were behind

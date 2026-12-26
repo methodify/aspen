@@ -443,6 +443,11 @@ export function WorkRow({
         <button type="button" className="work-title-btn" onClick={onToggle} aria-expanded={open}>
           <span className={`work-pri p${w.priority} mono`} title="priority: 0 is most urgent">p{w.priority}</span>
           <span className="work-id mono">{w.id}</span>
+          {!done && w.labels?.includes("outline") && (
+            <span className="chip" title="Planned, and without the detail to work from. No agent is given it until you take the label off or it has parts.">
+              outline
+            </span>
+          )}
           {w.kind !== "task" && <span className={`chip work-kind ${w.kind}`}>{w.kind}</span>}
           {w.metadata?.request && !(quiet && !open) && (
             <span className="chip work-from" title={`requested by ${senderText(w.metadata.request)}`}>

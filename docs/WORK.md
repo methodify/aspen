@@ -16,7 +16,7 @@ is, and says why under each title.
 | **Nobody on it** | Items that stay where they are until something changes |
 | **Under way** | Items that a running agent has in progress |
 | **Up next** | Items that an agent takes by itself |
-| **Waiting** | Items that wait on another item, a date, a person, or something the agent wrote down |
+| **Waiting** | Items that wait on another item, a date, a person, more detail (an outline), or something the agent wrote down |
 
 An item is under **Nobody on it** when one of these is true:
 

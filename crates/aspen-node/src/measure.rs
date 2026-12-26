@@ -366,6 +366,12 @@ measures! {
         "Does the node's own memory grow over days? Read every 10 minutes.";
     STORE_SIZE = "store.size", Bytes, BIG, [],
         "How big is the node's database? Read every 10 minutes.";
+    WORK_GIVEN = "work.given", Times, &[], [
+        Label::Of("what", &["item", "heading"])
+    ], "How often does Aspen give an idle agent its next work item? `heading` means one whose parts are all done, for a check of the whole.";
+    WORK_STOPPED = "work.stopped", Times, &[], [
+        Label::Of("then", &["asked", "operator_told"])
+    ], "How often does an agent stop with an item in progress, and does asking it to go on help? `operator_told` means that it stopped again after it was asked.";
     PAGE_OPEN = "page.open", Times, &[], [Label::Of("page", PAGES)],
         "Which pages of the console do people open?";
     PAGE_TIME = "page.time", Milliseconds, MS, [

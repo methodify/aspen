@@ -79,6 +79,10 @@ const FIELDS: &[&str] = &[
     "deleted",
 ];
 
+/// The label of an item that is planned and not ready to work on. A label,
+/// so that nodes with an earlier version keep it.
+pub const OUTLINE: &str = "outline";
+
 fn default_kind() -> String {
     "task".into()
 }
@@ -156,6 +160,26 @@ impl WorkItem {
         self.metadata["request"] = serde_json::to_value(r).unwrap_or_default();
     }
 
+    /// Whether a part of it isn't done: then it's a heading over its parts,
+    /// and not work itself.
+    pub fn has_open_parts(&self, all: &[WorkItem]) -> bool {
+        all.iter()
+            .any(|c| c.parent.as_deref() == Some(&self.id) && !c.deleted && c.status != "done")
+    }
+
+    /// How many parts it has.
+    pub fn parts(&self, all: &[WorkItem]) -> usize {
+        all.iter()
+            .filter(|c| c.parent.as_deref() == Some(&self.id) && !c.deleted)
+            .count()
+    }
+
+    /// Planned, and without the detail to work from. Once it has parts,
+    /// they hold the detail.
+    pub fn is_outline(&self, all: &[WorkItem]) -> bool {
+        self.labels.iter().any(|l| l == OUTLINE) && self.parts(all) == 0
+    }
+
     /// Whether it can be worked on now, by `who` (None: by anyone).
     pub fn ready(&self, all: &[WorkItem], now: f64, who: Option<&str>) -> bool {
         if self.deleted || self.status != "open" || self.kind == REQUEST {
@@ -168,6 +192,9 @@ impl WorkItem {
             if who != Some(a.as_str()) {
                 return false;
             }
+        }
+        if self.has_open_parts(all) || self.is_outline(all) {
+            return false;
         }
         !self.blocks.iter().any(|b| {
             all.iter()
@@ -1536,6 +1563,45 @@ mod tests {
         a2.status = "done".into();
         let all = vec![a2, b.clone()];
         assert!(b.ready(&all, 50.0, None), "its blocker is done");
+    }
+
+    #[test]
+    fn a_heading_is_ready_once_its_parts_are_done() {
+        let mut top = item("w-top", 1.0);
+        top.assignee = Some("x@r".into());
+        let mut p = item("w-p", 2.0);
+        p.parent = Some("w-top".into());
+        let mut q = item("w-q", 3.0);
+        q.parent = Some("w-top".into());
+        let ready = |all: &[WorkItem]| all[0].ready(all, 50.0, Some("x@r"));
+        assert!(!ready(&[top.clone(), p.clone(), q.clone()]));
+        p.status = "done".into();
+        q.status = "deferred".into();
+        assert!(!ready(&[top.clone(), p.clone(), q.clone()]));
+        q.status = "done".into();
+        assert!(ready(&[top.clone(), p.clone(), q.clone()]));
+        // A part that was removed doesn't count.
+        q.status = "open".into();
+        q.deleted = true;
+        assert!(ready(&[top, p, q]));
+    }
+
+    #[test]
+    fn an_outline_isnt_ready_until_it_has_detail() {
+        let mut o = item("w-o", 1.0);
+        o.labels = vec![OUTLINE.into()];
+        assert!(!o.ready(std::slice::from_ref(&o), 50.0, None));
+        let mut plain = o.clone();
+        plain.labels.clear();
+        assert!(plain.ready(std::slice::from_ref(&plain), 50.0, None));
+        // Split into parts: they are the work, and then the whole is.
+        let mut p = item("w-p", 2.0);
+        p.parent = Some("w-o".into());
+        let all = [o.clone(), p.clone()];
+        assert!(!o.ready(&all, 50.0, None));
+        assert!(p.ready(&all, 50.0, None));
+        p.status = "done".into();
+        assert!(o.ready(&[o.clone(), p], 50.0, None));
     }
 
     #[test]
