@@ -9,6 +9,7 @@ import { Icon } from "../icons";
 import { HeadFilter, PageHeader } from "../pageHead";
 import { SECTIONS, sectionOf, type Section } from "../settings/catalog";
 import { Appearance, Connections, Conversations, Notices } from "../settings/device";
+import { Backup } from "../settings/backup";
 import { Find, sectionHas } from "../settings/kit";
 import { AgentDefaults, Machines, Members, Organization, You } from "../settings/mesh";
 import { Projects, Repositories } from "../settings/one";
@@ -21,6 +22,7 @@ const BODY: Record<string, ComponentType> = {
   you: You,
   machines: Machines,
   agents: AgentDefaults,
+  backup: Backup,
   members: Members,
   organization: Organization,
   projects: Projects,

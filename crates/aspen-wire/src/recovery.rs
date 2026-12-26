@@ -195,6 +195,20 @@ mod tests {
         assert!(RecoveryKey::parse(&format!("{t}A")).is_err());
     }
 
+    /// The console writes keys too: ui/src/recoveryKey.test.ts has the same one.
+    #[test]
+    fn the_console_writes_the_same() {
+        let secret: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+        let k = RecoveryKey(StaticSecret::from(secret));
+        assert_eq!(
+            k.text(),
+            "0410-6105-0R3G-G28A-1C60-T3GF-208H-44RM-2MB1-E60S-38DH-R78Y-3WG6-B8GJ"
+        );
+        use base64::Engine as _;
+        let public = base64::engine::general_purpose::STANDARD.encode(k.public().bytes());
+        assert_eq!(public, "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=");
+    }
+
     #[test]
     fn only_the_recovery_key_opens() {
         let (k, other) = (RecoveryKey::create(), RecoveryKey::create());

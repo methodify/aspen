@@ -22,6 +22,7 @@ export const SECTIONS: Section[] = [
   { id: "you", title: "You", about: "The same in every console you open.", group: YOU },
   { id: "machines", title: "Machines", about: "Each machine keeps its own. Pick one, or copy a setting to the others.", group: MESH },
   { id: "agents", title: "Agent defaults", about: "What agents start with, on every machine. A repository, a template, or an agent can differ.", group: MESH },
+  { id: "backup", title: "Backup", about: "Each machine saves its own part, always encrypted. Only your recovery key opens a backup.", group: MESH },
   { id: "members", title: "Members and relays", about: "The machines in this mesh, how they reach each other, and how to add one. For the people on it, see Mesh, People.", group: MESH },
   { id: "organization", title: "Organization", about: "What your organization asks of this machine, and what it can see.", group: MESH },
   { id: "projects", title: "Projects", about: "The same settings open from a project's ⋯ menu.", group: ONE },
@@ -77,6 +78,14 @@ export const CATALOG = {
   "args-agy": { section: "agents", label: "Extra arguments for agy", words: "runtime defaults command line flags antigravity" },
   topology: { section: "agents", label: "Agents may message", words: "topology open closed links bus" },
   "per-machine": { section: "agents", label: "A machine that differs", words: "runtime defaults override per node" },
+
+  "backup-key": { section: "backup", label: "Recovery key", words: "encryption password restore open" },
+  "backup-machines": { section: "backup", label: "Your machines' backups", words: "back up now last save copy" },
+  "backup-dir": { section: "backup", label: "Folder", words: "where disk drive onedrive network share path" },
+  "backup-nightly": { section: "backup", label: "Every night", words: "nightly schedule automatic daily" },
+  "backup-keep": { section: "backup", label: "How many to keep", words: "retention daily weekly old" },
+  "backup-work": { section: "backup", label: "Include work that isn't pushed", words: "uncommitted unpushed git repositories env" },
+  "backup-history": { section: "backup", label: "Backups made", words: "history list" },
 
   members: { section: "members", label: "Machines, relays, and adding a machine", words: "nodes certify enroll join bundle root key leave evacuate peers setup" },
   certificate: { section: "members", label: "The mesh's certificate", words: "https tls trust ca" },

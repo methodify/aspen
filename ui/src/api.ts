@@ -2693,6 +2693,64 @@ interface Answer {
   text: string;
 }
 
+/** A repository's work that's only on its machine. */
+export interface BackupWork {
+  path: string;
+  uncommitted: number;
+  unpushed: number;
+  included: boolean;
+}
+
+export interface BackupState {
+  node: string;
+  dir: string | null;
+  /** Whether the folder is there now. */
+  there: boolean | null;
+  same_disk: boolean | null;
+  /** The recovery key's id, and its public half. */
+  key: string | null;
+  public: string;
+  key_at: number | null;
+  nightly: boolean;
+  days: number;
+  weeks: number;
+  work: string[];
+  /** The meshes it has the root key of. */
+  roots: string[];
+  good: number | null;
+  last: {
+    run: string;
+    at: number;
+    took: number;
+    id: string | null;
+    error: string | null;
+    folder: string | null;
+    files: number;
+    bytes: number;
+    written: number;
+    same_disk: boolean;
+    missing: [string, string][];
+    work: BackupWork[];
+  } | null;
+  running: { run: string; since: number; bytes: number } | null;
+  /** Newest first. */
+  history: { id: string; at: number | null; files?: number; bytes?: number; written?: number; missing?: number; why?: string | null }[];
+  size: number | null;
+}
+
+export interface MeshBackup {
+  node: string;
+  nodes: {
+    node: string;
+    self: boolean;
+    up: boolean;
+    said?: BackupState;
+    error?: string;
+    /** What a machine that's off last said. */
+    known?: { good: number | null; dir: string | null; key: string | null };
+  }[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const linked = !tunnel.enabled || tunnel.state === "up";
   const r = await timed(init?.method ?? "GET", path, linked, async () => {
@@ -3380,6 +3438,13 @@ export const api = {
   mesh: () => request<MeshInfo>("/api/mesh"),
   tls: () => request<TlsStatus>("/api/tls"),
   // Repo bundles (docs/BUNDLES.md). `node` targets a peer's repo.
+  // Backups (docs/BACKUP.md): each machine's own part.
+  meshBackup: () => request<MeshBackup>("/api/mesh/backup"),
+  backUpAll: () => post<{ nodes: { node: string; up: boolean; error?: string; said?: { run: string } }[] }>("/api/mesh/backup"),
+  backUp: (node?: string) => post<{ run: string }>(`/api/backup/run${node ? `?node=${enc(node)}` : ""}`),
+  backupWork: (node?: string) => request<{ repos: BackupWork[] }>(`/api/backup/work${node ? `?node=${enc(node)}` : ""}`),
+  saveBackup: (patch: { dir?: string | null; key?: string; nightly?: boolean; days?: number; weeks?: number; work?: string[] }, node?: string) =>
+    request<{ ok: boolean }>(`/api/backup${node ? `?node=${enc(node)}` : ""}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) }),
   fsList: (node?: string | null, dir?: string | null) => {
     const q = new URLSearchParams();
     if (node) q.set("node", node);

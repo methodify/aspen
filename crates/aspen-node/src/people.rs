@@ -610,6 +610,35 @@ pub fn remove_console(files: &MeshFiles, name: &str) -> Result<String> {
     Ok(names.join(", "))
 }
 
+/// `aspen mesh certify --replace`: stop trusting the keys a node of this
+/// name has had, for one whose machine was lost. Answers with the handle of
+/// the person it belonged to.
+pub fn retire_node(files: &MeshFiles, name: &str) -> Result<Option<String>> {
+    let root = root(files)?;
+    let dir = files.data_dir.clone();
+    let mut reg = load(&dir);
+    reg.owner_person()?;
+    let mut certs = load_certs(&dir);
+    let want = |c: &CertRec| c.kind != "console" && c.name == name;
+    let person = certs
+        .iter()
+        .rev()
+        .find(|c| want(c))
+        .map(|c| c.person.clone());
+    let Some(person) = person else {
+        bail!("no node named {name:?} was certified here");
+    };
+    revoke(&mut reg, &mut certs, want);
+    save_certs(&dir, &certs)?;
+    publish(files, &root, &mut reg)?;
+    save(&dir, &reg)?;
+    Ok(reg
+        .people
+        .iter()
+        .find(|p| p.id == person)
+        .map(|p| p.handle.clone()))
+}
+
 // -------------------------------------------------------------- role lists
 
 /// A role a person may be given on a project: one of the starting roles.
@@ -934,5 +963,23 @@ mod tests {
             .iter()
             .all(|p| p.handle != "ana"));
         assert!(remove(&files, "owner").is_err());
+    }
+
+    #[test]
+    fn a_replaced_nodes_old_keys_are_refused() {
+        let (_d, files) = rig();
+        assert!(retire_node(&files, "laptop").is_err(), "not upgraded");
+        upgrade(&files, "Ana").unwrap();
+        assert!(retire_node(&files, "laptop").is_err(), "unknown");
+        let bo = add(&files, "Bo").unwrap();
+        let old = NodeIdentity::create("laptop").join_request();
+        issue(&files, &old, "node", Some(&bo.handle)).unwrap();
+        // It stays Bo's.
+        assert_eq!(retire_node(&files, "laptop").unwrap(), Some(bo.handle));
+        assert!(issue(&files, &old, "node", None).is_err());
+        let notice = files.load_mesh().unwrap().unwrap().notice().unwrap();
+        assert!(notice.revoked.contains(&key_fingerprint(&old.ed_public)));
+        let new = NodeIdentity::create("laptop").join_request();
+        assert!(issue(&files, &new, "node", None).is_ok());
     }
 }

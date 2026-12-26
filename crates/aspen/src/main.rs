@@ -131,6 +131,10 @@ enum Command {
         /// List the backups in the folder, and make none.
         #[arg(long)]
         list: bool,
+        /// Back up every machine of yours in the mesh. The node must be
+        /// running, and each machine set up (Settings, Backup).
+        #[arg(long, conflicts_with_all = ["to", "new_key", "list", "include_work", "leave_out_work"])]
+        all: bool,
     },
     /// Bring a node back from its backup, on a new or wiped machine.
     Restore {
@@ -145,6 +149,10 @@ enum Command {
         /// Where a folder of the old machine is on this one, as OLD=NEW.
         #[arg(long, value_name = "OLD=NEW")]
         moved: Vec<String>,
+        /// The old machine was stolen: make new keys, so the mesh can stop
+        /// trusting the old ones.
+        #[arg(long)]
+        new_keys: bool,
         /// Show the plan, and change nothing.
         #[arg(long)]
         dry_run: bool,
@@ -617,6 +625,11 @@ enum MeshCommand {
         /// `console-` name, else node.
         #[arg(long)]
         kind: Option<String>,
+        /// It has the name of a node that's in the mesh, and new keys: its
+        /// old machine is lost or stolen. The mesh stops trusting the old
+        /// keys.
+        #[arg(long, conflicts_with = "kind")]
+        replace: bool,
         /// How the joining node reaches THIS node, e.g.
         /// ws://host:7420/api/federation/ws. Omit if this node will dial
         /// the joiner instead (then add it with `peers-add --url` here).
@@ -994,7 +1007,8 @@ async fn cli_main() -> Result<()> {
             include_work,
             leave_out_work,
             list,
-        } => backup::backup(
+            all,
+        } if !all => backup::backup(
             &cli.data_dir,
             backup::Ask {
                 to,
@@ -1004,11 +1018,13 @@ async fn cli_main() -> Result<()> {
                 list,
             },
         ),
+        Command::Backup { .. } => backup::every(&cli.data_dir),
         Command::Restore {
             from,
             node,
             backup,
             moved,
+            new_keys,
             dry_run,
             yes,
             key_env,
@@ -1020,6 +1036,7 @@ async fn cli_main() -> Result<()> {
                     node,
                     backup,
                     moved,
+                    new_keys,
                     dry_run,
                     yes,
                     key_env,
@@ -2088,7 +2105,7 @@ fn hook_relay(data_dir: &std::path::Path) -> Result<()> {
 
 /// POST to the running daemon's API (token from the data dir when the
 /// listener is beyond loopback); errors carry the daemon's message.
-fn local_api_post(
+pub(crate) fn local_api_post(
     data_dir: &std::path::Path,
     path: &str,
     body: serde_json::Value,
@@ -3054,7 +3071,7 @@ fn git_user_name() -> Option<String> {
     (out.status.success() && !n.is_empty()).then_some(n)
 }
 
-fn local_api_get(data_dir: &std::path::Path, path: &str) -> Result<serde_json::Value> {
+pub(crate) fn local_api_get(data_dir: &std::path::Path, path: &str) -> Result<serde_json::Value> {
     let state = read_daemon_state(data_dir)
         .ok_or_else(|| anyhow::anyhow!("no running daemon (start it with `aspen up -d`)"))?;
     let listen = state["listen"]
@@ -3384,14 +3401,19 @@ fn mesh_command(data_dir: &std::path::Path, cmd: MeshCommand) -> Result<()> {
             url,
             person,
             kind,
+            replace,
         } => {
-            let d = meshops::certify_as(
-                &files,
-                &blob,
-                url.as_deref(),
-                kind.as_deref(),
-                person.as_deref(),
-            )?;
+            let d = if replace {
+                meshops::certify_replacing(&files, &blob, url.as_deref(), person.as_deref())?
+            } else {
+                meshops::certify_as(
+                    &files,
+                    &blob,
+                    url.as_deref(),
+                    kind.as_deref(),
+                    person.as_deref(),
+                )?
+            };
             println!("{}\n\n{}", d.summary, d.artifact.unwrap_or_default());
             notify_daemon_reload(data_dir);
             Ok(())

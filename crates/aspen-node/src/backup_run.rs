@@ -282,6 +282,8 @@ pub fn status(inner: &NodeInner) -> Result<Value> {
         "there": cfg.dir.as_deref().map(Path::is_dir),
         "same_disk": cfg.dir.as_deref().map(|d| backup::same_disk(dir, d)),
         "key": RecoveryPublic::from_bytes(&cfg.key).ok().map(|k| k.id()),
+        // Not a secret: another of the owner's nodes may be given it.
+        "public": base64::engine::general_purpose::STANDARD.encode(&cfg.key),
         "key_at": cfg.key_at,
         "nightly": cfg.nightly != Some(false),
         "days": cfg.days,

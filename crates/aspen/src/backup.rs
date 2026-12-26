@@ -67,6 +67,84 @@ fn new_key() -> Result<Vec<u8>> {
     Ok(key.public().bytes().to_vec())
 }
 
+/// Back up every machine of the mesh that can be reached, and wait for them.
+pub fn every(data_dir: &Path) -> Result<()> {
+    let started = crate::local_api_post(data_dir, "/api/mesh/backup", serde_json::json!({}), 40)?;
+    let empty = Vec::new();
+    let mut waiting = std::collections::BTreeMap::new();
+    let mut bad = 0;
+    for n in started["nodes"].as_array().unwrap_or(&empty) {
+        let name = n["node"].as_str().unwrap_or_default().to_owned();
+        if let Some(run) = n["said"]["run"].as_str() {
+            println!("{name}: backing up …");
+            waiting.insert(name, run.to_owned());
+        } else if n["up"] == false {
+            println!("{name}: it's off or can't be reached");
+            bad += 1;
+        } else {
+            let e = n["error"].as_str().unwrap_or("it didn't answer");
+            // Another person's machine is theirs to back up.
+            if e.contains("forbidden") && !e.contains("unknown op") {
+                println!("{name}: it's another person's");
+            } else {
+                println!("{name}: {e}");
+                bad += 1;
+            }
+        }
+    }
+    let mut silent = 0;
+    while !waiting.is_empty() {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let now = match crate::local_api_get(data_dir, "/api/mesh/backup") {
+            Ok(v) => v,
+            Err(e) if silent >= 60 => return Err(e),
+            Err(_) => {
+                silent += 1;
+                continue;
+            }
+        };
+        silent = 0;
+        for n in now["nodes"].as_array().unwrap_or(&empty) {
+            let name = n["node"].as_str().unwrap_or_default();
+            let Some(run) = waiting.get(name) else {
+                continue;
+            };
+            let last = &n["said"]["last"];
+            if n["up"] == false {
+                println!("{name}: it went off meanwhile");
+                bad += 1;
+            } else if last["run"] != run.as_str() {
+                if n["said"].is_object() && n["said"]["running"].is_null() {
+                    println!("{name}: the backup stopped");
+                    bad += 1;
+                } else {
+                    continue;
+                }
+            } else if let Some(e) = last["error"].as_str() {
+                println!("{name}: {e}");
+                bad += 1;
+            } else {
+                println!(
+                    "{name}: saved {} as {}, {} new{}",
+                    size(last["bytes"].as_u64().unwrap_or(0)),
+                    last["id"].as_str().unwrap_or("?"),
+                    size(last["written"].as_u64().unwrap_or(0)),
+                    match last["missing"].as_array().map_or(0, Vec::len) {
+                        0 => String::new(),
+                        1 => ", without 1 thing (see Settings, Backup)".into(),
+                        n => format!(", without {n} things (see Settings, Backup)"),
+                    }
+                );
+            }
+            waiting.remove(name);
+        }
+    }
+    if bad > 0 {
+        bail!("not every machine has a new backup");
+    }
+    Ok(())
+}
+
 pub fn backup(data_dir: &Path, ask: Ask) -> Result<()> {
     let mut cfg = Config::load(data_dir)?;
     let had = cfg.clone();
@@ -171,6 +249,7 @@ pub struct Which {
     pub node: Option<String>,
     pub backup: Option<String>,
     pub moved: Vec<String>,
+    pub new_keys: bool,
     pub dry_run: bool,
     pub yes: bool,
     pub key_env: Option<String>,
@@ -242,15 +321,24 @@ pub async fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
         moved.insert(old.into(), std::path::absolute(new)?);
     }
     let mut read = Reader::new(&dir, RecoveryKey::parse(&key)?);
-    let here = Here::this_machine(&std::path::absolute(data_dir)?, moved);
+    let mut here = Here::this_machine(&std::path::absolute(data_dir)?, moved);
+    here.new_keys = w.new_keys;
     let p = restore::plan(&read, &id, &here)?;
     show(&p, &here);
-    if let Some((who, meshes)) = restore::member(&mut read, &id)? {
+    let was = restore::member(&mut read, &id)?;
+    if w.new_keys {
+        if was.is_none() {
+            bail!(
+                "this node was in no mesh, so there are no keys to replace: leave out --new-keys"
+            );
+        }
+        println!("\nIt gets new keys, so the old machine doesn't have to be off.");
+    } else if let Some((who, meshes)) = &was {
         println!(
             "\nAsking the mesh whether {} is still online. This can take 40 seconds …",
             who.node
         );
-        match still_here::look(&who, &meshes).await {
+        match still_here::look(who, meshes).await {
             Seen::Online(by) => bail!(
                 "{} is online: {by} sees it. Two nodes with one name and key would take each \
                  other's place. Stop the old one for good first",
@@ -292,12 +380,55 @@ pub async fn restore(data_dir: &Path, from: &Path, w: Which) -> Result<()> {
     if let Some(w) = &d.work {
         println!("Uncommitted and unpushed work is in {}", w.display());
     }
+    if w.new_keys {
+        rejoin(
+            &here.data_dir,
+            &p.about,
+            was.map(|(_, m)| m).unwrap_or_default(),
+        )?;
+    }
     println!("\nNext:");
     println!("  - Sign in to the runtimes again. A backup doesn't have your sign-ins.");
     if p.repos.iter().any(|r| !r.there) {
         println!("  - Clone the repositories listed above.");
     }
     println!("  - Start the node with `aspen up -d`. Its agents come back stopped.");
+    Ok(())
+}
+
+/// What brings a node with new keys back into its mesh.
+fn rejoin(
+    data_dir: &Path,
+    a: &backup::About,
+    meshes: Vec<aspen_node::mesh::MeshConfig>,
+) -> Result<()> {
+    if let Some(root) = a.roots.first() {
+        println!(
+            "\nThe root key of the mesh {root} was on the old machine, so whoever has it can add \
+             machines to that mesh. Make a new one with the same name, which keeps the projects:"
+        );
+        println!("  1. Here: aspen mesh init {root} --node {}", a.node);
+        println!("  2. On each other machine: aspen mesh leave, then aspen mesh enroll");
+        println!("  3. Here, for each: aspen mesh certify <what enroll printed>");
+        println!("  4. On each other machine: aspen mesh join <what certify printed>");
+        return Ok(());
+    }
+    let files = aspen_node::mesh::MeshFiles::new(data_dir);
+    let d = crate::meshops::enroll(&files, &a.node)?;
+    let name = meshes.first().map_or("the mesh", |m| m.mesh.as_str());
+    println!("\nTo bring it back into {name}, and stop {name} from trusting the old machine:");
+    println!("  1. Where {name}'s root key is, run:\n");
+    println!(
+        "     aspen mesh certify --replace {}\n",
+        d.artifact.unwrap_or_default()
+    );
+    println!("  2. Here, run: aspen mesh join <what that printed>");
+    for m in meshes.iter().skip(1) {
+        println!(
+            "  It was also in {}. Ask there to remove the old keys, and join again.",
+            m.mesh
+        );
+    }
     Ok(())
 }
 
@@ -326,12 +457,14 @@ fn show(p: &restore::Plan, here: &Here) {
             here.data_dir.display()
         );
     }
-    if p.paths_change {
+    if a.paths.home != here.home.to_string_lossy() {
         println!(
             "  Paths change from {} to {}",
             a.paths.home,
             here.home.display()
         );
+    } else if p.paths_change {
+        println!("  Some folders are elsewhere on this machine, and paths change with them");
     }
     let missing: Vec<_> = p.repos.iter().filter(|r| !r.there).collect();
     if !missing.is_empty() {

@@ -33,6 +33,7 @@ export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] =
   { kind: "catalog", label: "pattern catalog", hint: "an organization's catalog didn't take a pattern you published or withdrew" },
   { kind: "watch", label: "watchdog", hint: "an agent has been quiet, a tool has run long, the runtime keeps retrying, an agent exited mid-turn, or an agent stopped again with an item in progress" },
   { kind: "project_quiet", label: "project went quiet", hint: "the last agent at work on a project stopped, with nothing left in the background" },
+  { kind: "backup", label: "backups", hint: "a machine couldn't make its backup" },
   { kind: "inbox", label: "operator mail", hint: "an agent wrote to @operator on the bus" },
 ];
 
@@ -223,6 +224,7 @@ function kindGlyph(kind: string): string {
       return "↻";
     case "exited":
     case "node_stopped":
+    case "backup":
       return "×";
     case "usage_limit":
       return "⏸";
@@ -404,7 +406,7 @@ function consoleName(): string {
 }
 
 const PUSH_KINDS_KEY = "aspen.push.kinds";
-const PUSH_DEFAULT = ["question", "permission", "usage_limit", "sign_in", "trust_op", "watch", "project_quiet"];
+const PUSH_DEFAULT = ["question", "permission", "usage_limit", "sign_in", "trust_op", "watch", "project_quiet", "backup"];
 function loadPushKinds(): string[] {
   try {
     const raw = localStorage.getItem(scoped(PUSH_KINDS_KEY));

@@ -66,3 +66,20 @@
   .modal .set-section { width: auto; }
 }
 .set-back .flip { transform: rotate(180deg); }
+
+/* Backups. */
+.set-block > .set-card:has(> .bk-part, > .set-row .bk-list, > .set-row .set-note) { padding-block: 4px; }
+.bk-part { align-items: start; }
+.bk-part details { margin-top: 4px; color: var(--text-mid); font: 13.5px/1.5 var(--font-body); }
+.bk-part summary { cursor: pointer; }
+.bk-part ul { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.set-what .bk-bad { color: var(--sig-gate); }
+.bk-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.bk-list li { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-hi); font: 14px/1.4 var(--font-body); }
+.bk-list small { color: var(--text-mid); font-size: 13px; }
+.bk-key { max-width: 520px; color: var(--text-mid); font: 14px/1.5 var(--font-body); }
+.bk-key p { margin: 0 0 12px; }
+.bk-key label { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.bk-key input { width: 8ch; text-transform: uppercase; }
+.bk-key .set-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.bk-secret { display: grid; grid-template-columns: repeat(auto-fill, minmax(5ch, 1fr)); gap: 6px 10px; margin: 0 0 14px; padding: 12px 14px; border-radius: var(--r-md); background: var(--bg-strip-2); color: var(--text-hi); font-size: 16px; user-select: all; }

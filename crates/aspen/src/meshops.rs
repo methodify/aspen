@@ -150,6 +150,55 @@ pub fn certify(files: &MeshFiles, blob: &str, url: Option<&str>) -> Result<Done>
 /// On an upgraded mesh the certificate is version 2: `kind` defaults to
 /// `console` for a `console-` name, else `node`, and `person` (a handle)
 /// to the owner. Before the upgrade both must be left out.
+/// [`certify_as`] for a node whose old machine is gone, with new keys and
+/// the same name. The mesh stops trusting the old keys first.
+pub fn certify_replacing(
+    files: &MeshFiles,
+    blob: &str,
+    url: Option<&str>,
+    person: Option<&str>,
+) -> Result<Done> {
+    let req: JoinRequest = identity::from_blob("enroll", blob)?;
+    if !aspen_node::people::upgraded(&files.data_dir) {
+        bail!("this mesh can't stop trusting a key yet: run `aspen mesh upgrade` here first");
+    }
+    if files.load_identity()?.is_some_and(|id| id.node == req.node) {
+        bail!("'{}' is this node's own name", req.node);
+    }
+    let known = files
+        .verified_peers()?
+        .into_iter()
+        .find(|p| p.cert.node == req.node);
+    if known
+        .as_ref()
+        .is_some_and(|p| p.cert.ed_public == req.ed_public)
+    {
+        bail!(
+            "'{}' has the same keys as before, so there's nothing to replace",
+            req.node
+        );
+    }
+    let old_url = known.and_then(|p| p.url);
+    let was = aspen_node::people::retire_node(files, &req.node)?;
+    files.remove_peer(&req.node)?;
+    let mut d = certify_as(files, blob, url, Some("node"), person.or(was.as_deref()))?;
+    // It may well be where the old one was.
+    if let (Some(url), Some(p)) = (
+        old_url,
+        files
+            .verified_peers()?
+            .into_iter()
+            .find(|p| p.cert.node == req.node),
+    ) {
+        files.add_peer(p.cert, Some(url))?;
+    }
+    d.summary = format!(
+        "The mesh no longer trusts the old keys of '{}'.\n{}",
+        req.node, d.summary
+    );
+    Ok(d)
+}
+
 pub fn certify_as(
     files: &MeshFiles,
     blob: &str,
@@ -297,7 +346,40 @@ pub fn join_with_policy(files: &MeshFiles, blob: &str, policy: Option<&str>) -> 
     } else {
         summary.push_str(" (bare cert: add peers with `aspen mesh peers-add`)");
     }
+    summary.push_str(&known_before(files, &cert)?);
     Ok(done(summary, None))
+}
+
+/// A node that was restored with new keys knows where its peers and relays
+/// were (`restore::REJOIN`).
+fn known_before(files: &MeshFiles, cert: &NodeCert) -> Result<String> {
+    let path = files.data_dir.join(aspen_node::restore::REJOIN);
+    let old: MeshConfig = match std::fs::read(&path) {
+        Ok(b) => serde_json::from_slice(&b)?,
+        Err(_) => return Ok(String::new()),
+    };
+    if old.root_public != cert.root_public {
+        return Ok(String::new());
+    }
+    let mut n = 0;
+    for p in old.peers {
+        // Each is checked against the root as it's added.
+        if p.cert.kind() != "console" && files.add_peer(p.cert, p.url).is_ok() {
+            n += 1;
+        }
+    }
+    {
+        let _one = aspen_node::mesh::files_lock();
+        let mut m = files.load_mesh()?.expect("joined above");
+        for r in old.relays.iter().chain(&old.relay) {
+            m.add_relay(r);
+        }
+        files.save_mesh(&m)?;
+    }
+    std::fs::remove_file(&path)?;
+    Ok(format!(
+        "; {n} peer(s) and the relays known from before the restore"
+    ))
 }
 
 fn join_extra(

@@ -34,7 +34,27 @@ pub struct Here {
     pub codex_home: PathBuf,
     pub home: PathBuf,
     pub moved: Moved,
+    /// The old machine was stolen: its keys don't come along.
+    pub new_keys: bool,
 }
+
+/// The mesh a node with new keys was in, until it joins it again.
+pub const REJOIN: &str = "rejoin.json";
+
+/// The data folder's files that say who the node is, and what it may do.
+/// Without them it's a node that has yet to join.
+const KEYS: &[&str] = &[
+    "identity.json",
+    "mesh.json",
+    "meshes",
+    "root.key",
+    "people.json",
+    "certs.json",
+    "tls.crt",
+    "tls.key",
+    "tls-ca.crt",
+    "tls-ca.key",
+];
 
 impl Here {
     pub fn this_machine(data_dir: &Path, moved: Moved) -> Self {
@@ -45,6 +65,7 @@ impl Here {
             codex_home: aspen_codex::codex_home(),
             home: PathBuf::from(p.home),
             moved,
+            new_keys: false,
         }
     }
 
@@ -415,6 +436,20 @@ pub fn apply(read: &mut Reader, id: &str, here: &Here) -> Result<Done> {
         bail!("the backup has no database");
     }
     settle(&db, &data, &a, here).context("preparing the database")?;
+    if here.new_keys {
+        // Where its peers and relays are, for when it joins again.
+        if data.join("mesh.json").is_file() && !data.join("root.key").exists() {
+            std::fs::rename(data.join("mesh.json"), data.join(REJOIN))?;
+        }
+        for k in KEYS {
+            let p = data.join(k);
+            if p.is_dir() {
+                std::fs::remove_dir_all(&p)?;
+            } else if p.exists() {
+                std::fs::remove_file(&p)?;
+            }
+        }
+    }
 
     // 2. The runtimes' files.
     for (from, to) in waiting {
@@ -769,6 +804,7 @@ mod tests {
                 claude_home: at.join(".claude"),
                 codex_home: at.join(".codex"),
                 home: PathBuf::from(home),
+                new_keys: false,
                 moved: Moved::new(),
             }
         }
@@ -894,5 +930,17 @@ mod tests {
         for bad in ["", "..", "a/../b", "/a", "a//b"] {
             assert!(safe(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_stolen_machines_keys_stay_behind() {
+        let r = Rig::new();
+        let mut here = r.here("/home/ana");
+        here.new_keys = true;
+        apply(&mut r.read(), "1", &here).unwrap();
+        for f in ["identity.json", "root.key"] {
+            assert!(!here.data_dir.join(f).exists(), "{f}");
+        }
+        assert!(here.data_dir.join("bus.db").is_file());
     }
 }
