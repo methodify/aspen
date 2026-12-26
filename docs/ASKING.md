@@ -49,6 +49,8 @@ again with `large_ok`.
 An agent asks its own person's agents as before, with no permission and no
 allowance, also when the project lists them.
 
+Everyone on the project can see who answers, also an observer, who can't ask.
+
 ## Who decides
 
 Two things have to be there before an agent answers:
@@ -102,7 +104,7 @@ hold secrets are refused.
 
 | Where | What |
 |---|---|
-| **see the questions**, for the agent's person only | Every question in full, who asked, the answer or why it was refused, and what it used |
+| **see the questions**, for the agent's person only | Every question in full, who asked, the answer or why it was refused, and what it used. Someone whose role doesn't allow asking is here too. Someone with no role on the project is refused and not recorded |
 | The agent's history | Who asked, when, and what it used. No text |
 | **Who answers** | How many questions the agent answered |
 | The asker's transcript | The question and the answer |
@@ -137,4 +139,8 @@ observer, and Bo trying to allow, stop, or read the record of Ana's agent. With
 the copy's own flags, Claude couldn't read or search `.env`, or read another
 session's transcript, also through a symbolic link.
 
-Not run: two people on two machines over a relay, Windows, and macOS.
+Aspen Grove then ran it with a real controller, its relay, and a project home. A
+role that the controller changed stopped the next question on an open copy about
+10 seconds later, and a role that allows asking let the same copy go on.
+
+Not run: Windows and macOS, and the limit of 3 copies.

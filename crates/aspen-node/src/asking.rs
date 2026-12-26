@@ -367,9 +367,9 @@ struct Asker {
     by: String,
 }
 
-/// Checks 1 and 2: a person with a certificate in the project's mesh, whose
-/// role on the project allows asking.
-fn asker(inner: &NodeInner, b: &Board, by: &str) -> Result<Asker, String> {
+/// Checks 1 and 2: a person with a certificate in the project's mesh and a
+/// role on the project, and why that role doesn't allow asking, if so.
+fn asker(inner: &NodeInner, b: &Board, by: &str) -> Result<(Asker, Option<String>), String> {
     let c = crate::caller::current().ok_or("a question comes over a link")?;
     let person = c
         .person
@@ -385,23 +385,27 @@ fn asker(inner: &NodeInner, b: &Board, by: &str) -> Result<Asker, String> {
         .mesh()
         .and_then(|m| m.role_list(&b.id))
         .and_then(|l| l.role_of(&person.id).map(str::to_owned));
-    may(inner, &c, Cap::ConsultAsk, &b.id).map_err(|_| match &role {
-        Some(r) => format!(
+    let why = match (may(inner, &c, Cap::ConsultAsk, &b.id), &role) {
+        (Ok(()), _) => None,
+        (Err(_), Some(r)) => Some(format!(
             "{}'s role on “{}”, {r}, doesn't allow asking",
             person.name, b.name
-        ),
-        None => format!("{} has no role on “{}”", person.name, b.name),
-    })?;
+        )),
+        // Not recorded: someone outside the project can't write in the
+        // person's record.
+        (Err(_), None) => return Err(format!("{} has no role on “{}”", person.name, b.name)),
+    };
     // The agent is from the machine that asks, whatever it says.
     let bare = by.trim_start_matches('@');
     let bare = crate::addr::strip_node(bare, &c.node);
-    Ok(Asker {
+    let a = Asker {
         id: person.id,
         name: person.name,
         role: role.unwrap_or_else(|| "owner".into()),
         by: format!("{bare}@{}", c.node),
         node: c.node,
-    })
+    };
+    Ok((a, why))
 }
 
 /// The first lines the copy reads. The question can't forge them: it comes
@@ -450,7 +454,7 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let yes = |k: &str| body[k] == true;
     let agent = s(body, "agent").to_owned();
     let b = project(inner, s(body, "project")).map_err(|e| anyhow!("refused: {e}"))?;
-    let a = asker(inner, &b, s(body, "by")).map_err(|e| anyhow!("refused: {e}"))?;
+    let (a, may_not) = asker(inner, &b, s(body, "by")).map_err(|e| anyhow!("refused: {e}"))?;
     let id = s(body, "id").to_owned();
     // The copy belongs to this person, on this machine, for this agent and
     // project.
@@ -495,6 +499,10 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
         }
         anyhow!("refused: {why}")
     };
+
+    if let Some(why) = may_not {
+        return Err(refuse(why));
+    }
 
     // Checks 3 and 4: both the entry and the permission, for this project.
     let addr = format!("{agent}@{}", inner.node_name());
@@ -1119,6 +1127,11 @@ mod tests {
             && a.by == "x@y@pc"
             && a.question == "Why?"
             && a.refused.is_some()));
+        // Also one whose role doesn't allow asking, but nobody from outside.
+        assert!(log.iter().any(|a| a.person_name == "CY"
+            && a.role == "observer"
+            && a.refused.as_deref().unwrap().contains("doesn't allow")));
+        assert!(!log.iter().any(|a| a.person_name == "DI"));
     }
 
     #[tokio::test]

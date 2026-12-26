@@ -151,7 +151,6 @@ const fn ctl(rule: Rule) -> Need {
     }
 }
 const RUN: Need = ctl(Project(AgentRun));
-const ASK: Need = ctl(Project(ConsultAsk));
 const TRUST: Need = Need {
     rule: Rule::NodeOwner,
     class: Capability::Trust,
@@ -583,8 +582,9 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "project_transcript" => PR,
         "fleet_activities" | "search" => NR,
         "project_link_remove" => PA,
-        // Then the handler's own checks (asking.rs).
-        "project_ask" => ASK,
+        // The handler checks `consult.ask` on every question (asking.rs), so
+        // that the agent's person sees who was refused.
+        "project_ask" => PR,
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,
