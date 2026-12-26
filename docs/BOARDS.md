@@ -404,6 +404,7 @@ with both on, and one from before starts with both off.
   its title bar; results are ranked, and each opens where it lives. Members use
   `project_search` (project, query, and optionally kind and limit) and get the same results.
   Work items and memory are left out of the index while the project has them turned off.
+- **The goal.** What must be true when the work is done, who leads, and whose move it is: GOALS.md.
 - **The watch.** A member that may be stuck shows a mark (`quiet 16m`, `Bash running 40m`,
   `retrying ×4`) on its card, row and status line, with **stuck or thinking?** beside it, and you
   get a notice. When the last running member stops, you get one notice for the project. The

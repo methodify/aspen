@@ -13,6 +13,7 @@ import { IndexResults, SearchWaiting } from "../searchResults";
 import { streamSearch, type SearchStream } from "../searchStream";
 import { MemoryCard } from "./projectMemory";
 import { AnswersCard } from "./projectAnswers";
+import { GoalCard } from "./projectGoal";
 import { PatternsCard } from "./projectPatterns";
 import { WorkBriefCard } from "./projectWork";
 import { WatchLine } from "../watchMark";
@@ -43,6 +44,10 @@ function roleOf(a: Agent | undefined): string | null {
 const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   project_joined: (d) => `@${bare(String(d.agent ?? "?"))} joined`,
   project_left: (d) => `@${bare(String(d.agent ?? "?"))} left`,
+  project_goal: (d) => {
+    const life = (d.goal as { life?: string } | null)?.life;
+    return life === "met" ? "the goal was met" : life === "stopped" ? "the goal was ended" : life === "paused" ? "the goal was paused" : (d.before as { life?: string } | null)?.life === "paused" ? "the goal goes on" : d.before ? "the goal changed" : "a goal was set";
+  },
   project_charter: (d) => (d.charter ? "the charter changed" : "the charter was cleared"),
   project_status: (d) => (d.to === "active" ? "the project resumed" : `the project was ${String(d.to)}`),
   project_renamed: (d) => `renamed from “${String(d.from)}”`,
@@ -371,6 +376,7 @@ export function BriefView({
   attention,
   readOnly,
   onSave,
+  onGoal,
   onChanged,
   reloadKey,
   onBench,
@@ -384,6 +390,7 @@ export function BriefView({
   attention: Set<string>;
   readOnly: boolean;
   onSave: (field: "charter" | "notes", value: string | null) => void;
+  onGoal: (goal: NonNullable<Board["goal"]>) => Promise<unknown>;
   onChanged: () => void;
   reloadKey: number;
   onBench: (paneId: string) => void;
@@ -394,6 +401,7 @@ export function BriefView({
   return (
     <div className="brief">
       <div className="brief-col">
+        <GoalCard board={board} members={members} readOnly={readOnly} reloadKey={reloadKey} onSave={onGoal} />
         <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
         <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
         <PatternsCard board={board} readOnly={readOnly} reloadKey={reloadKey} />

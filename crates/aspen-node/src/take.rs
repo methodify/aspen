@@ -27,7 +27,7 @@ pub fn agent_choice(b: &Board, agent: &str) -> Option<bool> {
 
 /// Whether the agent takes ready work on this project.
 pub fn on_for(b: &Board, agent: &str) -> bool {
-    if !crate::projects::work_on(b) {
+    if !crate::projects::work_on(b) || crate::project_goal::paused(b) {
         return false;
     }
     agent_choice(b, agent).unwrap_or_else(|| {

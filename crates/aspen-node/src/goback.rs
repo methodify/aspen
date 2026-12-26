@@ -105,6 +105,7 @@ fn records(store: &BusStore, id: &str) -> Result<Records> {
 const FIELDS: &[(&str, &str)] = &[
     ("name", "name"),
     ("charter", "brief"),
+    ("goal", "goal"),
     ("notes", "notes"),
     ("status", "status"),
     ("settings", "settings"),
@@ -249,6 +250,7 @@ fn steps(was: &Records, now: &Records, t: f64, by: &By) -> Result<Vec<Step>> {
         let empty = match f {
             "charter" | "notes" => json!(""),
             "settings" => json!({}),
+            "goal" => json!({ "text": "" }),
             "status" => json!("active"),
             _ => Value::Null,
         };

@@ -42,6 +42,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **A project can have a goal** (w-02d8, GOALS.md): what must be true when the work is done, who
+  leads, and how the team decides without you. The Brief shows whose move it is, worked out from the
+  work items and the team without asking a model. Pausing the goal stops members from taking new work.
+- Two settings for each project: who may close the goal, and how often a day its lead is woken.
+- Three measurements: `goal.state`, `goal.ended`, and `goal.ran`.
+
 ## Shipped — 2026-12-26: headings wait for their parts, and outlines (v0.86.2)
 
 - **A heading isn't given out before its parts are done** (w-be63). An agent that takes work by itself

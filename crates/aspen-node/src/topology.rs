@@ -486,6 +486,14 @@ pub fn guidance(inner: &Arc<NodeInner>, agent: &str) -> String {
             .filter_map(|b| crate::projfiles::folder_for(inner, agent, &b).map(|f| (b.name, f)))
             .collect()
     };
+    let goals: std::collections::HashMap<String, String> = if n.boards.is_empty() {
+        Default::default()
+    } else {
+        crate::projects::of_agent(inner, agent)
+            .into_iter()
+            .filter_map(|b| crate::project_goal::instructions(&b, agent).map(|g| (b.name, g)))
+            .collect()
+    };
     for (b, ms, charter) in &n.boards {
         let mut line = if ms.is_empty() {
             format!("On the operator's project “{b}” (alone there right now).")
@@ -502,6 +510,9 @@ pub fn guidance(inner: &Arc<NodeInner>, agent: &str) -> String {
             line.push_str(&format!(
                 "\nThe project's charter (for everyone on it):\n{c}"
             ));
+        }
+        if let Some(g) = goals.get(b) {
+            line.push_str(&format!("\n{g}"));
         }
         if let Some(f) = folders.get(b) {
             line.push_str(&format!(

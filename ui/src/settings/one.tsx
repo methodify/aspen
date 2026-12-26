@@ -19,6 +19,7 @@ export function ProjectSettings({ board, save }: { board: Board; save: (patch: F
   const quiet = s.watch_quiet_min ?? 15;
   const tool = s.watch_tool_min ?? 30;
   const nudge = s.nudge_min ?? NUDGE_MIN;
+  const wakes = s.goal_wakes ?? 24;
   return (
     <>
       <Card title="How the team works">
@@ -46,6 +47,19 @@ export function ProjectSettings({ board, save }: { board: Board; save: (patch: F
         </Row>
         <Row id="continue" help="An agent the limit stopped in the middle of work is told to go on. One that was idle stays idle." off={locked}>
           <Switch on={!!s.continue_at_reset} disabled={!!locked} save={(v) => save({ continue_at_reset: v })} />
+        </Row>
+      </Card>
+      <Card title="Goal">
+        <Row id="goal_close" help="Set the goal itself on the project's Brief." off={off}>
+          <Pick<string>
+            value={s.goal_close ?? "operators"}
+            disabled={!!off}
+            options={[["operators", "Only the project's operators"], ["lead", "Its lead too"]]}
+            save={(v) => save({ goal_close: v as Fields["goal_close"] })}
+          />
+        </Row>
+        <Row id="goal_wakes" help="Aspen wakes the lead when the project needs steering. Each time is a turn that reads the lead's whole context." off={off}>
+          <Pick<string> value={String(wakes)} disabled={!!off} options={[...new Set([6, 12, 24, 48, 96, wakes])].sort((a, b) => a - b).map((n): [string, string] => [String(n), `${n} times a day`])} save={(v) => save({ goal_wakes: Number(v) })} />
         </Row>
       </Card>
       <Card title="Notices">

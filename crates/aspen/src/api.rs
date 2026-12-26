@@ -366,6 +366,7 @@ pub async fn serve(
         )
         .route("/boards/{id}/pins/{pid}", delete(delete_project_pin))
         // The work ledger (PROPOSALS-2026-12-G §G1).
+        .route("/boards/{id}/goal", get(get_project_goal))
         .route(
             "/boards/{id}/work",
             get(get_project_work).post(post_project_work),
@@ -5002,6 +5003,13 @@ async fn post_project_work_import(
 
 /// GET /api/boards/{id}/memory — the notes, and what start instructions
 /// carry of them (PROPOSALS-2026-12-G §G2).
+async fn get_project_goal(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    Json(aspen_node::project_goal::view(&s.node.inner, &board)).into_response()
+}
+
 async fn get_project_memory(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
     use aspen_node::project_memory as pm;
     let Some(board) = project_board(&s, &id) else {

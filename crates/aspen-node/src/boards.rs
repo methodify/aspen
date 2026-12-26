@@ -115,6 +115,9 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
                 o.insert("mesh".into(), Value::String(m));
             }
         }
+        if let Some(g) = o.get("goal").filter(|g| !g.is_null()) {
+            crate::project_goal::check(g)?;
+        }
         o.insert(
             "edited_by".into(),
             serde_json::json!(crate::caller::by(inner)),
@@ -526,6 +529,14 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
     if ch_old != ch_new {
         record("project_charter", json!({ "charter": ch_new }));
     }
+    let (g_old, g_new) = (
+        before.and_then(crate::project_goal::of),
+        crate::project_goal::of(after),
+    );
+    if g_old != g_new {
+        record("project_goal", json!({ "goal": g_new, "before": g_old }));
+        crate::project_goal::count_end(inner, g_old.as_ref(), g_new.as_ref());
+    }
     for m in new.difference(&old) {
         record("project_joined", json!({ "agent": m }));
     }
@@ -612,6 +623,16 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
             .filter(|a| local.contains(*a) && old.contains(*a))
         {
             say(agent, body.clone());
+        }
+    }
+    // The goal: what changed for the members, and the end of it.
+    if !after.deleted {
+        for (agent, body) in
+            crate::project_goal::changed(before, after, new.iter().map(String::as_str))
+        {
+            if local.contains(agent) && old.contains(agent) {
+                say(agent, body);
+            }
         }
     }
     // Taking work turned on, or changed (§G4): idle members look again.

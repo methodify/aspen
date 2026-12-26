@@ -245,6 +245,27 @@ How often does an agent stop with an item in progress, and does asking it to go 
 - **Keeps:** how many times.
 - **By** `then`: `asked`, `operator_told`.
 
+### `goal.state`
+
+Where does the time go while a project has a goal? Adds one a minute for each, on the machine of its lead. `waiting_for_you` uses no turns.
+
+- **Keeps:** how many times.
+- **By** `state`: `under_way`, `needs_lead`, `waiting_for_you`, `waiting`, `paused`.
+
+### `goal.ended`
+
+Do projects reach their goals?
+
+- **Keeps:** how many times.
+- **By** `how`: `met`, `stopped`.
+
+### `goal.ran`
+
+How long did a goal run, from when it was set?
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+- **By** `how`: `met`, `stopped`.
+
 ### `page.open`
 
 Which pages of the console do people open?

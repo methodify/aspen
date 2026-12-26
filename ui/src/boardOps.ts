@@ -45,7 +45,7 @@ export async function placeOnBoard(b: Board, agent: string, how: PlaceMode): Pro
 /** The fields a console writes: the node's `BOARD_FIELDS` but `deleted`,
  *  and the sets the node writes through their own routes (`decisions`,
  *  `links`, `pins`, `memory`). */
-export const PATCH_FIELDS = ["name", "layout", "query", "pairs", "bench", "tab_order", "status", "charter", "notes", "rail", "roots", "settings"] as const;
+export const PATCH_FIELDS = ["name", "layout", "query", "pairs", "bench", "tab_order", "status", "charter", "notes", "rail", "roots", "settings", "goal"] as const;
 
 /** What changed from `base` to `next`, as a patch (A-9): a field gone is
  *  `null`, so the node clears it. */

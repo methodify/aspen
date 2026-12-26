@@ -514,6 +514,7 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
                 let inner = inner.clone();
                 let _ = tokio::task::spawn_blocking(move || crate::standards::tend(&inner)).await;
             }
+            crate::project_goal::sweep(&inner, t);
             crate::take::sweep(&inner, t);
             crate::nudge::sweep(&inner, t);
         }

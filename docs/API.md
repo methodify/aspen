@@ -341,8 +341,12 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   with its `updated_at` and keeps what it does not.
 - `GET /api/boards/{id}/activity` — `{items: [{ts, kind: "event", event, detail} | {ts, kind: "message",
   message}]}`, oldest first: the project's events on this node (`project_joined`, `project_left`,
-  `project_charter`, `project_status`, `project_renamed`, `project_deleted`) and its team's messages
+  `project_charter`, `project_goal`, `project_status`, `project_renamed`, `project_deleted`) and its team's messages
   (threads `project:<id>`, `board:<id>`, `pair:<id>:…`; ambient notices left out).
+- `GET /api/boards/{id}/goal` — `{goal, move, stages, work, wakes_a_day, lead_may_close}` (GOALS.md);
+  `{goal: null}` without one. `move` is `{state, why?, items?}` with `state` one of `under_way`,
+  `needs_lead`, `waiting_for_you`, `waiting`, or null when the goal is paused, over, or can't run. A
+  stage is `{id, title, done, total, closed}`. To set the goal, patch the record's `goal`.
 - `GET /api/projects/removed` — `{projects: [{id, name, mesh, at, mode, record?, work?, files?}]}`, the
   projects this node was taken off (Proposal 2026-12-J §4.5), newest first. `mode` is `hide` (the copy is
   kept: `record`, `work`, and `files` paths, read-only) or `delete`. Node owner only.

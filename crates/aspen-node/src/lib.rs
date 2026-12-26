@@ -55,6 +55,7 @@ pub mod place;
 pub mod placeholders;
 pub mod plugins;
 pub mod procs;
+pub mod project_goal;
 pub mod project_memory;
 pub mod projects;
 pub mod projfiles;

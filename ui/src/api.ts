@@ -1386,6 +1386,36 @@ export interface BenchEntry {
   at: number;
   slot?: { parent: string; index: number; size: number } | null;
 }
+/** What must be true when a project's work is done (docs/GOALS.md). */
+export interface ProjectGoal {
+  text: string;
+  /** How we'll know: each can be shown. */
+  lines?: string[];
+  lead?: string;
+  decide: "ask_first" | "undoable" | "all_but_list";
+  always_ask?: string;
+  /** At the end of a stage, wait for the operator. */
+  stage_waits?: boolean;
+  life: "active" | "paused" | "met" | "stopped";
+  set_at?: number;
+  ended_at?: number;
+}
+
+/** Whose move it is, from the work items and the team. */
+export type GoalMove =
+  | { state: "under_way" }
+  | { state: "needs_lead"; why: "nothing_left" | "outlines" | "stuck"; items?: string[] }
+  | { state: "waiting_for_you" | "waiting"; items?: string[] };
+
+export interface GoalView {
+  goal: ProjectGoal | null;
+  move: GoalMove | null;
+  stages: { id: string; title: string; done: number; total: number; closed: boolean }[];
+  work: boolean;
+  wakes_a_day: number;
+  lead_may_close: boolean;
+}
+
 export interface ProjectSettings {
   /** `library`: it holds standards (docs/LIBRARIES.md). */
   kind?: string;
@@ -1409,6 +1439,11 @@ export interface ProjectSettings {
   nudge?: boolean;
   /** Minutes it's idle first (default 5). */
   nudge_min?: number;
+  /** Who may close the project's goal: its operators (the default), or the
+   *  lead too. */
+  goal_close?: "operators" | "lead";
+  /** How often a day the goal's lead is woken at most (default 24). */
+  goal_wakes?: number;
 }
 
 /** A project this node was removed from. `hide` keeps the copy, read-only. */
@@ -1458,6 +1493,8 @@ export interface Board {
   /** Pinned files and folders in the members' repos (PROPOSALS-2026-12-E);
    *  changed only through `/pins`. */
   pins?: ProjectPin[] | null;
+  /** What the project works toward (docs/GOALS.md). */
+  goal?: ProjectGoal | null;
   /** The project's settings (PROPOSALS-2026-12-F). */
   settings?: ProjectSettings | null;
   /** A dynamic board: panes are whatever matches. */
@@ -3195,6 +3232,10 @@ export const api = {
     const r = await request<{ ok: boolean }>(`/api/boards/${enc(id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
     window.dispatchEvent(new Event("aspen:boards"));
     return r;
+  },
+  projectGoal: async (id: string): Promise<GoalView> => {
+    const r = await request<Partial<GoalView>>(`/api/boards/${enc(id)}/goal`);
+    return { goal: null, move: null, stages: [], work: false, wakes_a_day: 24, lead_may_close: false, ...r };
   },
   projectActivity: (id: string) => request<{ items: ProjectActivityItem[] }>(`/api/boards/${enc(id)}/activity`),
   projectPost: (id: string, body: string, kind: "message" | "decision" = "message") =>

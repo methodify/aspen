@@ -381,6 +381,12 @@ export default function BoardPage() {
     if (savedRef.current) savedRef.current = { ...savedRef.current, settings };
     update((b) => ({ ...b, settings }));
   };
+  const saveGoal = async (goal: NonNullable<Board["goal"]>) => {
+    if (!board) return;
+    await api.patchBoard(board.id, { goal });
+    if (savedRef.current) savedRef.current = { ...savedRef.current, goal };
+    update((b) => ({ ...b, goal }));
+  };
 
   // The effective tree: a dynamic board computes its panes from the fleet.
   const tree: BoardNode | null = useMemo(() => {
@@ -1286,6 +1292,7 @@ export default function BoardPage() {
             readOnly={locked}
             reloadKey={reloadTick}
             onSave={(f, v) => update((b) => ({ ...b, [f]: v }))}
+            onGoal={saveGoal}
             onChanged={() => setReloadTick((t) => t + 1)}
             onBench={(paneId) => update((b) => benchPane(b, paneId))}
             onBringBack={(ag) => update((b) => unbench(b, ag))}

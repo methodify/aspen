@@ -372,6 +372,12 @@ measures! {
     WORK_STOPPED = "work.stopped", Times, &[], [
         Label::Of("then", &["asked", "operator_told"])
     ], "How often does an agent stop with an item in progress, and does asking it to go on help? `operator_told` means that it stopped again after it was asked.";
+    GOAL_STATE = "goal.state", Times, &[], [Label::Of("state", crate::project_goal::STATES)],
+        "Where does the time go while a project has a goal? Adds one a minute for each, on the machine of its lead. `waiting_for_you` uses no turns.";
+    GOAL_ENDED = "goal.ended", Times, &[], [Label::Of("how", &["met", "stopped"])],
+        "Do projects reach their goals?";
+    GOAL_RAN = "goal.ran", Seconds, SECS, [Label::Of("how", &["met", "stopped"])],
+        "How long did a goal run, from when it was set?";
     PAGE_OPEN = "page.open", Times, &[], [Label::Of("page", PAGES)],
         "Which pages of the console do people open?";
     PAGE_TIME = "page.time", Milliseconds, MS, [

@@ -314,6 +314,89 @@ fn doing(inner: &Arc<NodeInner>) -> HashMap<String, Doing> {
     m
 }
 
+/// Each open item of a project with whose turn it is, and why.
+#[allow(clippy::too_many_arguments)]
+fn turns<'a>(
+    b: &Board,
+    team: &[String],
+    mine: &'a [WorkItem],
+    all: &HashMap<&str, &WorkItem>,
+    state: &dyn Fn(&str) -> Doing,
+    you: &[String],
+    answers: bool,
+    now: f64,
+) -> Vec<(&'a WorkItem, Turn, &'static str)> {
+    let takes = |a: &str| {
+        crate::take::on_for(b, a)
+            || team
+                .iter()
+                .any(|m| key(m) == key(a) && crate::take::on_for(b, m))
+    };
+    let taker = !crate::take::assigned_only(b)
+        && team.iter().any(|m| {
+            crate::take::on_for(b, m) && matches!(state(m), Doing::Works | Doing::Idle(_))
+        });
+    let about = About {
+        now,
+        you,
+        answers,
+        all,
+        doing: state,
+        takes: &takes,
+        taker,
+    };
+    mine.iter()
+        .filter(|w| w.status != "done")
+        .map(|w| {
+            let (t, why) = turn(w, &about);
+            (w, t, why)
+        })
+        .collect()
+}
+
+/// Whose move a project's goal waits for (project_goal.rs), the same for
+/// whoever asks: `You` is any person who may answer for the project.
+pub(crate) fn whose_move(inner: &Arc<NodeInner>, b: &Board) -> crate::project_goal::Move {
+    use crate::project_goal::Left;
+    let every = inner.store.work_items(None).unwrap_or_default();
+    let all: HashMap<&str, &WorkItem> = every
+        .iter()
+        .filter(|w| !w.deleted)
+        .map(|w| (w.id.as_str(), w))
+        .collect();
+    let mine: Vec<WorkItem> = all
+        .values()
+        .filter(|w| w.project == b.id)
+        .map(|w| (*w).clone())
+        .collect();
+    let states = doing(inner);
+    let state = |a: &str| states.get(key(a)).copied().unwrap_or(Doing::Unknown);
+    let team = crate::topology::board_panes(inner, b);
+    let frees = frees(&all);
+    let left: Vec<Left> = turns(
+        b,
+        &team,
+        &mine,
+        &all,
+        &state,
+        &["operator".to_owned()],
+        true,
+        crate::store::now_epoch(),
+    )
+    .into_iter()
+    .map(|(w, turn, why)| Left {
+        id: w.id.clone(),
+        turn,
+        why,
+        asks: last_note(&w.body).is_some_and(|(_, t)| names_operator(&t)),
+        waits_itself: !waits(w, &all).is_empty(),
+        frees: frees.get(&w.id).copied().unwrap_or(0),
+    })
+    .collect();
+    let works = team.iter().any(|m| state(m) == Doing::Works);
+    crate::project_goal::whose_move(left, works)
+}
+
 /// GET /api/work: the open items with whose turn each is, and the shape of
 /// each project.
 pub fn open(inner: &Arc<NodeInner>) -> Value {
@@ -336,27 +419,7 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
         let mine = &held[&b.id];
         let writes = crate::library::may(inner, &b.id, Cap::WorkWrite).is_ok();
         let team = crate::topology::board_panes(inner, b);
-        let takes = |a: &str| {
-            crate::take::on_for(b, a)
-                || team
-                    .iter()
-                    .any(|m| key(m) == key(a) && crate::take::on_for(b, m))
-        };
-        let taker = !crate::take::assigned_only(b)
-            && team.iter().any(|m| {
-                crate::take::on_for(b, m) && matches!(state(m), Doing::Works | Doing::Idle(_))
-            });
-        let about = About {
-            now,
-            you: &you,
-            answers: writes,
-            all: &all,
-            doing: &state,
-            takes: &takes,
-            taker,
-        };
-        for w in mine.iter().filter(|w| w.status != "done") {
-            let (t, why) = turn(w, &about);
+        for (w, t, why) in turns(b, &team, mine, &all, &state, &you, writes, now) {
             let mut v = slim(w);
             v["turn"] = json!(t);
             v["why"] = json!(why);

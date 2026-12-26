@@ -99,6 +99,8 @@ export const CATALOG = {
   take: { section: "projects", label: "Members take ready work", words: "take work idle assigned" },
   nudge: { section: "projects", label: "Ask a member who stopped partway to go on", words: "nudge remind stopped" },
   continue: { section: "projects", label: "Go on when a usage limit resets", words: "continue at the reset" },
+  goal_close: { section: "projects", label: "Who may close the goal", words: "goal met finish lead operator" },
+  goal_wakes: { section: "projects", label: "Wake the goal's lead at most", words: "goal limit wakes a day tokens" },
   quiet: { section: "projects", label: "Tell me when a busy member is quiet for", words: "watchdog quiet after" },
   tool: { section: "projects", label: "Tell me when one tool runs for", words: "watchdog long tool after" },
 
