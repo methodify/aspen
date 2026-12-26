@@ -162,14 +162,24 @@ pub fn tidy(inner: &Arc<NodeInner>) {
 
 // ---------------------------------------------------------- the permission
 
+/// The person's home folder. On Windows a shell can set `HOME` to a path of
+/// its own form, so the system's name for it comes first.
+fn home() -> Option<std::ffi::OsString> {
+    let (first, then) = if cfg!(windows) {
+        ("USERPROFILE", "HOME")
+    } else {
+        ("HOME", "USERPROFILE")
+    };
+    std::env::var_os(first).or_else(|| std::env::var_os(then))
+}
+
 /// Why an agent in this folder can't answer other people: its copy reads
 /// the whole folder.
 fn folder_refused(inner: &NodeInner, repo: &Path) -> Option<String> {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
     let repo = real(repo);
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let holds = |p: &Path| real(p).starts_with(&repo);
-    if home.is_some_and(|h| holds(Path::new(&h))) {
+    if home().is_some_and(|h| holds(Path::new(&h))) {
         return Some(
             "its folder holds your home folder, and a copy can read the whole folder".into(),
         );
@@ -520,7 +530,7 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
             return Err(refuse(why));
         }
         let est = src.tokens.unwrap_or(0);
-        let hold = room(inner, &agent, &b.id, allowance, est).map_err(&refuse)?;
+        let hold = room(inner, &agent, &b.id, allowance, est).map_err(refuse)?;
         if est > crate::consult::LARGE && !yes("large_ok") {
             return Ok(json!({ "large": true, "tokens": est, "model": src.model }));
         }
@@ -540,7 +550,7 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
         );
         (id, t, est, hold)
     } else {
-        let hold = room(inner, &agent, &b.id, allowance, 0).map_err(&refuse)?;
+        let hold = room(inner, &agent, &b.id, allowance, 0).map_err(refuse)?;
         (id, marked(&a, &question), 0, hold)
     };
     let mut rec = note(None);
@@ -1142,7 +1152,7 @@ mod tests {
         assert!(folder_refused(&n, t.path())
             .unwrap()
             .contains("Aspen's own data"));
-        assert!(folder_refused(&n, Path::new("/")).is_some());
+        assert!(folder_refused(&n, Path::new(&home().unwrap())).is_some());
         assert!(folder_refused(&n, &t.path().join("r")).is_none());
     }
 
