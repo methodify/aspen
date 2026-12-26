@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued
+## Shipped — 2026-12-25: ask another person's agent about a project (v0.86.0)
 
 - **An organization's machines in the console** (w-d221). **Settings**, **Members and relays** told you
   to certify a new machine with a root key that no machine of an organization has. It now says to
@@ -51,7 +51,6 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   an administrator sets up its backups. It said that the home belongs to someone else.
 - **Two backups made in the same minute** (w-4d27) show their seconds in the lists. After you go back,
   the dialog points to **Undo**. It named the backup made before by its minute only.
-
 - **Ask another person's agent about a project** (w-aad6, ASKING.md). On a project's **Brief**, a
   person lets their agent answer the other people's agents, with an allowance of tokens a day. The
   others ask with `agent_consult` and a `project`. A side copy answers, so the agent isn't
