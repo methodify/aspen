@@ -9,6 +9,8 @@
 //             keep the root key safe.
 //   member    in a mesh, no root key: see the mesh, know where certify
 //             happens and get sent there, register peers by cert, leave.
+//             In an organization no machine has the root key: a new one
+//             signs in at the controller.
 //
 // The API's authority stops at trust: the console SEES, INSPECTS, and
 // AUTHORS changes into a proposal queue; a human runs `aspen mesh apply` in
@@ -23,6 +25,9 @@ import { usePoll } from "./hooks";
 import { useAppData } from "./App";
 import { ErrorBar, relTime } from "./components";
 import { safeDecode } from "./util";
+import { AddMachine } from "./addMachine";
+import { controller } from "./orgConsole";
+import { primaryOrg, yours } from "./whose";
 import { FleetNotice, OpenTerms } from "./orgTerms";
 
 type Stage = "solo" | "enrolled" | "root" | "member";
@@ -255,7 +260,7 @@ export function OrgRows({ mesh, node, onDone }: { mesh: MeshInfo; node: string; 
   );
 }
 
-export function CertificateRow() {
+export function CertificateRow({ org }: { org?: string }) {
   const [t, setT] = useState<TlsStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -326,9 +331,13 @@ export function CertificateRow() {
       <span className="mono" style={{ color: "var(--text-hi)" }}>certificate</span>
       {err && <span className="mono-meta" style={{ color: "var(--sig-gate)" }}>{err}</span>}
       {!ca && t && (
+        org ? (
+          <span className="mono-meta">{org} doesn't give its machines an https certificate.</span>
+        ) : (
         <span className="mono-meta" title="the mesh root mints a certificate authority the first time a member asks for a certificate, or with `aspen tls ca` on the root">
           {t.root_here ? "none yet — minted on the first request, or `aspen tls ca` here" : "none known yet — arrives from the root's roster"}
         </span>
+        )
       )}
       {ca && (
         <>
@@ -551,6 +560,7 @@ export function MeshPanel() {
   // listens on. The operator swaps in a LAN IP or tailnet name if needed.
   const [url, setUrl] = useState("");
   const [urlTouched, setUrlTouched] = useState(false);
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (urlTouched || !nodeInfo) return;
     const port = nodeInfo.listen?.split(":").pop() || window.location.port || "7420";
@@ -626,6 +636,8 @@ export function MeshPanel() {
   const me = mesh?.identity;
   const peers = mesh?.peers ?? [];
   const rootPeer = peers.find((p) => p.has_root);
+  const org = primaryOrg(mesh);
+  const targets = peers.filter((x) => x.link_up && yours(x)).map((x) => x.node);
   const linked = peers.filter((p) => p.link_up).length;
   const summary = mesh
     ? stage === "root" || stage === "member"
@@ -777,10 +789,10 @@ export function MeshPanel() {
                     firewall blocks inbound (Public)
                   </span>
                 )}
-                <EvacuateButton node={me.node} targets={peers.filter((x) => x.link_up).map((x) => x.node)} agents={1} />
+                <EvacuateButton node={me.node} targets={targets} agents={1} />
                 <span style={{ flex: 1 }} />
                 {me.cert_blob && <Copy text={me.cert_blob} label="copy my cert blob" />}
-                {mesh.root_public && <Copy text={mesh.root_public} label="copy root public key" />}
+                {mesh.root_public && !org && <Copy text={mesh.root_public} label="copy root public key" />}
               </div>
               {(mesh.meshes ?? []).length > 1
                 ? (mesh.meshes ?? []).map((m) => (
@@ -793,12 +805,12 @@ export function MeshPanel() {
                         <span className="mono-meta">{m.peers.length} peer{m.peers.length === 1 ? "" : "s"}</span>
                       </div>
                       {peers.filter((p) => (p.mesh ?? mesh.mesh) === m.mesh).map((p) => (
-                        <PeerRow key={p.node} p={p} selfVersion={me.version} onRemove={() => void propose("peers_remove", { node: p.node })} evacuateTargets={[me.node, ...peers.filter((x) => x.link_up).map((x) => x.node)]} />
+                        <PeerRow key={p.node} p={p} selfVersion={me.version} onRemove={yours(p) ? () => void propose("peers_remove", { node: p.node }) : undefined} evacuateTargets={yours(p) ? [me.node, ...targets] : undefined} />
                       ))}
                     </div>
                   ))
                 : peers.map((p) => (
-                    <PeerRow key={p.node} p={p} selfVersion={me.version} onRemove={() => void propose("peers_remove", { node: p.node })} evacuateTargets={[me.node, ...peers.filter((x) => x.link_up).map((x) => x.node)]} />
+                    <PeerRow key={p.node} p={p} selfVersion={me.version} onRemove={yours(p) ? () => void propose("peers_remove", { node: p.node }) : undefined} evacuateTargets={yours(p) ? [me.node, ...targets] : undefined} />
                   ))}
               {peers.length === 0 && <span className="mono-meta">no other nodes yet — add one below.</span>}
               {stage === "root" && me.root_key_path && (
@@ -845,7 +857,24 @@ export function MeshPanel() {
           )}
 
           {/* ── member: where things happen ──────────────────────────── */}
-          {stage === "member" && (
+          {stage === "member" && org && (
+            <div className="mesh-section">
+              <span className="label">Add a machine</span>
+              {controller ? (
+                <div className="mesh-row">
+                  <p className="set-note">The new machine shows a code when you run <code>aspen login {org.url}</code> on it. Enter that code here.</p>
+                  <button className="btn sm" onClick={() => setAdding(true)}>Add a machine</button>
+                </div>
+              ) : (
+                <p className="set-note">
+                  On the new machine, run <code>aspen login {org.url}</code>. It shows a code. Enter the code on{" "}
+                  <a href={`${org.url.replace(/\/+$/, "")}/add`} target="_blank" rel="noreferrer">{org.name}'s page for adding a machine</a>.
+                </p>
+              )}
+            </div>
+          )}
+          {adding && <AddMachine onClose={() => setAdding(false)} />}
+          {stage === "member" && !org && (
             <div className="mesh-section">
               <span className="label">Add a node</span>
               <span className="micro" style={{ color: "var(--text-mid)" }}>

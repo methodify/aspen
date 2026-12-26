@@ -9240,6 +9240,9 @@ async fn get_mesh(State(s): S) -> impl IntoResponse {
                 // doesn't say (older than the list, or no roster yet).
                 "serves": h.serves,
                 "mesh": mesh.mesh_of_peer(name),
+                // `you`, `other`, or `service` (an organization's own);
+                // null when the certificates don't name people.
+                "whose": mesh.whose(&p.cert),
                 "url": p.url,
                 // Where that node's console probably is: its dial URL minus
                 // the federation path (a guess when it listens headless).

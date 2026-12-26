@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type BackupPlan, type BackupProject, type BackupRestored, type BackupState } from "../api";
 import { Modal } from "../channels";
 import { Segmented } from "../pageHead";
-import { count, dayTime } from "./backup";
+import { count, dayTime, madeTimes } from "./backup";
 import { errText } from "./kit";
 import { copyOnly, offered, stepWords, summary, type Mode } from "./restorePlan";
 
@@ -155,6 +155,7 @@ export function RestoreDialog({ node, name, s, at, onClose, onDone }: { node?: s
     }
   };
 
+  const times = madeTimes(s.history);
   const title = plan ? `Backup of ${dayTime(plan.at)}` : `Bring something back on ${name}`;
   if (out) {
     const r = restoredLine(out);
@@ -165,7 +166,7 @@ export function RestoreDialog({ node, name, s, at, onClose, onDone }: { node?: s
           <p className={r.bad ? "bk-bad" : undefined}>{r.text}</p>
           {lost.length > 0 && <p className="bk-bad">The backup didn't have the content of {lost.join(", ")}.</p>}
           {out.agents.length > 0 && <p>The agents are stopped. Start one when you want it to go on.</p>}
-          {out.safety && <p>To undo this, go back to the backup made before it, on {madeAt(out.safety)}. It's kept for 30 days.</p>}
+          {out.safety && <p>To undo this, select <b>Undo</b> on the Backup page. It opens the backup made right before this one, marked "before going back" in the list and kept for 30 days.</p>}
           <div className="set-acts"><button type="button" className="btn primary" onClick={onClose}>Done</button></div>
         </div>
       </Modal>
@@ -195,7 +196,7 @@ export function RestoreDialog({ node, name, s, at, onClose, onDone }: { node?: s
             <label htmlFor="bk-from">Backup</label>
             <select id="bk-from" value={from} onChange={(e) => setFrom(e.target.value)}>
               <optgroup label={name}>
-                {s.history.map((b) => <option key={b.id} value={b.id}>{(b.at ? dayTime(b.at) : b.id) + (b.why ? `, ${b.why}` : "")}</option>)}
+                {s.history.map((b) => <option key={b.id} value={b.id}>{times.get(b.id) + (b.why ? `, ${b.why}` : "")}</option>)}
               </optgroup>
               {s.others.map((o) => (
                 <optgroup key={o.part} label={o.part}>

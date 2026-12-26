@@ -2348,6 +2348,8 @@ export interface PeerHealth {
   last_outcome?: Partial<UpdateOutcome> | null;
 }
 
+export type Whose = "you" | "other" | "service";
+
 export interface MeshPeer {
   node: string;
   /** With no link: the agents its last roster had running under a host,
@@ -2355,6 +2357,9 @@ export interface MeshPeer {
   no_node?: string[];
   /** Which mesh the peer is in (MESHES.md). */
   mesh?: string | null;
+  /** Whose machine it is: `service` is an organization's own. Null when the
+   *  certificates don't name people; absent before 0.85.1. */
+  whose?: Whose | null;
   url: string | null;
   /** That node's console, derived from its dial URL (a guess when headless). */
   console_url?: string | null;
@@ -2816,6 +2821,7 @@ export interface MeshBackup {
     node: string;
     self: boolean;
     up: boolean;
+    whose?: Whose | null;
     said?: BackupState;
     error?: string;
     /** What a machine that's off last said. */

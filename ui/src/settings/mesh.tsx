@@ -8,6 +8,7 @@ import { isLibrary, projectStatus, useBoards } from "../boardStatus";
 import { Modal } from "../channels";
 import { CertificateRow, MeshPanel, OrgRows, useAutostart } from "../meshPanel";
 import { NOTICE_KINDS } from "../notices";
+import { primaryOrg } from "../whose";
 import { LinksSection } from "../pages/Library";
 import { differences, patchOf, type Difference } from "./copy";
 import { Act, Block, Card, Chips, errText, Pick, Row, Switch, Text, useSearching, Which } from "./kit";
@@ -352,7 +353,7 @@ export function Members() {
       {poll.data?.in_mesh && (
         <Block id="certificate">
           <div className="strip mesh-panel">
-            <CertificateRow />
+            <CertificateRow org={primaryOrg(poll.data)?.name} />
           </div>
         </Block>
       )}

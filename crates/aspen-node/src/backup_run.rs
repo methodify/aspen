@@ -587,6 +587,13 @@ pub async fn everywhere(inner: &Arc<NodeInner>, op: &'static str, body: Value) -
             remember(dir, &mut nodes);
         }
     }
+    if let Some(mesh) = inner.mesh() {
+        for p in mesh.peers() {
+            if let Some(v) = nodes.get_mut(&p.cert.node) {
+                v["whose"] = json!(mesh.whose(&p.cert));
+            }
+        }
+    }
     let mut list = vec![with(&here, true, said(mine))];
     list.extend(nodes.iter().map(|(n, v)| with(n, false, v.clone())));
     Ok(json!({ "node": here, "nodes": list }))

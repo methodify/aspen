@@ -381,7 +381,8 @@ aspen login https://grove.example.com
    prints an address, a code, and the fingerprint of its key: the first 16
    bytes of the key's SHA-256, as hex in groups of four. The node computes
    the fingerprint itself. A person signed in to the organization opens the
-   address, compares the fingerprint, and approves. The node opens the page
+   address, compares the fingerprint, and approves. They can also enter the
+   code in the console, with **Add a machine**. The node opens the page
    in a browser unless you pass `--no-browser`.
 3. The node polls (`/device/poll`) until someone approves or the code
    expires. It checks the certificate it gets against the pinned root: the

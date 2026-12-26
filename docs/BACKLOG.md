@@ -42,6 +42,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **An organization's machines in the console** (w-d221). **Settings**, **Members and relays** told you
+  to certify a new machine with a root key that no machine of an organization has. It now says to
+  run `aspen login` there and enter its code, or opens **Add a machine**. It offers **evacuate…** and
+  **remove…** only on your own machines. In **Settings**, **Backup**, the project home's line says that
+  an administrator sets up its backups. It said that the home belongs to someone else.
+- **Two backups made in the same minute** (w-4d27) show their seconds in the lists. After you go back,
+  the dialog points to **Undo**. It named the backup made before by its minute only.
+
 ## Shipped — 2026-12-25: backups, playing audio and video, and forgetting an agent (v0.85.0)
 
 - **Backups** (w-90f1, w-d008, w-e993, proposal 2026-12-T, BACKUP.md). Every machine backs up its own

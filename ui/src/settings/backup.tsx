@@ -18,6 +18,14 @@ type Part = MeshBackup["nodes"][number];
 
 const arg = (p: Part) => (p.self ? undefined : p.node);
 export const day = (at: number) => new Date(at * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+/** With seconds, for two backups made in the same minute. */
+export const daySecond = (at: number) => new Date(at * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+/** When each backup was made: the seconds only where a minute has two. */
+export function madeTimes(list: { id: string; at?: number | null }[]): Map<string, string> {
+  const minutes = new Map<string, number>();
+  for (const b of list) if (b.at) minutes.set(dayTime(b.at), (minutes.get(dayTime(b.at)) ?? 0) + 1);
+  return new Map(list.map((b) => [b.id, !b.at ? b.id : minutes.get(dayTime(b.at))! > 1 ? daySecond(b.at) : dayTime(b.at)]));
+}
 export const dayTime = (at: number) => new Date(at * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -25,7 +33,10 @@ export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n ===
 export function partWhy(p: Part): string | null {
   if (!p.up) return `${p.node} is off or can't be reached.`;
   if (p.error === undefined) return null;
-  if (/forbidden: (?!unknown)/i.test(p.error)) return `${p.node} belongs to someone else, who sets up its backups.`;
+  const refused = /forbidden: (?!unknown)/i.test(p.error);
+  if (refused && p.whose === "service")
+    return `${p.node} is an organization's project home. An administrator sets up its backups, with the console attached to ${p.node}.`;
+  if (refused) return `${p.node} belongs to someone else, who sets up its backups.`;
   return whyNot({ node: p.node, self: p.self, up: p.up }, p.error);
 }
 
@@ -225,6 +236,7 @@ function OnePart({ p, peers, reload }: { p: Part; peers: string[]; reload: () =>
   const keep = `${s.days} ${s.weeks}`;
   const keeps: [string, string][] = [["7 1", "a week"], ["7 4", "a month"], ["14 12", "3 months"], ["14 52", "a year"]];
   const [showAll, setShowAll] = useState(false);
+  const times = madeTimes(s.history);
   const shown = showAll ? s.history : s.history.slice(0, 5);
   return (
     <>
@@ -275,7 +287,7 @@ function OnePart({ p, peers, reload }: { p: Part; peers: string[]; reload: () =>
               <ul className="bk-list">
                 {shown.map((b) => (
                   <li key={b.id}>
-                    <span>{b.at ? dayTime(b.at) : b.id}</span>
+                    <span>{times.get(b.id)}</span>
                     <small>{[b.why, b.bytes != null && `${fmtBytes(b.bytes)} in all`, b.written != null && `${fmtBytes(b.written)} new`, !!b.missing && `${b.missing} missing`].filter(Boolean).join(" · ")}</small>
                   </li>
                 ))}

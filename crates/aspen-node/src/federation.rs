@@ -488,6 +488,24 @@ pub fn fingerprint(key: &[u8]) -> String {
         .join("")
 }
 
+/// Whose machine a peer is, going by its certificate and this node's own in
+/// the same mesh: `service` (an organization's own, with no person), `you`
+/// (this node's person), or `other`. None when either says nothing of people.
+fn whose(
+    peer: Option<&aspen_wire::identity::CertBody>,
+    mine: Option<&aspen_wire::identity::CertBody>,
+) -> Option<&'static str> {
+    let (peer, mine) = (peer?, mine?);
+    if peer.kind == "service" {
+        return Some("service");
+    }
+    let them = peer.person.as_ref()?;
+    Some(match &mine.person {
+        Some(me) if me.id == them.id => "you",
+        _ => "other",
+    })
+}
+
 impl MeshState {
     /// Whether `url` is another name for a relay this node is on, so there's
     /// nothing to dial. For its own relay, that holds until the node's relay
@@ -988,6 +1006,15 @@ impl MeshState {
                 && b.person.as_ref().map(|p| &p.id) == mine.as_ref();
         }
         self.mesh_of_peer(peer).unwrap_or_else(|| primary.clone()) == primary
+    }
+
+    /// Whose machine a peer is, for the console: see [`whose`]. No lock on
+    /// `links` or `health`, which `/api/mesh` holds when it asks.
+    pub fn whose(&self, peer: &NodeCert) -> Option<&'static str> {
+        whose(
+            peer.body().as_ref(),
+            self.cert_for(&peer.mesh).and_then(|c| c.body()).as_ref(),
+        )
     }
 
     /// Whether `peer` speaks for the mesh's owner, who is owner of every
@@ -8125,6 +8152,36 @@ mod capability_tests {
             .insert("project_transcripts".into());
         assert!(call("project_transcripts").contains("asked before"));
         assert!(call("project_transcript").contains("no live link"));
+    }
+}
+
+#[cfg(test)]
+mod whose_tests {
+    use super::whose;
+    use aspen_wire::identity::CertBody;
+
+    fn cert(kind: &str, person: Option<&str>) -> CertBody {
+        serde_json::from_value(serde_json::json!({
+            "v": 2, "org": "acme", "kind": kind, "name": "n",
+            "ed_public": "", "x_public": "",
+            "person": person.map(|p| serde_json::json!({ "id": p, "name": p })),
+            "not_before": 0, "not_after": 1, "serial": "s", "issuer": "root",
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_certificate_says_whose_a_machine_is() {
+        let (ana, bo) = (cert("node", Some("ana")), cert("node", Some("bo")));
+        let home = cert("service", None);
+        assert_eq!(whose(Some(&ana), Some(&ana)), Some("you"));
+        assert_eq!(whose(Some(&bo), Some(&ana)), Some("other"));
+        assert_eq!(whose(Some(&home), Some(&ana)), Some("service"));
+        // A home has no person, so nobody's machine is its own.
+        assert_eq!(whose(Some(&ana), Some(&home)), Some("other"));
+        // Version 1 certificates name no one.
+        assert_eq!(whose(None, Some(&ana)), None);
+        assert_eq!(whose(Some(&ana), None), None);
     }
 }
 
