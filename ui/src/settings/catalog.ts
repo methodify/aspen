@@ -85,6 +85,7 @@ export const CATALOG = {
   "backup-nightly": { section: "backup", label: "Every night", words: "nightly schedule automatic daily" },
   "backup-keep": { section: "backup", label: "How many to keep", words: "retention daily weekly old" },
   "backup-work": { section: "backup", label: "Include work that isn't pushed", words: "uncommitted unpushed git repositories env" },
+  "backup-restore": { section: "backup", label: "Bring something back", words: "restore undo go back missing deleted recover project agent conversation" },
   "backup-history": { section: "backup", label: "Backups made", words: "history list" },
 
   members: { section: "members", label: "Machines, relays, and adding a machine", words: "nodes certify enroll join bundle root key leave evacuate peers setup" },

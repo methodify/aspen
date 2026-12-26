@@ -25,9 +25,12 @@ use crate::store::{now_epoch, BusStore};
 /// The hour, in the machine's own time, a night's backup is due.
 const HOUR: i8 = 3;
 
-/// The backup this node is making.
+/// The backup this node is making, and one that's open.
 #[derive(Default)]
-pub struct Live(Mutex<Option<Running>>);
+pub struct Live {
+    running: Mutex<Option<Running>>,
+    pub desk: crate::backup_open::Desk,
+}
 
 #[derive(Clone)]
 struct Running {
@@ -71,6 +74,9 @@ pub struct Last {
     /// What it doesn't have, and why.
     #[serde(default)]
     pub missing: Vec<(String, String)>,
+    /// Projects an organization has, which its own project home backs up.
+    #[serde(default)]
+    pub theirs: Vec<(String, String)>,
     #[serde(default)]
     pub work: Vec<Work>,
 }
@@ -88,6 +94,17 @@ struct State {
     /// The owner heard that they don't work.
     #[serde(default)]
     told: bool,
+    /// What was last brought back from a backup.
+    #[serde(default)]
+    restored: Option<crate::backup_open::Restored>,
+}
+
+/// Write down how a restore went.
+pub(crate) fn restored(inner: &NodeInner, r: crate::backup_open::Restored) -> Result<()> {
+    let dir = data_dir(inner)?;
+    let mut s = State::load(dir);
+    s.restored = Some(r);
+    s.save(dir)
 }
 
 impl State {
@@ -174,6 +191,7 @@ pub fn run(
                 written: r.saved.written,
                 same_disk: r.same_disk,
                 missing: r.about.missing.clone(),
+                theirs: r.about.theirs.clone(),
                 work: r
                     .about
                     .repos
@@ -210,7 +228,7 @@ pub fn start(inner: &Arc<NodeInner>, why: Option<String>) -> Result<Value> {
     if !Config::load(&dir)?.ready() {
         bail!("pick a backup folder and make a recovery key first");
     }
-    let mut live = inner.backup.0.lock().unwrap();
+    let mut live = inner.backup.running.lock().unwrap();
     if let Some(r) = &*live {
         return Ok(json!({ "run": r.run, "already": true }));
     }
@@ -239,7 +257,7 @@ pub fn start(inner: &Arc<NodeInner>, why: Option<String>) -> Result<Value> {
                 Ok(Err(e)) => tracing::warn!("backup: {e:#}"),
                 Err(_) => tracing::error!("the backup stopped"),
             }
-            *inner.backup.0.lock().unwrap() = None;
+            *inner.backup.running.lock().unwrap() = None;
         })?;
     Ok(json!({ "run": name }))
 }
@@ -251,7 +269,7 @@ pub fn status(inner: &NodeInner) -> Result<Value> {
     let cfg = Config::load(dir)?;
     let state = State::load(dir);
     let (node, node_key, roots) = who(dir)?;
-    let running = inner.backup.0.lock().unwrap().clone();
+    let running = inner.backup.running.lock().unwrap().clone();
     let mine = cfg
         .dir
         .as_deref()
@@ -278,6 +296,8 @@ pub fn status(inner: &NodeInner) -> Result<Value> {
         .collect();
     Ok(json!({
         "node": node,
+        // An administrator sets this one up, and can't look at its folders.
+        "home": crate::holders::is_home(inner),
         "dir": cfg.dir,
         "there": cfg.dir.as_deref().map(Path::is_dir),
         "same_disk": cfg.dir.as_deref().map(|d| backup::same_disk(dir, d)),
@@ -299,6 +319,12 @@ pub fn status(inner: &NodeInner) -> Result<Value> {
         })),
         "history": history,
         "size": mine.as_deref().map(backup_store::size),
+        "others": match (cfg.dir.as_deref(), mine.as_deref()) {
+            (Some(d), Some(m)) => crate::backup_open::others(d, m),
+            _ => vec![],
+        },
+        "restoring": crate::backup_open::doing(inner),
+        "restored": state.restored,
     }))
 }
 
@@ -402,6 +428,22 @@ pub async fn serve(inner: &Arc<NodeInner>, op: &str, body: &Value) -> Result<Val
             tokio::task::spawn_blocking(move || change(&i, &body)).await??;
             Ok(json!({ "ok": true }))
         }
+        "node_backup_open" | "node_backup_plan" | "node_backup_restore" => {
+            let (op, body) = (op.to_owned(), body.clone());
+            let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(&i));
+            tokio::task::spawn_blocking(move || {
+                crate::caller::scope_sync(caller, || match op.as_str() {
+                    "node_backup_open" => crate::backup_open::open(&i, &body),
+                    "node_backup_plan" => crate::backup_open::plan(&i, &body),
+                    _ => crate::backup_open::start(&i, &body),
+                })
+            })
+            .await?
+        }
+        "node_backup_close" => {
+            crate::backup_open::close(inner);
+            Ok(json!({ "ok": true }))
+        }
         "node_backup_now" => start(inner, body["why"].as_str().map(str::to_owned)),
         _ => bail!("unknown remote op {op:?}"),
     }
@@ -416,12 +458,14 @@ fn peers_path(dir: &Path) -> PathBuf {
 
 /// Ask every node of the mesh at once: `node_backup`, or `node_backup_now`.
 /// A node that's off is there with what it last said, and one that's another
-/// person's says so.
+/// person's says so. A project home answers for itself: the other machines
+/// aren't its organization's to back up.
 pub async fn everywhere(inner: &Arc<NodeInner>, op: &'static str, body: Value) -> Result<Value> {
     let here = inner.node_name();
     let mut asks = tokio::task::JoinSet::new();
     let mut nodes: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(mesh) = inner.mesh() {
+    let home = crate::holders::is_home(inner);
+    if let Some(mesh) = inner.mesh().filter(|_| !home) {
         for p in mesh.peers() {
             let name = p.cert.node.clone();
             if mesh.is_console(&name) {
@@ -519,6 +563,9 @@ fn last_night(now: f64, tz: &jiff::tz::TimeZone) -> Option<f64> {
 /// Make the night's backup, and say so once when they stop working.
 pub fn spawn_loop(inner: Arc<NodeInner>) {
     tokio::spawn(async move {
+        if let Some(dir) = &inner.data_dir {
+            crate::backup_open::clear(dir);
+        }
         // The node starts first.
         tokio::time::sleep(Duration::from_secs(90)).await;
         loop {
@@ -532,10 +579,11 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
 }
 
 fn tick(inner: &Arc<NodeInner>) -> Result<()> {
+    crate::backup_open::close_idle(inner);
     let Ok(dir) = data_dir(inner) else {
         return Ok(());
     };
-    if !Config::load(dir)?.nightly() || inner.backup.0.lock().unwrap().is_some() {
+    if !Config::load(dir)?.nightly() || inner.backup.running.lock().unwrap().is_some() {
         return Ok(());
     }
     let mut s = State::load(dir);

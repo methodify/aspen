@@ -1442,7 +1442,7 @@ impl BusStore {
 
     /// Write a copy of the database as of now to a new file, for a backup.
     /// Phones' sign-ups for notices stay out of it: they're made again.
-    pub fn copy_to(&self, to: &Path) -> Result<()> {
+    pub fn copy_to(&self, to: &Path, without: &[String]) -> Result<()> {
         // Our own connection stays free while the copy is written.
         let from = self.conn.lock().unwrap().path().map(str::to_owned);
         match from.filter(|p| !p.is_empty()) {
@@ -1461,7 +1461,77 @@ impl BusStore {
         let copy = Connection::open(to)?;
         copy.pragma_update(None, "secure_delete", "ON")?;
         copy.execute("DELETE FROM push_subs", [])?;
+        for id in without {
+            copy.execute("DELETE FROM boards WHERE id = ?1", [id])?;
+            for t in [
+                "project_work",
+                "project_standards",
+                "project_files",
+                "project_blobs",
+                "project_disk",
+                "project_replicas",
+                "desks",
+            ] {
+                copy.execute(&format!("DELETE FROM {t} WHERE project = ?1"), [id])?;
+            }
+        }
         Ok(())
+    }
+
+    /// The sessions an agent has had, from its lineage.
+    pub fn sessions_of(&self, agent: &str) -> Result<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut q = conn.prepare(
+            "SELECT child_session FROM lineage WHERE agent = ?1
+             UNION SELECT parent_session FROM lineage WHERE agent = ?1
+             UNION SELECT session_id FROM agents WHERE name = ?1 AND session_id IS NOT NULL",
+        )?;
+        let v = q
+            .query_map([agent], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Take an agent this node doesn't have from another database (a
+    /// backup's), with its repository, lineage, and bookmarks. It's stopped.
+    pub fn take_agent(&self, from: &Path, name: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("ATTACH ?1 AS was", [from.to_string_lossy()])?;
+        let took = (|| -> Result<bool> {
+            let tx = conn.unchecked_transaction()?;
+            // Both have this version's columns, but not in one order.
+            let copy = |table: &str, cond: &str| -> Result<usize> {
+                let cols: Vec<String> = tx
+                    .prepare("SELECT name FROM pragma_table_info(?1) WHERE pk = 0 OR name <> 'id'")?
+                    .query_map([table], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let cols = cols.join(", ");
+                Ok(tx.execute(
+                    &format!(
+                        "INSERT OR IGNORE INTO main.{table}({cols}) \
+                         SELECT {cols} FROM was.{table} WHERE {cond}"
+                    ),
+                    [name],
+                )?)
+            };
+            if copy("agents", "name = ?1")? == 0 {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE main.agents SET live = 0, moved_to = NULL WHERE name = ?1",
+                [name],
+            )?;
+            copy(
+                "repos",
+                "path = (SELECT repo FROM was.agents WHERE name = ?1)",
+            )?;
+            copy("lineage", "agent = ?1")?;
+            copy("bookmarks", "agent = ?1")?;
+            tx.commit()?;
+            Ok(true)
+        })();
+        conn.execute("DETACH was", [])?;
+        took
     }
 
     pub fn open_in_memory() -> Result<Self> {

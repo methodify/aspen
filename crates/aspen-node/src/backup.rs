@@ -221,6 +221,76 @@ pub struct About {
     pub agents: Vec<Agent>,
     /// What the backup doesn't have, and why.
     pub missing: Vec<(String, String)>,
+    /// Projects of an organization's: it backs them up itself. By name, with
+    /// the mesh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub theirs: Vec<(String, String)>,
+}
+
+/// The projects here that an organization has: a mesh with a controller, or
+/// with keys that sign for its root, is one's. A project home of its own
+/// backs them up, so they stay in there, and a machine with a mesh's root
+/// key has that mesh for its own.
+fn theirs(from: &From) -> Result<Vec<(crate::store::Board, String)>> {
+    let files = crate::mesh::MeshFiles::new(from.data_dir);
+    let Some(own) = files.load_mesh()?.map(|m| m.mesh) else {
+        return Ok(vec![]);
+    };
+    let me = files.load_identity()?;
+    let root = files.load_root()?.map(|r| r.mesh);
+    let home = |mesh: &str| {
+        let cert = me.as_ref().and_then(|i| i.cert_for(mesh));
+        cert.is_some_and(|c| c.kind() == "service")
+    };
+    let orgs: HashSet<String> = files
+        .load_all_meshes()?
+        .into_iter()
+        .filter(|m| (m.controller.is_some() || !m.issuers.is_empty()) && !home(&m.mesh))
+        .filter(|m| root.as_ref() != Some(&m.mesh))
+        .map(|m| m.mesh)
+        .collect();
+    Ok(from
+        .store
+        .boards(true)?
+        .into_iter()
+        .filter_map(|b| {
+            let mesh = b.mesh.clone().unwrap_or_else(|| own.clone());
+            orgs.contains(&mesh).then_some((b, mesh))
+        })
+        .collect())
+}
+
+/// What only these projects have in the data folder.
+fn only_theirs(from: &From, ids: &[String]) -> Result<HashSet<PathBuf>> {
+    let mut out: HashSet<PathBuf> = ids
+        .iter()
+        .flat_map(|id| ["projects", "project-replicas"].map(|d| from.data_dir.join(d).join(id)))
+        .collect();
+    let (mut mine, mut other) = (HashSet::new(), HashSet::new());
+    let mut note = |project: &str, sha: String| {
+        if ids.iter().any(|i| i == project) {
+            other.insert(sha);
+        } else {
+            mine.insert(sha);
+        }
+    };
+    if !ids.is_empty() {
+        for f in from.store.file_entries(None)? {
+            note(&f.project, f.sha);
+            for h in f.history {
+                note(&f.project, h.sha);
+            }
+        }
+        for r in from.store.standard_rows(None)? {
+            for f in r.files() {
+                note(r.project(), f.sha.clone());
+            }
+        }
+    }
+    for sha in other.difference(&mine).filter(|s| s.len() == 64) {
+        out.insert(from.data_dir.join("blobs").join(&sha[..2]).join(sha));
+    }
+    Ok(out)
 }
 
 /// How a backup went, for the person who asked.
@@ -423,7 +493,7 @@ pub fn same_disk(a: &Path, b: &Path) -> bool {
     a.components().next() == b.components().next()
 }
 
-fn gather(from: &From, cfg: &Config, now: f64, skip: &Path, w: &mut Writer) -> Result<About> {
+fn gather(from: &From, cfg: &Config, now: f64, folder: &Path, w: &mut Writer) -> Result<About> {
     // The database first: files it names are written before it does, so
     // they're there when their turn comes.
     let staging = crate::migrate::staging_root(from.data_dir);
@@ -433,7 +503,12 @@ fn gather(from: &From, cfg: &Config, now: f64, skip: &Path, w: &mut Writer) -> R
         .tempdir_in(&staging)
         .context("making a folder for the database's copy")?;
     let db = tmp.path().join("bus.db");
-    from.store.copy_to(&db)?;
+    let theirs = theirs(from)?;
+    let ids: Vec<String> = theirs.iter().map(|(b, _)| b.id.clone()).collect();
+    from.store.copy_to(&db, &ids)?;
+    let mut skip = only_theirs(from, &ids)?;
+    skip.insert(folder.to_owned());
+    let skip = &skip;
     w.file("db/bus.db", &db)?;
 
     for e in std::fs::read_dir(from.data_dir)?.flatten() {
@@ -532,19 +607,27 @@ fn gather(from: &From, cfg: &Config, now: f64, skip: &Path, w: &mut Writer) -> R
         repos,
         agents,
         missing,
+        theirs: theirs
+            .into_iter()
+            .filter(|(b, _)| !b.deleted)
+            .map(|(b, m)| (b.name, m))
+            .collect(),
     })
 }
 
 /// Save a file, or everything under a folder. Links aren't followed, and
 /// the backup folder itself isn't saved.
-fn tree(w: &mut Writer, path: &Path, name: &str, skip: &Path) -> Result<()> {
+fn tree(w: &mut Writer, path: &Path, name: &str, skip: &HashSet<PathBuf>) -> Result<()> {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return Ok(()); // it went away meanwhile
     };
+    if skip.contains(path) {
+        return Ok(());
+    }
     if meta.is_file() {
         return w.file(name, path);
     }
-    if !meta.is_dir() || path == skip {
+    if !meta.is_dir() {
         return Ok(());
     }
     let entries = match std::fs::read_dir(path) {
@@ -705,7 +788,6 @@ mod tests {
         let store = BusStore::open(&data.join("bus.db")).unwrap();
         store.add_repo(&repo, None).unwrap();
         for (f, text) in [
-            ("identity.json", "id"),
             ("root.key", "root"),
             ("api-token", "secret"),
             ("meshes/m/mesh.json", "m"),
@@ -714,6 +796,10 @@ mod tests {
         ] {
             std::fs::write(data.join(f), text).unwrap();
         }
+        let me = aspen_wire::identity::NodeIdentity::create("a b");
+        crate::mesh::MeshFiles::new(&data)
+            .save_identity(&me)
+            .unwrap();
         // One commit a remote has, one it doesn't, a change, a new file, and
         // one git ignores.
         git_do(&repo, &["init", "-q", "-b", "main"]);
@@ -789,6 +875,77 @@ mod tests {
         assert_eq!(BusStore::open(&copy).unwrap().repos().unwrap().len(), 1);
         // Nothing is left behind.
         assert_eq!(std::fs::read_dir(data.join("staging")).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_organizations_projects_are_left_to_it() {
+        let t = tempfile::tempdir().unwrap();
+        let (data, to) = (t.path().join("d"), t.path().join("to"));
+        std::fs::create_dir(&to).unwrap();
+        let node = crate::node::Node::open(&data).unwrap();
+        let n = &node.inner;
+        let mesh = |name: &str, controller| crate::mesh::MeshConfig {
+            mesh: name.into(),
+            root_public: vec![],
+            peers: vec![],
+            relay: None,
+            relays: vec![],
+            policy: None,
+            tls_ca: None,
+            revocations: None,
+            directory: None,
+            roles: Default::default(),
+            issuers: vec![],
+            controller,
+        };
+        let files = crate::mesh::MeshFiles::new(&data);
+        files.save_mesh(&mesh("home", None)).unwrap();
+        let org = mesh("acme", Some(Default::default()));
+        std::fs::create_dir_all(data.join("meshes")).unwrap();
+        files.save_extra_mesh(&org).unwrap();
+        let mut shas = vec![];
+        for (id, mesh) in [("mine", "home"), ("work", "acme")] {
+            let b = serde_json::json!({ "id": id, "name": id, "mesh": mesh, "status": "active" });
+            crate::boards::put_back(n, &b).unwrap();
+            for (path, text) in [("same", "same".to_owned()), ("own", format!("of {id}"))] {
+                let f = crate::projfiles::write(n, id, path, text.as_bytes(), "operator");
+                shas.push(f.unwrap().sha);
+            }
+        }
+        std::fs::create_dir_all(data.join("projects/work")).unwrap();
+        std::fs::write(data.join("projects/work/x"), "x").unwrap();
+
+        let key = RecoveryKey::create();
+        let cfg = Config {
+            dir: Some(to),
+            key: key.public().bytes().to_vec(),
+            ..Default::default()
+        };
+        let from = From {
+            data_dir: &data,
+            store: &n.store,
+            node: "a",
+            node_key: &[1; 32],
+            roots: vec![],
+            done: None,
+            why: None,
+        };
+        let r = save(&from, &cfg).unwrap();
+        assert_eq!(r.about.theirs, [("work".to_owned(), "acme".to_owned())]);
+        let mut read = Reader::new(&r.folder, key);
+        let b = read.backup(&r.saved.id).unwrap();
+        let has = |sha: &str| b.files.keys().any(|k| k.ends_with(sha));
+        assert!(has(&shas[0]) && has(&shas[1]), "{:?}", b.files.keys());
+        assert!(!has(&shas[3]));
+        assert!(!b.files.keys().any(|k| k.contains("projects/work")));
+        let copy = t.path().join("copy.db");
+        let mut f = std::fs::File::create(&copy).unwrap();
+        read.read(&b.files["db/bus.db"], &mut f).unwrap();
+        let copy = BusStore::open(&copy).unwrap();
+        assert_eq!(copy.boards(true).unwrap().len(), 1);
+        assert!(copy.file_entries(Some("work")).unwrap().is_empty());
+        // The node keeps them.
+        assert_eq!(n.store.boards(true).unwrap().len(), 2);
     }
 
     #[test]

@@ -1016,6 +1016,57 @@ pub fn delete(inner: &Arc<NodeInner>, project: &str, path: &str, by: &str) -> Re
     Ok(())
 }
 
+/// Write a file as a backup has it (goback.rs), over the entry held. Its
+/// content is here already. An archived project takes it too.
+pub(crate) fn put_back(
+    inner: &Arc<NodeInner>,
+    was: &FileEntry,
+    cur: Option<&FileEntry>,
+    by: &crate::caller::By,
+) -> Result<()> {
+    let path = clean_path(&was.path)?;
+    let mut e = next_entry(
+        inner,
+        &was.project,
+        &path,
+        cur.or(Some(was)),
+        was.sha.clone(),
+        was.size,
+        "operator",
+        false,
+    );
+    if cur.is_none() {
+        e.history = was.history.clone();
+    }
+    e.edited_by = Some(by.clone());
+    inner.store.put_file_entry(&e)?;
+    changed(inner, &[e]);
+    Ok(())
+}
+
+/// Remove a file that was made since (goback.rs).
+pub(crate) fn take_away(
+    inner: &Arc<NodeInner>,
+    cur: &FileEntry,
+    by: &crate::caller::By,
+) -> Result<()> {
+    let (sha, gone) = (String::new(), true);
+    let mut e = next_entry(
+        inner,
+        &cur.project,
+        &cur.path,
+        Some(cur),
+        sha,
+        0,
+        "operator",
+        gone,
+    );
+    e.edited_by = Some(by.clone());
+    inner.store.put_file_entry(&e)?;
+    changed(inner, &[e]);
+    Ok(())
+}
+
 /// Read a path's content (or an earlier version's, by sha), fetching the
 /// blob from a peer if this node lacks it.
 pub async fn read(

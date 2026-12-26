@@ -223,6 +223,18 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     Ok(changed)
 }
 
+/// Write fields a backup has (goback.rs) as new versions, and notify. The
+/// caller checked that the person may change the project.
+pub fn put_back(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
+    let id = patch["id"].as_str().unwrap_or("").to_owned();
+    let before = find(inner, &id).filter(|x| !x.deleted);
+    let changed = inner.store.upsert_board_from_console(patch)?;
+    if let (true, Some(after)) = (changed, find(inner, &id)) {
+        notify(inner, before.as_ref(), &after);
+    }
+    Ok(changed)
+}
+
 /// A project record made from an organization's signed role list
 /// (holders::adopt_listed): its id, name, mesh, and kind, the rest to come
 /// from the project's other holders. Work items and memory are on, as for

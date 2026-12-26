@@ -263,6 +263,10 @@ pub async fn serve(
         .route("/backup", get(get_backup).put(put_backup))
         .route("/backup/work", get(get_backup_work))
         .route("/backup/run", post(post_backup_run))
+        .route("/backup/open", post(post_backup_open))
+        .route("/backup/plan", post(post_backup_plan))
+        .route("/backup/restore", post(post_backup_restore))
+        .route("/backup/close", post(post_backup_close))
         .route("/signin", get(get_signin))
         .route("/signin/check", post(post_signin_check))
         .route("/signin/start", post(post_signin_start))
@@ -1666,6 +1670,40 @@ async fn post_backup_run(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoRe
     backup_call(&s, q, "node_backup_now", json!({})).await
 }
 
+/// POST /api/backup/open?node= {id, key, part?}: open a backup with the
+/// recovery key, and answer with its plan.
+async fn post_backup_open(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_open", body).await
+}
+
+/// POST /api/backup/plan?node= {session}: the open one's plan, as of now.
+async fn post_backup_plan(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_plan", body).await
+}
+
+/// POST /api/backup/restore?node= {session, back?, projects?, agents?,
+/// conversations?, shared?}: fill in or go back, and answer with its name.
+async fn post_backup_restore(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_restore", body).await
+}
+
+/// POST /api/backup/close?node=: close it, and forget the key.
+async fn post_backup_close(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    backup_call(&s, q, "node_backup_close", json!({})).await
+}
+
 /// GET /api/mesh/backup: `GET /api/backup` of every machine.
 async fn get_mesh_backup(State(s): S) -> impl IntoResponse {
     mesh_backup(&s, "node_backup").await
@@ -2401,7 +2439,12 @@ async fn proxy(
     let Some(mesh) = s.node.inner.mesh() else {
         return err(StatusCode::NOT_FOUND, "this node is not in a mesh").into_response();
     };
-    match mesh.api_call(node, op, agent, body, REMOTE_TIMEOUT).await {
+    // It reads all of its backup's database first.
+    let wait = match op {
+        "node_backup_open" => REMOTE_TIMEOUT * 4,
+        _ => REMOTE_TIMEOUT,
+    };
+    match mesh.api_call(node, op, agent, body, wait).await {
         // A peer refusing under the live-elsewhere gate answers with the
         // structured reply; surface it as the same 409 a local call gives.
         Ok(v) if v.get("live_elsewhere").is_some() => live_elsewhere_response(

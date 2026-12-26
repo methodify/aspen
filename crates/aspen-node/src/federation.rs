@@ -426,7 +426,14 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         "usage" | "measurements" | "node_update" | "node_update_cancel" | "node_update_check"
         | "node_update_status" | "node_update_policy" | "node_autostart" | "node_autostart_set"
         | "node_settings" | "node_settings_set" | "node_logs" | "node_evacuate" => "host",
-        "node_backup" | "node_backup_set" | "node_backup_now" | "node_backup_work" => "host",
+        "node_backup"
+        | "node_backup_set"
+        | "node_backup_now"
+        | "node_backup_work"
+        | "node_backup_open"
+        | "node_backup_plan"
+        | "node_backup_restore"
+        | "node_backup_close" => "host",
         "notices" | "console_token" | "tls_csr" | "link_add" | "link_del" | "cert_renew"
         | "trust_seen" => "trust",
         // Runtime versions and updates (runtimes.rs, v0.75.0).
@@ -3917,6 +3924,10 @@ fn exposure_precheck(
                 | "node_backup_set"
                 | "node_backup_now"
                 | "node_backup_work"
+                | "node_backup_open"
+                | "node_backup_plan"
+                | "node_backup_restore"
+                | "node_backup_close"
                 | "node_evacuate"
                 | "adoption"
                 | "adoptions"
@@ -5527,9 +5538,14 @@ async fn serve_api_req(
             crate::settings::change(inner, &body)?;
             Ok(json!({ "ok": true }))
         }
-        "node_backup" | "node_backup_set" | "node_backup_now" | "node_backup_work" => {
-            crate::backup_run::serve(inner, op, &body).await
-        }
+        "node_backup"
+        | "node_backup_set"
+        | "node_backup_now"
+        | "node_backup_work"
+        | "node_backup_open"
+        | "node_backup_plan"
+        | "node_backup_restore"
+        | "node_backup_close" => crate::backup_run::serve(inner, op, &body).await,
         "node_update_policy" => {
             let policy: crate::settings::UpdateSettings =
                 serde_json::from_value(body.get("policy").cloned().unwrap_or(Value::Null))

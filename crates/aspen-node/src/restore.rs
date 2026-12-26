@@ -407,26 +407,8 @@ pub fn apply(read: &mut Reader, id: &str, here: &Here) -> Result<Done> {
                 write(read, name, e, &data.join(rel))?;
             }
             Goes::Runtime(to, repo) => {
-                let raw = runtime.join(waiting.len().to_string());
-                write(read, name, e, &raw)?;
-                let from = if change {
-                    let out = runtime.join(format!("{}.new", waiting.len()));
-                    let r = match repo {
-                        Some(n) => Some(&a.repos[n]),
-                        None => rollout_repo(&a, &raw),
-                    };
-                    let (old, now) = (
-                        old_ctx(&a, r),
-                        here.ctx(&r.map_or(String::new(), |r| place(&a, here, &r.path))),
-                    );
-                    rewrite(&raw, &out, name, &old, &now)
-                        .with_context(|| format!("changing the paths in {name}"))?;
-                    std::fs::remove_file(&raw)?;
-                    stamp(&out, e)?;
-                    out
-                } else {
-                    raw
-                };
+                let n = waiting.len();
+                let from = stage(read, &a, here, change, name, e, repo, &runtime, n)?;
                 waiting.push((from, to));
             }
         }
@@ -488,6 +470,77 @@ pub fn apply(read: &mut Reader, id: &str, here: &Here) -> Result<Done> {
     let work = here.data_dir.join("restored-work");
     done.work = work.is_dir().then_some(work);
     Ok(done)
+}
+
+/// A runtime's file with this machine's paths, in `dir` until it goes to
+/// its place.
+#[allow(clippy::too_many_arguments)]
+fn stage(
+    read: &mut Reader,
+    a: &About,
+    here: &Here,
+    change: bool,
+    name: &str,
+    e: &Entry,
+    repo: Option<usize>,
+    dir: &Path,
+    n: usize,
+) -> Result<PathBuf> {
+    let raw = dir.join(n.to_string());
+    write(read, name, e, &raw)?;
+    if !change {
+        return Ok(raw);
+    }
+    let out = dir.join(format!("{n}.new"));
+    let r = match repo {
+        Some(n) => Some(&a.repos[n]),
+        None => rollout_repo(a, &raw),
+    };
+    let (old, now) = (
+        old_ctx(a, r),
+        here.ctx(&r.map_or(String::new(), |r| place(a, here, &r.path))),
+    );
+    rewrite(&raw, &out, name, &old, &now)
+        .with_context(|| format!("changing the paths in {name}"))?;
+    std::fs::remove_file(&raw)?;
+    stamp(&out, e)?;
+    Ok(out)
+}
+
+/// The runtimes' files that a backup has and this machine doesn't.
+pub fn gone(b: &Backup, a: &About, here: &Here) -> Vec<String> {
+    b.files
+        .keys()
+        .filter(|n| matches!(goes(a, here, n), Ok(Goes::Runtime(p, _)) if !p.exists()))
+        .cloned()
+        .collect()
+}
+
+/// Put some of those back, while the node runs. `dir` is a folder for the
+/// time it takes.
+pub fn put(
+    read: &mut Reader,
+    b: &Backup,
+    a: &About,
+    here: &Here,
+    names: &[String],
+    dir: &Path,
+) -> Result<usize> {
+    let change = paths_change(a, here);
+    let mut n = 0;
+    for name in names {
+        let (Some(e), Ok(Goes::Runtime(to, repo))) = (b.files.get(name), goes(a, here, name))
+        else {
+            continue;
+        };
+        if to.exists() {
+            continue;
+        }
+        let from = stage(read, a, here, change, name, e, repo, dir, n)?;
+        install(&from, &to)?;
+        n += 1;
+    }
+    Ok(n)
 }
 
 fn private_dir(p: &Path) -> Result<()> {
@@ -726,7 +779,7 @@ mod tests {
                 .unwrap();
             store.add_repo(Path::new("/opt/tool"), None).unwrap();
             let copy = src.join("copy.db");
-            store.copy_to(&copy).unwrap();
+            store.copy_to(&copy, &[]).unwrap();
             let repo = |path: &str, claude: &str| Repo {
                 path: path.into(),
                 claude: claude.into(),
@@ -760,6 +813,7 @@ mod tests {
                     session: Some("s1".into()),
                 }],
                 missing: vec![],
+                theirs: vec![],
             };
             let key = RecoveryKey::create();
             let dir = t.path().join("to");

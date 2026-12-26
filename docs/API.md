@@ -111,6 +111,13 @@ whoever messaged you are always allowed.
 | `POST /api/measure` | `{ items: [{name, labels[], value?}] }`, at most 500 | `{ on, kept }` | what a console timed and counted. The node keeps only names and labels on its list, and turns a called path into its route's pattern. `on: false`: stop sending |
 | `GET /api/mesh/measurements?weeks=` | — | `{ this_week, last_week, list, nodes: [{node, self, age, linked?, answered?, older?, on, weeks}] }` | the same from this node and each linked one, for Mesh → Health. `older`: the node's version doesn't measure |
 | `GET /api/mesh/report?weeks=&node=` | — | `{ name, text, machines }` | the same as Markdown to read and share, for every machine or the one named. It numbers the machines and names none; `name` is a file name |
+| `GET /api/backup?node=` | — | `BackupState` | a machine's backups (docs/BACKUP.md): `dir`, `key` (the recovery key's id), `nightly`, `days`, `weeks`, `last`, `running`, `history`, `others`, `restoring`, `restored`, `home` |
+| `PUT /api/backup?node=` | `{ dir?, key?, nightly?, days?, weeks?, work? }` | `{ ok }` | changes only the fields present. `key` is the public half, base64 |
+| `GET /api/backup/work?node=` | — | `{ repos }` | repositories with work that's only on that machine. The node's owner only |
+| `POST /api/backup/run?node=` | — | `{ run }` | start a backup |
+| `POST /api/backup/open`, `/plan`, `/restore`, `/close` `?node=` | see BACKUP.md §10 | a plan, or `{ run }` | open a backup with the recovery key, then fill in or go back |
+| `GET /api/mesh/backup` | — | `{ node, nodes }` | `GET /api/backup` of every machine, with what one that's off last said |
+| `POST /api/mesh/backup` | — | `{ node, nodes }` | start one on every machine. Each answers with its `run` |
 | `GET /api/update?node=` | — | `UpdateStatus` | servicing (docs/SERVICING.md): `current`, `available` (newer release: version/tag/published_at/notes), `latest`, `behind`, `withdrawn`, `skipped`, `soaked`, `last_check`, `state` (`ready` / `draining{since,by,when,waiting_on,overdue,target}` / `updating`), `policy`, `policy_effective`, `waiting_on` (what a quiet drain would wait on right now), `inventory{os,arch,started_at,pid}`, `last_outcome`, `rollout`. With `node`, a peer's own status |
 | `POST /api/update` | `{ when?: quiet\|now, node? }` | `ServiceState` | ask a node to update: drain (refuse spawns, wait for the quiet gate), then run the unattended updater. `now` skips the gate — turns in flight are lost (sessions revive). 409 if nothing newer is known or an updater already runs |
 | `DELETE /api/update` | `{ node? }` | `{ ok, cancelled }` | cancel a drain (not an updater already running) |

@@ -91,7 +91,81 @@ that stopped leaves the earlier ones whole.
   older one off their list without closing it, so the check first tries the relay with two
   connections of its own. If the older one isn't dropped, the relay can't say.
 
-## 6. Not built yet
+## 6. Every machine, every night
 
-One command for every node, the Backup section in Settings, new keys for a stolen machine, nightly
-backups and how many to keep, filling in what's missing, and going back. Not run on Windows yet.
+In the console, open **Settings**, then **Backup**. You make the recovery key there, pick each
+machine's folder, and see how the last backup went on every machine.
+
+- **Every night** is on once a machine has a folder and a key. It runs at 03:00 in the machine's own
+  time. A machine that was off makes its backup when it's on again. If one fails, the node tries
+  again each hour and raises one notice (kind `backup`).
+- **How many to keep** is 7 days and 4 weeks, unless you change it: the last backup of each of those
+  days and weeks. Everything from the last 24 hours stays too, and a backup made for a reason of its
+  own, such as the one before you go back, stays for 30 days.
+- **`aspen backup --all`** asks every machine that's on, waits, and names the ones that are off or
+  that failed.
+
+`backups/<id>.json` beside each backup has only its size, its reason, and how much is missing, so a
+node can list its backups without the recovery key. A pack is deleted once no backup needs it.
+
+## 7. Bring one thing back
+
+In **Settings**, **Backup**, select **Open a backup** and type the recovery key. The node keeps the
+key in memory only, until you close the dialog or 30 minutes pass. You see a plan before anything
+changes (`backup_open.rs`, `goback.rs`).
+
+- **Fill in what's missing** brings back projects, work items, files, and memory that are gone,
+  agents that were removed (stopped, with their conversations), conversations that the runtimes
+  cleared, and templates and skills. What's here stays as it is.
+- **Go back** makes a project read as it did then: its Brief, settings, work items, files, decisions,
+  memory, pins, team, and a library's drafts and notes. What was made since goes away. Conversations,
+  repositories, and a library's published versions don't change. The node makes a backup first, and
+  **Undo** goes back to that one. If that backup fails, nothing changes.
+- **As a copy** brings a project back with a new id beside the one that's there. That's the only way
+  for a project that belongs to another mesh now.
+
+Each old record is written as a new version, so machines that were off take it when they return. If a
+project changed after you saw its plan, the node refuses and shows the plan again. An item that
+someone was working on comes back open. After going back, the team gets a message that tells them to
+read the Brief again.
+
+## 8. A lost or stolen machine
+
+`aspen restore --new-keys` brings the machine back under its name with new keys. Then, where the
+root key is, `aspen mesh certify --replace <blob>` certifies it and stops trusting the old keys. A
+machine with new keys starts a new backup folder. Its earlier one is still offered in **Open a
+backup**, when both are in the same place.
+
+If the backup holds the mesh's root key, the thief may have that too. The command then tells you to
+make a new mesh.
+
+## 9. An organization
+
+- **A person's backup leaves an organization's projects out**, and names them. A mesh counts as an
+  organization's when it has a controller, or keys that sign for its root, unless the machine holds
+  the root key itself.
+- **The project home backs them up.** An administrator sets that up from their console: the folder,
+  the organization's own recovery key, and how many to keep. The key is made in the console and is
+  never on the home. More than one administrator needs a copy.
+- **An administrator can go back there.** The home passes the older state on to every member.
+- `POST /api/mesh/backup` on the home backs up only the home.
+
+## 10. Calls
+
+For a caller such as a controller. Each takes `?node=`, and API.md has the rest.
+
+| Call | Answers |
+|---|---|
+| `POST /api/backup/run` | `{run}`. It's done when `last.run` in `GET /api/backup` is the same |
+| `GET /api/backup` | `last` has `id`, `error`, `missing`, and `theirs`; `history` has every backup |
+| `POST /api/backup/open` `{id, key, part?}` | a plan, with a `session` for the calls below |
+| `POST /api/backup/plan` `{session}` | the plan again, as of now |
+| `POST /api/backup/restore` `{session, back?, projects: [{id, mark?, copy?}], agents?, conversations?, shared?}` | `{run}`. It's done when `restored.run` is the same and `restoring` is null |
+| `POST /api/backup/close` | closes it, and the node forgets the key |
+
+The node's owner may make these calls. So may an administrator's console, on a project home
+(`Rule::Updates`).
+
+## 11. Not built yet
+
+Backups to S3 or Azure, and sending one machine's part to another.

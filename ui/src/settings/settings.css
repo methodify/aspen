@@ -77,6 +77,18 @@
 .bk-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .bk-list li { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-hi); font: 14px/1.4 var(--font-body); }
 .bk-list small { color: var(--text-mid); font-size: 13px; }
+.bk-open > div { display: grid; gap: 4px; }
+.bk-open > div label { display: block; }
+.bk-open input, .bk-open select { width: 100%; min-height: 40px; }
+.bk-open small { color: var(--text-mid); font: 13px/1.5 var(--font-body); }
+.bk-pick { display: grid; gap: 6px; }
+.bk-pick details { margin-left: 26px; color: var(--text-mid); font: 13.5px/1.5 var(--font-body); }
+.bk-pick summary { cursor: pointer; }
+.bk-pick ul { max-height: 260px; margin: 4px 0; padding-left: 18px; overflow: auto; overflow-wrap: anywhere; }
+.bk-pick .bk-copy { margin-left: 26px; }
+.set-copy .bk-bad { color: var(--sig-gate); }
+.set-copy > p, .bk-sure p { margin: 0; color: var(--text-hi); font: 14px/1.5 var(--font-body); }
+.bk-sure { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--r-md); background: var(--bg-strip-2); }
 .bk-key { max-width: 520px; color: var(--text-mid); font: 14px/1.5 var(--font-body); }
 .bk-key p { margin: 0 0 12px; }
 .bk-key label { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }

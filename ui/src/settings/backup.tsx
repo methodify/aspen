@@ -9,15 +9,16 @@ import { usePoll } from "../hooks";
 import { fmtBytes } from "../pages/sessionExtras";
 import { PathPicker } from "../pathPicker";
 import { keyText, newKey, publicHalf } from "../recoveryKey";
-import { Act, Block, Card, errText, Pick, Row, Switch, useSearching, Which } from "./kit";
+import { Act, Block, Card, errText, Pick, Row, Switch, Text, useSearching, Which } from "./kit";
 import { whyNot } from "./machines";
+import { RestoreDialog, restoredLine, type RestoreAt } from "./restore";
 
 type Part = MeshBackup["nodes"][number];
 
 const arg = (p: Part) => (p.self ? undefined : p.node);
 export const day = (at: number) => new Date(at * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 export const dayTime = (at: number) => new Date(at * 1000).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Someone else's machine, or one that can't say. */
 export function partWhy(p: Part): string | null {
@@ -41,7 +42,7 @@ export function partLine(s: BackupState): { text: string; bad?: boolean } {
   return { text: `Backed up ${relTime(s.last.at)} ago: ${fmtBytes(s.last.bytes)} in all, ${fmtBytes(s.last.written)} new.` };
 }
 
-function KeyDialog({ parts, had, onClose, onDone }: { parts: Part[]; had: boolean; onClose: () => void; onDone: () => void }) {
+function KeyDialog({ parts, home, had, onClose, onDone }: { parts: Part[]; home: boolean; had: boolean; onClose: () => void; onDone: () => void }) {
   const [secret] = useState(newKey);
   const text = useMemo(() => keyText(secret), [secret]);
   const groups = text.split("-");
@@ -70,6 +71,7 @@ function KeyDialog({ parts, had, onClose, onDone }: { parts: Part[]; had: boolea
             <p>
               Only this key opens your backups. Save it in your password manager or on paper, not only on a machine it backs up. Aspen doesn't keep it. If you lose it, nobody can open the backups.
             </p>
+            {home && <p>This key is your organization's. Give a copy to another administrator too.</p>}
             {had && <p>Backups made so far still need the key they were made with, so keep that one too.</p>}
             <output className="mono bk-secret" aria-label="Recovery key">{groups.map((g, i) => <span key={i}>{g}</span>)}</output>
             <div className="set-acts">
@@ -165,6 +167,7 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
   const why = partWhy(p);
   const line = s ? partLine(s) : null;
   const left = s?.last?.error ? [] : (s?.last?.work ?? []).filter((w) => !w.included);
+  const theirs = s?.last?.error ? [] : (s?.last?.theirs ?? []);
   const missing = s?.last?.error ? [] : (s?.last?.missing ?? []);
   return (
     <div className="set-row bk-part">
@@ -185,6 +188,13 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
             <ul>{left.map((w) => <li key={w.path}><span className="mono">{w.path}</span>: {onlyHere(w)}</li>)}</ul>
           </details>
         )}
+        {theirs.length > 0 && (
+          <details>
+            <summary>{count(theirs.length, "project belongs", "projects belong")} to an organization, and {theirs.length === 1 ? "isn't" : "aren't"} in the backup</summary>
+            <p>The organization's project home backs up its projects.</p>
+            <ul>{theirs.map(([name, mesh], i) => <li key={i}>{name} ({mesh})</li>)}</ul>
+          </details>
+        )}
         {missing.length > 0 && (
           <details>
             <summary>{count(missing.length, "thing isn't", "things aren't")} in the backup</summary>
@@ -198,9 +208,13 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
 }
 
 function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
+  const searching = useSearching();
   const s = p.said!;
   const [browsing, setBrowsing] = useState(false);
   const [work, setWork] = useState(false);
+  const [restore, setRestore] = useState<RestoreAt | null>(null);
+  const last = s.restored;
+  const line = last ? restoredLine(last) : null;
   const [err, setErr] = useState<string | null>(null);
   const save = async (patch: Parameters<typeof api.saveBackup>[0]) => {
     await api.saveBackup(patch, arg(p));
@@ -214,7 +228,11 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
     <>
       <Card title={`On ${p.node}`}>
         <Row id="backup-dir" help={s.dir ? <span className="mono">{s.dir}</span> : "An external disk, a network share, or a folder that OneDrive or another service syncs. Each machine gets its own folder in it."} off={err}>
-          <button type="button" className="btn" onClick={() => setBrowsing(true)}>{s.dir ? "Change" : "Pick a folder"}</button>
+          {s.home ? (
+            <Text value={s.dir ?? ""} mono placeholder="/mnt/backups" save={(dir) => save({ dir })} />
+          ) : (
+            <button type="button" className="btn" onClick={() => setBrowsing(true)}>{s.dir ? "Change" : "Pick a folder"}</button>
+          )}
         </Row>
         <Row id="backup-nightly" help={`At 03:00 in ${p.node}'s own time, or once it's on again.`} off={s.dir && s.key ? undefined : "This starts once the machine has a folder and your key."}>
           <Switch on={s.nightly} save={(v) => save({ nightly: v })} />
@@ -229,9 +247,26 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
             }}
           />
         </Row>
-        <Row id="backup-work" help={s.work.length > 0 ? `From ${count(s.work.length, "repository", "repositories")}.` : "Repositories aren't in a backup, only where they come from. You can add what isn't pushed."}>
+        {!s.home && <Row id="backup-work" help={s.work.length > 0 ? `From ${count(s.work.length, "repository", "repositories")}.` : "Repositories aren't in a backup, only where they come from. You can add what isn't pushed."}>
           <button type="button" className="btn" onClick={() => setWork(true)}>Pick repositories</button>
+        </Row>}
+        <Row
+          id="backup-restore"
+          help={s.restoring ? `Working on it: ${s.restoring.step}` : "Fill in a project, an agent, or a conversation that's gone, or go back to how a project was. You see what changes first."}
+          off={s.history.length + s.others.length === 0 ? "This needs a backup first." : undefined}
+        >
+          <button type="button" className="btn" disabled={!!s.restoring || s.history.length + s.others.length === 0} onClick={() => setRestore({})}>Open a backup</button>
         </Row>
+        {last && line && !searching && (
+          <div className="set-row">
+            <div className="set-what">
+              <p className={line.bad ? "bk-bad" : undefined}>{dayTime(last.at)}: {line.text}</p>
+            </div>
+            <div className="set-ctl">
+              {last.safety && s.history.some((b) => b.id === last.safety) && <button type="button" className="btn" disabled={!!s.restoring} onClick={() => setRestore({ id: last.safety!, mode: "back" })}>Undo</button>}
+            </div>
+          </div>
+        )}
       </Card>
       <Block id="backup-history">
         <Card title={s.size ? `Backups made · ${fmtBytes(s.size)} in the folder` : "Backups made"}>
@@ -270,6 +305,7 @@ function OnePart({ p, reload }: { p: Part; reload: () => Promise<unknown> }) {
           }}
         />
       )}
+      {restore && <RestoreDialog node={arg(p)} name={p.node} s={s} at={restore} onClose={() => { setRestore(null); void reload(); }} onDone={reload} />}
       {work && <WorkDialog p={p} s={s} onClose={() => setWork(false)} onDone={() => { setWork(false); void reload(); }} />}
     </>
   );
@@ -279,7 +315,7 @@ export function Backup() {
   const searching = useSearching();
   const [params, setParams] = useSearchParams();
   const poll = usePoll(api.meshBackup, 10000);
-  const running = poll.data?.nodes.some((n) => n.said?.running) ?? false;
+  const running = poll.data?.nodes.some((n) => n.said?.running || n.said?.restoring) ?? false;
   const { refresh } = poll;
   useEffect(() => {
     if (!running) return;
@@ -289,11 +325,14 @@ export function Backup() {
   const [making, setMaking] = useState(false);
   const all = poll.data?.nodes ?? [];
   const mine = all.filter((p) => p.said);
-  const keyed = mine.filter((p) => p.said!.key);
-  const main = keyed[0]?.said;
-  const without = mine.filter((p) => p.said!.key !== main?.key);
   const at = params.get("machine");
   const cur = mine.find((p) => p.node === at) ?? mine[0];
+  // An organization has a key of its own, so its project home never shares
+  // one with a person's machines.
+  const home = cur?.said!.home ?? false;
+  const group = mine.filter((p) => p.said!.home === home);
+  const main = group.find((p) => p.said!.key)?.said;
+  const without = group.filter((p) => p.said!.key !== main?.key);
   const pick = (node: string) =>
     setParams((q) => {
       q.set("machine", node);
@@ -305,7 +344,7 @@ export function Backup() {
       <Card>
         <Row
           id="backup-key"
-          help={main ? <>Made {main.key_at ? day(main.key_at) : "earlier"}, <span className="mono" title={main.key!}>{main.key!.slice(0, 8)}</span>. Your machines have only the half that seals a backup.</> : "Make it first. It's shown once, for you to keep, and only it opens a backup."}
+          help={main ? <>Made {main.key_at ? day(main.key_at) : "earlier"}, <span className="mono" title={main.key!}>{main.key!.slice(0, 8)}</span>. {home ? cur!.node : "Your machines"} {home ? "has" : "have"} only the half that seals a backup.</> : home ? "Make it first. It opens your organization's backups, so more than one administrator needs a copy. It's shown once." : "Make it first. It's shown once, for you to keep, and only it opens a backup."}
           off={main && without.length > 0 ? `${without.map((p) => p.node).join(", ")} ${without.length === 1 ? "has" : "have"} ${without.every((p) => !p.said!.key) ? "no key" : "another key"}.` : undefined}
         >
           {main && without.length > 0 && (
@@ -363,7 +402,7 @@ export function Backup() {
         />
       )}
       {cur && <OnePart key={cur.node} p={cur} reload={refresh} />}
-      {making && <KeyDialog parts={mine} had={!!main} onClose={() => setMaking(false)} onDone={() => { setMaking(false); void refresh(); }} />}
+      {making && <KeyDialog parts={group} home={home} had={!!main} onClose={() => setMaking(false)} onDone={() => { setMaking(false); void refresh(); }} />}
     </>
   );
 }

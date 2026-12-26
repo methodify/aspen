@@ -103,9 +103,9 @@ pub enum Rule {
     OwnAgentOr(Cap),
     /// The node's owner only.
     NodeOwner,
-    /// Reading and updating this machine's Aspen and runtimes: the node's
-    /// owner, or an administrator's console on a machine of the
-    /// organization's ([`Caller::admin`], w-19a1). The entries with this
+    /// Reading and updating this machine's Aspen and runtimes, and its
+    /// backups: the node's owner, or an administrator's console on a
+    /// machine of the organization's ([`Caller::admin`], w-19a1, w-e993). The entries with this
     /// rule are all that such a console may do beyond its person's roles,
     /// besides what [`org_administrator`] lets it read.
     Updates,
@@ -364,12 +364,16 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/update", UR),
     ("POST", "/update", UW),
     ("DELETE", "/update", UW),
-    ("GET", "/backup", NR),
-    ("PUT", "/backup", NW),
+    ("GET", "/backup", UR),
+    ("PUT", "/backup", UW),
     ("GET", "/backup/work", NR),
-    ("POST", "/backup/run", NW),
-    ("GET", "/mesh/backup", NR),
-    ("POST", "/mesh/backup", NW),
+    ("POST", "/backup/run", UW),
+    ("POST", "/backup/open", UW),
+    ("POST", "/backup/plan", UW),
+    ("POST", "/backup/restore", UW),
+    ("POST", "/backup/close", UW),
+    ("GET", "/mesh/backup", UR),
+    ("POST", "/mesh/backup", UW),
     ("GET", "/node/autostart", NR),
     ("PUT", "/node/autostart", NW),
     ("POST", "/update/check", UW),
@@ -596,7 +600,6 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "signin_status"
         | "node_autostart"
         | "node_settings"
-        | "node_backup"
         | "node_backup_work"
         | "adoptions"
         | "node_logs"
@@ -607,11 +610,13 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
-        | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_backup_set" | "node_backup_now" | "node_update_policy"
+        | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_update_policy"
         | "trust_seen"
         | "machine_notice_post" | "machine_notice_retract"
         | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
-        "node_update_status" | "runtime_status" => UR,
+        "node_update_status" | "runtime_status" | "node_backup" => UR,
+        "node_backup_set" | "node_backup_now" | "node_backup_open" | "node_backup_plan"
+        | "node_backup_restore" | "node_backup_close" => UW,
         "node_update" | "node_update_cancel" | "node_update_check" | "runtime_check"
         | "runtime_update" => UW,
         "spawn" | "template_spawn" | "librarian_start" => SPAWN,
@@ -1974,7 +1979,7 @@ mod tests {
     }
 
     #[test]
-    fn an_administrators_console_may_only_read_and_make_updates() {
+    fn an_administrators_console_may_only_make_updates_and_backups() {
         let admin = Caller {
             admin: true,
             ..person("p-ana", false, false)
@@ -1998,6 +2003,15 @@ mod tests {
                 "GET /update",
                 "POST /update",
                 "DELETE /update",
+                "GET /backup",
+                "PUT /backup",
+                "POST /backup/run",
+                "POST /backup/open",
+                "POST /backup/plan",
+                "POST /backup/restore",
+                "POST /backup/close",
+                "GET /mesh/backup",
+                "POST /mesh/backup",
                 "POST /update/check",
             ]
         );
@@ -2009,6 +2023,13 @@ mod tests {
             "runtime_status",
             "runtime_check",
             "runtime_update",
+            "node_backup",
+            "node_backup_set",
+            "node_backup_now",
+            "node_backup_open",
+            "node_backup_plan",
+            "node_backup_restore",
+            "node_backup_close",
         ] {
             assert!(more(op_need(op).unwrap()), "{op}");
         }
@@ -2017,8 +2038,7 @@ mod tests {
             "node_evacuate",
             "node_autostart_set",
             "node_settings_set",
-            "node_backup_set",
-            "node_backup_now",
+            "node_backup_work",
             "node_logs",
             "runtime_again",
             "runtime_dismiss",

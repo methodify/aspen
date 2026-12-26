@@ -2701,8 +2701,56 @@ export interface BackupWork {
   included: boolean;
 }
 
+/** One thing a restore does to a project. */
+export interface BackupStep {
+  why: "gone" | "changed" | "added";
+  what: string;
+  name: string;
+}
+
+export interface BackupProject {
+  id: string;
+  name: string;
+  library: boolean;
+  state: "here" | "deleted" | "missing" | "elsewhere";
+  mesh?: string;
+  steps: BackupStep[];
+  lost: string[];
+  mark: string;
+}
+
+/** An open backup, against how things are now. */
+export interface BackupPlan {
+  session: string;
+  id: string;
+  node: string;
+  at: number;
+  projects: BackupProject[];
+  /** Projects it was made without, with the organization's mesh. */
+  theirs: [string, string][];
+  agents: { name: string; repo: string; there: boolean }[];
+  conversations: number;
+  templates: string[];
+  skills: string[];
+}
+
+export interface BackupRestored {
+  run: string;
+  at: number;
+  back: boolean;
+  backup: string;
+  safety: string | null;
+  projects: { id: string; name: string; did: number; lost: string[] }[];
+  agents: string[];
+  conversations: number;
+  shared: number;
+  failed: [string, string][];
+}
+
 export interface BackupState {
   node: string;
+  /** An organization's project home. */
+  home: boolean;
   dir: string | null;
   /** Whether the folder is there now. */
   there: boolean | null;
@@ -2730,12 +2778,18 @@ export interface BackupState {
     written: number;
     same_disk: boolean;
     missing: [string, string][];
+    /** Projects an organization has, with its mesh. */
+    theirs: [string, string][];
     work: BackupWork[];
   } | null;
   running: { run: string; since: number; bytes: number } | null;
   /** Newest first. */
   history: { id: string; at: number | null; files?: number; bytes?: number; written?: number; missing?: number; why?: string | null }[];
   size: number | null;
+  /** Other folders beside its own, with their backups. */
+  others: { part: string; ids: string[] }[];
+  restoring: { run: string; since: number; step: string } | null;
+  restored: BackupRestored | null;
 }
 
 export interface MeshBackup {
@@ -3441,6 +3495,12 @@ export const api = {
   // Backups (docs/BACKUP.md): each machine's own part.
   meshBackup: () => request<MeshBackup>("/api/mesh/backup"),
   backUpAll: () => post<{ nodes: { node: string; up: boolean; error?: string; said?: { run: string } }[] }>("/api/mesh/backup"),
+  backup: (node?: string) => request<BackupState>(`/api/backup${node ? `?node=${enc(node)}` : ""}`),
+  openBackup: (b: { id: string; key: string; part?: string }, node?: string) => post<BackupPlan>(`/api/backup/open${node ? `?node=${enc(node)}` : ""}`, b),
+  planBackup: (session: string, node?: string) => post<BackupPlan>(`/api/backup/plan${node ? `?node=${enc(node)}` : ""}`, { session }),
+  restoreBackup: (b: { session: string; back: boolean; projects: { id: string; mark: string; copy: boolean }[]; agents: string[]; conversations: boolean; shared: boolean }, node?: string) =>
+    post<{ run: string }>(`/api/backup/restore${node ? `?node=${enc(node)}` : ""}`, b),
+  closeBackup: (node?: string) => post<{ ok: boolean }>(`/api/backup/close${node ? `?node=${enc(node)}` : ""}`),
   backUp: (node?: string) => post<{ run: string }>(`/api/backup/run${node ? `?node=${enc(node)}` : ""}`),
   backupWork: (node?: string) => request<{ repos: BackupWork[] }>(`/api/backup/work${node ? `?node=${enc(node)}` : ""}`),
   saveBackup: (patch: { dir?: string | null; key?: string; nightly?: boolean; days?: number; weeks?: number; work?: string[] }, node?: string) =>
