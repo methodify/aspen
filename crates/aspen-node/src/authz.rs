@@ -574,7 +574,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
-        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" => PR,
+        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" => PR,
         // A project's home (Proposal J §4.6): on the project, then the
         // handler's own check (whose agent, whose transcript).
         "project_replica_offsets"
@@ -677,7 +677,7 @@ pub fn tool_need(tool: &str) -> Option<Need> {
         | "source_repos" | "source_search" | "source_read" | "source_log" => PR,
         "project_write" | "project_pin" | "project_unpin" | "project_delete" => FW,
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
-        | "work_decline" | "standards_review" => WW,
+        | "work_decline" | "standards_review" | "goal_met" | "goal_decide" => WW,
         "project_remember" | "project_forget" => MW,
         // Each checks the library itself, which publishers write in.
         "library_guide" | "library_list" | "library_open" | "library_copy" => PR,
@@ -2495,6 +2495,8 @@ mod tests {
             "project_delete",
             "standards_list",
             "standards_get",
+            "goal_met",
+            "goal_decide",
             "standards_review",
             "source_repos",
             "source_search",

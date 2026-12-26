@@ -416,6 +416,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_pull"
         | "desk_pull"
         | "project_activity"
+        | "project_goal"
         | "project_answers"
         | "project_ask"
         | "memory_files"
@@ -3914,6 +3915,7 @@ fn exposure_precheck(
             | "project_blob"
             | "project_activity"
             | "project_answers"
+            | "project_goal"
             | "project_ask"
             | "project_links"
             | "project_link_add"
@@ -4256,6 +4258,12 @@ async fn serve_api_req(
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
         "project_ask" => crate::asking::serve(&node.inner, &body).await,
+        "project_goal" => {
+            let b = crate::boards::find(&node.inner, body["project"].as_str().unwrap_or(""));
+            Ok(b.map_or(serde_json::Value::Null, |b| {
+                crate::project_goal::view(&node.inner, &b)
+            }))
+        }
         "project_answers" => {
             crate::asking::status(&node.inner, body["project"].as_str().unwrap_or(""))
         }

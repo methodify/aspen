@@ -240,17 +240,17 @@ How often does Aspen give an idle agent its next work item? `heading` means one 
 
 ### `work.stopped`
 
-How often does an agent stop with an item in progress, and does asking it to go on help? `operator_told` means that it stopped again after it was asked.
+How often does an agent stop with an item in progress, and does asking it to go on help? The other two mean that it stopped again after it was asked: `lead_told` when the project's goal has a lead.
 
 - **Keeps:** how many times.
-- **By** `then`: `asked`, `operator_told`.
+- **By** `then`: `asked`, `operator_told`, `lead_told`.
 
 ### `goal.state`
 
 Where does the time go while a project has a goal? Adds one a minute for each, on the machine of its lead. `waiting_for_you` uses no turns.
 
 - **Keeps:** how many times.
-- **By** `state`: `under_way`, `needs_lead`, `waiting_for_you`, `waiting`, `paused`.
+- **By** `state`: `under_way`, `needs_lead`, `waiting_for_you`, `waiting`, `stage_end`, `said_met`, `paused`.
 
 ### `goal.ended`
 
@@ -265,6 +265,61 @@ How long did a goal run, from when it was set?
 
 - **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
 - **By** `how`: `met`, `stopped`.
+
+### `goal.wake`
+
+What wakes the lead of a goal, and how often? One wake can have several reasons. `low` means that a member was about to run out of work.
+
+- **Keeps:** how many times.
+- **By** `reason`: `low`, `stage`, `stuck`, `nothing_left`, `answered`.
+
+### `goal.wake_result`
+
+Is waking the lead worth its cost? What had changed on the project when the lead's turn ended: an item finished, added, or changed, a decision, or nothing. Other members can have done it.
+
+- **Keeps:** how many times.
+- **By** `result`: `finished`, `added`, `decided`, `changed`, `nothing`.
+
+### `goal.wake_tokens`
+
+What does steering cost? What the lead's turns read after each wake, over all their requests.
+
+- **Keeps:** how many, the total in tokens, and how many were in each range: up to 10 thousand, 50 thousand, 100 thousand, 300 thousand, 1 million, 3 million, 10 million, and above.
+- **By** `kind`: `new`, `cached`.
+
+### `goal.held`
+
+What keeps Aspen from waking a lead who is needed? `limit` is the project's limit for a day.
+
+- **Keeps:** how many times.
+- **By** `by`: `busy`, `too_soon`, `limit`, `no_progress`, `lead_off`.
+
+### `goal.ready_ahead`
+
+How many items can a member go on with, without help? Read every 10 minutes for each member who takes work on a project with a goal. A lot of 0 means that the lead plans too late.
+
+- **Keeps:** how many, the total in items, and how many were in each range: up to 0, 1, 2, 5, 10, 20, 50, and above.
+
+### `goal.choice`
+
+How often does a team decide something without its operator, and how hard is it to undo?
+
+- **Keeps:** how many times.
+- **By** `undo`: `easy`, `some_work`, `hard`.
+
+### `goal.decided`
+
+Do agents decide well? What the operator said when they looked at a choice, and how long it had been there.
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+- **By** `answer`: `kept`, `changed`.
+
+### `goal.waited_for_you`
+
+How long does an item wait for something only the operator can do, and did other items wait on it?
+
+- **Keeps:** how many, the total in seconds, and how many were in each range: up to 1 s, 5 s, 30 s, 1 min, 5 min, 15 min, 1 h, 6 h, 24 h, and above.
+- **By** `held_up`: `nothing`, `work`.
 
 ### `page.open`
 

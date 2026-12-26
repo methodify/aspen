@@ -149,6 +149,7 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
     let boards: Vec<Board> = crate::projects::of_agent(inner, name)
         .into_iter()
         .filter(|b| crate::projects::status(b) == "active" && on_for(b, name))
+        .filter(|b| !crate::project_goal::waits_at_stage(inner, b))
         .collect();
     if boards.is_empty() {
         return Ok(false);

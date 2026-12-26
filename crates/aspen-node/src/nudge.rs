@@ -34,7 +34,7 @@ pub fn on_for(b: &Board) -> bool {
             .unwrap_or(false)
 }
 
-fn after_secs(b: &Board) -> f64 {
+pub(crate) fn after_secs(b: &Board) -> f64 {
     let min = b
         .settings
         .as_ref()
@@ -236,9 +236,13 @@ async fn look(
             );
         }
         Next::Tell => {
-            inner
-                .measure
-                .count(&crate::measure::WORK_STOPPED, &["operator_told"]);
+            // A goal's lead hears of it on their own node (steer.rs).
+            let led = crate::boards::find(inner, &first.project)
+                .is_some_and(|b| crate::project_goal::led_by_another(&b, name));
+            inner.measure.count(
+                &crate::measure::WORK_STOPPED,
+                &[if led { "lead_told" } else { "operator_told" }],
+            );
             let b = before.unwrap_or_default();
             keep(
                 inner,
@@ -249,6 +253,9 @@ async fn look(
                     ..b
                 },
             )?;
+            if led {
+                return Ok(());
+            }
             crate::notify::raise(
                 inner,
                 name,

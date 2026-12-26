@@ -243,6 +243,16 @@
 .goal-state.live b { color: var(--live-text); }
 .goal-state.you { background: var(--sig-normal-dim); }
 .goal-state.lead { background: var(--sig-notice-dim); }
+.goal-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.goal-shows { margin: 6px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
+.goal-missing { margin-top: 8px; }
+.goal-missing textarea { width: 100%; }
+.goal-lines .goal-wakes { list-style: none; padding: 0; max-height: 260px; overflow-y: auto; }
+.goal-wakes li { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.goal-part { margin-top: 16px; }
+.goal-part h4 { margin: 0 0 4px; font-size: 14px; }
+.goal-row { display: grid; gap: 2px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--text-mid); overflow-wrap: anywhere; }
+.goal-row b { color: var(--text-hi); font-weight: 600; }
 .goal-over { margin: 0; color: var(--text-mid); font-size: 14px; }
 .goal-lines { margin-top: 12px; font-size: 14px; color: var(--text-mid); }
 .goal-lines ul { margin: 6px 0 0; padding-left: 20px; }

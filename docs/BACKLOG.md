@@ -48,7 +48,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   leads, and how the team decides without you. The Brief shows whose move it is, worked out from the
   work items and the team without asking a model. Pausing the goal stops members from taking new work.
 - Two settings for each project: who may close the goal, and how often a day its lead is woken.
-- Three measurements: `goal.state`, `goal.ended`, and `goal.ran`.
+- **The goal's lead is woken when the project needs them** (w-d641): a member about to run out of work,
+  a stage to check, something stuck, nothing left to take, or your answer. Nobody is woken while
+  everything waits for you. The card shows each wake and what came of it.
+- **Decided for you, and needs you** (w-42a6): members record a choice made without you, and you keep
+  or change it. The card lists what only you can do, by how much it holds up.
+- The lead can say that the goal is met, with what shows it.
+- Eleven measurements that start with `goal.`.
 
 ## Shipped — 2026-12-26: headings wait for their parts, and outlines (v0.86.2)
 

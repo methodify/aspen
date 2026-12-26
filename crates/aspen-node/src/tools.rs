@@ -118,6 +118,12 @@ made apart are both kept: the later one keeps the name, the other becomes `name 
 const PROJECT_DELETE_DESC: &str = "Delete a project's shared file (its history is kept for the \
 operator to restore).";
 
+const GOAL_DECIDE_DESC: &str = "Decide something without waiting for the operator, on a project \
+whose goal allows it. The choice holds for the whole team from now on, and the operator looks at it \
+later and keeps it or changes it. Not for what the goal says to always ask about.";
+const GOAL_MET_DESC: &str = "Say that the project's goal is met. Only for the goal's lead, once \
+each of its lines can be shown and no work item is open. The operator is asked to close the goal, \
+or it closes at once if the project lets its lead do that.";
 const WORK_LIST_DESC: &str = "The project's work ledger: the items the team works from, shared \
 on every node. `which` is 'ready' (open, nothing blocking, not deferred, no part of it left to do, not an outline, unassigned or \
 yours; the default), 'mine' (assigned to you, any status but done), or 'all' (everything not done; add \
@@ -524,6 +530,35 @@ impl aspen_core::ToolProvider for BusTools {
                 }),
             },
             aspen_core::ToolDef {
+                name: "goal_decide",
+                description: GOAL_DECIDE_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "question": { "type": "string", "description": "What had to be decided." },
+                        "choice": { "type": "string", "description": "What you chose, in a sentence that stands on its own." },
+                        "instead_of": { "type": "array", "items": { "type": "string" }, "description": "What else was possible." },
+                        "why": { "type": "string" },
+                        "undo": { "type": "string", "enum": crate::project_goal::UNDO, "description": "How hard it is to undo later." },
+                        "items": { "type": "array", "items": { "type": "string" }, "description": "Ids of the work items that rely on it." }
+                    },
+                    "required": ["choice", "why", "undo"]
+                }),
+            },
+            aspen_core::ToolDef {
+                name: "goal_met",
+                description: GOAL_MET_DESC.into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": project_arg(),
+                        "evidence": { "type": "array", "items": { "type": "string" }, "description": "For each line of the goal, in order: what shows it, such as a test that passed and where to see it." }
+                    },
+                    "required": ["evidence"]
+                }),
+            },
+            aspen_core::ToolDef {
                 name: "source_repos",
                 description: SOURCE_REPOS_DESC.into(),
                 input_schema: json!({
@@ -840,6 +875,24 @@ impl BusTools {
             | "work_decline" => {
                 let b = pick(&self.inner, &self.me, &args)?;
                 work_tool(&self.inner, &self.me, &b, name, &args)
+            }
+            "goal_decide" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                let choice = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+                let text = str_arg(&args, "choice")?;
+                crate::project_goal::choose(&self.inner, &b, &self.me, text, choice)
+                    .map_err(|e| format!("{e:#}"))
+            }
+            "goal_met" => {
+                let b = pick(&self.inner, &self.me, &args)?;
+                let evidence = args["evidence"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                crate::project_goal::met(&self.inner, &b, &self.me, evidence)
+                    .map_err(|e| format!("{e:#}"))
             }
             "standards_list" | "standards_get" | "standards_review" => {
                 let b = pick(&self.inner, &self.me, &args)?;

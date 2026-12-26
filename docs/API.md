@@ -343,9 +343,9 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   message}]}`, oldest first: the project's events on this node (`project_joined`, `project_left`,
   `project_charter`, `project_goal`, `project_status`, `project_renamed`, `project_deleted`) and its team's messages
   (threads `project:<id>`, `board:<id>`, `pair:<id>:…`; ambient notices left out).
-- `GET /api/boards/{id}/goal` — `{goal, move, stages, work, wakes_a_day, lead_may_close}` (GOALS.md);
+- `GET /api/boards/{id}/goal` — `{goal, move, stages, work, wakes_a_day, lead_may_close, needs_you, wakes}` (GOALS.md);
   `{goal: null}` without one. `move` is `{state, why?, items?}` with `state` one of `under_way`,
-  `needs_lead`, `waiting_for_you`, `waiting`, or null when the goal is paused, over, or can't run. A
+  `needs_lead`, `waiting_for_you`, `waiting`, `stage_end`, `said_met`, or null when the goal is paused, over, or can't run. A
   stage is `{id, title, done, total, closed}`. To set the goal, patch the record's `goal`.
 - `GET /api/projects/removed` — `{projects: [{id, name, mesh, at, mode, record?, work?, files?}]}`, the
   projects this node was taken off (Proposal 2026-12-J §4.5), newest first. `mode` is `hide` (the copy is
@@ -380,7 +380,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   - `POST /api/boards/{id}/post {body, kind?: "message"|"decision", urgency?}` — the operator posts
     on the team thread (`kind: "decision"` also pins it). `{ok, notes}`.
   - `POST /api/boards/{id}/decisions {text}` — pin a decision; `POST /api/boards/{id}/decisions/{did}
-    {pinned}` — pin or unpin one. Boards carry `decisions: [{id, at, by, text, pinned, edited?}]`,
+    {pinned}` — pin or unpin one. With `{keep: true}` or `{instead}`, it answers a choice the team made
+    without you (`for_now`, GOALS.md). Boards carry `decisions: [{id, at, by, text, pinned, edited?}]`,
     merged as a set by id.
   - `GET /api/boards/{id}/files` — `{files: [entry + here], total, limit, folder}`; an entry is
     `{project, path, rev, sha, size, by, node, at, ancestors, history: [{sha, size, by, at}],

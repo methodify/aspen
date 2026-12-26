@@ -447,7 +447,7 @@ fn look_projects(inner: &Arc<NodeInner>, t: f64) {
         pw.local_ran = false;
         pw.quiet_since = None;
         let ran = since - pw.run_since.take().unwrap_or(since);
-        if !quiet_worth_telling(team.len(), ran) {
+        if !quiet_worth_telling(team.len(), ran) || crate::steer::watched(inner, &b) {
             continue;
         }
         let lines: Vec<String> = team

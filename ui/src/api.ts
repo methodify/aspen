@@ -1303,6 +1303,10 @@ export interface ProjectDecision {
   text: string;
   pinned?: boolean;
   edited?: number;
+  /** The team chose it without the operator, who hasn't looked at it yet. */
+  for_now?: { question?: string; instead_of?: string[]; why?: string; undo?: "easy" | "some_work" | "hard"; items?: string[] };
+  /** What the operator wanted instead. */
+  instead?: string;
 }
 /** One path in a project's files (§5). */
 export interface ProjectFile {
@@ -1396,16 +1400,28 @@ export interface ProjectGoal {
   always_ask?: string;
   /** At the end of a stage, wait for the operator. */
   stage_waits?: boolean;
+  /** The operator said to go on after the stages that had ended then. */
+  stage_ok_at?: number;
   life: "active" | "paused" | "met" | "stopped";
   set_at?: number;
   ended_at?: number;
+  /** The lead says that it's met: what shows each line. */
+  claim?: { at: number; evidence?: string[]; refused?: string };
 }
 
 /** Whose move it is, from the work items and the team. */
 export type GoalMove =
   | { state: "under_way" }
   | { state: "needs_lead"; why: "nothing_left" | "outlines" | "stuck"; items?: string[] }
-  | { state: "waiting_for_you" | "waiting"; items?: string[] };
+  | { state: "waiting_for_you" | "waiting" | "stage_end"; items?: string[] }
+  | { state: "said_met" };
+
+export interface GoalWakes {
+  /** The newest first. `reasons` holds each kind and what it said. */
+  log: { at: number; reasons: [string, string][]; result?: string }[];
+  today: number;
+  held?: "limit" | "no_progress" | "lead_off" | null;
+}
 
 export interface GoalView {
   goal: ProjectGoal | null;
@@ -1414,6 +1430,10 @@ export interface GoalView {
   work: boolean;
   wakes_a_day: number;
   lead_may_close: boolean;
+  /** From the lead's node; absent when it can't be reached. */
+  wakes?: GoalWakes | null;
+  /** Items that only a person can move; what holds up the most is first. */
+  needs_you?: { id: string; title: string; frees: number; note: { by: string; text: string } | null }[];
 }
 
 export interface ProjectSettings {
@@ -3243,6 +3263,9 @@ export const api = {
   projectDecision: (id: string, text: string) => post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions`, { text }),
   projectDecisionPin: (id: string, did: string, pinned: boolean) =>
     post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, { pinned }),
+  /** Answer a choice the team made for now: keep it, or say what instead. */
+  projectDecisionAnswer: (id: string, did: string, answer: { keep: true } | { instead: string }) =>
+    post<{ ok: boolean }>(`/api/boards/${enc(id)}/decisions/${enc(did)}`, answer),
   projectFiles: (id: string) => request<ProjectFiles>(`/api/boards/${enc(id)}/files`),
   projectWork: (id: string) => request<{ items: WorkItem[] }>(`/api/boards/${enc(id)}/work`),
   workOpen: () => request<{ now: number; projects: WorkShape[]; items: OpenWork[] }>("/api/work"),

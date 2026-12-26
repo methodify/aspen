@@ -5583,6 +5583,7 @@ async fn pump(
                                 let n = |k: &str| u.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
                                 n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens")
                             }),
+                            "cached": raw.pointer("/usage/cache_read_input_tokens").and_then(|v| v.as_u64()),
                         }),
                     );
                     let mut s = sess.summary.lock().unwrap();

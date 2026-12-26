@@ -21,7 +21,7 @@ const DAY: f64 = 86_400.0;
 /// How many days of finished work the shape of a project covers.
 pub const DAYS: usize = 28;
 /// An agent that has been idle this long isn't between two turns.
-const IDLE: f64 = 300.0;
+pub(crate) const IDLE: f64 = 300.0;
 
 /// Who has to act next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -196,7 +196,7 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 /// When a finished item was closed: a later note or label changes `edited`.
-fn closed_at(w: &WorkItem) -> f64 {
+pub(crate) fn closed_at(w: &WorkItem) -> f64 {
     w.stamps.get("status").copied().unwrap_or(w.edited)
 }
 
@@ -354,47 +354,176 @@ fn turns<'a>(
         .collect()
 }
 
-/// Whose move a project's goal waits for (project_goal.rs), the same for
-/// whoever asks: `You` is any person who may answer for the project.
-pub(crate) fn whose_move(inner: &Arc<NodeInner>, b: &Board) -> crate::project_goal::Move {
-    use crate::project_goal::Left;
+/// One look at a project's work and its team, the same for whoever asks:
+/// what waits for a person is `Turn::You`, whoever may answer.
+pub(crate) struct Look {
+    pub left: Vec<crate::project_goal::Left>,
+    /// A member is in a turn, or something of theirs runs.
+    pub works: bool,
+    /// For each member who takes work and has had some here: how many open
+    /// items they reach without anyone's help.
+    pub reach: Vec<(String, usize)>,
+    pub items: Vec<WorkItem>,
+    states: HashMap<String, Doing>,
+}
+
+impl Look {
+    pub fn lead(&self, lead: &str) -> Doing {
+        self.states
+            .get(key(lead))
+            .copied()
+            .unwrap_or(Doing::Unknown)
+    }
+}
+
+pub(crate) fn look(inner: &Arc<NodeInner>, b: &Board) -> Look {
     let every = inner.store.work_items(None).unwrap_or_default();
+    look_at(
+        b,
+        &crate::topology::board_panes(inner, b),
+        &every,
+        doing(inner),
+        crate::store::now_epoch(),
+    )
+}
+
+/// The project's items that wait for something only a person can do, with
+/// the last note on each. What holds up the most comes first.
+pub(crate) fn needs_a_person(inner: &Arc<NodeInner>, b: &Board) -> Vec<Value> {
+    if !crate::projects::work_on(b) {
+        return vec![];
+    }
+    let l = look(inner, b);
+    let mut out: Vec<_> = l.left.iter().filter(|x| x.for_a_person()).collect();
+    out.sort_by(|a, b| b.frees.cmp(&a.frees).then(a.id.cmp(&b.id)));
+    out.into_iter()
+        .map(|x| {
+            let body = l
+                .items
+                .iter()
+                .find(|w| w.id == x.id)
+                .map(|w| w.body.as_str());
+            let note = last_note(body.unwrap_or("")).map(|(by, t)| json!({ "by": by, "text": t }));
+            json!({ "id": x.id, "title": x.title, "frees": x.frees, "note": note })
+        })
+        .collect()
+}
+
+/// [`look`], from the items of every project and what each agent does.
+pub(crate) fn look_at(
+    b: &Board,
+    team: &[String],
+    every: &[WorkItem],
+    states: HashMap<String, Doing>,
+    now: f64,
+) -> Look {
     let all: HashMap<&str, &WorkItem> = every
         .iter()
         .filter(|w| !w.deleted)
         .map(|w| (w.id.as_str(), w))
         .collect();
-    let mine: Vec<WorkItem> = all
+    let mut items: Vec<WorkItem> = all
         .values()
         .filter(|w| w.project == b.id)
         .map(|w| (*w).clone())
         .collect();
-    let states = doing(inner);
+    items.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.id.cmp(&b.id)));
     let state = |a: &str| states.get(key(a)).copied().unwrap_or(Doing::Unknown);
-    let team = crate::topology::board_panes(inner, b);
     let frees = frees(&all);
-    let left: Vec<Left> = turns(
-        b,
-        &team,
-        &mine,
-        &all,
-        &state,
-        &["operator".to_owned()],
-        true,
-        crate::store::now_epoch(),
-    )
-    .into_iter()
-    .map(|(w, turn, why)| Left {
-        id: w.id.clone(),
-        turn,
-        why,
-        asks: last_note(&w.body).is_some_and(|(_, t)| names_operator(&t)),
-        waits_itself: !waits(w, &all).is_empty(),
-        frees: frees.get(&w.id).copied().unwrap_or(0),
-    })
-    .collect();
+    let you = ["operator".to_owned()];
+    let turned = turns(b, team, &items, &all, &state, &you, true, now);
+    let reach = reach(b, team, &items, &turned, &all, &state);
+    let left = turned
+        .into_iter()
+        .map(|(w, turn, why)| crate::project_goal::Left {
+            id: w.id.clone(),
+            title: w.title.clone(),
+            by: w.by.clone(),
+            assignee: w.assignee.clone(),
+            parts: w.parts(&items),
+            turn,
+            why,
+            asks: last_note(&w.body).is_some_and(|(_, t)| names_operator(&t)),
+            waits_itself: !waits(w, &all).is_empty(),
+            frees: frees.get(&w.id).copied().unwrap_or(0),
+        })
+        .collect();
     let works = team.iter().any(|m| state(m) == Doing::Works);
-    crate::project_goal::whose_move(left, works)
+    Look {
+        left,
+        works,
+        reach,
+        items,
+        states,
+    }
+}
+
+/// How far each member gets without help. An item is in reach when a
+/// member takes it by themselves, and what it waits for is done, being
+/// done, or in reach too.
+fn reach(
+    b: &Board,
+    team: &[String],
+    items: &[WorkItem],
+    turned: &[(&WorkItem, Turn, &'static str)],
+    all: &HashMap<&str, &WorkItem>,
+    state: &dyn Fn(&str) -> Doing,
+) -> Vec<(String, usize)> {
+    let taking: Vec<&String> = team
+        .iter()
+        .filter(|m| crate::take::on_for(b, m) && matches!(state(m), Doing::Works | Doing::Idle(_)))
+        .collect();
+    let own = |w: &WorkItem, m: &str| w.assignee.as_deref().is_some_and(|a| key(a) == key(m));
+    let anyones = |w: &WorkItem| w.assignee.is_none() && !crate::take::assigned_only(b);
+    let takeable = |w: &WorkItem| {
+        w.status == "open"
+            && w.kind != REQUEST
+            && w.defer_until.is_none()
+            && !w.is_outline(items)
+            && (anyones(w) && !taking.is_empty() || taking.iter().any(|m| own(w, m)))
+    };
+    let going: Vec<&str> = turned
+        .iter()
+        .filter(|(_, t, _)| *t == Turn::Going)
+        .map(|(w, _, _)| w.id.as_str())
+        .collect();
+    let mut got: Vec<&str> = going.clone();
+    loop {
+        let more: Vec<&str> = items
+            .iter()
+            .filter(|w| !got.contains(&w.id.as_str()) && takeable(w))
+            .filter(|w| waits(w, all).iter().all(|x| got.contains(&x.as_str())))
+            .filter(|w| {
+                items
+                    .iter()
+                    .filter(|c| c.parent.as_deref() == Some(&w.id) && c.status != "done")
+                    .all(|c| got.contains(&c.id.as_str()))
+            })
+            .map(|w| w.id.as_str())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        got.extend(more);
+    }
+    taking
+        .into_iter()
+        // Someone who never had an item here isn't running out of them.
+        .filter(|m| {
+            items
+                .iter()
+                .any(|w| own(w, m) && matches!(w.status.as_str(), "done" | "in_progress"))
+        })
+        .map(|m| {
+            let n = items
+                .iter()
+                .filter(|w| got.contains(&w.id.as_str()) && !going.contains(&w.id.as_str()))
+                // The check of a heading isn't work to go on with.
+                .filter(|w| w.parts(items) == 0 && (own(w, m) || anyones(w)))
+                .count();
+            (m.clone(), n)
+        })
+        .collect()
 }
 
 /// GET /api/work: the open items with whose turn each is, and the shape of

@@ -2,16 +2,16 @@
 // when the work is done, whose move it is, and how far each stage is.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, type Board, type GoalMove, type GoalView, type ProjectGoal } from "../api";
+import { api, type Board, type GoalMove, type GoalView, type ProjectDecision, type ProjectGoal } from "../api";
 import { Modal } from "../channels";
 import { errText } from "../libraryDialogs";
-import { goalSays, newGoal, type SavedGoal } from "../goalWords";
+import { goalSays, heldSays, newGoal, wakeResult, type SavedGoal } from "../goalWords";
 import type { TeamMember } from "./projectViews";
 import { bare } from "./projectWork";
 
 type Save = (goal: ProjectGoal) => Promise<unknown>;
 
-export function GoalCard({ board, members, readOnly, reloadKey, onSave }: { board: Board; members: TeamMember[]; readOnly: boolean; reloadKey: number; onSave: Save }) {
+export function GoalCard({ board, members, readOnly, reloadKey, onSave, onChanged }: { board: Board; members: TeamMember[]; readOnly: boolean; reloadKey: number; onSave: Save; onChanged: () => void }) {
   const [data, setData] = useState<GoalView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -30,6 +30,7 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave }: { boar
   }, [load, reloadKey, board.updated_at]);
   if (!data) return null;
   const g = data.goal;
+  const choices = (board.decisions ?? []).filter((d) => d.for_now);
   const going = !!g && (g.life === "active" || g.life === "paused");
   const save = (next: ProjectGoal) => {
     setErr(null);
@@ -70,7 +71,7 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave }: { boar
         ) : (
           <>
             <p className="goal-text">{g.text}</p>
-            {going ? <State data={data} goal={g} /> : <p className="goal-over">{g.life === "met" ? "Met" : "Ended without being met"}{g.ended_at ? `, ${new Date(g.ended_at * 1000).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" })}` : ""}.</p>}
+            {going ? <State data={data} goal={g} actions={readOnly ? undefined : { met: () => set("met"), save }} /> : <p className="goal-over">{g.life === "met" ? "Met" : "Ended without being met"}{g.ended_at ? `, ${new Date(g.ended_at * 1000).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" })}` : ""}.</p>}
             {(g.lines ?? []).length > 0 && (
               <details className="goal-lines">
                 <summary>How we'll know: {g.lines!.length}</summary>
@@ -88,7 +89,26 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave }: { boar
                 ))}
               </ol>
             )}
+            {going && (data.needs_you ?? []).length > 0 && (
+              <div className="goal-part">
+                <h4>Needs you</h4>
+                {data.needs_you!.map((n) => (
+                  <div key={n.id} className="goal-row">
+                    <Link to={`?view=work&item=${n.id}`}>{n.title}</Link>
+                    {n.note && <span>{n.note.text}</span>}
+                    <span className="mono-meta">{n.id}{n.frees > 0 ? ` · holds up ${n.frees} ${n.frees === 1 ? "item" : "items"}` : ""}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {going && data.wakes && data.wakes.log.length > 0 && <Wakes data={data} />}
           </>
+        )}
+        {choices.length > 0 && (
+          <div className="goal-part">
+            <h4>Decided for you: {choices.length}</h4>
+            {choices.map((d) => <Choice key={d.id} project={board.id} d={d} readOnly={readOnly} onDone={onChanged} />)}
+          </div>
         )}
       </div>
       {editing && <GoalDialog board={board} members={members} goal={going ? g : null} onSave={save} onClose={() => setEditing(false)} />}
@@ -107,9 +127,58 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave }: { boar
   );
 }
 
-const TONE: Record<GoalMove["state"], string> = { under_way: "live", needs_lead: "lead", waiting_for_you: "you", waiting: "" };
+const UNDO = { easy: "easy to undo", some_work: "some work to undo", hard: "hard to undo" };
 
-function State({ data, goal }: { data: GoalView; goal: SavedGoal }) {
+/** A choice the team made without you: keep it, or say what instead. */
+function Choice({ project, d, readOnly, onDone }: { project: string; d: ProjectDecision; readOnly: boolean; onDone: () => void }) {
+  const [instead, setInstead] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const c = d.for_now!;
+  const answer = (a: { keep: true } | { instead: string }) => {
+    setBusy(true);
+    setErr(null);
+    api
+      .projectDecisionAnswer(project, d.id, a)
+      .then(onDone)
+      .catch((e) => setErr(errText(e)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="goal-row">
+      {c.question && <span>{c.question}</span>}
+      <b>{d.text}</b>
+      {c.why && <span>{c.why}</span>}
+      {(c.instead_of ?? []).length > 0 && <span>Instead of: {c.instead_of!.join("; ")}</span>}
+      <span className="mono-meta">
+        {[bare(d.by), c.undo && UNDO[c.undo], (c.items ?? []).length > 0 && `relied on by ${c.items!.join(", ")}`].filter(Boolean).join(" · ")}
+      </span>
+      {err && <div className="error-bar">{err}</div>}
+      {!readOnly && instead === null && (
+        <div className="goal-acts">
+          <button type="button" className="btn sm" disabled={busy} onClick={() => answer({ keep: true })}>keep</button>
+          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setInstead("")}>change</button>
+        </div>
+      )}
+      {!readOnly && instead !== null && (
+        <div className="goal-missing">
+          <textarea rows={2} value={instead} onChange={(e) => setInstead(e.target.value)} placeholder="What do you want instead?" aria-label="What do you want instead?" autoFocus />
+          <div className="goal-acts">
+            <button type="button" className="btn primary sm" disabled={busy || !instead.trim()} onClick={() => answer({ instead: instead.trim() })}>change it</button>
+            <button type="button" className="btn ghost sm" onClick={() => setInstead(null)}>cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TONE: Record<GoalMove["state"], string> = { under_way: "live", needs_lead: "lead", waiting_for_you: "you", stage_end: "you", said_met: "you", waiting: "" };
+
+function State({ data, goal, actions }: { data: GoalView; goal: SavedGoal; actions?: { met: () => void; save: Save } }) {
+  const [missing, setMissing] = useState<string | null>(null);
+  const held = data.wakes && data.move?.state !== "under_way" ? heldSays(data.wakes, data.wakes_a_day, goal) : null;
+  const move = goal.life === "active" ? data.move?.state : undefined;
   const says = goalSays(data, goal);
   const items = data.move && "items" in data.move ? (data.move.items ?? []) : [];
   return (
@@ -122,7 +191,58 @@ function State({ data, goal }: { data: GoalView; goal: SavedGoal }) {
           {items.length > 6 ? `, and ${items.length - 6} more` : ""}
         </Link>
       )}
+      {held && <span>{held}</span>}
+      {move === "said_met" && goal.claim && (
+        <ul className="goal-shows">
+          {(goal.claim.evidence ?? []).map((e, i) => (
+            <li key={i}>
+              {goal.lines?.[i] && <b>{goal.lines[i]}</b>} {e}
+            </li>
+          ))}
+        </ul>
+      )}
+      {actions && move === "stage_end" && (
+        <div className="goal-acts">
+          <button type="button" className="btn primary sm" onClick={() => void actions.save({ ...goal, stage_ok_at: Date.now() / 1000 }).catch(() => {})}>go on</button>
+        </div>
+      )}
+      {actions && move === "said_met" && missing === null && (
+        <div className="goal-acts">
+          <button type="button" className="btn primary sm" onClick={actions.met}>close the goal</button>
+          <button type="button" className="btn ghost sm" onClick={() => setMissing("")}>not yet</button>
+        </div>
+      )}
+      {actions && move === "said_met" && missing !== null && goal.claim && (
+        <div className="goal-missing">
+          <textarea id="goal-missing" rows={2} value={missing} onChange={(e) => setMissing(e.target.value)} placeholder="What's missing?" aria-label="What's missing?" autoFocus />
+          <div className="goal-acts">
+            <button type="button" className="btn primary sm" disabled={!missing.trim()} onClick={() => void actions.save({ ...goal, claim: { ...goal.claim!, refused: missing.trim() } }).then(() => setMissing(null)).catch(() => {})}>tell the lead</button>
+            <button type="button" className="btn ghost sm" onClick={() => setMissing(null)}>cancel</button>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Each time Aspen woke the lead: why, and what came of it. */
+function Wakes({ data }: { data: GoalView }) {
+  const w = data.wakes!;
+  return (
+    <details className="goal-lines">
+      <summary>
+        Aspen woke the lead {w.today} {w.today === 1 ? "time" : "times"} in 24 hours, of {data.wakes_a_day} at most
+      </summary>
+      <ul className="goal-wakes">
+        {w.log.map((x) => (
+          <li key={x.at}>
+            <span className="mono-meta">{new Date(x.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+            {x.reasons.map(([k, t], i) => <span key={k + i}>{t}</span>)}
+            <span className="mono-meta">{wakeResult(x.result)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

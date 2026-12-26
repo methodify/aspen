@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 
 use crate::node::NodeInner;
 use crate::store::{now_epoch, Board};
-use crate::work_overview::Turn;
+use crate::work::WorkItem;
+use crate::work_overview::{Look, Turn};
 
 /// Wakes a day, unless the project's settings say otherwise.
 pub const WAKES: u64 = 24;
@@ -64,12 +65,79 @@ pub struct Goal {
     /// At the end of a stage, wait for the operator.
     #[serde(default)]
     pub stage_waits: bool,
+    /// The operator said to go on after the stages that had ended then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_ok_at: Option<f64>,
     #[serde(default)]
     pub life: Life,
+    /// The lead says that it's met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<Claim>,
     #[serde(default)]
     pub set_at: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<f64>,
+}
+
+/// What the lead said when they called the goal met.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Claim {
+    pub at: f64,
+    /// What shows it: one for each of the goal's lines, or one in all.
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    /// The operator says it isn't met yet, and what is missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+impl Goal {
+    fn said_met(&self) -> bool {
+        self.claim.as_ref().is_some_and(|c| c.refused.is_none())
+    }
+
+    /// When the lead's word was refused, and what is missing.
+    pub fn not_met(&self) -> Option<(f64, &str)> {
+        let c = self.claim.as_ref()?;
+        Some((c.at, c.refused.as_deref()?.trim()))
+    }
+}
+
+/// The stages that ended since the goal was set, or since the operator
+/// last said to go on.
+pub fn stages_ended<'a>(g: &Goal, items: &'a [WorkItem]) -> Vec<&'a WorkItem> {
+    let from = g.stage_ok_at.unwrap_or(0.0).max(g.set_at);
+    items
+        .iter()
+        .filter(|w| w.parent.is_none() && w.status == "done" && w.parts(items) > 0)
+        .filter(|w| crate::work_overview::closed_at(w) > from)
+        .collect()
+}
+
+/// Members take nothing new until the operator has looked at a stage.
+pub fn waits_at_stage(inner: &Arc<NodeInner>, b: &Board) -> bool {
+    of(b).is_some_and(|g| {
+        g.life == Life::Active
+            && g.stage_waits
+            && !stages_ended(&g, &crate::work::items(inner, &b.id)).is_empty()
+    })
+}
+
+/// Whose move it is for this goal.
+pub(crate) fn where_it_is(g: &Goal, l: &Look) -> Move {
+    if g.said_met() {
+        return Move::SaidMet;
+    }
+    if g.stage_waits && !l.works {
+        let ended: Vec<String> = stages_ended(g, &l.items)
+            .iter()
+            .map(|w| w.id.clone())
+            .collect();
+        if !ended.is_empty() {
+            return Move::StageEnd { items: ended };
+        }
+    }
+    whose_move(l.left.clone(), l.works)
 }
 
 /// The project's goal, whatever became of it.
@@ -90,6 +158,14 @@ fn setting<'a>(b: &'a Board, key: &str) -> Option<&'a serde_json::Value> {
 /// The lead may close the goal too, and not only the operators.
 pub fn lead_may_close(b: &Board) -> bool {
     setting(b, "goal_close").and_then(|v| v.as_str()) == Some("lead")
+}
+
+/// Someone else on the project leads its goal, and hears when `agent`
+/// stops.
+pub fn led_by_another(b: &Board, agent: &str) -> bool {
+    of(b).is_some_and(|g| {
+        g.life == Life::Active && g.lead.as_deref().is_some_and(|l| !same(l, agent))
+    })
 }
 
 /// How often a day the lead is woken at most.
@@ -113,6 +189,10 @@ pub enum Move {
     WaitingForYou { items: Vec<String> },
     /// Everything left waits for a date.
     Waiting { items: Vec<String> },
+    /// A stage ended, and the goal waits there for the operator.
+    StageEnd { items: Vec<String> },
+    /// The lead says that the goal is met.
+    SaidMet,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -127,8 +207,14 @@ pub enum Why {
 }
 
 /// An open item, as the Work page sees it.
+#[derive(Debug, Clone)]
 pub struct Left {
     pub id: String,
+    pub title: String,
+    pub by: String,
+    pub assignee: Option<String>,
+    /// How many parts it has, done or not.
+    pub parts: usize,
     pub turn: Turn,
     pub why: &'static str,
     /// Its last note names the operator.
@@ -137,6 +223,13 @@ pub struct Left {
     pub waits_itself: bool,
     /// How many open items wait on it.
     pub frees: usize,
+}
+
+impl Left {
+    /// It waits for something only a person can do.
+    pub fn for_a_person(&self) -> bool {
+        self.turn == Turn::You || self.why == "person" || (self.why == "said" && self.asks)
+    }
 }
 
 /// Whose move it is. `works`: a member is in a turn, or something of
@@ -156,7 +249,6 @@ pub fn whose_move(mut left: Vec<Left>, works: bool) -> Move {
     let pick = |f: &dyn Fn(&Left) -> bool| -> Vec<String> {
         left.iter().filter(|l| f(l)).map(|l| l.id.clone()).collect()
     };
-    let person = |l: &Left| l.turn == Turn::You || l.why == "person" || (l.why == "said" && l.asks);
     let stuck = pick(&|l| l.turn == Turn::Nobody || (l.why == "said" && !l.asks));
     if !stuck.is_empty() {
         return Move::NeedsLead {
@@ -171,7 +263,7 @@ pub fn whose_move(mut left: Vec<Left>, works: bool) -> Move {
             items: outlines,
         };
     }
-    let you = pick(&person);
+    let you = pick(&Left::for_a_person);
     if !you.is_empty() {
         return Move::WaitingForYou { items: you };
     }
@@ -204,8 +296,8 @@ pub fn instructions(b: &Board, agent: &str) -> Option<String> {
         }
     }
     match g.lead.as_deref() {
-        Some(l) if l == agent => out.push_str(
-            "\nYou lead: you plan the next work before the others run out, check each stage when its items are done, and help whoever is stuck. Keep all of it in the work items, so that someone else could take over.",
+        Some(l) if same(l, agent) => out.push_str(
+            "\nYou lead: you plan the next work before the others run out, check each stage when its items are done, and help whoever is stuck. Keep all of it in the work items, so that someone else could take over. Aspen writes to you when the project needs one of these: don't poll, and don't set a /goal or a loop to watch the others. When every line can be shown, call goal_met.",
         ),
         Some(l) => out.push_str(&format!(
             "\n@{l} leads: ask them, not the operator, about the design and what comes next."
@@ -215,8 +307,8 @@ pub fn instructions(b: &Board, agent: &str) -> Option<String> {
     out.push('\n');
     out.push_str(match g.decide {
         Decide::AskFirst => "When a question is the operator's to decide, ask, set the item to blocked with a note that says what you need from the operator, and go on with other work.",
-        Decide::Undoable => "When a question comes up, don't stop to wait for the operator. If the choice can be undone, make it, and record it on the project with project_post as a decision: what you chose, instead of what, and why. If it can't be undone, ask, and go on with other work.",
-        Decide::AllButList => "The operator is away. When a question comes up, make the choice, and record it on the project with project_post as a decision: what you chose, instead of what, and why.",
+        Decide::Undoable => "When a question comes up, don't stop to wait for the operator. If the choice can be undone, make it, record it with goal_decide, and go on: the operator looks at it later. If it can't be undone, ask, and go on with other work.",
+        Decide::AllButList => "The operator is away. When a question comes up, make the choice, record it with goal_decide, and go on: the operator looks at it later.",
     });
     if !g.always_ask.trim().is_empty() {
         out.push_str(&format!(
@@ -240,16 +332,20 @@ pub const STATES: &[&str] = &[
     "needs_lead",
     "waiting_for_you",
     "waiting",
+    "stage_end",
+    "said_met",
     "paused",
 ];
 
 impl Move {
-    fn word(&self) -> &'static str {
+    pub(crate) fn word(&self) -> &'static str {
         match self {
             Move::UnderWay => "under_way",
             Move::NeedsLead { .. } => "needs_lead",
             Move::WaitingForYou { .. } => "waiting_for_you",
             Move::Waiting { .. } => "waiting",
+            Move::StageEnd { .. } => "stage_end",
+            Move::SaidMet => "said_met",
         }
     }
 }
@@ -326,15 +422,105 @@ pub fn count_end(inner: &Arc<NodeInner>, old: Option<&Goal>, new: Option<&Goal>)
 
 /// Whether the lead lives on this node: one node watches a goal.
 fn leads_here(inner: &Arc<NodeInner>, g: &Goal) -> bool {
-    let Some(lead) = g.lead.as_deref() else {
-        return false;
+    lead_here(inner, g).is_some()
+}
+
+/// The lead's name on this node, if they live here.
+pub fn lead_here(inner: &Arc<NodeInner>, g: &Goal) -> Option<String> {
+    let lead = g.lead.as_deref()?;
+    let name = crate::addr::strip_node(lead, &inner.node_name()).to_owned();
+    let all = inner.store.agents().unwrap_or_default();
+    all.iter().any(|a| a.name == name).then_some(name)
+}
+
+/// Two addresses of one agent, with its node or without.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    use crate::addr::{home_node, strip_node};
+    match (home_node(a), home_node(b)) {
+        (Some(_), Some(_)) | (None, None) => a == b,
+        (Some(n), None) => strip_node(a, n) == b,
+        (None, Some(n)) => a == strip_node(b, n),
+    }
+}
+
+/// The lead says that the goal is met, with what shows it. Closes it if the
+/// project lets its lead do that; otherwise the operator is asked.
+pub fn met(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    me: &str,
+    evidence: Vec<String>,
+) -> anyhow::Result<String> {
+    let Some(mut g) = of(b).filter(|g| g.life == Life::Active) else {
+        anyhow::bail!("\u{201c}{}\u{201d} has no goal under way", b.name);
     };
-    inner
-        .store
-        .agents()
-        .unwrap_or_default()
+    if !g.lead.as_deref().is_some_and(|l| same(l, me)) {
+        anyhow::bail!(
+            "only the goal's lead can say that it's met{}",
+            g.lead.map(|l| format!(": ask @{l}")).unwrap_or_default()
+        );
+    }
+    let evidence: Vec<String> = evidence
+        .into_iter()
+        .map(|e| e.trim().to_owned())
+        .filter(|e| !e.is_empty())
+        .collect();
+    let need = g.lines.len().max(1);
+    if evidence.len() != need {
+        anyhow::bail!(
+            "say what shows it, once for each line of the goal, in their order: {need} needed, {} given",
+            evidence.len()
+        );
+    }
+    let open: Vec<String> = crate::work::items(inner, &b.id)
         .iter()
-        .any(|a| a.name == lead)
+        .filter(|w| !matches!(w.status.as_str(), "done" | "deferred"))
+        .map(|w| w.id.clone())
+        .collect();
+    if !open.is_empty() {
+        anyhow::bail!(
+            "these items are still open: {}. Finish them, or close or defer the ones that the goal doesn't need",
+            open.join(", ")
+        );
+    }
+    let at = now_epoch();
+    let closes = lead_may_close(b);
+    g.claim = Some(Claim {
+        at,
+        evidence: evidence.clone(),
+        refused: None,
+    });
+    if closes {
+        g.life = Life::Met;
+        g.ended_at = Some(at);
+    }
+    crate::boards::patch_and_notify(inner, &json!({ "id": b.id, "goal": g }))?;
+    crate::federation::broadcast_roster(inner);
+    let (title, tail) = if closes {
+        (format!("The goal of \u{201c}{}\u{201d} is met", b.name), "")
+    } else {
+        (
+            format!(
+                "@{} says that the goal of \u{201c}{}\u{201d} is met",
+                crate::addr::bare(me),
+                b.name
+            ),
+            "\nClose it, or say what's missing, on the project's Brief.",
+        )
+    };
+    crate::notify::raise(
+        inner,
+        me,
+        "project_quiet",
+        &title,
+        Some(&format!("{}{tail}", evidence.join("\n"))),
+        Some(&format!("/board/{}?view=brief", b.id)),
+    );
+    Ok(if closes {
+        "The goal is closed as met.".into()
+    } else {
+        "The operator is asked to close the goal. Nothing more is needed from you until they answer: Aspen writes to you if something is missing.".into()
+    })
 }
 
 /// A look at every goal whose lead is here, about once a minute.
@@ -356,13 +542,171 @@ pub fn sweep(inner: &Arc<NodeInner>, now: f64) {
             }
             at.insert(key, now);
         }
-        let state = if g.life == Life::Paused {
-            "paused"
-        } else {
-            crate::work_overview::whose_move(inner, &b).word()
-        };
-        inner.measure.count(&crate::measure::GOAL_STATE, &[state]);
+        if g.life == Life::Paused {
+            inner
+                .measure
+                .count(&crate::measure::GOAL_STATE, &["paused"]);
+            continue;
+        }
+        if !crate::projects::work_on(&b) {
+            continue;
+        }
+        let inner = inner.clone();
+        tokio::spawn(async move {
+            if let Err(e) = crate::steer::look(&inner, &b, &g, now).await {
+                tracing::warn!(project = %b.name, err = %e, "the goal's lead wasn't woken");
+            }
+        });
     }
+}
+
+/// How hard a choice is to undo.
+pub const UNDO: &[&str] = &["easy", "some_work", "hard"];
+
+/// A choice the team made without the operator (`goal_decide`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Choice {
+    /// The question it answers.
+    #[serde(default)]
+    pub question: String,
+    /// What else was possible.
+    #[serde(default)]
+    pub instead_of: Vec<String>,
+    #[serde(default)]
+    pub why: String,
+    #[serde(default)]
+    pub undo: String,
+    /// The work items that rely on it.
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+/// Make a choice that the operator looks at later. It holds for the team
+/// from now on, as a decision marked `for_now`.
+pub fn choose(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    me: &str,
+    text: &str,
+    c: Choice,
+) -> anyhow::Result<String> {
+    let Some(g) = of(b).filter(|g| g.life == Life::Active) else {
+        anyhow::bail!(
+            "\u{201c}{}\u{201d} has no goal under way, so the operator decides",
+            b.name
+        );
+    };
+    if g.decide == Decide::AskFirst {
+        anyhow::bail!("on this goal the operator decides: put the question on a work item, and assign it to operator");
+    }
+    if text.trim().is_empty() || c.why.trim().is_empty() {
+        anyhow::bail!("say what you chose, and why");
+    }
+    if !UNDO.contains(&c.undo.as_str()) {
+        anyhow::bail!("undo is one of {}, not {:?}", UNDO.join(", "), c.undo);
+    }
+    if g.decide == Decide::Undoable && c.undo == "hard" {
+        anyhow::bail!("a choice that's hard to undo is the operator's on this goal: assign the item to operator with the question, and go on with other work");
+    }
+    let d = json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "at": inner.store.hlc_now(),
+        "by": me,
+        "edited_by": crate::caller::by(inner),
+        "text": text.trim(),
+        "pinned": true,
+        "for_now": c,
+    });
+    crate::boards::patch_and_notify(inner, &json!({ "id": b.id, "decisions": [d] }))?;
+    crate::federation::broadcast_roster(inner);
+    inner
+        .measure
+        .count(&crate::measure::GOAL_CHOICE, &[c.undo.as_str()]);
+    for m in crate::topology::board_panes(inner, b) {
+        if m != me {
+            crate::work::tell(
+                inner,
+                &m,
+                format!(
+                    "[project] @{me} decided for now on \u{201c}{}\u{201d}: {}",
+                    b.name,
+                    text.trim()
+                ),
+                &b.id,
+            );
+        }
+    }
+    Ok("Recorded. It holds for the team until the operator says otherwise, so go on.".into())
+}
+
+/// The operator looked at a choice: keep it (`want` is `None`), or say what
+/// they want instead. The lead gets an item for the change.
+pub fn looked_at(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    id: &str,
+    want: Option<&str>,
+) -> anyhow::Result<()> {
+    let Some(mut d) = b
+        .decisions
+        .as_ref()
+        .and_then(|d| d.as_array())
+        .and_then(|a| a.iter().find(|d| d["id"].as_str() == Some(id)))
+        .filter(|d| d["for_now"].is_object())
+        .cloned()
+    else {
+        anyhow::bail!("no such decision waits for you");
+    };
+    let c: Choice = serde_json::from_value(d["for_now"].take()).unwrap_or_default();
+    let (text, by) = (
+        d["text"].as_str().unwrap_or("").to_owned(),
+        d["by"].as_str().unwrap_or("").to_owned(),
+    );
+    let made = d["at"].as_f64().unwrap_or(0.0);
+    let o = d.as_object_mut().expect("an object");
+    o.remove("for_now");
+    o.insert("was_for_now".into(), json!(c));
+    o.insert("edited".into(), json!(inner.store.hlc_now()));
+    o.insert("edited_by".into(), json!(crate::caller::by(inner)));
+    let want = want.map(str::trim);
+    if let Some(w) = want {
+        if w.is_empty() {
+            anyhow::bail!("say what you want instead");
+        }
+        o.insert("pinned".into(), json!(false));
+        o.insert("instead".into(), json!(w));
+    }
+    crate::boards::patch_and_notify(inner, &json!({ "id": b.id, "decisions": [d] }))?;
+    if let Some(w) = want {
+        crate::projects::add_decision(inner, b, "operator", w).map_err(|e| anyhow::anyhow!(e))?;
+        let relies = if c.items.is_empty() {
+            "No item was named as relying on it: look for what does.".to_owned()
+        } else {
+            format!("These items rely on it: {}.", c.items.join(", "))
+        };
+        let short: String = text.chars().take(80).collect();
+        crate::work::add(
+            inner,
+            b,
+            "operator",
+            crate::work::NewItem {
+                title: format!("Change a decision: {short}"),
+                body: Some(format!(
+                    "@{by} decided: {text}\n\nThe operator wants this instead: {w}\n\n{relies} Reopen or add what has to change, then close this item."
+                )),
+                priority: Some(0),
+                assignee: of(b).and_then(|g| g.lead).or(Some(by)),
+                ..Default::default()
+            },
+        )?;
+    }
+    crate::federation::broadcast_roster(inner);
+    inner.measure.since(
+        &crate::measure::GOAL_DECIDED,
+        &[if want.is_some() { "changed" } else { "kept" }],
+        made,
+    );
+    Ok(())
 }
 
 /// `GET /api/boards/{id}/goal`: the goal, whose move it is, and its stages.
@@ -372,7 +716,7 @@ pub fn view(inner: &Arc<NodeInner>, b: &Board) -> Value {
     };
     let on = crate::projects::work_on(b);
     let mv = (on && g.life == Life::Active && crate::projects::status(b) == "active")
-        .then(|| crate::work_overview::whose_move(inner, b));
+        .then(|| where_it_is(&g, &crate::work_overview::look(inner, b)));
     let items = crate::work::items(inner, &b.id);
     // The headings that are under no other item, in the order they were made.
     let mut stages: Vec<&crate::work::WorkItem> = items
@@ -395,7 +739,29 @@ pub fn view(inner: &Arc<NodeInner>, b: &Board) -> Value {
         "work": on,
         "wakes_a_day": wakes_a_day(b),
         "lead_may_close": lead_may_close(b),
+        "needs_you": crate::work_overview::needs_a_person(inner, b),
+        "wakes": leads_here(inner, &g).then(|| crate::steer::view(inner, b, &g)),
     })
+}
+
+/// [`view`], with the wakes from the lead's node when that is another one.
+pub async fn view_from_lead(inner: &Arc<NodeInner>, b: &Board) -> Value {
+    let mut v = view(inner, b);
+    let node = v["goal"]["lead"]
+        .as_str()
+        .and_then(crate::addr::node_of)
+        .map(str::to_owned);
+    if let (Value::Null, Some(n), Some(m)) = (&v["wakes"], node, inner.mesh()) {
+        if m.link_up(&n) {
+            let ask = json!({ "project": b.id });
+            let wait = std::time::Duration::from_secs(5);
+            // A node from before goals has no answer.
+            if let Ok(r) = m.api_call(&n, "project_goal", "", ask, wait).await {
+                v["wakes"] = r["wakes"].clone();
+            }
+        }
+    }
+    v
 }
 
 #[cfg(test)]
@@ -405,6 +771,10 @@ mod tests {
     fn left(id: &str, turn: Turn, why: &'static str) -> Left {
         Left {
             id: id.into(),
+            title: id.into(),
+            by: "operator".into(),
+            assignee: None,
+            parts: 0,
             turn,
             why,
             asks: false,
@@ -557,5 +927,148 @@ mod tests {
         let mut paused = g;
         paused["life"] = json!("paused");
         assert!(instructions(&board(paused, json!({})), "a@r").is_none());
+    }
+
+    fn setup(dir: &std::path::Path, decide: &str, close: &str) -> crate::node::Node {
+        let node = crate::node::Node::open(&dir.join("data")).unwrap();
+        crate::boards::patch_and_notify(
+            &node.inner,
+            &json!({
+                "id": "p", "name": "P", "settings": { "work": true, "goal_close": close },
+                "goal": { "text": "Done.", "lines": ["It runs"], "lead": "lead@r", "decide": decide, "life": "active", "set_at": 1.0 },
+            }),
+        )
+        .unwrap();
+        node
+    }
+
+    fn now(n: &Arc<NodeInner>) -> Board {
+        crate::boards::find(n, "p").unwrap()
+    }
+
+    fn choice(undo: &str) -> Choice {
+        Choice {
+            why: "It's smaller.".into(),
+            undo: undo.into(),
+            items: vec!["w-1".into()],
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_choice_holds_until_it_is_kept_or_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = setup(dir.path(), "undoable", "operators");
+        let n = &node.inner;
+        let make = |t: &str, undo: &str| choose(n, &now(n), "main@r", t, choice(undo));
+        make("Use SQLite", "easy").unwrap();
+        make("One table", "some_work").unwrap();
+        // Hard to undo: the operator's.
+        assert!(make("Drop the data", "hard").is_err());
+        assert!(make("Something", "maybe").is_err());
+        let all = crate::projects::decisions(&now(n));
+        assert_eq!(all.len(), 2);
+        let id = |i: usize| all[i]["id"].as_str().unwrap().to_owned();
+
+        looked_at(n, &now(n), &id(0), None).unwrap();
+        assert!(looked_at(n, &now(n), &id(0), None).is_err(), "once");
+        assert!(looked_at(n, &now(n), &id(1), Some(" ")).is_err());
+        looked_at(n, &now(n), &id(1), Some("Two tables")).unwrap();
+        let texts: Vec<String> = crate::projects::decisions(&now(n))
+            .iter()
+            .map(|d| d["text"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(texts, ["Use SQLite", "Two tables"]);
+        // The lead changes what relied on it.
+        let items = crate::work::items(n, "p");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].assignee.as_deref(), Some("lead@r"));
+        assert!(items[0].body.contains("w-1") && items[0].body.contains("Two tables"));
+    }
+
+    #[tokio::test]
+    async fn the_operator_decides_when_the_goal_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = setup(dir.path(), "ask_first", "operators");
+        let n = &node.inner;
+        assert!(choose(n, &now(n), "main@r", "Use SQLite", choice("easy")).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_lead_says_it_is_met() {
+        for (close, life) in [("operators", Life::Active), ("lead", Life::Met)] {
+            let dir = tempfile::tempdir().unwrap();
+            let node = setup(dir.path(), "undoable", close);
+            let n = &node.inner;
+            let say = |who: &str, e: &[&str]| {
+                met(n, &now(n), who, e.iter().map(|x| (*x).to_owned()).collect())
+            };
+            assert!(say("main@r", &["the test passes"]).is_err(), "not the lead");
+            assert!(say("lead@r", &[]).is_err(), "no evidence");
+            let w = crate::work::add(
+                n,
+                &now(n),
+                "main@r",
+                crate::work::NewItem {
+                    title: "Left".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(say("lead@r", &["the test passes"]).is_err(), "work is open");
+            crate::work::close(n, &now(n), "main@r", &w.id, "done").unwrap();
+            say("lead@r", &["the test passes"]).unwrap();
+            let g = of(&now(n)).unwrap();
+            assert_eq!(g.life, life);
+            let l = crate::work_overview::look(n, &now(n));
+            assert_eq!(where_it_is(&g, &l), Move::SaidMet);
+            // Refused: the goal goes on, and the lead hears why.
+            let mut again = g.clone();
+            again.claim.as_mut().unwrap().refused = Some("the page is empty".into());
+            assert_eq!(again.not_met().unwrap().1, "the page is empty");
+            assert_ne!(where_it_is(&again, &l), Move::SaidMet);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_next_stage_waits_for_a_word() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = setup(dir.path(), "undoable", "operators");
+        let n = &node.inner;
+        let add = |title: &str, parent: Option<String>| {
+            crate::work::add(
+                n,
+                &now(n),
+                "main@r",
+                crate::work::NewItem {
+                    title: title.into(),
+                    parent,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .id
+        };
+        let top = add("Stage 1", None);
+        let part = add("Part", Some(top.clone()));
+        for id in [&part, &top] {
+            crate::work::close(n, &now(n), "main@r", id, "done").unwrap();
+        }
+        assert!(!waits_at_stage(n, &now(n)), "it goes on by default");
+        let mut g = of(&now(n)).unwrap();
+        g.stage_waits = true;
+        crate::boards::patch_and_notify(n, &json!({ "id": "p", "goal": g })).unwrap();
+        assert!(waits_at_stage(n, &now(n)));
+        let l = crate::work_overview::look(n, &now(n));
+        assert_eq!(where_it_is(&g, &l), Move::StageEnd { items: vec![top] });
+        g.stage_ok_at = Some(now_epoch() + 1.0);
+        crate::boards::patch_and_notify(n, &json!({ "id": "p", "goal": g })).unwrap();
+        assert!(!waits_at_stage(n, &now(n)));
+    }
+
+    #[test]
+    fn one_agent_with_or_without_its_node() {
+        assert!(same("a@r@n", "a@r") && same("a@r", "a@r@n") && same("a@r@n", "a@r@n"));
+        assert!(!same("a@r@n", "a@r@m") && !same("a@r@n", "b@r"));
     }
 }

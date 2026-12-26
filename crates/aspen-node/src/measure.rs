@@ -43,6 +43,8 @@ pub enum Unit {
     Seconds,
     Bytes,
     Agents,
+    Tokens,
+    Items,
 }
 
 impl Unit {
@@ -53,6 +55,8 @@ impl Unit {
             Unit::Seconds => "seconds",
             Unit::Bytes => "bytes",
             Unit::Agents => "agents",
+            Unit::Tokens => "tokens",
+            Unit::Items => "items",
         }
     }
 }
@@ -164,6 +168,9 @@ const ENDS: &[&str] = &[
 const MS: &[u64] = &[10, 30, 100, 300, 1_000, 3_000, 10_000, 30_000];
 const SECS: &[u64] = &[1, 5, 30, 60, 300, 900, 3_600, 21_600, 86_400];
 const BYTES: &[u64] = &[1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000];
+const TOKENS: &[u64] = &[
+    10_000, 50_000, 100_000, 300_000, 1_000_000, 3_000_000, 10_000_000,
+];
 const BIG: &[u64] = &[
     50_000_000,
     100_000_000,
@@ -284,6 +291,8 @@ pub fn feature_of_tool(tool: &str) -> Option<&'static str> {
         "project_write" => "project_file",
         "project_remember" | "project_forget" | "project_recall" => "project_memory",
         "project_search" => "search",
+        "goal_met" => "goal",
+        "goal_decide" => "decision",
         "standards_get" | "standards_review" => "standard",
         "work_add" | "work_update" | "work_claim" | "work_close" | "work_accept"
         | "work_decline" => "work_item",
@@ -370,14 +379,30 @@ measures! {
         Label::Of("what", &["item", "heading"])
     ], "How often does Aspen give an idle agent its next work item? `heading` means one whose parts are all done, for a check of the whole.";
     WORK_STOPPED = "work.stopped", Times, &[], [
-        Label::Of("then", &["asked", "operator_told"])
-    ], "How often does an agent stop with an item in progress, and does asking it to go on help? `operator_told` means that it stopped again after it was asked.";
+        Label::Of("then", &["asked", "operator_told", "lead_told"])
+    ], "How often does an agent stop with an item in progress, and does asking it to go on help? The other two mean that it stopped again after it was asked: `lead_told` when the project's goal has a lead.";
     GOAL_STATE = "goal.state", Times, &[], [Label::Of("state", crate::project_goal::STATES)],
         "Where does the time go while a project has a goal? Adds one a minute for each, on the machine of its lead. `waiting_for_you` uses no turns.";
     GOAL_ENDED = "goal.ended", Times, &[], [Label::Of("how", &["met", "stopped"])],
         "Do projects reach their goals?";
     GOAL_RAN = "goal.ran", Seconds, SECS, [Label::Of("how", &["met", "stopped"])],
         "How long did a goal run, from when it was set?";
+    GOAL_WAKE = "goal.wake", Times, &[], [Label::Of("reason", crate::steer::REASONS)],
+        "What wakes the lead of a goal, and how often? One wake can have several reasons. `low` means that a member was about to run out of work.";
+    GOAL_WAKE_RESULT = "goal.wake_result", Times, &[], [Label::Of("result", crate::steer::RESULTS)],
+        "Is waking the lead worth its cost? What had changed on the project when the lead's turn ended: an item finished, added, or changed, a decision, or nothing. Other members can have done it.";
+    GOAL_WAKE_TOKENS = "goal.wake_tokens", Tokens, TOKENS, [Label::Of("kind", &["new", "cached"])],
+        "What does steering cost? What the lead's turns read after each wake, over all their requests.";
+    GOAL_HELD = "goal.held", Times, &[], [Label::Of("by", crate::steer::HELD)],
+        "What keeps Aspen from waking a lead who is needed? `limit` is the project's limit for a day.";
+    GOAL_AHEAD = "goal.ready_ahead", Items, FEW, [],
+        "How many items can a member go on with, without help? Read every 10 minutes for each member who takes work on a project with a goal. A lot of 0 means that the lead plans too late.";
+    GOAL_CHOICE = "goal.choice", Times, &[], [Label::Of("undo", crate::project_goal::UNDO)],
+        "How often does a team decide something without its operator, and how hard is it to undo?";
+    GOAL_DECIDED = "goal.decided", Seconds, SECS, [Label::Of("answer", &["kept", "changed"])],
+        "Do agents decide well? What the operator said when they looked at a choice, and how long it had been there.";
+    GOAL_WAITED = "goal.waited_for_you", Seconds, SECS, [Label::Of("held_up", &["nothing", "work"])],
+        "How long does an item wait for something only the operator can do, and did other items wait on it?";
     PAGE_OPEN = "page.open", Times, &[], [Label::Of("page", PAGES)],
         "Which pages of the console do people open?";
     PAGE_TIME = "page.time", Milliseconds, MS, [
@@ -961,7 +986,9 @@ fn say(unit: Unit, v: f64) -> String {
         Unit::Bytes if v < 1e6 => (v / 1e3, " KB"),
         Unit::Bytes if v < 1e9 => (v / 1e6, " MB"),
         Unit::Bytes => (v / 1e9, " GB"),
-        Unit::Times | Unit::Agents => (v, ""),
+        Unit::Tokens if v >= 1e6 => (v / 1e6, " million"),
+        Unit::Tokens if v >= 1e3 => (v / 1e3, " thousand"),
+        Unit::Times | Unit::Agents | Unit::Items | Unit::Tokens => (v, ""),
     };
     let n = format!("{n:.1}");
     format!("{}{u}", n.strip_suffix(".0").unwrap_or(&n))

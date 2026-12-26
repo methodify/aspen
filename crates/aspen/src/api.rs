@@ -5007,7 +5007,7 @@ async fn get_project_goal(State(s): S, Path(id): Path<String>) -> impl IntoRespo
     let Some(board) = project_board(&s, &id) else {
         return err(StatusCode::NOT_FOUND, "no such project").into_response();
     };
-    Json(aspen_node::project_goal::view(&s.node.inner, &board)).into_response()
+    Json(aspen_node::project_goal::view_from_lead(&s.node.inner, &board).await).into_response()
 }
 
 async fn get_project_memory(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
@@ -5115,10 +5115,18 @@ async fn post_project_decision(
 
 #[derive(Deserialize)]
 struct PinBody {
-    pinned: bool,
+    #[serde(default)]
+    pinned: Option<bool>,
+    /// Keep a choice that the team made for now.
+    #[serde(default)]
+    keep: bool,
+    /// Or what the operator wants instead.
+    #[serde(default)]
+    instead: Option<String>,
 }
 
-/// POST /api/boards/{id}/decisions/{did} `{pinned}` — pin or unpin.
+/// POST /api/boards/{id}/decisions/{did} `{pinned}` pins or unpins;
+/// `{keep: true}` or `{instead}` answers a choice made for now.
 async fn post_project_decision_pin(
     State(s): S,
     Path((id, did)): Path<(String, String)>,
@@ -5126,6 +5134,20 @@ async fn post_project_decision_pin(
 ) -> impl IntoResponse {
     let Some(board) = project_board(&s, &id) else {
         return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    if b.keep || b.instead.is_some() {
+        return match aspen_node::project_goal::looked_at(
+            &s.node.inner,
+            &board,
+            &did,
+            b.instead.as_deref(),
+        ) {
+            Ok(()) => Json(json!({ "ok": true })).into_response(),
+            Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+        };
+    }
+    let Some(pinned) = b.pinned else {
+        return err(StatusCode::BAD_REQUEST, "say pinned, keep, or instead").into_response();
     };
     let Some(mut d) = board
         .decisions
@@ -5136,7 +5158,7 @@ async fn post_project_decision_pin(
     else {
         return err(StatusCode::NOT_FOUND, "no such decision").into_response();
     };
-    d["pinned"] = json!(b.pinned);
+    d["pinned"] = json!(pinned);
     d["edited"] = json!(s.node.inner.store.hlc_now());
     d["edited_by"] = json!(aspen_node::caller::by(&s.node.inner));
     match aspen_node::boards::patch_and_notify(

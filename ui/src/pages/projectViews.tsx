@@ -44,8 +44,19 @@ function roleOf(a: Agent | undefined): string | null {
 const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   project_joined: (d) => `@${bare(String(d.agent ?? "?"))} joined`,
   project_left: (d) => `@${bare(String(d.agent ?? "?"))} left`,
+  goal_wake: (d) => {
+    const why: Record<string, string> = { low: "a member runs out of work", stage: "a stage to check", stuck: "something is stuck", nothing_left: "no work is left", answered: "an answer" };
+    return `Aspen woke ${who(String(d.agent ?? ""))}: ${((d.why as string[] | undefined) ?? []).map((w) => why[w] ?? w).join(", ")}`;
+  },
   project_goal: (d) => {
-    const life = (d.goal as { life?: string } | null)?.life;
+    const g = d.goal as { life?: string; claim?: { refused?: string }; stage_ok_at?: number } | null;
+    const was = d.before as typeof g;
+    const life = g?.life;
+    if (life === "active" && was?.life === "active") {
+      if (g?.claim && !was.claim) return "the lead says that the goal is met";
+      if (g?.claim?.refused && !was.claim?.refused) return "the goal isn't met yet";
+      if (g?.stage_ok_at !== was.stage_ok_at) return "the next stage can start";
+    }
     return life === "met" ? "the goal was met" : life === "stopped" ? "the goal was ended" : life === "paused" ? "the goal was paused" : (d.before as { life?: string } | null)?.life === "paused" ? "the goal goes on" : d.before ? "the goal changed" : "a goal was set";
   },
   project_charter: (d) => (d.charter ? "the charter changed" : "the charter was cleared"),
@@ -148,9 +159,9 @@ function DecisionsCard({ board, readOnly, onChanged }: { board: Board; readOnly:
       <span className="brief-decision-n mono">{n ?? "·"}</span>
       <div className="brief-decision-main">
         <div className="brief-decision-text">{d.text}</div>
-        <div className="mono-meta">{who(d.by)} · {relTime(d.at)}</div>
+        <div className="mono-meta">{who(d.by)} · {relTime(d.at)}{d.for_now ? " · for now, until you look at it" : ""}{d.instead ? " · you changed it" : ""}</div>
       </div>
-      {!readOnly && (
+      {!readOnly && !d.for_now && !d.instead && (
         <button type="button" className="btn ghost sm brief-decision-verb" onClick={() => pin(d, n == null)} title={n == null ? "Pin it again" : "Unpin it. It moves to the unpinned list."}>
           {n == null ? "pin again" : "unpin"}
         </button>
@@ -401,7 +412,7 @@ export function BriefView({
   return (
     <div className="brief">
       <div className="brief-col">
-        <GoalCard board={board} members={members} readOnly={readOnly} reloadKey={reloadKey} onSave={onGoal} />
+        <GoalCard board={board} members={members} readOnly={readOnly} reloadKey={reloadKey} onSave={onGoal} onChanged={onChanged} />
         <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
         <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
         <PatternsCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
