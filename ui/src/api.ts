@@ -1358,6 +1358,8 @@ export interface FoundFile {
   rel: string;
   size: number | null;
   mtime: number | null;
+  /** git ignores it (nodes from v0.87). */
+  ignored?: boolean;
 }
 /** A folder on one node kept in sync with a project's files under a
  *  prefix (PROPOSALS-2026-12-C), with what its node says of it. */

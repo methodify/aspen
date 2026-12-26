@@ -741,7 +741,7 @@ fn git_ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String
     let mut cmd = crate::gitstate::quiet_command("git");
     cmd.arg("-C")
         .arg(dir)
-        .args(["check-ignore", "--stdin"])
+        .args(["check-ignore", "-z", "--stdin"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -749,14 +749,15 @@ fn git_ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String
         return Default::default();
     };
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(names.join("\n").as_bytes());
+        let _ = stdin.write_all(names.join("\0").as_bytes());
     }
     child
         .wait_with_output()
         .map(|o| {
             String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l.trim().to_owned())
+                .split('\0')
+                .filter(|l| !l.is_empty())
+                .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default()
@@ -765,7 +766,9 @@ fn git_ignored(dir: &Path, names: &[String]) -> std::collections::HashSet<String
 /// Files under `root` whose path matches `q` (PROPOSALS-2026-12-E §E-3):
 /// every word of `q` in the path, any case. In a git work tree the
 /// candidates are `git ls-files` (tracked, and untracked but not
-/// ignored); elsewhere a walk that skips dotfolders and build output.
+/// ignored), and then what git ignores ([`ignored_files`]): a project's
+/// output is often not in git. Elsewhere, a walk that skips dotfolders and
+/// build output.
 /// Best first: the whole query in the name, then a name starting with it,
 /// then shorter paths. When those don't fill the list, paths with the
 /// query's characters in order follow (`sopafi` finds `some/path/file.md`),
@@ -779,7 +782,22 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
     if words.is_empty() {
         return Vec::new();
     }
-    let all = git_files(&root).unwrap_or_else(|| walk_files(&root));
+    let (mut all, tracked) = match git_files(&root) {
+        Some(v) => {
+            let n = v.len();
+            (v, n)
+        }
+        None => {
+            let v = walk_files(&root);
+            let n = v.len();
+            (v, n)
+        }
+    };
+    if tracked < FIND_CAP && work_tree_of(&root).is_some() {
+        all.extend(ignored_files(&root, FIND_CAP - tracked));
+    }
+    let outside: std::collections::HashSet<&str> =
+        all[tracked..].iter().map(String::as_str).collect();
     let whole = words.join(" ");
     let mut hits: Vec<(u8, i32, usize, String)> = all
         .iter()
@@ -798,6 +816,7 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
             } else {
                 3
             };
+            let rank = rank + if outside.contains(rel.as_str()) { 4 } else { 0 };
             Some((rank, 0, rel.len(), rel.clone()))
         })
         .collect();
@@ -807,7 +826,10 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
         let loose: Vec<_> = all
             .iter()
             .filter(|rel| !plain.contains(rel.as_str()))
-            .filter_map(|rel| Some((4, -in_order(&typed, rel)?, rel.len(), rel.clone())))
+            .filter_map(|rel| {
+                let rank = if outside.contains(rel.as_str()) { 9 } else { 8 };
+                Some((rank, -in_order(&typed, rel)?, rel.len(), rel.clone()))
+            })
             .collect();
         hits.extend(loose);
     }
@@ -820,6 +842,7 @@ pub fn find_files(root: &Path, q: &str, limit: usize) -> Vec<Value> {
             serde_json::json!({
                 "path": full.to_string_lossy(),
                 "rel": rel,
+                "ignored": outside.contains(rel.as_str()),
                 "size": st.as_ref().map(|m| m.len()),
                 "mtime": st
                     .and_then(|m| m.modified().ok())
@@ -901,8 +924,62 @@ pub(crate) fn git_files(root: &Path) -> Option<Vec<String>> {
     Some(v)
 }
 
+/// What git ignores under `root`, without dotfiles and build output, `most`
+/// at most. git names an ignored folder without listing it (`--directory`),
+/// so a large `target` costs nothing.
+fn ignored_files(root: &Path, most: usize) -> Vec<String> {
+    let Ok(out) = crate::gitstate::quiet_command("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut v = Vec::new();
+    for rel in out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let rel = String::from_utf8_lossy(rel).into_owned();
+        // `root` itself is in an ignored folder.
+        if rel == "./" {
+            v.extend(walk_files(root));
+            break;
+        }
+        let dir = rel.ends_with('/');
+        let rel = rel.trim_end_matches('/');
+        if rel
+            .split('/')
+            .any(|n| n.starts_with('.') || SKIP.contains(&n))
+        {
+            continue;
+        }
+        if dir {
+            let under = walk_files(&root.join(rel));
+            v.extend(under.into_iter().map(|f| format!("{rel}/{f}")));
+        } else {
+            v.push(rel.to_owned());
+        }
+        if v.len() >= most {
+            break;
+        }
+    }
+    v.retain(|f| !f.rsplit('/').next().unwrap_or(f).starts_with('.'));
+    v.truncate(most);
+    v
+}
+
+/// Folders a search leaves out: what builds and package managers write.
+const SKIP: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
+
 pub(crate) fn walk_files(root: &Path) -> Vec<String> {
-    const SKIP: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -1423,6 +1500,59 @@ mod list_tests {
 #[cfg(test)]
 mod find_tests {
     use super::*;
+
+    /// aura: the audio it makes is in `out/`, which git ignores.
+    #[test]
+    fn finds_what_git_ignores_after_what_it_tracks() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        let w = |p: &str| {
+            let p = d.join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        let git = crate::gitstate::quiet_command("git")
+            .arg("-C")
+            .arg(d)
+            .args(["init", "-q"])
+            .status();
+        assert!(git.unwrap().success());
+        std::fs::write(d.join(".gitignore"), "/out/\ntarget/\n*.log\n.env\n").unwrap();
+        for p in [
+            "docs/romance-notes.md",
+            "out/takes/romance.wav",
+            "out/.cache/romance.wav",
+            "out/node_modules/romance.js",
+            "target/debug/romance",
+            "romance.log",
+            ".env",
+            "out/añil romance.wav",
+        ] {
+            w(p);
+        }
+        let hits = find_files(d, "romance", 10);
+        let got: Vec<(&str, bool)> = hits
+            .iter()
+            .map(|h| (h["rel"].as_str().unwrap(), h["ignored"] == true))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("docs/romance-notes.md", false),
+                ("romance.log", true),
+                ("out/takes/romance.wav", true),
+                ("out/añil romance.wav", true),
+            ]
+        );
+        assert!(find_files(d, ".env", 10).is_empty());
+        // From inside the ignored folder.
+        let hits = find_files(&d.join("out"), "takes", 10);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0]["rel"], "takes/romance.wav");
+        // A name outside ASCII is marked too.
+        let space = git_ignored(&d.join("out"), &["añil romance.wav".into()]);
+        assert_eq!(space.len(), 1);
+    }
 
     #[test]
     fn finds_by_name_first() {

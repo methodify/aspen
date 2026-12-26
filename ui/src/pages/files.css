@@ -13,6 +13,7 @@
 .fl-row + .fl-row { border-top: 1px solid var(--line); }
 .fl-row:hover { background: var(--bg-strip); }
 .fl-row.hidden .fl-name { opacity: 0.6; }
+.fl-nogit { margin-left: 10px; text-decoration: none; display: inline-block; }
 .fl-row.unserved .fl-name { opacity: 0.5; }
 .fl-headrow { background: var(--bg-strip); }
 .fl-headrow:hover { background: var(--bg-strip); }

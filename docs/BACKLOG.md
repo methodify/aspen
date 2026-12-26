@@ -42,6 +42,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **Files that git ignores show in the file views** (w-6d2c), marked **not in git**. They were behind
+  **hidden**, with the dotfiles, so a project whose output isn't in git looked as if it had none, and the
+  output folder looked empty. **go to file** finds them too, after the files in git, without build output.
+  On a phone, a long file name in a project's **Files** wraps instead of being cut off.
+
 ## Shipped — 2026-12-25: ask another person's agent about a project (v0.86.0)
 
 - **An organization's machines in the console** (w-d221). **Settings**, **Members and relays** told you

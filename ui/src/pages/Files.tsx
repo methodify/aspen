@@ -4,6 +4,7 @@
  * calls named elsewhere), one directory at a time, plus the newest files
  * in the repo however they were written. A file opens in the viewer;
  * each row can be downloaded, copied, shared, or dragged into a composer. */
+import { IGNORED_WHY, ignoredFolder, isDotfile, notInGit } from "../notInGit";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AgentTrail, useAgentBase } from "../agentRoutes";
@@ -159,7 +160,7 @@ export default function Files() {
   }, [roots]);
 
   const entries = useMemo(() => {
-    const list = (listing?.entries ?? []).filter((e) => (showHidden || !e.hidden) && (!q || e.name.toLowerCase().includes(q.toLowerCase())));
+    const list = (listing?.entries ?? []).filter((e) => (showHidden || !isDotfile(e)) && (!q || e.name.toLowerCase().includes(q.toLowerCase())));
     const dirFirst = (a: FileEntry, b: FileEntry) => Number(b.is_dir) - Number(a.is_dir);
     const by = (a: FileEntry, b: FileEntry) => {
       const k = sort.key;
@@ -168,7 +169,8 @@ export default function Files() {
     };
     return list.slice().sort((a, b) => dirFirst(a, b) || by(a, b));
   }, [listing, showHidden, q, sort]);
-  const hiddenCount = (listing?.entries ?? []).filter((e) => e.hidden).length;
+  const hiddenCount = (listing?.entries ?? []).filter(isDotfile).length;
+  const inIgnored = ignoredFolder(listing?.entries);
 
   // Breadcrumbs: the root, then each folder under it.
   const crumbs = useMemo(() => {
@@ -278,6 +280,7 @@ export default function Files() {
                 </span>
               ))}
             </span>
+            {inIgnored && <span className="mono-meta" title={IGNORED_WHY}>not in git</span>}
             {listing?.dir && crumbs.length > 1 && <PinToProject agent={name} path={listing.dir} onNote={setNote} />}
             <span style={{ flex: 1 }} />
             {repoRoot && <GoToFile agent={name} root={listing?.root ?? undefined} onPick={(f) => navigate(viewHref(name, f.path))} />}
@@ -311,18 +314,18 @@ export default function Files() {
                 const full = joinPath(listing.dir ?? "", e.name);
                 const r = ref(full, e.name);
                 return (
-                  <div key={e.name} className={`fl-row${e.hidden ? " hidden" : ""}${e.served ? "" : " unserved"}`} role="row" draggable={!e.is_dir && e.served} onDragStart={(ev) => onFileDragStart(ev, r)}>
+                  <div key={e.name} className={`fl-row${isDotfile(e) || (notInGit(e) && !inIgnored) ? " hidden" : ""}${e.served ? "" : " unserved"}`} role="row" draggable={!e.is_dir && e.served} onDragStart={(ev) => onFileDragStart(ev, r)}>
                     {e.is_dir ? (
                       e.served ? (
                         <button className="linklike fl-name" onClick={() => set({ dir: full })}>
-                          {e.name}/
+                          {e.name}/{notInGit(e) && !inIgnored && <span className="mono-meta fl-nogit" title={IGNORED_WHY}>not in git</span>}
                         </button>
                       ) : (
                         <span className="fl-name dim" title="a link to a folder outside this agent's files; Aspen does not show it">{e.name}/ ↗</span>
                       )
                     ) : e.served ? (
                       <Link className="fl-name" to={viewHref(name, full)}>
-                        {e.name}
+                        {e.name}{notInGit(e) && !inIgnored && <span className="mono-meta fl-nogit" title={IGNORED_WHY}>not in git</span>}
                       </Link>
                     ) : (
                       <span className="fl-name dim" title="a link to a file outside this agent's files; Aspen does not show it">{e.name} ↗</span>

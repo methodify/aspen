@@ -342,3 +342,10 @@
 .asked-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; color: var(--text-hi); }
 .asked-answer { padding-left: 12px; border-left: 2px solid var(--line); }
 .use-row .use-blocked, .asked-one .use-blocked { color: var(--sig-normal); }
+
+/* On a phone the size column is hidden (files.css): the name takes its
+   room, and wraps, because the end of a name often tells files apart. */
+@media (max-width: 720px) {
+  .pfiles-list .fl-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .pfiles-list .fl-name { white-space: normal; overflow-wrap: anywhere; }
+}

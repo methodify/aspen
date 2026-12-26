@@ -3,6 +3,7 @@
  * beside what the place holds. Repo files open read-only through a member
  * of that repo, by the agent file API, so nothing here serves more than
  * the agent's own Files page does. */
+import { IGNORED_WHY, ignoredFolder, isDotfile, notInGit } from "../notInGit";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAgentBase } from "../agentRoutes";
@@ -365,7 +366,7 @@ function RepoView({
       .catch((e) => setErr(e instanceof Error ? e.message : String(e)));
   }, [via, dir]);
   const entries = useMemo(() => {
-    const list = (listing?.entries ?? []).filter((e) => (hidden || !e.hidden) && (!q || e.name.toLowerCase().includes(q.toLowerCase())));
+    const list = (listing?.entries ?? []).filter((e) => (hidden || !isDotfile(e)) && (!q || e.name.toLowerCase().includes(q.toLowerCase())));
     const by = (a: FileEntry, b: FileEntry) => {
       const k = sort.key;
       const v = k === "name" ? a.name.toLowerCase().localeCompare(b.name.toLowerCase()) : ((a[k] ?? 0) as number) - ((b[k] ?? 0) as number);
@@ -373,7 +374,8 @@ function RepoView({
     };
     return list.slice().sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || by(a, b));
   }, [listing, hidden, q, sort]);
-  const hiddenCount = (listing?.entries ?? []).filter((e) => e.hidden).length;
+  const hiddenCount = (listing?.entries ?? []).filter(isDotfile).length;
+  const inIgnored = ignoredFolder(listing?.entries);
   const shown = listing?.dir ?? dir;
   const rel = relOf(repo.root, shown) ?? "";
   const crumbs = [{ label: repo.name, path: repo.root }];
@@ -438,6 +440,7 @@ function RepoView({
               )}
             </span>
           ))}
+          {inIgnored && <span className="mono-meta fl-nogit" title={IGNORED_WHY}>not in git</span>}
           {rel && <span className="pfiles-crumb-pin">{star(shown, "this folder")}</span>}
         </span>
         <span style={{ flex: 1 }} />
@@ -471,7 +474,7 @@ function RepoView({
           {entries.map((e) => {
             const full = joinPath(listing.dir ?? dir, e.name);
             return (
-              <div key={e.name} className={`fl-row${e.hidden ? " hidden" : ""}${e.served ? "" : " unserved"}${file === full ? " on" : ""}`} role="row">
+              <div key={e.name} className={`fl-row${isDotfile(e) || (notInGit(e) && !inIgnored) ? " hidden" : ""}${e.served ? "" : " unserved"}${file === full ? " on" : ""}`} role="row">
                 {e.served ? star(full, e.name) : <span />}
                 {!e.served ? (
                   <span className="fl-name dim" title="A link to something outside this agent's files. Aspen doesn't show it.">
@@ -480,11 +483,11 @@ function RepoView({
                   </span>
                 ) : e.is_dir ? (
                   <button type="button" className="linklike fl-name" onClick={() => onDir(full)}>
-                    {e.name}/
+                    {e.name}/{notInGit(e) && !inIgnored && <span className="mono-meta fl-nogit" title={IGNORED_WHY}>not in git</span>}
                   </button>
                 ) : (
                   <button type="button" className="linklike fl-name" onClick={() => setFile(full)}>
-                    {e.name}
+                    {e.name}{notInGit(e) && !inIgnored && <span className="mono-meta fl-nogit" title={IGNORED_WHY}>not in git</span>}
                   </button>
                 )}
                 <span className="mono-meta fl-size">{e.is_dir ? "" : fmtBytes(e.size ?? 0)}</span>
