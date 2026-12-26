@@ -974,9 +974,6 @@ pub struct AgentRow {
     /// How and when the process last exited (None = never / clean daemon stop).
     pub last_exit_code: Option<i64>,
     pub last_exit_at: Option<f64>,
-    /// Set when the session was moved to another node (a tombstone): the
-    /// node name. Messages to this name are redirected there.
-    pub moved_to: Option<String>,
     /// The agent was spawned as a fork whose new session id the runtime
     /// has not announced yet (that comes with the first turn). A revive
     /// before then must fork again, or it resumes the parent in place.
@@ -1078,6 +1075,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS project_standards(
            project TEXT NOT NULL, id TEXT NOT NULL, row TEXT NOT NULL,
            PRIMARY KEY(project, id));
+         CREATE TABLE IF NOT EXISTS moves(
+           name TEXT PRIMARY KEY, to_addr TEXT NOT NULL,
+           session_id TEXT, repo TEXT, at REAL NOT NULL);
          CREATE TABLE IF NOT EXISTS queued_inputs(
            id TEXT PRIMARY KEY, agent TEXT NOT NULL, text TEXT NOT NULL,
            at REAL NOT NULL, ord REAL NOT NULL);
@@ -1521,6 +1521,7 @@ impl BusStore {
                 "UPDATE main.agents SET live = 0, moved_to = NULL WHERE name = ?1",
                 [name],
             )?;
+            tx.execute("DELETE FROM main.moves WHERE name = ?1", [name])?;
             copy(
                 "repos",
                 "path = (SELECT repo FROM was.agents WHERE name = ?1)",
@@ -1576,6 +1577,8 @@ impl BusStore {
                 harness.as_str()
             ],
         )?;
+        // The address is in use again: nothing to redirect.
+        conn.execute("DELETE FROM moves WHERE name=?1", params![name])?;
         Ok(())
     }
 
@@ -1611,7 +1614,7 @@ impl BusStore {
     pub fn agents(&self) -> Result<Vec<AgentRow>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT name, repo, channel, session_id, charter, title, extra_args, last_exit_code, last_exit_at, moved_to, fork_pending, last_spawned_at, harness FROM agents ORDER BY name",
+            "SELECT name, repo, channel, session_id, charter, title, extra_args, last_exit_code, last_exit_at, fork_pending, last_spawned_at, harness FROM agents ORDER BY name",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -1625,11 +1628,10 @@ impl BusStore {
                     extra_args: r.get(6)?,
                     last_exit_code: r.get(7)?,
                     last_exit_at: r.get(8)?,
-                    moved_to: r.get(9)?,
-                    fork_pending: r.get::<_, i64>(10)? != 0,
-                    last_spawned_at: r.get(11)?,
+                    fork_pending: r.get::<_, i64>(9)? != 0,
+                    last_spawned_at: r.get(10)?,
                     harness: r
-                        .get::<_, Option<String>>(12)?
+                        .get::<_, Option<String>>(11)?
                         .and_then(|h| aspen_core::Harness::parse(&h))
                         .unwrap_or_default(),
                 })
@@ -4439,25 +4441,196 @@ impl BusStore {
         Ok(out)
     }
 
-    /// Tombstone (or clear) an agent moved to another node.
-    pub fn set_moved_to(&self, name: &str, node: Option<&str>) -> Result<()> {
+    /// Finish a move: `old` stops being an agent, and its address leads to
+    /// `to_full` (`name@repo@node`) from now on. When the agent is on this
+    /// node, everything the store holds under the old name goes to the new
+    /// one; when it's on another, waiting messages, channel seats, and links
+    /// do. Returns how many messages were waiting.
+    pub fn finish_move(&self, old: &str, to_full: &str, self_node: Option<&str>) -> Result<usize> {
+        let t = self.hlc_now();
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let (sid, repo): (Option<String>, String) = tx
+            .query_row(
+                "SELECT session_id, repo FROM agents WHERE name=?1",
+                params![old],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or_else(|| anyhow::anyhow!("no agent named @{old} on record"))?;
+        let key = self_node.map_or(to_full, |n| crate::addr::strip_node(to_full, n));
+        if key == old {
+            anyhow::bail!("@{old} can't move to its own address");
+        }
+        let here = tx
+            .query_row("SELECT 1 FROM agents WHERE name=?1", params![key], |_| {
+                Ok(())
+            })
+            .optional()?
+            .is_some();
+        let n = tx.query_row(
+            "SELECT COUNT(*) FROM messages WHERE recipient=?1 AND delivered_at IS NULL",
+            params![old],
+            |r| r.get::<_, i64>(0),
+        )? as usize;
+        tx.execute("DELETE FROM agents WHERE name=?1", params![old])?;
+        if here {
+            // An earlier version copied the bookmarks as it moved.
+            tx.execute(
+                "DELETE FROM bookmarks WHERE agent=?1 AND EXISTS(
+                   SELECT 1 FROM bookmarks b WHERE b.agent=?2
+                     AND b.session_id=bookmarks.session_id
+                     AND b.message_uuid IS bookmarks.message_uuid
+                     AND b.reason=bookmarks.reason)",
+                params![old, key],
+            )?;
+            // Messages an earlier version addressed to the full name on
+            // this node, where nothing delivers them.
+            if key != to_full {
+                tx.execute(
+                    "UPDATE messages SET recipient=?2 WHERE recipient=?1 AND delivered_at IS NULL",
+                    params![to_full, key],
+                )?;
+            }
+            Self::rewrite_agent_key(&tx, old, key, self_node, t)?;
+        } else {
+            tx.execute(
+                "UPDATE messages SET recipient=?2, to_display=?3 WHERE recipient=?1 AND delivered_at IS NULL",
+                params![old, to_full, format!("@{to_full}")],
+            )?;
+            tx.execute(
+                "UPDATE OR IGNORE channel_members SET member=?2 WHERE member=?1",
+                params![old, to_full],
+            )?;
+            tx.execute("DELETE FROM channel_members WHERE member=?1", params![old])?;
+            for col in ["src", "dst"] {
+                for was in [
+                    format!("agent:{old}"),
+                    format!("agent:{old}@{}", self_node.unwrap_or_default()),
+                ] {
+                    tx.execute(
+                        &format!("UPDATE links SET {col}=?2 WHERE {col}=?1"),
+                        params![was, format!("agent:{to_full}")],
+                    )?;
+                }
+            }
+            tx.execute(
+                "DELETE FROM served_roots WHERE scope=?1",
+                params![format!("agent:{old}")],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO moves(name, to_addr, session_id, repo, at) VALUES(?1,?2,?3,?4,?5)",
+            params![old, if here { key } else { to_full }, sid, repo, now_epoch()],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// Where the agent that left this address went, one step.
+    pub fn moved_to(&self, name: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT to_addr FROM moves WHERE name=?1",
+            params![name],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Transcripts left behind in `repo` by moves: session id → new address.
+    pub fn moved_sessions(&self, repo: &Path) -> Result<std::collections::HashMap<String, String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut q = conn.prepare(
+            "SELECT session_id, to_addr FROM moves WHERE repo=?1 AND session_id IS NOT NULL",
+        )?;
+        let rows = q
+            .query_map([repo.to_string_lossy()], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Agents that a version before `moves` marked as moved and kept.
+    pub fn unfinished_moves(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut q = conn.prepare("SELECT name, moved_to FROM agents WHERE moved_to IS NOT NULL")?;
+        let rows = q
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Give `new` what the operator set on `old`: its effort, and what it may
+    /// ask of other agents.
+    pub fn carry_setup(&self, old: &str, new: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE agents SET moved_to=?2, live=0 WHERE name=?1",
-            params![name, node],
+            "UPDATE agents SET (effort, consults, side_tools) =
+               (SELECT o.effort, o.consults, o.side_tools FROM agents o WHERE o.name=?1)
+             WHERE name=?2",
+            params![old, new],
         )?;
         Ok(())
     }
 
-    /// Re-address undelivered bus rows from one recipient to another (a
-    /// moved agent's new home).
-    pub fn rehome_pending(&self, from: &str, to: &str, to_display: &str) -> Result<usize> {
+    /// How many earlier points an agent has, and messages wait for it.
+    pub fn agent_leftovers(&self, name: &str) -> Result<(usize, usize)> {
         let conn = self.conn.lock().unwrap();
-        let n = conn.execute(
-            "UPDATE messages SET recipient=?2, to_display=?3 WHERE recipient=?1 AND delivered_at IS NULL",
-            params![from, to, to_display],
-        )?;
-        Ok(n)
+        let count = |sql: &str| conn.query_row(sql, params![name], |r| r.get::<_, i64>(0));
+        Ok((
+            count("SELECT COUNT(*) FROM bookmarks WHERE agent=?1")? as usize,
+            count("SELECT COUNT(*) FROM messages WHERE recipient=?1 AND delivered_at IS NULL")?
+                as usize,
+        ))
+    }
+
+    /// Forget an agent: its row and what only it uses. What it did stays:
+    /// events, messages sent and received, notices.
+    pub fn forget_agent(&self, name: &str, self_node: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let gone: Option<(String, Option<String>)> = tx
+            .query_row(
+                "SELECT repo, session_id FROM agents WHERE name=?1",
+                params![name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((repo, sid)) = gone else {
+            anyhow::bail!("no agent named @{name} on record");
+        };
+        // Its transcript stays on disk; nothing asks about it as if it
+        // were new.
+        if let Some(sid) = sid {
+            tx.execute(
+                "INSERT OR IGNORE INTO seen_sessions(repo, session_id) VALUES(?1, ?2)",
+                params![repo, sid],
+            )?;
+        }
+        for sql in [
+            "DELETE FROM agents WHERE name=?1",
+            "DELETE FROM bookmarks WHERE agent=?1",
+            "DELETE FROM queued_inputs WHERE agent=?1",
+            "DELETE FROM machine_note_told WHERE agent=?1",
+            "DELETE FROM channel_members WHERE member=?1",
+            "DELETE FROM messages WHERE recipient=?1 AND delivered_at IS NULL",
+            "DELETE FROM adoptions WHERE of_agent=?1 AND resolved IS NULL",
+            "DELETE FROM moves WHERE to_addr=?1",
+            "DELETE FROM served_roots WHERE scope='agent:' || ?1",
+            "DELETE FROM links WHERE src='agent:' || ?1 OR dst='agent:' || ?1",
+        ] {
+            tx.execute(sql, params![name])?;
+        }
+        if let Some(node) = self_node {
+            tx.execute(
+                "DELETE FROM links WHERE src='agent:' || ?1 OR dst='agent:' || ?1",
+                params![format!("{name}@{node}")],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn set_agent_title(&self, name: &str, title: Option<&str>) -> Result<()> {
@@ -4562,6 +4735,7 @@ impl BusStore {
         if n == 0 {
             return Err(anyhow::anyhow!("no agent named @{old} on record"));
         }
+        conn.execute("DELETE FROM moves WHERE name=?1", params![new])?;
         Self::rewrite_agent_key(&conn, old, &new, self_node, t)?;
         Ok(new)
     }
@@ -4622,6 +4796,23 @@ impl BusStore {
                     params![format!("agent:{old}@{node}"), format!("agent:{new}@{node}")],
                 )?;
             }
+        }
+        // Folders served for the agent, and addresses that lead to it.
+        let (was, is) = (format!("agent:{old}"), format!("agent:{new}"));
+        conn.execute(
+            "UPDATE OR IGNORE served_roots SET scope=?2 WHERE scope=?1",
+            params![was, is],
+        )?;
+        conn.execute("DELETE FROM served_roots WHERE scope=?1", params![was])?;
+        conn.execute(
+            "UPDATE moves SET to_addr=?2 WHERE to_addr=?1",
+            params![old, new],
+        )?;
+        if let Some(node) = self_node {
+            conn.execute(
+                "UPDATE moves SET to_addr=?2 WHERE to_addr=?1",
+                params![format!("{old}@{node}"), format!("{new}@{node}")],
+            )?;
         }
         // Desks (Proposal J §4.4): panes `key@node` (and the bare key on a
         // node with no mesh); the bench (`[{agent, …}]`) is walked as a
@@ -4847,6 +5038,12 @@ impl BusStore {
             )?;
             Self::rewrite_agent_key(&conn, &name, &newname, self_node, t)?;
         }
+        // Addresses agents left in this repo carry the handle too.
+        conn.execute(
+            "UPDATE OR REPLACE moves SET name = substr(name, 1, length(name) - length(?1)) || ?2
+             WHERE substr(name, -length(?1)) = ?1",
+            params![suffix_old, suffix_new],
+        )?;
         // channel_members may reference the repo channel itself (#old)
         conn.execute(
             "UPDATE channel_members SET member=?2 WHERE member=?1",
@@ -5722,6 +5919,85 @@ mod plugin_library_tests {
         assert_eq!(desk(&s)["bench"][0]["agent"], "keep@pw");
         assert_eq!(desk(&s)["tab_order"], serde_json::json!(["keep@pw"]));
         assert_eq!(on(&s), ["keep@pw"]);
+    }
+
+    /// A move within a node takes everything under the old name with it, and
+    /// the old address leads to the new one, through a rename and another
+    /// move. A move to another node leaves the address leading there.
+    #[test]
+    fn a_moved_agent_leaves_only_its_address() {
+        let s = BusStore::open_in_memory().unwrap();
+        let h = aspen_core::Harness::Claude;
+        let (hub, grove) = (Path::new("/r/hub"), Path::new("/r/grove"));
+        s.register_agent("a@hub", hub, "hub", "s1", None, None, h)
+            .unwrap();
+        s.register_agent("a@grove", grove, "grove", "s1", None, None, h)
+            .unwrap();
+        s.record_event("a@hub", "turn", serde_json::json!({}))
+            .unwrap();
+        s.add_bookmark("a@hub", "s0", None, None, "move").unwrap();
+        s.add_bookmark("a@grove", "s0", None, None, "move").unwrap();
+        let send = |to: &str| {
+            s.insert_message("operator", to, "@a", "normal", "hi", None, None, None)
+                .unwrap()
+        };
+        send("a@hub");
+        // Where versions before this one put waiting messages.
+        send("a@grove@n1");
+        assert_eq!(s.finish_move("a@hub", "a@grove@n1", Some("n1")).unwrap(), 1);
+        let names = |s: &BusStore| {
+            s.agents()
+                .unwrap()
+                .into_iter()
+                .map(|a| a.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&s), ["a@grove"]);
+        assert_eq!(s.pending_count("a@grove").unwrap(), 2);
+        assert_eq!(s.bookmarks("a@grove").unwrap().len(), 1);
+        assert_eq!(s.moved_to("a@hub").as_deref(), Some("a@grove"));
+        assert_eq!(s.moved_sessions(hub).unwrap()["s1"], "a@grove");
+        // The address follows a rename.
+        s.rename_agent("a@grove", "b", Some("n1")).unwrap();
+        assert_eq!(s.moved_to("a@hub").as_deref(), Some("b@grove"));
+        // To another node: what waits is addressed there.
+        s.finish_move("b@grove", "b@grove@n2", Some("n1")).unwrap();
+        assert!(names(&s).is_empty());
+        assert_eq!(s.pending_count("b@grove@n2").unwrap(), 2);
+        assert_eq!(s.moved_to("b@grove").as_deref(), Some("b@grove@n2"));
+        // A new agent at an old address is that agent.
+        s.register_agent("a@hub", hub, "hub", "s9", None, None, h)
+            .unwrap();
+        assert_eq!(s.moved_to("a@hub"), None);
+    }
+
+    /// Forgetting an agent keeps what it did, and nothing waits for it.
+    #[test]
+    fn a_forgotten_agent_leaves_its_history() {
+        let s = BusStore::open_in_memory().unwrap();
+        let h = aspen_core::Harness::Claude;
+        let hub = Path::new("/r/hub");
+        for n in ["a@hub", "ab@hub"] {
+            s.register_agent(n, hub, "hub", n, None, None, h).unwrap();
+            s.add_bookmark(n, "s0", None, None, "move").unwrap();
+            s.record_event(n, "turn", serde_json::json!({})).unwrap();
+            s.insert_message("operator", n, "@a", "normal", "hi", None, None, None)
+                .unwrap();
+        }
+        assert_eq!(s.agent_leftovers("a@hub").unwrap(), (1, 1));
+        s.forget_agent("a@hub", Some("n1")).unwrap();
+        assert_eq!(s.agent_leftovers("a@hub").unwrap(), (0, 0));
+        assert_eq!(s.agent_leftovers("ab@hub").unwrap(), (1, 1));
+        assert_eq!(s.agents().unwrap().len(), 1);
+        let conn = s.conn.lock().unwrap();
+        let events: i64 = conn
+            .query_row("SELECT COUNT(*) FROM events WHERE agent='a@hub'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(events, 1);
+        drop(conn);
+        assert!(s.forget_agent("a@hub", Some("n1")).is_err());
     }
 
     /// `ASPEN_DB_DIR` moves the databases, and never leaves a store behind

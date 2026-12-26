@@ -544,7 +544,6 @@ fn gather(from: &From, cfg: &Config, now: f64, folder: &Path, w: &mut Writer) ->
         .store
         .agents()?
         .into_iter()
-        .filter(|a| a.moved_to.is_none())
         .map(|a| Agent {
             name: a.name,
             repo: a.repo.to_string_lossy().into_owned(),

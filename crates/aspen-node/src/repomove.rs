@@ -19,9 +19,9 @@
 //!   tested, so refused for now.
 //!
 //! The rest is as a node-to-node move: the new address under the target
-//! repo's handle, a tombstone with the pointer at the old address, waiting
-//! messages re-addressed, the project kept, and the session restarted at
-//! the source if anything fails after it stops. The old repo becomes a
+//! repo's handle, the old address leading to it (`BusStore::finish_move`),
+//! the project kept, and the session restarted at the source if anything
+//! fails after it stops. The old repo becomes a
 //! served folder for the agent (and, for Claude, an added folder it may
 //! read), and the agent is told of the move at its next turn.
 
@@ -74,7 +74,10 @@ pub fn plan(
     let row = rows
         .iter()
         .find(|a| a.name == name)
-        .ok_or_else(|| anyhow!("no agent named @{name} here"))?;
+        .ok_or_else(|| match inner.moved_to(name) {
+            Some(to) => anyhow!("@{name} already moved; it is now @{to}"),
+            None => anyhow!("no agent named @{name} here"),
+        })?;
     let new_repo = crate::node::normalize_repo(new_repo);
     let handle = crate::repobundle::target_handle(&inner.store, &new_repo);
     let bare = as_name
@@ -85,9 +88,6 @@ pub fn plan(
     let to = format!("{bare}@{handle}");
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
-    if let Some(m) = &row.moved_to {
-        blockers.push(format!("@{name} already moved; it is now @{m}"));
-    }
     if !new_repo.is_dir() {
         blockers.push(format!(
             "{} isn't a folder on this node",
@@ -116,7 +116,7 @@ pub fn plan(
         blockers.push(format!(
             "the new repo has the same handle as the old one (#{handle}); give the agent another name there"
         ));
-    } else if rows.iter().any(|a| a.name == to && a.moved_to.is_none()) {
+    } else if rows.iter().any(|a| a.name == to) {
         blockers.push(format!(
             "@{to} already exists; choose another name for the agent there"
         ));
@@ -353,21 +353,14 @@ pub async fn run(
     if let Some(t) = &row.title {
         let _ = inner.store.set_agent_title(&to, Some(t));
     }
-    for b in inner.store.bookmarks(name).unwrap_or_default() {
-        let _ = inner.store.add_bookmark(
-            &to,
-            &b.session_id,
-            b.message_uuid.as_deref(),
-            b.label.as_deref(),
-            &b.reason,
-        );
-    }
+    let _ = inner.store.carry_setup(name, &to);
     // 3. The old repo stays readable from the console.
     if let Err(e) = node.set_served_root(&to, &old_repo.to_string_lossy(), "agent", true) {
         tracing::warn!(agent = %to, err = %e, "the old repo isn't a served folder");
     }
-    // 4. The old address points here; waiting messages follow; the
-    //    project keeps it at its new address.
+    // 4. The old address leads here, and what this node holds under the old
+    //    name (history, waiting messages, earlier points) is the new one's;
+    //    the project keeps it at its new address.
     let me = inner.node_name();
     let bare_new = to.clone();
     if let Err(e) = node.session_moved(name, &me, &bare_new) {

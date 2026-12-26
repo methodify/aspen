@@ -222,6 +222,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/move", NW),
     ("GET", "/agents/{name}/move-repo", NR),
     ("POST", "/agents/{name}/move-repo", TRUST),
+    ("GET", "/agents/{name}/moved", AR),
+    ("GET", "/agents/{name}/forget", NR),
+    ("POST", "/agents/{name}/forget", NW),
     ("GET", "/plugins", NR),
     ("POST", "/plugins/sync", NW),
     ("PUT", "/plugins/marketplaces/{name}", NW),
@@ -550,7 +553,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         "interrupt" => AW,
         "queue_list" | "bookmarks" | "processes" | "mcp_list" | "runtime" | "artifacts"
         | "activities" | "workflow" | "subagent" | "session_spec" | "file_stat" | "file_list"
-        | "file_find" | "file_recent" | "file_read" | "changes" | "changes_diff" | "context"
+        | "agent_moved" | "file_find" | "file_recent" | "file_read" | "changes" | "changes_diff" | "context"
         | "transcript" => AR,
         "set_effort" | "branch" | "branch_undo" | "resume_bookmark" | "delete_bookmark"
         | "reload" | "process_stop" | "take" | "mcp_reconnect" | "mcp_toggle" | "set_model"
@@ -610,6 +613,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "plugins_sync" | "bundle_read" | "bundle_done" | "session_moved" | "session_pull"
         | "repo_export" | "tls_csr" | "node_discover" | "link_add" | "link_del"
         | "node_repo_rename" | "node_repo_forget" | "node_evacuate" | "move_repo_plan"
+        | "agent_forget_plan" | "agent_forget"
         | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_update_policy"
         | "trust_seen"
         | "machine_notice_post" | "machine_notice_retract"

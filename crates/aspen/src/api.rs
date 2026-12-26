@@ -141,6 +141,11 @@ pub async fn serve(
             "/agents/{name}/move-repo",
             get(get_move_repo).post(post_move_repo),
         )
+        .route("/agents/{name}/moved", get(get_agent_moved))
+        .route(
+            "/agents/{name}/forget",
+            get(get_forget_agent).post(post_forget_agent),
+        )
         .route("/plugins", get(get_plugins))
         .route("/plugins/sync", post(post_plugins_sync))
         .route(
@@ -3121,7 +3126,6 @@ async fn get_logs(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse 
 }
 
 fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
-    // (moved_to is merged below so remote/local shapes stay one.)
     let live = s.node.inner.live(&a.name);
     let (busy_since, last_tool) = live
         .as_ref()
@@ -3145,7 +3149,6 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
         // yet, the row still points at the parent.
         "fork_pending": a.fork_pending,
         "charter": a.charter,
-        "moved_to": a.moved_to,
         "live": live.is_some(),
         // An agent host holds the process: it outlives a node restart
         // (PROPOSALS-2026-12-A).
@@ -5864,6 +5867,59 @@ async fn get_move_repo(
     ) {
         Ok(p) => Json(json!({ "plan": p })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// Where the agent that had this address is now: `{ to }`, null when no
+/// agent moved away from it.
+async fn get_agent_moved(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        let Some(mesh) = s.node.inner.mesh() else {
+            return Json(json!({ "to": null })).into_response();
+        };
+        return match mesh
+            .api_call(&node, "agent_moved", &bare, json!({}), LIST_TIMEOUT)
+            .await
+        {
+            Ok(v) => {
+                // A local key there is that node's.
+                let to = v["to"].as_str().map(|t| {
+                    let t = if aspen_node::addr::node_of(t).is_none() {
+                        format!("{t}@{node}")
+                    } else {
+                        t.to_owned()
+                    };
+                    aspen_node::addr::strip_node(&t, &self_node_name(&s)).to_owned()
+                });
+                Json(json!({ "to": to })).into_response()
+            }
+            Err(e) => {
+                err(StatusCode::BAD_GATEWAY, format!("via node '{node}': {e}")).into_response()
+            }
+        };
+    }
+    Json(json!({ "to": s.node.inner.moved_to(&name) })).into_response()
+}
+
+/// What forgetting an agent would do.
+async fn get_forget_agent(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "agent_forget_plan", &bare, json!({})).await;
+    }
+    match aspen_node::forget::plan(&s.node, &name) {
+        Ok(p) => Json(json!({ "plan": p })).into_response(),
+        Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
+    }
+}
+
+/// Forget a stopped agent: its history and its transcript stay.
+async fn post_forget_agent(State(s): S, AgentName(name): AgentName) -> impl IntoResponse {
+    if let Some((bare, node)) = remote_parts(&s, &name) {
+        return proxy(&s, &node, "agent_forget", &bare, json!({})).await;
+    }
+    match aspen_node::forget::run(&s.node, &name) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
 }
 

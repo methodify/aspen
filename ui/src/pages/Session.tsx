@@ -1,9 +1,10 @@
 import { ACTIVITY_RANGES, backgroundLabel, inActivityRange, KIND, storeActivityRange, storedActivityRange, type ActivityRange } from "../background";
 import { Segmented } from "../pageHead";
+import { ForgetAgentDialog } from "../forgetAgent";
 import { MoveRepoDialog } from "../moveRepo";
 import { placeOnBoard, projectsOf, type PlaceMode } from "../boardOps";
 import { HomeBanner, useHomeless } from "../homeBanner";
-import { agentPath, ProjectCrumb, useAgentBase, useProjectId, viewPath } from "../agentRoutes";
+import { agentPath, ProjectCrumb, useAgentBase, useMovedRedirect, useProjectId, viewPath } from "../agentRoutes";
 import { QueuePanel, useQueue, WaitingNotes } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
 import { WatchLine } from "../watchMark";
@@ -1410,6 +1411,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   const nav = useNavigate();
   const { agents, agentsLoaded, refreshAgents, node: nodeInfo } = useAppData();
   const agent = agents.find((a) => a.name === name);
+  useMovedRedirect(name, agentsLoaded && !agent && !pane);
 
   const [transcript, dispatch] = useReducer(reducer, undefined, emptyTranscript);
   const subPollRef = useRef<number | null>(null);
@@ -1749,6 +1751,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   // Move / copy to another node (PROPOSALS §5).
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveRepoOpen, setMoveRepoOpen] = useState(false);
+  const [forgetOpen, setForgetOpen] = useState(false);
   const [moveMode, setMoveMode] = useState<"move" | "copy">("move");
   const [moveTo, setMoveTo] = useState("");
   const [moveRepo, setMoveRepo] = useState("");
@@ -3200,6 +3203,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       { id: "stop", group: "verb", label: "stop agent", hint: "asks to confirm", run: () => setConfirmStop(true) },
       { id: "branch", group: "verb", label: "branch here", hint: "move @name or start a new agent on a branch", run: () => openBranchCard({ choice: "move" }) },
       { id: "reload", group: "setup", label: "reload plugins & skills", run: () => void reload() },
+      ...(agent && !agent.live && !agent.moved_to ? [{ id: "forget", group: "setup" as const, label: "forget this agent…", hint: "take it off every list for good; its conversation and files stay on disk", run: () => setForgetOpen(true) }] : []),
       { id: "rename", group: "setup", label: "rename this name…", hint: agent?.live ? "to rename it, stop the agent first" : "its address, its place in the column, its projects, and its history move to the new name", run: () => setRenaming(bareName) },
       { id: "charter", group: "inspect", label: "charter", run: () => setCharterOpen((o) => !o) },
       ...(subagent ? [] : [{ id: "reload-transcript", group: "inspect" as const, label: "reload transcript", hint: "full refetch from the node", run: () => void reloadTranscript() }]),
@@ -3711,9 +3715,13 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             <MenuRow label="bring here" hint="move this agent to this console's node, into the matching repo here" onClick={() => { closeMenu(); setMoveMode("move"); setMoveErr(null); setMoveOpen(true); void loadNodes(true); }} />
           )}
           {!pane && <AddToBoard agent={name} openSignal={boardSignal} />}
+          {agent && !agent.moved_to && !subagent && (
+            <MenuRow label="forget this agent…" hint={agent.live ? "to forget it, stop the agent first" : "take it off every list for good; its conversation and files stay on disk"} onClick={() => { closeMenu(); setForgetOpen(true); }} disabled={!!agent.live} />
+          )}
         </MenuGroup>
         <div className="menu-foot mono-meta">every row here is also in the palette (⌘K / ctrl+K)</div>
       </SessionMenu>
+        {forgetOpen && <ForgetAgentDialog name={name} onClose={() => setForgetOpen(false)} />}
         {moveRepoOpen && agent && <MoveRepoDialog agent={agent} onClose={() => setMoveRepoOpen(false)} />}
         {moveOpen &&
           createPortal(
@@ -3908,7 +3916,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
       {agent?.moved_to && (
         <div className="exited-banner">
           <span>
-            moved — this agent is now <Link to={`/session/${encodeURIComponent(agent.moved_to)}`}>@{agent.moved_to}</Link>; messages sent to this address are refused with a note naming the new one.
+            moved — this agent is now <Link to={`/session/${encodeURIComponent(agent.moved_to)}`}>@{agent.moved_to}</Link>; send messages to the new address.
           </span>
         </div>
       )}

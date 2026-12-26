@@ -167,7 +167,7 @@ async fn tick(inner: &Arc<NodeInner>) -> Result<()> {
         if budget == 0 {
             break;
         }
-        if row.moved_to.is_some() || !settings.includes(&row.channel) {
+        if !settings.includes(&row.channel) {
             continue;
         }
         push_agent(inner, &mesh, &target, &Slot::Personal, &row, &mut budget).await?;
@@ -219,9 +219,6 @@ async fn tick_homes(inner: &Arc<NodeInner>) -> Result<()> {
     let mut budget = CHUNKS_PER_TICK;
     let mut down: std::collections::HashSet<String> = Default::default();
     for row in rows {
-        if row.moved_to.is_some() {
-            continue;
-        }
         for project in on.get(&row.name).into_iter().flatten() {
             for target in homes.get(project).into_iter().flatten() {
                 if budget == 0 {

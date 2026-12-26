@@ -1746,7 +1746,14 @@ fn known_agents(inner: &Arc<NodeInner>) -> Vec<(String, Option<String>)> {
 /// - `name`: the sender's own repo first; else the single agent of that
 ///   name anywhere; else the single one sharing a custom channel with the
 ///   sender; else refused with the candidates — never a silent far guess.
+///
+/// An address an agent moved away from leads to where it is now.
 pub fn resolve_agent(inner: &Arc<NodeInner>, from: &str, to: &str) -> Result<String, String> {
+    let key = resolve_address(inner, from, to)?;
+    Ok(inner.moved_to(&key).unwrap_or(key))
+}
+
+fn resolve_address(inner: &Arc<NodeInner>, from: &str, to: &str) -> Result<String, String> {
     let a = crate::addr::Addr::parse(to)?;
     if a.is_operator() {
         return Ok("operator".into());
@@ -1780,7 +1787,7 @@ pub fn resolve_agent(inner: &Arc<NodeInner>, from: &str, to: &str) -> Result<Str
     let known = known_agents(inner);
     if let Some(repo) = &a.repo {
         let key = crate::addr::local_key(&a.name, repo);
-        if known.iter().any(|(k, n)| k == &key && n.is_none()) {
+        if known.iter().any(|(k, n)| k == &key && n.is_none()) || inner.moved_to(&key).is_some() {
             return Ok(key);
         }
         let remote: Vec<&String> = known
@@ -1819,7 +1826,7 @@ pub fn resolve_agent(inner: &Arc<NodeInner>, from: &str, to: &str) -> Result<Str
     // Bare name: the sender's own repo first.
     if let Some(my_repo) = crate::addr::repo_of(from) {
         let key = crate::addr::local_key(&a.name, my_repo);
-        if known.iter().any(|(k, n)| k == &key && n.is_none()) {
+        if known.iter().any(|(k, n)| k == &key && n.is_none()) || inner.moved_to(&key).is_some() {
             return Ok(key);
         }
     }

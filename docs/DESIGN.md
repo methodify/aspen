@@ -803,7 +803,7 @@ cleaner lane for roster updates than user-message headers.
   JSON leaves and keys, Windows dialects — and no git in between: the
   target node pulls it from the source in sealed 256 KB chunks over the
   mesh. `move` stops the source, installs and revives on the target, and
-  leaves a tombstone that redirects messages and re-addresses queued bus
+  leaves an address that leads to the new one and re-addresses queued bus
   rows; `copy` forks on the target and leaves the source running
   (convergence's resume-then-branch, made the default). Preflight resolves
   the target repo before the source is touched; a failure after export

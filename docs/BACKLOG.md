@@ -58,6 +58,17 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   a relay, and for a project's own files, **Play** fetches the file first and says how large it is. A
   format the browser can't play says so.
 - A project's **Files** tab counts its files. It showed their size in bytes.
+- **Forget an agent** (w-0c31, `forget.rs`, API.md). When you're finished with an agent, stop it and
+  choose **forget this agent…** in its ⋯ menu. The dialog lists what goes: its place on projects, its
+  unfinished work items, and messages waiting for it. Its conversation, its files, and its past in
+  History stay.
+- **A moved agent leaves only its address** (w-0c31, MIGRATION.md §4). The old name stayed in the lists
+  as a stopped agent, other machines couldn't tell that it had moved, and the old repo's sessions
+  showed the moved agent as running there. The old address now leads to the new one, for messages and
+  for links in the console. A message sent to an old address used to be accepted and never arrive.
+  After a move to another repo on the same machine, the agent's History, waiting messages, effort, and
+  permission to ask other agents go with it. Agents that moved under an earlier version are tidied when the
+  machine starts on this one.
 
 ## Shipped — 2026-12-25: settings in one place, and fixes for long transcripts and Windows (v0.84.0)
 

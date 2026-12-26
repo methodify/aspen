@@ -772,6 +772,21 @@ impl NodeInner {
         self.sessions.lock().unwrap().get(name).cloned()
     }
 
+    /// Where the agent that had this local address is now, through every
+    /// move since: a local key, or `name@repo@node` on another node. `None`
+    /// when no agent left it.
+    pub fn moved_to(&self, key: &str) -> Option<String> {
+        let me = self.node_name();
+        let mut at = key.to_owned();
+        for _ in 0..16 {
+            let Some(to) = self.store.moved_to(&at) else {
+                break;
+            };
+            at = crate::addr::strip_node(&to, &me).to_owned();
+        }
+        (at != key).then_some(at)
+    }
+
     /// Nudge the delivery engine to look at one recipient's pending mail.
     pub fn tick_delivery(&self, recipient: &str) {
         let _ = self.delivery_tx.send(recipient.to_owned());
@@ -864,7 +879,14 @@ pub fn agent_exposed(inner: &Arc<NodeInner>, agent: &str, mesh: &str) -> bool {
     };
     match rows.iter().find(|a| a.name == agent) {
         Some(a) => repo_exposed(inner, &a.repo, mesh),
-        None => true,
+        // An address an agent left says where it went.
+        None => match inner.moved_to(agent) {
+            Some(to) => rows
+                .iter()
+                .find(|a| a.name == to)
+                .is_some_and(|a| repo_exposed(inner, &a.repo, mesh)),
+            None => true,
+        },
     }
 }
 
@@ -1038,7 +1060,17 @@ pub fn sessions_json(inner: &Arc<NodeInner>, repo: &Path) -> serde_json::Value {
     // transcript; they are not names on it, but the parent's row says
     // they are waiting (`pending`), so a stalled branch is never invisible.
     let mut pending: HashMap<&str, Vec<String>> = HashMap::new();
+    // A move leaves a copy of the transcript here under the same id: it's
+    // nobody's current one, and it says where the agent went.
+    let here = normalize_repo(repo);
+    let mut moved = inner.store.moved_sessions(repo).unwrap_or_default();
     for a in &agents {
+        if normalize_repo(&a.repo) != here {
+            if let (Some(sid), false) = (&a.session_id, a.fork_pending) {
+                moved.insert(sid.clone(), a.name.clone());
+            }
+            continue;
+        }
         if a.fork_pending {
             if let Some(sid) = a.session_id.as_deref() {
                 pending.entry(sid).or_default().push(a.name.clone());
@@ -1080,6 +1112,8 @@ pub fn sessions_json(inner: &Arc<NodeInner>, repo: &Path) -> serde_json::Value {
                     None,
                     Some(inner.live(&a.name).is_some()),
                 )
+            } else if moved.contains_key(sid) {
+                (None, Some("moved"), None, None, None)
             } else if let Some((who, b)) = bm {
                 (
                     Some(who.clone()),
@@ -1112,6 +1146,7 @@ pub fn sessions_json(inner: &Arc<NodeInner>, repo: &Path) -> serde_json::Value {
                 "agent": agent,
                 "agents": heads.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "state": state,
+                "moved_to": if state == Some("moved") { moved.get(sid) } else { None },
                 "label": label,
                 "bookmark_id": bookmark_id,
                 "agent_live": agent_live,
@@ -2242,13 +2277,7 @@ impl Node {
                 .agents()
                 .unwrap_or_default()
                 .iter()
-                // A tombstone (moved to another repo or node) holds none.
-                .find(|a| {
-                    a.name != name
-                        && !a.fork_pending
-                        && a.moved_to.is_none()
-                        && a.session_id.as_deref() == Some(sid)
-                })
+                .find(|a| a.name != name && !a.fork_pending && a.session_id.as_deref() == Some(sid))
             {
                 return Err(anyhow!(
                     "that is @{}'s current transcript — open it, or branch it",
@@ -3101,15 +3130,13 @@ impl Node {
         // (PROPOSALS-2026-11-D §D-1): one reply in the chat took a lane's
         // open tickets off Now with nowhere to find them. Read is the
         // operator's own act.
-        if let Ok(row) = self.agent_row(name) {
-            if let Some(to) = row.moved_to {
-                return Err(anyhow!("@{name} moved — it is now @{to}"));
-            }
-        }
         let sess = self
             .inner
             .live(name)
-            .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
+            .ok_or_else(|| match self.inner.moved_to(name) {
+                Some(to) => anyhow!("@{name} moved; it is now @{to}"),
+                None => anyhow!("no running agent named @{name}"),
+            })?;
         // A console signed the node in to another account: no turn until
         // the owner confirms it (PROPOSALS-2026-12-I Part 2 §5.3).
         crate::signin::gate(&self.inner, sess.harness.as_str(), name)?;
@@ -3398,10 +3425,7 @@ impl Node {
         let others: Vec<String> = rows
             .iter()
             .filter(|a| {
-                a.name != name
-                    && !a.fork_pending
-                    && a.moved_to.is_none()
-                    && a.session_id.as_deref() == Some(sid.as_str())
+                a.name != name && !a.fork_pending && a.session_id.as_deref() == Some(sid.as_str())
             })
             .map(|a| a.name.clone())
             .collect();
@@ -3791,7 +3815,10 @@ impl Node {
             .agents()?
             .into_iter()
             .find(|a| a.name == name)
-            .ok_or_else(|| anyhow!("no agent named @{name} on record"))
+            .ok_or_else(|| match self.inner.moved_to(name) {
+                Some(to) => anyhow!("@{name} moved; it is now @{to}"),
+                None => anyhow!("no agent named @{name} on record"),
+            })
     }
 
     /// Files this agent's session (and its subagents) named in tool calls,
@@ -4126,9 +4153,6 @@ impl Node {
         opts: &crate::migrate::ExportOpts,
     ) -> Result<(String, crate::migrate::Manifest)> {
         let row = self.agent_row(name)?;
-        if let Some(to) = &row.moved_to {
-            return Err(anyhow!("@{name} already moved — it is now @{to}"));
-        }
         // Nothing to carry yet (a session that has not produced a
         // transcript): refuse before stopping anything.
         if let Some(sid) = row.session_id.as_deref() {
@@ -4414,9 +4438,6 @@ impl Node {
 
     pub fn session_spec(&self, name: &str) -> Result<crate::migrate::AgentSpec> {
         let row = self.agent_row(name)?;
-        if let Some(to) = &row.moved_to {
-            return Err(anyhow!("@{name} already moved — it is now @{to}"));
-        }
         let sid = row
             .session_id
             .clone()
@@ -4478,34 +4499,33 @@ impl Node {
         Ok(())
     }
 
-    /// The source's last step of a move: tombstone the row, re-address
-    /// its undelivered bus rows to the new home.
+    /// The source's last step of a move: the old address stops being an
+    /// agent and leads to the new one, and what waited for it goes there.
     pub fn session_moved(
         &self,
         name: &str,
         to_node: &str,
         new_name: &str,
     ) -> Result<serde_json::Value> {
-        let row = self.agent_row(name)?;
-        let _ = row;
-        // The tombstone carries the full new address: the name may have
-        // changed with the target repo's handle.
+        // The full new address: the name may have changed with the target
+        // repo's handle.
         let full = format!("{new_name}@{to_node}");
-        self.inner.store.set_moved_to(name, Some(&full))?;
+        let me = self.inner.node_name();
+        let n = self.inner.store.finish_move(name, &full, Some(&me))?;
         // It stays on its project, at its new address (PROPOSALS-2026-12-H).
         if let Err(e) = crate::projects::readdress(&self.inner, name, &full) {
             tracing::warn!(agent = %name, err = %e, "its projects still name the old address");
         }
-        let n = self
-            .inner
-            .store
-            .rehome_pending(name, &full, &format!("@{full}"))
-            .unwrap_or(0);
-        let _ = self.inner.store.record_event(
-            name,
-            "moved",
-            serde_json::json!({ "to": to_node, "as": new_name, "rehomed": n }),
-        );
+        self.inner
+            .tick_delivery(crate::addr::strip_node(&full, &me));
+        // Within a node, the move itself is in the new name's history.
+        if to_node != me {
+            let _ = self.inner.store.record_event(
+                name,
+                "moved",
+                serde_json::json!({ "to": to_node, "as": new_name, "rehomed": n }),
+            );
+        }
         crate::federation::broadcast_roster(&self.inner);
         Ok(serde_json::json!({ "rehomed": n }))
     }
@@ -4749,7 +4769,7 @@ impl Node {
             {
                 Ok(v) => rehomed = v.get("rehomed").and_then(|n| n.as_u64()).unwrap_or(0),
                 Err(e) => {
-                    tracing::warn!(error = %e, "source did not acknowledge the move; its row is not tombstoned")
+                    tracing::warn!(error = %e, "source did not acknowledge the move; its address doesn't lead here")
                 }
             }
         }

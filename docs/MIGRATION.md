@@ -88,11 +88,18 @@ request routes it there (`session_pull`). On the target:
    `far@repo1` may become `far@repo1-j1`), with title, lineage, bookmarks.
 4. **Revive** in place: the live mark is set first, so the one-writer gate
    counts the transcript as ours.
-5. `session_moved` on the source: the row becomes a **tombstone** carrying
-   the full new address (`moved_to`), undelivered bus rows addressed to
-   the old name are re-addressed to the new one, and the roster is
-   re-broadcast. A message to the old address is refused with the pointer;
-   the session page shows it as a link.
+5. `session_moved` on the source (`BusStore::finish_move`): the agent
+   leaves the source's list, and its old address leads to the new one
+   (the `moves` table). Waiting messages, channel seats, links, unfinished
+   work items, and its place on projects name the new address. From then
+   on, a message to the old address is delivered at the new one, and the
+   old session page opens the new one. The transcript that stays on the
+   source shows in the repo's sessions as the copy it left. A new agent
+   that takes the old name is a new agent, and nothing is redirected.
+
+   One case isn't redirected: a message that another person's node sends
+   to the old address, when the agent went to a third node. A node speaks
+   only for itself, so the third node refuses it.
 
 If anything fails after step 1 in a move, the target asks the source to
 **revive** the session (`in_place`) and reports that it did.
@@ -158,11 +165,12 @@ stays readable:
    starts clean). A memory file that already exists in the new repo and
    differs is kept, and the incoming copy is written beside it as
    `<name>.from-<old handle>.<ext>`.
-4. The agent is registered under the new repo's handle with its title and
-   bookmarks, and with `--add-dir <old repo>`. The old repo becomes a
+4. The agent is registered under the new repo's handle with its title,
+   effort, and permissions, and with `--add-dir <old repo>`. The old repo becomes a
    served folder for the agent, so the console still opens its files.
-5. The old row becomes a tombstone with the pointer, and undelivered
-   messages are re-addressed, as for a move between nodes.
+5. The old address leads to the new one, as for a move between nodes.
+   Everything the node keeps under the old name goes to the new one:
+   History, messages, notices, earlier points, and desk panes.
 6. A line goes into the transcript, and the agent reads it at its next
    turn: it moved, its working folder changed, earlier paths are in the
    old repo, and uncommitted changes stayed there.
@@ -207,7 +215,7 @@ bring-it-here and the preflight readout (§4b, v0.17). Still open: a
 patch-carry default for dirty trees; History's session lists for a down
 node (the sizes, harness skew, dirty
 state) before confirming; deleting the source's transcript files after a
-move (they stay on disk beside the tombstone).
+move (they stay on disk).
 
 ## Harnesses (v0.23)
 

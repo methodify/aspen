@@ -477,10 +477,7 @@ fn transcripts(inner: &Arc<NodeInner>) -> Vec<Transcript> {
                 session_id: si.session_id.clone(),
                 repo: r.path.to_string_lossy().into_owned(),
                 repo_handle: r.handle.clone(),
-                agent: row
-                    .filter(|a| a.moved_to.is_none())
-                    .map(|a| a.name.clone())
-                    .unwrap_or_default(),
+                agent: row.map(|a| a.name.clone()).unwrap_or_default(),
                 title: row
                     .and_then(|a| a.title.clone())
                     .or_else(|| si.title.clone())

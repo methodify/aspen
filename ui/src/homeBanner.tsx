@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { agentPath } from "./agentRoutes";
 import { api, type Agent, type Board } from "./api";
+import { ForgetAgentDialog } from "./forgetAgent";
 import { isHomeFolder, leaveOtherProjects, placeOnBoard, projectsOf, repoHandle, suggestHome } from "./boardOps";
 
 const DISMISSED = "aspen.homeBanner.dismissed";
@@ -64,6 +65,7 @@ export function HomeBanner({
   const [hidden, setHidden] = useState(() => dismissed().includes(name));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [forgetting, setForgetting] = useState(false);
   if (!boards) return null;
   const mine = projectsOf(boards, name);
   const bare = name.split("@")[0];
@@ -166,6 +168,12 @@ export function HomeBanner({
       <button className="btn sm" disabled={busy} onClick={onChoose}>
         choose a project
       </button>
+      {stopped && agent && !agent.live && (
+        <button className="btn ghost sm" disabled={busy} onClick={() => setForgetting(true)} title="finished with it: take it off every list; its conversation and files stay on disk">
+          forget it…
+        </button>
+      )}
+      {forgetting && <ForgetAgentDialog name={name} onClose={() => setForgetting(false)} />}
       {!stopped && (
         <button
           className="btn ghost sm"

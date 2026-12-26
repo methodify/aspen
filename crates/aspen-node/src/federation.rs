@@ -363,6 +363,9 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "session_moved"
         | "move_repo_plan"
         | "move_repo"
+        | "agent_moved"
+        | "agent_forget_plan"
+        | "agent_forget"
         | "signin_status"
         | "signin_check"
         | "signin_start"
@@ -1562,6 +1565,13 @@ fn local_recipient(recipient: &str, me: &str) -> String {
     } else {
         recipient.to_owned()
     }
+}
+
+/// The recipient of a row from a peer: an address an agent moved away from
+/// leads to where it is now.
+fn arriving_for(inner: &NodeInner, recipient: &str, me: &str) -> String {
+    let key = local_recipient(recipient, me);
+    inner.moved_to(&key).unwrap_or(key)
 }
 
 /// Log and record a bus row refused for its sender. The sender's node gets
@@ -3282,7 +3292,8 @@ async fn link_loop(
                     let _ = mesh.send_to(peer, &json!({ "t": "bus_ack", "uuid": uuid }));
                     continue;
                 };
-                let recipient = local_recipient(
+                let recipient = arriving_for(
+                    inner,
                     payload
                         .get("recipient")
                         .and_then(|s| s.as_str())
@@ -5387,6 +5398,9 @@ async fn serve_api_req(
                 .ok_or_else(|| anyhow!("no data folder"))?;
             Ok(json!(crate::people::renew(&files, &req)?))
         }
+        "agent_moved" => Ok(json!({ "to": inner.moved_to(agent) })),
+        "agent_forget_plan" => Ok(json!({ "plan": crate::forget::plan(&node, agent)? })),
+        "agent_forget" => crate::forget::run(&node, agent),
         "move_repo_plan" => {
             let repo = body
                 .get("repo")
@@ -7231,7 +7245,8 @@ fn receive_mail(inner: &Arc<NodeInner>, mesh: &Arc<MeshState>, from: &str, id: &
                 }
                 return;
             };
-            let recipient = local_recipient(
+            let recipient = arriving_for(
+                inner,
                 payload
                     .get("recipient")
                     .and_then(|s| s.as_str())

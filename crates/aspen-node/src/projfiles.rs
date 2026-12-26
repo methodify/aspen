@@ -470,7 +470,6 @@ fn local_agents(inner: &NodeInner) -> BTreeMap<String, PathBuf> {
         .agents()
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.moved_to.is_none())
         .map(|a| (a.name, a.repo))
         .collect()
 }

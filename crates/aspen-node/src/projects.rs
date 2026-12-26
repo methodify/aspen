@@ -516,6 +516,7 @@ pub fn readdress(inner: &Arc<NodeInner>, key: &str, new_full: &str) -> anyhow::R
             changed.push(b.name.clone());
         }
     }
+    crate::work::reassign(inner, &is_it, Some(new_full))?;
     Ok(changed)
 }
 

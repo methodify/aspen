@@ -25,6 +25,7 @@ pub mod delivery;
 pub mod federation;
 pub mod fleet;
 pub mod fleet_notice;
+pub mod forget;
 pub mod gitstate;
 pub mod goals;
 pub mod goback;

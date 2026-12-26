@@ -294,8 +294,16 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   (the agent's home). Response `{out, files, bytes, session_id}`.
 - `POST /api/sessions/import` body `{file, repo?, name?, apply_patch?}` — install a bundle file here;
   registers the agent, not live. Response: the import report.
-- Agents carry `moved_to` (the full new address) once moved; messages to a tombstone are refused
-  with that pointer.
+- `GET /api/agents/{name}/moved` — where the agent that had this address is now: `{to}`, `null` when
+  no agent moved away from it. It follows every move since. A moved agent isn't in `GET /api/agents`,
+  and a message to its old address goes to the new one. In a repo's sessions, a transcript that a move
+  left behind has `state: "moved"` and `moved_to`.
+- `GET /api/agents/{name}/forget` — what forgetting the agent would do: `{plan: {name, repo,
+  transcript, projects, work, waiting, earlier, blockers}}`. Nothing changes.
+- `POST /api/agents/{name}/forget` — forget a stopped agent. It leaves its projects, its unfinished
+  work items go back to nobody, and messages waiting for it are dropped. Its transcript, repo, and
+  History stay. Response `{forgotten: <the plan>}`. Error: 409 while it runs. Remote agents are
+  proxied to their node (`agent_moved`, `agent_forget_plan`, and `agent_forget`).
 - Mesh ops: `session_spec`, `session_export`, `bundle_read`, `bundle_done`, `session_moved`,
   `session_pull`.
 

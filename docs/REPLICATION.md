@@ -63,7 +63,7 @@ list has a **Replicas held here** section; `GET /api/replicas` lists them.
 banner's *start from the replica here*, or the move dialog when the
 source is down — stages the replica as a bundle (tiers A and B,
 canonicalized with the stored ctx), imports it as a **copy**, and spawns
-it as a fork. It cannot tombstone the original: the report notes that
+it as a fork. It can't take the original off its node: the report notes that
 the source may still run it, and when the source returns the operator
 keeps one (the adoption verbs apply). A replica without a main
 transcript yet cannot be started.

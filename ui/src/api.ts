@@ -342,7 +342,8 @@ export interface Agent {
   /** Plugins the running process started with, and newer cached versions (PROPOSALS §7). */
   plugins?: ActivePlugin[];
   plugin_updates?: PluginUpdate[];
-  /** Set when the session was moved elsewhere: its new full address. */
+  /** Its new full address, from a node older than v0.85.0. Newer ones drop
+   *  a moved agent from the list (see `agentMoved`). */
   moved_to?: string | null;
   /** Which runtime the session runs on (HARNESSES.md). */
   harness?: Harness;
@@ -1559,6 +1560,18 @@ export interface HistoryItem {
   summary?: string | null;
 }
 
+/** What forgetting an agent would do (forget.rs). */
+export interface ForgetPlan {
+  name: string;
+  repo: string;
+  transcript: boolean;
+  projects: string[];
+  work: string[];
+  waiting: number;
+  earlier: number;
+  blockers: string[];
+}
+
 export interface SessionInfo {
   session_id: string;
   title: string | null;
@@ -1582,7 +1595,9 @@ export interface SessionInfo {
   agents?: string[];
   /** "current": the name's transcript now; "earlier": one it left (a
    *  bookmark, with `label` and `bookmark_id`). */
-  state?: "current" | "earlier" | null;
+  state?: "current" | "earlier" | "moved" | null;
+  /** On "moved": where the agent that left this copy is now. */
+  moved_to?: string | null;
   label?: string | null;
   bookmark_id?: number | null;
   /** Whether the name on a current transcript is running. */
@@ -3335,6 +3350,11 @@ export const api = {
   meshPeople: () => request<MeshPeople>("/api/mesh/people"),
   /** Each project's signed role list (PROPOSALS-2026-12-I Part 2 §5.3). */
   meshRoles: () => request<MeshRoles>("/api/mesh/roles"),
+  /** Where the agent that had this address is now; null when none left it. */
+  agentMoved: (name: string) => request<{ to: string | null }>(`/api/agents/${enc(name)}/moved`),
+  /** Forget a stopped agent: the plan, then the act (w-0c31). */
+  forgetPlan: (name: string) => request<{ plan: ForgetPlan }>(`/api/agents/${enc(name)}/forget`),
+  forgetAgent: (name: string) => post<{ forgotten: ForgetPlan }>(`/api/agents/${enc(name)}/forget`, {}),
   /** Move an agent to another repo on its node (PROPOSALS-2026-12-I §I4). */
   moveRepoPlan: (name: string, q: URLSearchParams) =>
     request<{ plan: { from: string; to: string; old_repo: string; new_repo: string; harness: string; memory_files: number; dirty: number; live: boolean; warnings: string[]; blockers: string[] } }>(

@@ -253,8 +253,7 @@ fn sessions_of(store: &crate::store::BusStore, repo: &Path) -> Vec<SessionEntry>
         .unwrap_or_default()
         .into_iter()
         .filter(|a| {
-            a.moved_to.is_none()
-                && !a.fork_pending
+            !a.fork_pending
                 && crate::node::normalize_repo(&a.repo) == crate::node::normalize_repo(repo)
         })
         .filter_map(|a| a.session_id.clone().map(|s| (s, a.name)))
@@ -334,7 +333,7 @@ pub fn export_preflight(store: &crate::store::BusStore, repo: &Path) -> Result<V
         "largest_dirs": tops.iter().map(|(n, b)| json!({ "name": n, "bytes": b })).collect::<Vec<_>>(),
         "sessions": sessions,
         "memory_bytes": dir_size(&project_dir.join("memory")),
-        "names": store.agents().unwrap_or_default().iter().filter(|a| a.moved_to.is_none() && !a.fork_pending && crate::node::normalize_repo(&a.repo) == repo).count(),
+        "names": store.agents().unwrap_or_default().iter().filter(|a| !a.fork_pending && crate::node::normalize_repo(&a.repo) == repo).count(),
         "notes": notes,
     }))
 }
@@ -740,8 +739,7 @@ pub fn export(
             // One name per transcript (v0.36): a pending fork still points
             // at its parent's transcript and is not a name for it.
             .filter(|a| {
-                a.moved_to.is_none()
-                    && !a.fork_pending
+                !a.fork_pending
                     && crate::node::normalize_repo(&a.repo) == repo
             })
             .filter(|a| a.session_id.as_ref().is_some_and(|s| chosen.contains(s)))
@@ -1418,7 +1416,7 @@ fn ids_taken_elsewhere(store: &crate::store::BusStore, target: &Path) -> HashSet
         .agents()
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.moved_to.is_none() && crate::node::normalize_repo(&a.repo) != t)
+        .filter(|a| crate::node::normalize_repo(&a.repo) != t)
         .filter_map(|a| a.session_id)
         .collect()
 }
@@ -1437,12 +1435,10 @@ fn name_for(
     // node, say): one transcript, one name, so that name stays and the
     // bundle's is not registered. Registering it put two names on one
     // transcript, and neither would revive.
-    if let Some(r) = rows.iter().find(|r| {
-        r.name != want
-            && !r.fork_pending
-            && r.moved_to.is_none()
-            && r.session_id.as_deref() == Some(sid)
-    }) {
+    if let Some(r) = rows
+        .iter()
+        .find(|r| r.name != want && !r.fork_pending && r.session_id.as_deref() == Some(sid))
+    {
         return (r.name.clone(), "already here under this name");
     }
     match rows.iter().find(|r| r.name == want) {

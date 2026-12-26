@@ -394,6 +394,47 @@ pub(crate) fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
     Ok(())
 }
 
+/// Give an agent's unfinished items to another address (it moved), or to
+/// nobody (it was forgotten). Returns the items changed.
+pub(crate) fn reassign(
+    inner: &Arc<NodeInner>,
+    is_it: &dyn Fn(&str) -> bool,
+    to: Option<&str>,
+) -> Result<Vec<WorkItem>> {
+    let mut out = Vec::new();
+    for mut item in assigned(inner, is_it)? {
+        let t = inner.store.hlc_now();
+        item.assignee = to.map(str::to_owned);
+        let mut changed = vec!["assignee"];
+        if to.is_none() {
+            item.claimed_on = None;
+            item.claimed_at = None;
+            if item.status == "in_progress" {
+                item.status = "open".into();
+                changed.push("status");
+            }
+        }
+        touch(&mut item, &changed, t);
+        save(inner, &item)?;
+        out.push(item);
+    }
+    Ok(out)
+}
+
+/// The unfinished items assigned to an agent, in every project here.
+pub(crate) fn assigned(
+    inner: &Arc<NodeInner>,
+    is_it: &dyn Fn(&str) -> bool,
+) -> Result<Vec<WorkItem>> {
+    Ok(inner
+        .store
+        .work_items(None)?
+        .into_iter()
+        .filter(|w| !w.deleted && w.status != "done")
+        .filter(|w| w.assignee.as_deref().is_some_and(is_it))
+        .collect())
+}
+
 /// Tell a local agent about an item, as an ambient notice.
 pub(crate) fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
     // A person: a notice for them; the item is in their Needs you (§5.6).

@@ -44,13 +44,7 @@ pub struct Post {
 
 /// The notices in effect, each with the agents that got it.
 pub fn list(inner: &NodeInner) -> Result<Value> {
-    let agents: Vec<String> = inner
-        .store
-        .agents()?
-        .into_iter()
-        .filter(|a| a.moved_to.is_none())
-        .map(|a| a.name)
-        .collect();
+    let agents: Vec<String> = inner.store.agents()?.into_iter().map(|a| a.name).collect();
     let mut out = Vec::new();
     for n in inner.store.machine_notes(now_epoch())? {
         let told = inner.store.machine_note_told(&n.id)?;

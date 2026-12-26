@@ -899,6 +899,13 @@ async fn cli_main() -> Result<()> {
                 eprintln!("[aspen] took back @{name} from its host");
             }
             if !no_resume {
+                let moved = aspen_node::forget::finish_old_moves(&node.inner);
+                if moved > 0 {
+                    tracing::info!(
+                        agents = moved,
+                        "finished moves an earlier version left half done"
+                    );
+                }
                 auto_revive(&cli.data_dir, node.clone());
                 aspen_node::plugins::spawn_sync_timer(node.inner.clone());
                 aspen_node::replicate::spawn_replicator(node.inner.clone());

@@ -73,9 +73,7 @@ pub fn search_local(
         }
         let agent = agents
             .iter()
-            .find(|a| {
-                a.session_id.as_deref() == Some(si.session_id.as_str()) && a.moved_to.is_none()
-            })
+            .find(|a| a.session_id.as_deref() == Some(si.session_id.as_str()))
             .map(|a| a.name.clone());
         let title = agents
             .iter()

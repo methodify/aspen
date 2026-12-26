@@ -149,10 +149,10 @@ pub async fn source(inner: &Arc<NodeInner>, agent: &str) -> Result<Source> {
         .agents()?
         .into_iter()
         .find(|a| a.name == agent)
-        .ok_or_else(|| anyhow!("no agent named @{agent} on {}", inner.node_name()))?;
-    if let Some(to) = &row.moved_to {
-        bail!("@{agent} moved to {to}; ask it there");
-    }
+        .ok_or_else(|| match inner.moved_to(agent) {
+            Some(to) => anyhow!("@{agent} moved to {to}; ask it there"),
+            None => anyhow!("no agent named @{agent} on {}", inner.node_name()),
+        })?;
     if row.harness != Harness::Claude {
         bail!(
             "@{agent} runs on {}; only Claude agents can be asked through a side copy",

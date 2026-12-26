@@ -5,7 +5,7 @@
 // still works and lands in the project.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type Board } from "./api";
 import { projectsOf } from "./boardOps";
 import { setSelfNode } from "./agentAddr";
@@ -84,12 +84,38 @@ function useBoardName(id: string | null): string | null {
   return id ? nm : null;
 }
 
+/** When `missing`, ask whether the agent moved away from this address, and
+ *  if so go to the same page at its new one. Old links keep working. */
+export function useMovedRedirect(name: string, missing: boolean) {
+  const nav = useNavigate();
+  const loc = useLocation();
+  useEffect(() => {
+    if (!missing || !name) return;
+    let live = true;
+    api
+      .agentMoved(name)
+      .then(({ to }) => {
+        if (!live || !to) return;
+        const path = loc.pathname.replace(/^\/project\/[^/]+\/agent\//, "/session/");
+        const [, kind, , ...rest] = path.split("/");
+        nav(`/${[kind, enc(to), ...rest].join("/")}${loc.search}${loc.hash}`, { replace: true });
+      })
+      .catch(() => {}); // an older node, or one that's away: the page says what it can
+    return () => {
+      live = false;
+    };
+    // The address is the question; the rest of the URL only travels along.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, missing]);
+}
+
 /** On /session/<name>…, /view/<name>: go to the agent's project route
  *  when it has a project, keeping the rest of the path and the query. */
 export function HomeRedirect({ children }: { children: ReactNode }) {
   const { name = "" } = useParams();
   const loc = useLocation();
   const home = useHome(name);
+  useMovedRedirect(name, home === null);
   if (home === undefined) return null;
   if (!home) return <>{children}</>;
   const base = agentPath(name, home.id);

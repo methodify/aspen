@@ -38,6 +38,9 @@ export function sessionLead(s: SessionInfo): ReactNode {
       </>
     );
   }
+  if (s.state === "moved" && s.moved_to) {
+    return <span className="sess-state">the copy <span className="mono">@{bare(s.moved_to)}</span> left when it moved to <span className="mono">{s.moved_to.split("@").slice(1).join("@")}</span></span>;
+  }
   if (s.agent && s.state === "earlier") {
     return (
       <>
