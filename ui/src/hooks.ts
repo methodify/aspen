@@ -63,3 +63,11 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return hit;
 }
+
+/** Whether touch is the main way to point here, as on a phone. Focus brings
+ *  up the on-screen keyboard there, so opening a view must not take it: the
+ *  person taps the box when they want to type. Goes by the pointer, not the
+ *  width, so a narrow window on a computer still gets the cursor. */
+export function touchFirst(): boolean {
+  return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+}

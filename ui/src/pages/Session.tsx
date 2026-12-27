@@ -1,3 +1,4 @@
+import { touchFirst } from "../hooks";
 import { ACTIVITY_RANGES, backgroundLabel, inActivityRange, KIND, storeActivityRange, storedActivityRange, type ActivityRange } from "../background";
 import { Segmented } from "../pageHead";
 import { ForgetAgentDialog } from "../forgetAgent";
@@ -1515,7 +1516,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     return () => window.removeEventListener("aspen:draft", onDraft);
   }, [draftKey]);
   useEffect(() => {
-    if (pane?.focused) composerRef.current?.focus({ preventScroll: true });
+    if (pane?.focused && !touchFirst()) composerRef.current?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane?.focused]);
   // Tool cards the operator opened or closed by hand; auto open/close
@@ -4146,7 +4147,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           }
           disabled={composerDisabled}
           rows={2}
-          autoFocus={!pane || pane.focused}
+          autoFocus={(!pane || pane.focused) && !touchFirst()}
         />
         {/* Readouts of state sit where you read them and open their own
             surface (docs/CONSOLE_STYLE.md); actions stay in ⋯. */}

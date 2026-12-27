@@ -53,6 +53,9 @@ CI runs it.
   an SVG inline in a page.
 - On a touch screen, a ghost button keeps a fill, because a phone has no hover. Touch targets are
   at least 40 px.
+- On a touch screen, opening a view never puts the cursor in the message box, because focus brings
+  up the keyboard. Guard focus that the person didn't ask for with `touchFirst()` from
+  `ui/src/hooks.ts`.
 - Every control shows focus with `--focus`, and every click target is a button or a link.
 
 ## Layout
