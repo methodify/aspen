@@ -36,6 +36,7 @@ export function resultHint(item: ToolCardItem): string {
   const input = rec(item.input);
   const result = item.result ?? "";
   switch (item.name) {
+    case "PowerShell":
     case "Bash": {
       const n = lineCount(result);
       return n === 0 ? "no output" : `${n} line${n === 1 ? "" : "s"}`;
@@ -144,13 +145,14 @@ export function ToolBody({ item, agent }: { item: ToolCardItem; agent?: string }
     ) : null;
 
   switch (item.name) {
+    case "PowerShell":
     case "Bash": {
       const cmd = str(input?.["command"]) ?? "";
       const desc = str(input?.["description"]);
       return (
         <>
           {desc && <div className="mono-meta">{desc}</div>}
-          <pre className="tool-cmd">{`$ ${cmd}`}</pre>
+          <pre className="tool-cmd">{`${item.name === "PowerShell" ? "PS>" : "$"} ${cmd}`}</pre>
           {resultBlock}
         </>
       );

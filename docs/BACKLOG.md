@@ -42,6 +42,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **Commands that run in PowerShell in the background are counted.** On Windows, Claude can run a
+  command with its PowerShell tool instead of Bash. Such an agent looked idle with nothing running,
+  and an update could have started it again in the middle of its command.
+
 ## Shipped — 2026-12-26: project goals (v0.87.0)
 
 - **A project can have a goal** (w-02d8, GOALS.md): what must be true when the work is done, who

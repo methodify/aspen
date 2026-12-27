@@ -308,7 +308,8 @@ impl Ledger {
                         continue;
                     }
                     let (kind, label, detail) = match name {
-                        "Bash"
+                        // PowerShell is Claude's second shell on Windows.
+                        "Bash" | "PowerShell"
                             if input.get("run_in_background").and_then(|x| x.as_bool())
                                 == Some(true) =>
                         {
@@ -1330,6 +1331,26 @@ mod tests {
         assert_eq!(acts[1].kind, "task");
         assert_eq!(acts[1].id, "bg9");
         assert_eq!(acts[1].status, "running");
+    }
+
+    /// The shape of a real one on Windows (2026-12-26).
+    #[test]
+    fn a_powershell_command_in_the_background_counts() {
+        let lines = [
+            r#"{"type":"assistant","timestamp":"t1","message":{"content":[{"type":"tool_use","id":"tu1","name":"PowerShell","input":{"command":"Set-Location C:\\aura; $p = Start-Process x","run_in_background":true,"timeout":5400000,"description":"Run the validation"}},{"type":"tool_use","id":"tu2","name":"PowerShell","input":{"command":"Get-Date"}}]}}"#,
+            r#"{"type":"user","timestamp":"t2","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"Command running in background with ID: bds2itwig. Output is being written to: x"}]}}"#,
+        ];
+        let acts = derive(lines.into_iter().map(str::to_owned), None);
+        assert_eq!(acts.len(), 1);
+        assert_eq!(
+            (
+                acts[0].id.as_str(),
+                acts[0].kind.as_str(),
+                acts[0].status.as_str()
+            ),
+            ("bds2itwig", "task", "running")
+        );
+        assert_eq!(acts[0].label, "Run the validation");
     }
 
     #[test]

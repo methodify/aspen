@@ -13,7 +13,7 @@ A session's side work leaves a complete trail in its own transcript:
 
 | activity | start | id | end |
 |---|---|---|---|
-| task | `Bash` tool_use with `run_in_background: true` | its tool_result: "Command running in background with ID: X" | a `<task-notification>` user line with `<task-id>X</task-id>` and `<status>` |
+| task | `Bash` or `PowerShell` tool_use with `run_in_background: true` | its tool_result: "Command running in background with ID: X" | a `<task-notification>` user line with `<task-id>X</task-id>` and `<status>` |
 | agent | `Agent` (or `Task`) tool_use | its tool_result: "agentId: X" (async); a synchronous agent returns its result in the same call and is *done* at once | the notification, as above |
 | workflow | `Workflow` tool_use | "Task ID:" in the result (run id `wf_…` kept as `detail.run_id`; see §Workflows) | the notification, or the run's state file |
 | monitor | `ScheduleWakeup` / `CronCreate` / `Monitor` tool_use | the tool_use id | (a wakeup fires once; shown as scheduled) |
@@ -48,8 +48,9 @@ these that applies:
    again, so the text alone isn't enough.
 3. **Its time.** Claude can also give a shell its command in a variable or
    through its input, and the command line then doesn't show it. Such a
-   shell matches the command that was launched within 10 seconds of its
-   start.
+   shell matches the command that was launched when it started: at most 20
+   seconds before Claude recorded the call, and 10 after. PowerShell on
+   Windows is always such a shell.
 `node::background` applies both rules, and every list, count, notice, and
 "start idle agents again" uses it. The node looks again every minute at each
 agent that is mid-turn, and at each idle one with a command running, so a

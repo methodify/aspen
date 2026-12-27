@@ -232,7 +232,12 @@ pub fn end_gone_commands(acts: &mut [serde_json::Value], procs: Option<&[Proc]>)
 
 /// What marks a Claude shell that doesn't show its command: it gets the
 /// command from a variable, or through its input.
-const HIDES_COMMAND: [&str; 2] = ["__CLAUDE_CC_COMMAND_TEXT", "__CLAUDE_MARK_PATH"];
+const HIDES_COMMAND: [&str; 3] = [
+    "__CLAUDE_CC_COMMAND_TEXT",
+    "__CLAUDE_MARK_PATH",
+    // PowerShell, and the cmd.exe that Claude starts it with.
+    "CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT",
+];
 
 fn hides_command(cmdline: &str) -> bool {
     HIDES_COMMAND.iter().any(|m| cmdline.contains(m))
@@ -264,6 +269,14 @@ pub enum Known {
 pub fn runs(p: &Proc, act: &serde_json::Value) -> Option<Known> {
     // Clocks are read to a second, and a listing can take a few.
     const NEAR: f64 = 10.0;
+    // Claude can record a call some seconds after it started the shell: 6 in
+    // a real case on Windows. Nothing but the time tells such a shell.
+    const EARLY: f64 = 20.0;
+    let early = if hides_command(&p.cmdline) {
+        EARLY
+    } else {
+        NEAR
+    };
     let text = |v: &serde_json::Value| v.as_str().unwrap_or("").to_owned();
     let (id, call) = (text(&act["id"]), text(&act["tool_use_id"]));
     if let Some(c) = &p.command_id {
@@ -278,7 +291,7 @@ pub fn runs(p: &Proc, act: &serde_json::Value) -> Option<Known> {
     let epoch = |v: &serde_json::Value| v.as_str().and_then(aspen_core::time::parse_iso);
     let asked = epoch(&act["started_at"]);
     let launched = epoch(&act["detail"]["launched_at"]);
-    if matches!((p.started, asked), (Some(s), Some(a)) if s < a - NEAR)
+    if matches!((p.started, asked), (Some(s), Some(a)) if s < a - early)
         || matches!((p.started, launched), (Some(s), Some(l)) if s > l + NEAR)
     {
         return None;
@@ -566,5 +579,31 @@ mod tests {
         assert!(process_of(&procs, &a, true).is_err());
         let old = command("b0", "03:00:00", "cargo build");
         assert_eq!(runs(&procs[0], &old), None);
+    }
+
+    /// The command lines of a real one on Windows (2026-12-26): the shells
+    /// started 6 seconds before the call was recorded.
+    #[test]
+    fn a_powershell_command_is_known_by_its_time() {
+        let ps = r#""C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"  -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$__claudeCodeScript = $env:CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT; $env:CLAUDE_CODE_SHELL_LAUNCHER_SCRIPT = $null; Invoke-Expression -Command $__claudeCodeScript""#;
+        let cmd =
+            format!(r#"C:\WINDOWS\System32\cmd.exe /q /d /s /c ""chcp.com" 65001 >nul & {ps}""#);
+        assert!(is_command_shell(ps) && is_command_shell(&cmd));
+        let procs = [
+            proc(9, 1, &cmd, -6.0, None),
+            proc(10, 9, ps, -6.0, None),
+            proc(11, 10, r"C:\x\aura.exe guitar-retime", 0.5, None),
+        ];
+        let a = command(
+            "b1",
+            "03:58:00",
+            "Set-Location C:\\aura; $p = Start-Process x",
+        );
+        let mut acts = vec![a.clone(), command("b0", "03:50:00", "Get-Date")];
+        end_gone_commands(&mut acts, Some(&procs));
+        assert_eq!(acts[0]["status"], "running");
+        assert_eq!(acts[1]["status"], "ended");
+        // Stopping it stops the outer shell, and all under it.
+        assert_eq!(process_of(&procs, &a, false).unwrap().pid, 9);
     }
 }
