@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: the keyboard stays down on a phone
+## Shipped — 2026-12-26: the keyboard stays down on a phone (v0.87.2)
 
 - `console` When you open an agent's tab on a phone or a tablet, the console no longer puts the
   cursor in the message box, so the keyboard stays down until you tap the box. This covers the
