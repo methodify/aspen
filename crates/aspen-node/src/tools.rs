@@ -1094,7 +1094,7 @@ fn work_tool(
                 "ready" => work::ready(inner, &b.id, Some(me)),
                 "mine" => work::items(inner, &b.id)
                     .into_iter()
-                    .filter(|w| w.assignee.as_deref() == Some(me) && w.status != "done")
+                    .filter(|w| w.is_for(me, &inner.node_name()) && w.status != "done")
                     .collect(),
                 "all" => work::items(inner, &b.id)
                     .into_iter()
@@ -1510,7 +1510,7 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
         let ready = crate::work::ready(inner, &b.id, None).len();
         let mine: Vec<_> = open
             .iter()
-            .filter(|w| w.assignee.as_deref() == Some(me))
+            .filter(|w| w.is_for(me, &inner.node_name()))
             .collect();
         out.push(format!(
             "\nWork: {} open, {ready} ready; work_list shows them.",

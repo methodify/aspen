@@ -120,9 +120,9 @@ fn keep(inner: &NodeInner, agent: &str, asked: Asked) -> anyhow::Result<()> {
 
 /// The items `agent` has in hand: in progress and its own. An item with a
 /// part that isn't done is a heading over its parts, not work in hand.
-pub fn in_hand(all: &[WorkItem], agent: &str) -> Vec<WorkItem> {
+pub fn in_hand(all: &[WorkItem], agent: &str, node: &str) -> Vec<WorkItem> {
     all.iter()
-        .filter(|w| w.status == "in_progress" && w.assignee.as_deref() == Some(agent))
+        .filter(|w| w.status == "in_progress" && w.is_for(agent, node))
         .filter(|w| !w.has_open_parts(all))
         .cloned()
         .collect()
@@ -176,7 +176,11 @@ async fn look(
     let mut held: Vec<WorkItem> = Vec::new();
     for b in crate::projects::of_agent(inner, name) {
         if crate::projects::status(&b) == "active" && on_for(&b) && now - idle >= after_secs(&b) {
-            held.extend(in_hand(&crate::work::items(inner, &b.id), name));
+            held.extend(in_hand(
+                &crate::work::items(inner, &b.id),
+                name,
+                &inner.node_name(),
+            ));
         }
     }
     if held.is_empty() {
@@ -358,7 +362,7 @@ mod tests {
     #[test]
     fn a_heading_is_not_work_in_hand() {
         let ids = |all: &[WorkItem]| -> Vec<String> {
-            in_hand(all, "a@r").into_iter().map(|w| w.id).collect()
+            in_hand(all, "a@r", "n").into_iter().map(|w| w.id).collect()
         };
         let top = item("top", "in_progress", None);
         assert_eq!(ids(std::slice::from_ref(&top)), ["top"]);

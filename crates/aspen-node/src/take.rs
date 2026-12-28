@@ -156,9 +156,10 @@ async fn take_next(inner: &Arc<NodeInner>, name: &str, say_why: bool) -> Result<
     }
     // One item in progress per agent, across its projects. A heading over
     // items that aren't done is not one (w-80f3).
-    let holding = crate::projects::of_agent(inner, name)
-        .iter()
-        .any(|b| !crate::nudge::in_hand(&crate::work::items(inner, &b.id), name).is_empty());
+    let holding = crate::projects::of_agent(inner, name).iter().any(|b| {
+        !crate::nudge::in_hand(&crate::work::items(inner, &b.id), name, &inner.node_name())
+            .is_empty()
+    });
     let why = if holding {
         Some("it has an item in progress")
     } else {

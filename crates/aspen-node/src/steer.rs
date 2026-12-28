@@ -201,7 +201,13 @@ pub fn decide(k: &mut Kept, f: &Facts, now: f64, limit: usize) -> Vec<Act> {
     {
         k.wrote_at = f.wrote_at.unwrap_or(0.0);
         k.fruitless = 0;
-        k.said.clear();
+        // While the project stands still, their word starts it over. While
+        // it moves, it doesn't make news of what the lead already heard.
+        if matches!(f.mv, Move::NeedsLead { .. }) {
+            k.said.clear();
+        } else {
+            k.said.values_mut().for_each(|n| *n = 1);
+        }
     }
 
     for (id, text) in &f.gone {
@@ -607,9 +613,13 @@ fn facts(inner: &Arc<NodeInner>, b: &Board, g: &Goal, k: &Kept, lead: &str, l: &
         },
         you,
         gone,
-        wrote_at: inner
-            .live(lead)
-            .and_then(|s| s.summary.lock().unwrap().last_ask_at),
+        wrote_at: inner.live(lead).and_then(|s| {
+            let s = s.summary.lock().unwrap();
+            // Aspen writes to the lead the same way.
+            let ours = |t: &String| t.starts_with("[work]") || t.starts_with("[goal]");
+            s.last_ask_at
+                .filter(|_| !s.last_ask.as_ref().is_some_and(ours))
+        }),
     }
 }
 
@@ -927,6 +937,29 @@ mod tests {
         // The operator writes to the lead: it starts again.
         let (w, t) = run(&mut k, 500, 900, 1.0, Some(499.0 * 60.0));
         assert_eq!((w.len(), t), (6, 2));
+    }
+
+    /// Seen on a real project (2026-12-26): each note to the lead brought
+    /// the same blocked item up again two minutes later.
+    #[test]
+    fn a_word_from_the_operator_makes_no_news_while_work_goes_on() {
+        let mut k = Kept::default();
+        let mut f = facts(Move::UnderWay, &["stuck"], idle(0.0), 1.0);
+        let mut wakes = 0;
+        for m in 10..300 {
+            let now = m as f64 * 60.0;
+            if m % 50 == 0 {
+                f.wrote_at = Some(now);
+                f.lead = idle(now);
+            }
+            for a in step(&mut k, &f, now, LIMIT) {
+                if matches!(a, Act::Wake(_)) {
+                    wakes += 1;
+                    f.lead = idle(now + 30.0);
+                }
+            }
+        }
+        assert_eq!(wakes, 1);
     }
 
     #[test]

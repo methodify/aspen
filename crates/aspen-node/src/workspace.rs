@@ -174,7 +174,7 @@ pub fn state(inner: &Arc<NodeInner>) -> (Option<&'static str>, Option<f64>) {
                 continue;
             }
             for w in crate::work::items(inner, &b.id) {
-                let for_it = w.assignee.is_none() || w.assignee.as_deref() == Some(&s.name);
+                let for_it = w.assignee.is_none() || w.is_for(&s.name, &inner.node_name());
                 if for_it && w.status != "done" {
                     if let Some(t) = w.defer_until {
                         sooner(t);

@@ -203,6 +203,15 @@ impl WorkItem {
         })
     }
 
+    /// Whether it's assigned to `who`, an agent of `node`. An item that was
+    /// given from another node names this one too (`name@repo@node`), and
+    /// one that was given here doesn't.
+    pub fn is_for(&self, who: &str, node: &str) -> bool {
+        self.assignee
+            .as_deref()
+            .is_some_and(|a| a == who || crate::addr::strip_node(a, node) == who)
+    }
+
     /// One line for an agent: `w-3f9a [open p1 task] Title (@x)`.
     pub fn line(&self) -> String {
         let who = self
@@ -374,9 +383,14 @@ pub fn find(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<WorkItem>
 pub fn ready(inner: &Arc<NodeInner>, project: &str, who: Option<&str>) -> Vec<WorkItem> {
     let all = items(inner, project);
     let now = crate::store::now_epoch();
+    let node = inner.node_name();
     let mut r: Vec<WorkItem> = all
         .iter()
-        .filter(|w| w.ready(&all, now, who))
+        .filter(|w| {
+            // Its own spelling of `who`, which may name the node.
+            let own = who.filter(|x| w.is_for(x, &node));
+            w.ready(&all, now, own.and(w.assignee.as_deref()).or(who))
+        })
         .cloned()
         .collect();
     r.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.at.total_cmp(&b.at)));
@@ -393,7 +407,7 @@ pub fn next_for(
 ) -> Option<WorkItem> {
     let r = ready(inner, project, Some(who));
     r.iter()
-        .find(|w| w.assignee.as_deref() == Some(who))
+        .find(|w| w.is_for(who, &inner.node_name()))
         .or_else(|| {
             (!assigned_only)
                 .then(|| r.iter().find(|w| w.assignee.is_none()))
@@ -788,8 +802,10 @@ pub fn claim(inner: &Arc<NodeInner>, b: &Board, who: &str, id: &str) -> Result<W
         );
     }
     if item.status == "in_progress" {
-        if let Some(a) = item.assignee.as_deref().filter(|a| *a != who) {
-            bail!("{} is already in progress with @{a}", item.id);
+        if let Some(a) = item.assignee.as_deref() {
+            if !item.is_for(who, &inner.node_name()) {
+                bail!("{} is already in progress with @{a}", item.id);
+            }
         }
     }
     let t = inner.store.hlc_now();
@@ -1526,6 +1542,43 @@ mod tests {
         touch(&mut b, &["assignee", "status"], 6.0);
         assert_eq!(merge(&a, &b).assignee.as_deref(), Some("x@r"));
         assert_eq!(merge(&b, &a).assignee.as_deref(), Some("x@r"));
+    }
+
+    /// Seen on a real project (2026-12-26): an item given from another node
+    /// names this one, and its agent sat idle for a day beside six of them.
+    #[tokio::test]
+    async fn an_item_given_from_another_node_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&dir.path().join("data")).unwrap();
+        let n = &node.inner;
+        let set = json!({ "id": "app", "name": "App",
+            "settings": { "work": true, "take": "assigned_only" } });
+        crate::boards::patch_and_notify(n, &set).unwrap();
+        let b = crate::boards::find(n, "app").unwrap();
+        let mut w = item("w-1", 1.0);
+        w.project = "app".into();
+        w.assignee = Some("d@r@elsewhere".into());
+        save(n, &w).unwrap();
+        assert!(next_for(n, "app", "d@r", true).is_none());
+
+        w.assignee = Some(format!("d@r@{}", n.node_name()));
+        touch(&mut w, &["assignee"], 2.0);
+        save(n, &w).unwrap();
+        assert_eq!(next_for(n, "app", "d@r", true).unwrap().id, "w-1");
+        assert!(next_for(n, "app", "e@r", true).is_none());
+        assert!(ready(n, "app", None).is_empty());
+
+        // In progress under the long name: still its own.
+        w.status = "in_progress".into();
+        touch(&mut w, &["status"], 3.0);
+        save(n, &w).unwrap();
+        let held = |who| crate::nudge::in_hand(&items(n, "app"), who, &n.node_name()).len();
+        assert_eq!((held("d@r"), held("e@r")), (1, 0));
+        assert!(claim(n, &b, "e@r", "w-1").is_err());
+        assert_eq!(
+            claim(n, &b, "d@r", "w-1").unwrap().assignee.as_deref(),
+            Some("d@r")
+        );
     }
 
     #[test]
