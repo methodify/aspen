@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: how work items fit together, and work given from another machine
+## Shipped — 2026-12-27: how work items fit together, and work given from another machine (v0.87.3)
 
 - `console` A project's **Work** tab has a tree: each item under what it's part of, with how many of
   its parts are done. The Work page nests items by project, and says elsewhere what an item is part
