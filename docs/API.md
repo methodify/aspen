@@ -427,10 +427,13 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     map and `project_pull` (above).
   - Work across projects ([WORK.md](WORK.md)): `GET /api/work` — `{now, projects, items}`: every
     open item of the projects you may read, without its body, with `turn` (`you`, `nobody`, `going`,
-    `next`, `waiting`), `why`, `waits`, `frees`, `parts`, `note`, and `asks_operator`; each project
+    `next`, `waiting`), `why`, `waits`, `frees`, `parts`, `note`, `asks_operator`, and `part_of`
+    (`[{id, title}]`, the outermost first); each project
     has `days` (finished on each of the last 28 days), `finished`, `added_7d`, `team`, and `writes`.
     `GET /api/work/finished?days=7` — what was closed, newest first, with `closed_at`, and `older`,
-    the number before that. `GET /api/boards/{id}/work/{wid}` — `{item}`, one item with its body.
+    the number before that. `GET /api/boards/{id}/work/{wid}` — `{item, links}`, one item with its
+    body, and how it stands to others: `part_of`, `parts`, `waits_on`, `holds_up`, `came_from`, and
+    `led_to`, each `[{id, title, status, assignee}]`.
   - Requests (PROPOSALS-2026-12-I §I3): `POST /api/boards/{id}/work/request {to, title, body?}`
     asks project `to` for work on behalf of project `id`; the item lands in `to` with kind
     `request` and `metadata.request = {from, node, from_project, from_project_name, state,

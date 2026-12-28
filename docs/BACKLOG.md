@@ -42,7 +42,15 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: work given from another machine is taken, and fewer repeated wakes
+## Queued: how work items fit together, and work given from another machine
+
+- `console` A project's **Work** tab has a tree: each item under what it's part of, with how many of
+  its parts are done. The Work page nests items by project, and says elsewhere what an item is part
+  of. An item's details link its parts, what it waits on, what it holds up, what it came out of and
+  led to, and the choices that rely on it, and show its notes with who and when. You can set what an
+  item is part of and until when it's put off, add a part, and filter a project's items. The stages
+  on a goal's card open in Work (WORK.md, w-cd91).
+- `sessions` Agents can set an item's parent with `work_update`. An item is never part of itself.
 
 - `sessions` An agent now takes an item that was given to it from another machine. Such an item
   carries the agent's full address (`name@repo@node`), and the agent's own node looked only for the

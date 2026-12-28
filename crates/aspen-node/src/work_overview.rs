@@ -223,10 +223,33 @@ fn slim(w: &WorkItem) -> Value {
     v
 }
 
+/// The items it's part of, the outermost first, with their titles.
+fn part_of(w: &WorkItem, all: &[WorkItem]) -> Value {
+    if w.parent.is_none() {
+        return json!([]);
+    }
+    crate::work::above(&w.id, all)
+        .into_iter()
+        .map(|x| json!({ "id": x.id, "title": x.title }))
+        .collect()
+}
+
 /// The fields of a finished item that a list shows. There are many of them.
 const LISTED: &[&str] = &[
-    "id", "project", "title", "kind", "priority", "status", "assignee", "by", "at", "edited",
-    "labels", "metadata",
+    "id",
+    "project",
+    "title",
+    "kind",
+    "priority",
+    "status",
+    "assignee",
+    "by",
+    "at",
+    "edited",
+    "labels",
+    "metadata",
+    "parent",
+    "claimed_at",
 ];
 
 /// The projects that have work and that the caller may read.
@@ -550,6 +573,7 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
         let team = crate::topology::board_panes(inner, b);
         for (w, t, why) in turns(b, &team, mine, &all, &state, &you, writes, now) {
             let mut v = slim(w);
+            v["part_of"] = part_of(w, mine);
             v["turn"] = json!(t);
             v["why"] = json!(why);
             v["waits"] = json!(waits(w, &all));
@@ -618,6 +642,7 @@ pub fn finished(inner: &Arc<NodeInner>, days: u32) -> Value {
             // The whole reason comes with the item.
             v["reason"] = json!(w.reason.as_deref().map(|r| cut(r, 300)));
             v["closed_at"] = json!(t);
+            v["part_of"] = held.get(&w.project).map_or(json!([]), |l| part_of(w, l));
             v
         })
         .collect();

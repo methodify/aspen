@@ -2,29 +2,34 @@
 // team works from. Items sync to every node; agents use the work_* tools,
 // and you use this view. Requests from other projects sit apart until a
 // member or you accepts or declines them (PROPOSALS-2026-12-I §I3).
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { personKey, usePeople, whoLabel } from "../people";
 import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
-import { api, type Board, type WorkItem, type WorkKind, type WorkRequestInfo, type WorkStatus } from "../api";
+import { api, type Board, type ProjectDecision, type WorkItem, type WorkLinks, type WorkKind, type WorkRequestInfo, type WorkStatus } from "../api";
 import { Modal } from "../channels";
 import { MarkdownBody } from "../fileBody";
-import { Segmented } from "../pageHead";
+import { HeadFilter, Segmented } from "../pageHead";
 import { relTime } from "../components";
 import { MentionField } from "../mentions";
 import { StandardAnswer } from "./standardAnswer";
 import { NOBODY, WorkTimeline } from "./workTimeline";
+import { PartOf, WorkBody, WorkRelations } from "./workDetail";
+import { matches } from "../workGroups";
+import { above, dateTime, dateValue, linksOf, rowsOf, span, treeOf, type WorkNode } from "../workLinks";
 
 /** Minutes a member is idle before it's asked to go on. */
 export const NUDGE_STEPS = [5, 10, 15, 30];
 export const NUDGE_MIN = 5;
 
 type Filter = "ready" | "progress" | "blocked" | "open" | "done" | "all";
-type View = "list" | "timeline";
+type View = "tree" | "list" | "timeline";
 /** Where items came from: being a request is part of what an item is, not
  *  a status, so it filters beside the status tabs instead of being one. */
 type Source = "all" | "from" | "sent";
 const VIEW_KEY = "aspen.work.view";
+/** A tree with more rows than this opens folded. */
+const SMALL_TREE = 40;
 
 const STATUS_LABEL: Record<WorkStatus, string> = {
   open: "open",
@@ -66,17 +71,29 @@ export function WorkView({
 }) {
   const [items, setItems] = useState<WorkItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "timeline" ? "timeline" : "list"));
+  const [picked, setPicked] = useState<View | null>(() => {
+    const v = localStorage.getItem(VIEW_KEY);
+    return v === "tree" || v === "list" || v === "timeline" ? v : null;
+  });
+  // Until you choose: a tree where items have parts, and a list elsewhere.
+  const nested = !!items?.some((w) => w.parent);
+  const view: View = picked ?? (nested ? "tree" : "list");
   const [filter, setFilter] = useState<Filter>(() => (view === "timeline" ? "all" : "open"));
   const [who, setWho] = useState("");
   const [source, setSource] = useState<Source>("all");
   const setView = (v: View) => {
-    setViewState(v);
+    setPicked(v);
     localStorage.setItem(VIEW_KEY, v);
     // A chain is mostly done items, so the timeline opens on everything.
     if (v === "timeline" && filter === "open") setFilter("all");
-    if (v === "list" && filter === "all") setFilter("open");
+    if (v !== "timeline" && view === "timeline" && filter === "all") setFilter("open");
   };
+  const [query, setQuery] = useState("");
+  /** The headings you folded or unfolded yourself. */
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  /** The item to bring into view: you came to it from somewhere else. */
+  const [reveal, setReveal] = useState<string | null>(null);
+  const [partOf, setPartOf] = useState<string | null>(null);
   const people = usePeople();
   const [open, setOpen] = useState<string | null>(null);
   // `?item=` (a search result) opens that item, in the list that holds it.
@@ -121,13 +138,23 @@ export function WorkView({
   const lookup: WorkItem[] = source === "sent" ? sent : all;
   useEffect(() => {
     if (!itemParam) return;
-    const w = all.find((x) => x.id === itemParam);
-    if (!w) return;
+    if (!all.some((x) => x.id === itemParam)) return;
     setSource("all");
-    setFilter(w.status === "done" ? "done" : "open");
-    setOpen(itemParam);
+    jump(itemParam);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemParam, all.length]);
+  /** Open an item wherever it is, and bring it into view. */
+  function jump(id: string) {
+    const w = all.find((x) => x.id === id);
+    if (!w) return;
+    const has = filter === "all" || (filter === "done") === (w.status === "done");
+    if (!has || (filter !== "open" && filter !== "all" && filter !== "done")) setFilter(w.status === "done" ? "done" : "open");
+    setWho("");
+    setQuery("");
+    setFolds((f) => ({ ...f, ...Object.fromEntries(above(id, new Map(all.map((x) => [x.id, x]))).map((x) => [x.id, true])) }));
+    setOpen(id);
+    setReveal(id);
+  }
   const counts = useMemo(() => {
     const c = { ready: 0, progress: 0, blocked: 0, open: 0, done: 0, all: scope.length };
     for (const w of scope) {
@@ -158,10 +185,28 @@ export function WorkView({
       }
     });
     if (who && source !== "sent") l = l.filter((w) => (who === "-" ? !w.assignee : (w.assignee ? agentKey(w.assignee) : "") === who));
+    if (query.trim()) l = l.filter((w) => matches(w, query));
     return [...l].sort((a, b) =>
       filter === "done" ? b.edited - a.edited : a.priority - b.priority || a.at - b.at,
     );
-  }, [scope, lookup, filter, who, source]);
+  }, [scope, lookup, filter, who, source, query]);
+  const tree = useMemo(() => {
+    const keep = new Set(shown.map((w) => w.id));
+    return treeOf([...lookup].sort((a, b) => a.priority - b.priority || a.at - b.at), (w) => keep.has(w.id));
+  }, [shown, lookup]);
+  // A search or a narrow filter unfolds what it found.
+  const wide = !query.trim() && !who && (filter === "open" || filter === "all");
+  const heads = tree.filter((n) => n.kids.length > 0);
+  // One heading over everything says nothing when it's folded.
+  const unfolded = (n: WorkNode<WorkItem>) => folds[n.w.id] ?? (!wide || shown.length <= SMALL_TREE || (heads.length === 1 && n === heads[0]));
+  const rows = rowsOf(tree, unfolded);
+  const anyFolded = rows.some((n) => n.kids.length > 0 && !unfolded(n));
+  const foldAll = (to: boolean) => setFolds(Object.fromEntries(rowsOf(tree, () => true).filter((n) => n.kids.length).map((n) => [n.w.id, to])));
+
+  const links = useMemo(() => {
+    const byId = new Map(lookup.map((w) => [w.id, w]));
+    return new Map(lookup.map((w) => [w.id, linksOf(w, lookup, byId)]));
+  }, [lookup]);
 
   // Members come as name@repo@node and the ledger keeps name@repo, so
   // one agent would show twice; keep one entry for each name@repo.
@@ -269,10 +314,12 @@ export function WorkView({
           value={view}
           onChange={setView}
           items={[
-            { id: "list", label: "List" },
+            { id: "tree", label: "Tree", title: "Each item under what it's part of" },
+            { id: "list", label: "List", title: "Every item on its own, the most urgent first" },
             { id: "timeline", label: "Timeline", title: "Bars show real time, claimed to closed. Arrows show what an item waits on." },
           ]}
         />
+        <HeadFilter value={query} onChange={setQuery} placeholder="Filter by title, id, agent, or label" />
         <span className="spacer" />
         {!readOnly && (
           <>
@@ -342,33 +389,53 @@ export function WorkView({
           all={all}
           laneLabel={(k) => (k === NOBODY ? "nobody yet" : whoLabel(bare(k), people))}
           onOpen={(id) => {
-            setView("list");
-            setFilter(all.find((x) => x.id === id)?.status === "done" ? "done" : "open");
-            setWho("");
-            setOpen(id);
+            setView(nested ? "tree" : "list");
+            jump(id);
           }}
         />
       ) : (
-        <div className="work-list" role="list">
-          {shown.map((w) => (
+        <>
+        {view === "tree" && heads.length > 0 && (
+          <div className="work-folds">
+            <button type="button" className="btn ghost sm" onClick={() => foldAll(anyFolded)}>
+              {anyFolded ? "unfold all" : "fold all"}
+            </button>
+          </div>
+        )}
+        <div className="work-list" role={view === "tree" ? "tree" : "list"} aria-label="work items">
+          {(view === "tree" ? rows : shown.map((w): WorkNode<WorkItem> => ({ w, depth: 0, kids: [], context: false }))).map((n, i) => {
+            const { w } = n;
+            const place = links.get(w.id)!;
+            // The first item on its own, after the headings.
+            const rest = view === "tree" && heads.length > 0 && n.depth === 0 && !n.kids.length && (i === 0 || rows[i - 1].depth > 0 || rows[i - 1].kids.length > 0);
+            const row = (
             <WorkRow
               key={w.id}
               w={w}
               all={all}
+              links={place}
+              choices={(board.decisions ?? []).filter((d) => (d.for_now ?? d.was_for_now)?.items?.includes(w.id))}
+              tree={view === "tree" ? { depth: n.depth, context: n.context, unfolded: n.kids.length ? unfolded(n) : null, onFold: () => setFolds({ ...folds, [w.id]: !unfolded(n) }) } : undefined}
+              sub={view === "list" && place.part_of.length > 0 ? <span className="work-in">in {place.part_of.map((x) => x.title).join(" › ")}</span> : undefined}
+              reveal={reveal === w.id}
+              onLabel={setQuery}
+              onAddPart={() => setPartOf(w.id)}
               assignees={team}
               open={open === w.id}
               readOnly={readOnly}
-              onToggle={() => setOpen(open === w.id ? null : w.id)}
-              onJump={(id) => {
-                setFilter(all.find((x) => x.id === id)?.status === "done" ? "done" : "open");
-                setWho("");
-                setOpen(id);
+              onToggle={() => {
+                setReveal(null);
+                setOpen(open === w.id ? null : w.id);
               }}
+              onJump={jump}
               onSave={(p) => save(w, p)}
               onAnswered={load}
             />
-          ))}
+            );
+            return rest ? [<div key="rest" className="work-rest">Not part of anything</div>, row] : row;
+          })}
         </div>
+        </>
       )}
       {source === "all" && <Sent items={sent} />}
       {asking && (
@@ -382,14 +449,20 @@ export function WorkView({
           }}
         />
       )}
-      {adding && (
+      {(adding || partOf) && (
         <AddItem
           board={board}
+          parent={partOf ?? undefined}
           assignees={team}
           all={all}
-          onClose={() => setAdding(false)}
+          onClose={() => {
+            setAdding(false);
+            setPartOf(null);
+          }}
           onAdded={(w) => {
             setAdding(false);
+            setPartOf(null);
+            if (w.parent) setFolds((f) => ({ ...f, [w.parent!]: true }));
             setOpen(w.id);
             load();
           }}
@@ -404,10 +477,16 @@ export function WorkView({
 export function WorkRow({
   w,
   all,
+  links,
+  choices = [],
+  tree,
+  reveal,
   lead,
   sub,
   quiet,
   loading,
+  onLabel,
+  onAddPart,
   assignees,
   open,
   readOnly,
@@ -418,6 +497,16 @@ export function WorkRow({
 }: {
   w: WorkItem;
   all: WorkItem[];
+  /** How it stands to other items; on the Work page, once it's open. */
+  links?: WorkLinks;
+  /** What agents decided that relies on it. */
+  choices?: ProjectDecision[];
+  /** Its place in the tree. `unfolded` is null when nothing is under it. */
+  tree?: { depth: number; context: boolean; unfolded: boolean | null; onFold: () => void };
+  /** Bring it into view. */
+  reveal?: boolean;
+  onLabel?: (label: string) => void;
+  onAddPart?: () => void;
   lead?: ReactNode;
   sub?: ReactNode;
   /** Its assignee and status show only while it's open. */
@@ -433,13 +522,38 @@ export function WorkRow({
 }) {
   const waits = waitingOn(w, all);
   const people = usePeople();
-  const [edit, setEdit] = useState<{ title: string; body: string; blocks: string; labels: string } | null>(null);
+  const [edit, setEdit] = useState<{ title: string; body: string; blocks: string; labels: string; parent: string; until: string } | null>(null);
   const [noteText, setNoteText] = useState("");
   const [closing, setClosing] = useState<string | null>(null);
   const done = w.status === "done";
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reveal) ref.current?.scrollIntoView({ block: "center" });
+  }, [reveal]);
+  const parts = links?.parts ?? [];
+  const partsDone = parts.filter((x) => x.status === "done").length;
+  const heldUp = done || quiet ? 0 : (links?.holds_up ?? []).filter((x) => x.status !== "done").length;
+  const now = Date.now() / 1000;
+  const putOff = !done && !!w.defer_until && w.defer_until > now;
+  const closedAt = w.stamps?.status ?? w.edited;
   return (
-    <div className={`work-row${open ? " open" : ""}${done ? " done" : ""}`} role="listitem">
+    <div
+      ref={ref}
+      className={`work-row${open ? " open" : ""}${done ? " done" : ""}${tree?.context ? " context" : ""}${tree && tree.unfolded !== null ? " heading" : ""}`}
+      role={tree ? "treeitem" : "listitem"}
+      aria-level={tree ? tree.depth + 1 : undefined}
+      aria-expanded={tree && tree.unfolded !== null ? tree.unfolded : undefined}
+      style={tree ? ({ "--depth": tree.depth } as React.CSSProperties) : undefined}
+    >
       <div className="work-line">
+        {tree &&
+          (tree.unfolded === null ? (
+            <span className="work-fold" aria-hidden />
+          ) : (
+            <button type="button" className="work-fold" onClick={tree.onFold} aria-label={`${tree.unfolded ? "fold" : "unfold"} ${w.title}`}>
+              <span aria-hidden>{tree.unfolded ? "▾" : "▸"}</span>
+            </button>
+          ))}
         <button type="button" className="work-title-btn" onClick={onToggle} aria-expanded={open}>
           <span className={`work-pri p${w.priority} mono`} title="priority: 0 is most urgent">p{w.priority}</span>
           <span className="work-id mono">{w.id}</span>
@@ -464,20 +578,40 @@ export function WorkRow({
           )}
         </button>
         <span className="work-meta">
+          {parts.length > 0 && !quiet && (
+            <span className="work-progress" title={`${partsDone} of ${parts.length} parts done`}>
+              <span className="work-bar" aria-hidden>
+                <i style={{ width: `${(100 * partsDone) / parts.length}%` }} />
+              </span>
+              <span className="mono-meta">
+                {partsDone} of {parts.length}
+              </span>
+            </span>
+          )}
+          {putOff && !quiet && <span className="mono-meta">until {dateValue(w.defer_until)}</span>}
+          {heldUp > 0 && (
+            <span className="mono-meta" title={links!.holds_up.filter((x) => x.status !== "done").map((x) => `${x.id} ${x.title}`).join("\n")}>
+              holds up {heldUp}
+            </span>
+          )}
+          {w.status === "in_progress" && w.claimed_at && !quiet && (
+            <span className="mono-meta" title="how long it has been in progress">
+              {span(now - w.claimed_at)}
+            </span>
+          )}
           {lead}
           {w.nobody_on_it && !quiet && (
             <span className="chip work-orphan" title="Its assignee is stopped. To hand it on, change who it is for, or set it back to open.">
               nobody on it
             </span>
           )}
-          {waits.length > 0 && !done && !sub && (
-            <span className="mono-meta work-waits" title="waiting on these open items">
+          {waits.length > 0 && !done && !quiet && (
+            <span className="mono-meta work-waits" title={waits.map((b) => `${b} ${all.find((x) => x.id === b)?.title ?? ""}`).join("\n")}>
               waits on{" "}
-              {waits.map((b) => (
-                <button key={b} type="button" className="link mono" onClick={() => onJump(b)}>
-                  {b}
-                </button>
-              ))}
+              <button type="button" className="link mono" onClick={() => onJump(waits[0])}>
+                {waits[0]}
+              </button>
+              {waits.length > 1 && `+${waits.length - 1}`}
             </span>
           )}
           {quiet && !open ? null : readOnly || done ? (
@@ -549,22 +683,36 @@ export function WorkRow({
       )}
       {open && (
         <div className="work-detail">
+          {links && <PartOf links={links} onJump={onJump} />}
           <div className="mono-meta">
             added by {bare(w.by)} {relTime(w.at)} ago
             {w.edited > w.at + 1 ? ` · changed ${relTime(w.edited)} ago` : ""}
             {w.edited_by && w.edited > w.at + 1 ? ` by ${w.edited_by.name}` : ""}
             {w.via ? `, via ${w.via}` : ""}
-            {w.parent ? ` · part of ${w.parent}` : ""}
-            {w.found_from ? ` · found from ${w.found_from}` : ""}
-            {!done && w.defer_until && w.defer_until * 1000 > Date.now() ? ` · put off until ${new Date(w.defer_until * 1000).toISOString().slice(0, 10)}` : ""}
-            {w.labels && w.labels.length > 0 ? ` · ${w.labels.join(", ")}` : ""}
+            {w.claimed_at && w.status === "in_progress" ? ` · taken ${relTime(w.claimed_at)} ago${w.claimed_on ? ` on ${w.claimed_on}` : ""}` : ""}
+            {w.claimed_at && done && closedAt > w.claimed_at ? ` · took ${span(closedAt - w.claimed_at)}` : ""}
+            {putOff ? ` · put off until ${dateValue(w.defer_until)}` : ""}
             {w.metadata?.request ? ` · requested by ${senderText(w.metadata.request)}${w.metadata.request.decided_by ? `, ${w.metadata.request.state} by ${bare(w.metadata.request.decided_by)}` : ""}` : ""}
           </div>
+          {(w.labels ?? []).length > 0 && (
+            <div className="work-labels">
+              {w.labels!.map((l) => (
+                <button key={l} type="button" className="chip" disabled={!onLabel} onClick={() => onLabel?.(l)} title={`Show the items with ${l}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
           {done && w.reason && <div className="work-reason">Closed: {w.reason}</div>}
           {edit ? (
             <div className="work-edit">
               <input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} aria-label="title" />
               <textarea rows={8} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} aria-label="body" placeholder="What done looks like, and anything the taker needs (markdown)" />
+              <PartOfField value={edit.parent} all={all} project={w.project} self={w.id} onChange={(parent) => setEdit({ ...edit, parent })} />
+              <label className="work-field">
+                <span className="label">Put off until</span>
+                <input type="date" value={edit.until} onChange={(e) => setEdit({ ...edit, until: e.target.value })} />
+              </label>
               <label className="work-field">
                 <span className="label">Waits on</span>
                 <input className="mono" value={edit.blocks} onChange={(e) => setEdit({ ...edit, blocks: e.target.value })} placeholder="w-3f9a, w-1c2d" />
@@ -586,6 +734,8 @@ export function WorkRow({
                       body: edit.body,
                       blocks: split(edit.blocks),
                       labels: split(edit.labels),
+                      ...(edit.parent.trim() !== (w.parent ?? "") ? { parent: edit.parent.trim() } : {}),
+                      ...(edit.until !== dateValue(w.defer_until) ? { defer_until: dateTime(edit.until) } : {}),
                     }).then(() => setEdit(null))
                   }
                 >
@@ -595,15 +745,8 @@ export function WorkRow({
             </div>
           ) : (
             <>
-              {loading ? <div className="work-empty-body">reading it…</div> : w.body.trim() ? <MarkdownBody
-                  text={w.body}
-                  img={(_src, alt) => <span className="dim">[{alt || "image"}]</span>}
-                  link={(href, children) => (
-                    <a href={href} target="_blank" rel="noreferrer">
-                      {children}
-                    </a>
-                  )}
-                /> : <div className="work-empty-body">No details.</div>}
+              {loading ? <div className="work-empty-body">reading it…</div> : <WorkBody w={w} />}
+              {links && <WorkRelations links={links} choices={choices} onAddPart={readOnly || done ? undefined : onAddPart} onJump={onJump} />}
               {!readOnly && !done && w.metadata?.standard && <StandardAnswer key={w.metadata.standard.version} project={w.project} about={w.metadata.standard} onDone={onAnswered} />}
               {!readOnly && (
                 <div className="work-actions">
@@ -618,7 +761,7 @@ export function WorkRow({
                     <option value="question">question</option>
                   </select>
                   <span className="spacer" />
-                  <button type="button" className="btn ghost sm" onClick={() => setEdit({ title: w.title, body: w.body, blocks: (w.blocks ?? []).join(", "), labels: (w.labels ?? []).join(", ") })}>
+                  <button type="button" className="btn ghost sm" onClick={() => setEdit({ title: w.title, body: w.body, blocks: (w.blocks ?? []).join(", "), labels: (w.labels ?? []).join(", "), parent: w.parent ?? "", until: dateValue(w.defer_until) })}>
                     edit
                   </button>
                   <button type="button" className="btn ghost sm" onClick={() => void onSave({ deleted: true })} title="Remove it from the ledger">
@@ -851,8 +994,32 @@ const split = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
+/** The item another is part of: its id, offered with titles, headings first. */
+function PartOfField({ value, all, project, self, onChange }: { value: string; all: WorkItem[]; project: string; self?: string; onChange: (id: string) => void }) {
+  const id = useId();
+  const mine = all.filter((w) => w.project === project);
+  const ups = new Set(mine.map((w) => w.parent));
+  const offered = mine.filter((w) => w.id !== self && w.kind !== "request" && w.status !== "done").sort((a, b) => Number(ups.has(b.id)) - Number(ups.has(a.id)));
+  const at = value.trim();
+  const it = mine.find((w) => w.id === at);
+  return (
+    <label className="work-field">
+      <span className="label">Part of (optional)</span>
+      <input className="mono" list={id} value={value} onChange={(e) => onChange(e.target.value)} placeholder="the id of a larger item" />
+      <datalist id={id}>
+        {offered.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.title}
+          </option>
+        ))}
+      </datalist>
+      {at && <span className="mono-meta">{it ? it.title : "not in this list"}</span>}
+    </label>
+  );
+}
+
 /** `pick`: the field that chooses the project, when the page shows several. */
-export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { board: Pick<Board, "id">; pick?: ReactNode; assignees: string[]; all: WorkItem[]; onClose: () => void; onAdded: (w: WorkItem) => void }) {
+export function AddItem({ board, pick, parent, assignees, all, onClose, onAdded }: { board: Pick<Board, "id">; pick?: ReactNode; parent?: string; assignees: string[]; all: WorkItem[]; onClose: () => void; onAdded: (w: WorkItem) => void }) {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [kind, setKind] = useState<WorkKind>("task");
@@ -860,6 +1027,7 @@ export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { boa
   const [assignee, setAssignee] = useState("");
   const people = usePeople();
   const [blocks, setBlocks] = useState("");
+  const [up, setUp] = useState(parent ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // The team of another project is another one.
@@ -876,6 +1044,7 @@ export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { boa
         priority,
         assignee: assignee || undefined,
         blocks: split(blocks),
+        parent: up.trim() || undefined,
       });
       onAdded(r.item);
     } catch (e) {
@@ -884,7 +1053,7 @@ export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { boa
     }
   }
   return (
-    <Modal title="Add a work item" onClose={onClose} guard={!!(title.trim() || body.trim())}>
+    <Modal title={parent ? "Add a part" : "Add a work item"} onClose={onClose} guard={!!(title.trim() || body.trim())}>
       <div className="work-form">
         {pick}
         <label className="work-field">
@@ -922,6 +1091,7 @@ export function AddItem({ board, pick, assignees, all, onClose, onAdded }: { boa
             </select>
           </label>
         </div>
+        <PartOfField value={up} all={all} project={board.id} onChange={setUp} />
         <label className="work-field">
           <span className="label">Waits on (optional)</span>
           <input className="mono" value={blocks} onChange={(e) => setBlocks(e.target.value)} placeholder="w-3f9a, w-1c2d" />
@@ -991,9 +1161,9 @@ export function WorkBriefCard({ board, reloadKey }: { board: Board; reloadKey: n
             .filter((w) => !w.nobody_on_it)
             .slice(0, 6)
             .map((w) => (
-              <div key={w.id} className="mono-meta">
+              <Link key={w.id} className="mono-meta work-going" to={`?view=work&item=${encodeURIComponent(w.id)}`}>
                 {w.id} {w.title} ({bare(w.assignee ?? "?")})
-              </div>
+              </Link>
             ))}
         </div>
       )}

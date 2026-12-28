@@ -397,6 +397,42 @@ pub fn ready(inner: &Arc<NodeInner>, project: &str, who: Option<&str>) -> Vec<Wo
     r
 }
 
+/// What an item is part of, the outermost first. A parent that isn't known
+/// here ends it, and so does a loop that two nodes made at once.
+pub fn above<'a>(id: &str, all: &'a [WorkItem]) -> Vec<&'a WorkItem> {
+    let get = |id: &str| all.iter().find(|w| w.id == id);
+    let mut out: Vec<&WorkItem> = Vec::new();
+    let mut at = get(id);
+    while let Some(up) = at.and_then(|w| w.parent.as_deref()).and_then(get) {
+        if up.id == id || out.iter().any(|w| w.id == up.id) {
+            break;
+        }
+        out.push(up);
+        at = Some(up);
+    }
+    out.reverse();
+    out
+}
+
+/// How an item stands to the others: what it's part of, its parts, what it
+/// waits on, what it holds up, what it came out of, and what came of it.
+pub fn links(w: &WorkItem, all: &[WorkItem]) -> Value {
+    let row = |x: &WorkItem| json!({ "id": x.id, "title": x.title, "status": x.status, "assignee": x.assignee });
+    let those = |f: &dyn Fn(&WorkItem) -> bool| -> Vec<Value> {
+        let mut l: Vec<&WorkItem> = all.iter().filter(|x| f(x)).collect();
+        l.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.at.total_cmp(&b.at)));
+        l.into_iter().map(row).collect()
+    };
+    json!({
+        "part_of": above(&w.id, all).into_iter().map(row).collect::<Vec<_>>(),
+        "parts": those(&|x| x.parent.as_deref() == Some(&w.id)),
+        "waits_on": those(&|x| w.blocks.contains(&x.id)),
+        "holds_up": those(&|x| x.blocks.contains(&w.id)),
+        "came_from": those(&|x| w.found_from.as_deref() == Some(&x.id)),
+        "led_to": those(&|x| x.found_from.as_deref() == Some(&w.id)),
+    })
+}
+
 /// The next item `who` should take: assigned to it first, then (unless
 /// `assigned_only`) unassigned ready items.
 pub fn next_for(
@@ -746,7 +782,21 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
         changed.push("blocks");
     }
     if let Some(v) = p.parent {
-        item.parent = Some(v.trim().to_owned()).filter(|x| !x.is_empty());
+        let v = Some(v.trim().to_owned()).filter(|x| !x.is_empty());
+        if let Some(up) = v.as_deref().filter(|_| v != item.parent) {
+            let all = items(inner, &b.id);
+            if !all.iter().any(|w| w.id == up) {
+                bail!("no item {up} in \u{201c}{}\u{201d}", b.name);
+            }
+            if up == item.id || above(up, &all).iter().any(|w| w.id == item.id) {
+                bail!(
+                    "{} can't be part of {up}, which is {} or a part of it",
+                    item.id,
+                    item.id
+                );
+            }
+        }
+        item.parent = v;
         changed.push("parent");
     }
     if let Some(v) = p.labels {
@@ -1542,6 +1592,66 @@ mod tests {
         touch(&mut b, &["assignee", "status"], 6.0);
         assert_eq!(merge(&a, &b).assignee.as_deref(), Some("x@r"));
         assert_eq!(merge(&b, &a).assignee.as_deref(), Some("x@r"));
+    }
+
+    #[test]
+    fn links_say_how_items_fit_together() {
+        let w = |id: &str, up: Option<&str>| {
+            let mut w = item(id, 1.0);
+            w.parent = up.map(str::to_owned);
+            w
+        };
+        let mut c = w("c", Some("b"));
+        c.blocks = vec!["d".into()];
+        c.found_from = Some("a".into());
+        let all = [w("a", None), w("b", Some("a")), c, w("d", Some("gone"))];
+        let ids = |v: &Value, k: &str| -> Vec<String> {
+            let l = v[k].as_array().unwrap();
+            l.iter().map(|x| x["id"].as_str().unwrap().into()).collect()
+        };
+        let l = links(&all[2], &all);
+        assert_eq!(ids(&l, "part_of"), ["a", "b"]);
+        assert_eq!(
+            (ids(&l, "waits_on"), ids(&l, "came_from")),
+            (vec!["d".into()], vec!["a".into()])
+        );
+        assert_eq!(ids(&links(&all[0], &all), "parts"), ["b"]);
+        assert_eq!(ids(&links(&all[0], &all), "led_to"), ["c"]);
+        assert_eq!(ids(&links(&all[3], &all), "holds_up"), ["c"]);
+        assert!(ids(&links(&all[3], &all), "part_of").is_empty());
+        // Two nodes can make a loop at once. It ends.
+        let round = [w("x", Some("y")), w("y", Some("x"))];
+        assert_eq!(above("x", &round).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_item_is_never_part_of_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&dir.path().join("data")).unwrap();
+        let n = &node.inner;
+        crate::boards::patch_and_notify(
+            n,
+            &json!({ "id": "app", "name": "App", "settings": { "work": true } }),
+        )
+        .unwrap();
+        let b = crate::boards::find(n, "app").unwrap();
+        for id in ["w-1", "w-2"] {
+            let mut w = item(id, 1.0);
+            w.project = "app".into();
+            save(n, &w).unwrap();
+        }
+        let set = |id: &str, up: &str| {
+            let p = Patch {
+                parent: Some(up.into()),
+                ..Default::default()
+            };
+            update(n, &b, "operator", id, p).map(|w| w.parent)
+        };
+        assert_eq!(set("w-2", "w-1").unwrap().as_deref(), Some("w-1"));
+        assert!(set("w-1", "w-2").is_err());
+        assert!(set("w-1", "w-1").is_err());
+        assert!(set("w-1", "w-9").is_err());
+        assert_eq!(set("w-2", "").unwrap(), None);
     }
 
     /// Seen on a real project (2026-12-26): an item given from another node

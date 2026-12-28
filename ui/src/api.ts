@@ -1038,7 +1038,14 @@ export interface WorkItem {
   /** The peer this version came through, when that peer didn't make it. */
   via?: string;
   metadata?: { request?: WorkRequestInfo; standard?: StandardAbout } & Record<string, unknown>;
+  /** What it's part of, the outermost first (lists across projects). */
+  part_of?: { id: string; title: string }[];
+  /** When each field last changed. */
+  stamps?: Record<string, number>;
 }
+export type WorkLink = Pick<WorkItem, "id" | "title" | "status" | "assignee">;
+/** How an item stands to others: `part_of` has the outermost first. */
+export type WorkLinks = Record<"part_of" | "parts" | "waits_on" | "holds_up" | "came_from" | "led_to", WorkLink[]>;
 /** Whose turn an open item is, across projects (docs/WORK.md). */
 export type WorkTurn = "you" | "nobody" | "going" | "next" | "waiting";
 export interface OpenWork extends WorkItem {
@@ -1305,6 +1312,8 @@ export interface ProjectDecision {
   edited?: number;
   /** The team chose it without the operator, who hasn't looked at it yet. */
   for_now?: { question?: string; instead_of?: string[]; why?: string; undo?: "easy" | "some_work" | "hard"; items?: string[] };
+  /** What `for_now` was, once the operator kept or changed it. */
+  was_for_now?: { items?: string[] };
   /** What the operator wanted instead. */
   instead?: string;
 }
@@ -3270,8 +3279,8 @@ export const api = {
   projectWork: (id: string) => request<{ items: WorkItem[] }>(`/api/boards/${enc(id)}/work`),
   workOpen: () => request<{ now: number; projects: WorkShape[]; items: OpenWork[] }>("/api/work"),
   workFinished: (days: number) => request<{ now: number; older: number; items: FinishedWork[]; projects: { id: string; name: string }[] }>(`/api/work/finished?days=${days}`),
-  workItem: (id: string, wid: string) => request<{ item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`),
-  projectWorkAdd: (id: string, item: { title: string; body?: string; kind?: WorkKind; priority?: number; assignee?: string; blocks?: string[] }) =>
+  workItem: (id: string, wid: string) => request<{ item: WorkItem; links?: WorkLinks }>(`/api/boards/${enc(id)}/work/${enc(wid)}`),
+  projectWorkAdd: (id: string, item: { title: string; body?: string; kind?: WorkKind; priority?: number; assignee?: string; blocks?: string[]; parent?: string }) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work`, item),
   projectWorkUpdate: (id: string, wid: string, patch: WorkPatch) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}`, patch),

@@ -83,7 +83,7 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave, onChange
                 {data.stages.map((s) => (
                   <li key={s.id}>
                     <span className="goal-bar" aria-hidden="true"><i style={{ width: `${(100 * s.done) / s.total}%` }} /></span>
-                    <span className="goal-stage" title={s.title}>{s.title}</span>
+                    <Link className="goal-stage" title={`Open “${s.title}” in Work`} to={`?view=work&item=${s.id}`}>{s.title}</Link>
                     <span className="mono-meta">{s.closed ? "closed" : `${s.done} of ${s.total}`}</span>
                   </li>
                 ))}
@@ -95,7 +95,7 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave, onChange
                 {data.needs_you!.map((n) => (
                   <div key={n.id} className="goal-row">
                     <Link to={`?view=work&item=${n.id}`}>{n.title}</Link>
-                    {n.note && <span>{n.note.text}</span>}
+                    {n.note && <span>{n.note.text.replace(/`/g, "")}</span>}
                     <span className="mono-meta">{n.id}{n.frees > 0 ? ` · holds up ${n.frees} ${n.frees === 1 ? "item" : "items"}` : ""}</span>
                   </div>
                 ))}

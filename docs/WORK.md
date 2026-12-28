@@ -38,14 +38,46 @@ The page looks for the word, so read the note before you act on it. Only the mes
 Within a group, the order is priority, then how many open items wait on it, then age. An item with
 parts waits until its parts are done, and shows how many are.
 
-You can also group by project or by who has the item. Select an item to read it and change it, as on
-the project's tab.
+You can also group by project or by who has the item. By project, each item sits under what it's
+part of. In the other groups, a line under the title says what it's part of. Select an item to read
+it and change it, as on the project's tab.
 
 ## Finished
 
 **Finished** lists what was closed, by day, with the reason. The number on the tab counts what was
 finished since you last read it, and a line in the list marks where that begins. It's kept in this
 browser.
+
+## A project's own Work tab
+
+The tab has three views:
+
+- **Tree**: each item under what it's part of, with how many of its parts are done. To fold or unfold
+  an item, select its triangle. A list of more than 40 items opens folded. When you filter, the tree
+  unfolds what it found and shows in gray what that is part of. Items that aren't part of anything
+  come last. The tab opens on this view when any item has a parent, until you choose another.
+- **List**: every item on its own, the most urgent first.
+- **Timeline**: real time, from when an item was taken to when it was closed.
+
+To find items by title, id, agent, or label, use the filter. A row also says how many open items wait
+on the item, how long it has been in progress, and until when it's put off.
+
+## What an item holds
+
+Select an item to see:
+
+- **Part of**: the larger items it belongs to. To go to one, select it.
+- When it was taken and on which node, or how long it took, and its labels. To see the items with a
+  label, select the label.
+- Its text, then its notes, the newest first.
+- **Parts**, **Waits on**, **Holds up**, **Came out of** (the item someone was on when they found
+  this one), and **Led to**.
+- **Choices that rely on it**: what agents decided for now that this item builds on. These show on
+  the project's tab.
+
+To change what it's part of, what it waits on, its labels, or when it comes back, select **edit**. To
+put a new item under this one, select **add a part**. An item can't be part of itself or of one of
+its own parts.
 
 ## The projects
 

@@ -386,6 +386,7 @@ impl aspen_core::ToolProvider for BusTools {
                         "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
                         "assignee": { "type": "string" },
                         "blocks": { "type": "array", "items": { "type": "string" } },
+                        "parent": { "type": "string", "description": "The item this one is part of; '' clears it." },
                         "labels": { "type": "array", "items": { "type": "string" } },
                         "title": { "type": "string" },
                         "body": { "type": "string", "description": "Replaces the body; prefer note to add to it." }
@@ -1218,6 +1219,7 @@ fn work_tool(
                     assignee: s("assignee"),
                     blocks: strs("blocks"),
                     labels: strs("labels"),
+                    parent: s("parent"),
                     ..Default::default()
                 },
             )

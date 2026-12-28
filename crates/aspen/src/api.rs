@@ -4809,7 +4809,11 @@ async fn get_project_work(State(s): S, Path(id): Path<String>) -> impl IntoRespo
 /// GET /api/boards/{id}/work/{wid} — one item, with its body.
 async fn get_work_item(State(s): S, Path((id, wid)): Path<(String, String)>) -> impl IntoResponse {
     match aspen_node::work::find(&s.node.inner, &id, &wid) {
-        Ok(w) => Json(json!({ "item": w })).into_response(),
+        Ok(w) => {
+            let all = aspen_node::work::items(&s.node.inner, &id);
+            let links = aspen_node::work::links(&w, &all);
+            Json(json!({ "item": w, "links": links })).into_response()
+        }
         Err(e) => err(StatusCode::NOT_FOUND, format!("{e:#}")).into_response(),
     }
 }

@@ -3,11 +3,11 @@
 // Finished: what was closed, day by day, and what is new since you looked.
 // The projects beside the list show the shape of each, and filter it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import "./work.css";
 import "./workPage.css";
 import { useAppData } from "../App";
-import { ApiError, api, type FinishedWork, type OpenWork, type WorkItem, type WorkPatch, type WorkShape, type WorkTurn } from "../api";
+import { ApiError, api, type FinishedWork, type OpenWork, type WorkItem, type WorkLinks, type WorkPatch, type WorkShape, type WorkTurn } from "../api";
 import { findAgent } from "../agentAddr";
 import { agentPath } from "../agentRoutes";
 import { relTime } from "../components";
@@ -17,6 +17,7 @@ import { HeadFilter, PageHeader, Segmented, Tabs } from "../pageHead";
 import { usePeople, whoLabel } from "../people";
 import { scoped } from "../profiles";
 import { daysOf, groupsOf, matches, plural, TURNS, whyText, type GroupBy } from "../workGroups";
+import { above, rowsOf, treeOf, type WorkNode } from "../workLinks";
 import { AddItem, agentKey, bare, RequestRow, WorkRow } from "./projectWork";
 
 /** How many finished items of a day show before you ask for the rest. */
@@ -118,7 +119,16 @@ export default function WorkPage() {
     void work.refresh();
     void done.refresh();
   };
-  const list = { items, shapes, open, setOpen, onError: setErr, reload, showProject: !project && !(tab === "open" && by === "project") };
+  const [reveal, setReveal] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const onJump = (proj: string, id: string) => {
+    if (tab === "open" && items.some((w) => w.id === id)) {
+      setQuery("");
+      setOpen(id);
+      setReveal(id);
+    } else navigate(`/project/${encodeURIComponent(proj)}?view=work&item=${encodeURIComponent(id)}`);
+  };
+  const list = { items, shapes, open, reveal, onJump, onLabel: setQuery, setOpen: (id: string | null) => { setReveal(null); setOpen(id); }, onError: setErr, reload, showProject: !project && !(tab === "open" && by === "project") };
 
   if (!work.data && work.error) {
     const old = work.error instanceof ApiError && work.error.status === 404;
@@ -192,11 +202,16 @@ interface ListProps {
   onError: (e: string | null) => void;
   reload: () => void;
   showProject: boolean;
+  onLabel: (label: string) => void;
+  /** Go to an item: in this list, or on its project when it isn't here. */
+  onJump: (project: string, id: string) => void;
+  reveal: string | null;
 }
 
 /** One item in the page: its row, and its text once it's open. */
-function Row({ w, sub, list, extra }: { w: WorkItem; sub: ReactNode; list: ListProps; extra?: ReactNode }) {
+function Row({ w, sub, list, extra, tree }: { w: WorkItem; sub: ReactNode; list: ListProps; extra?: ReactNode; tree?: { depth: number; context: boolean; unfolded: boolean | null; onFold: () => void } }) {
   const [full, setFull] = useState<WorkItem | null>(null);
+  const [links, setLinks] = useState<WorkLinks | undefined>();
   const isOpen = list.open === w.id;
   const { onError, reload } = list;
   // Read again when someone changes it while it's open.
@@ -205,7 +220,11 @@ function Row({ w, sub, list, extra }: { w: WorkItem; sub: ReactNode; list: ListP
     let live = true;
     api
       .workItem(w.project, w.id)
-      .then((r) => live && setFull(r.item))
+      .then((r) => {
+        if (!live) return;
+        setFull(r.item);
+        setLinks(r.links);
+      })
       .catch((e) => live && onError(errText(e)));
     return () => {
       live = false;
@@ -224,8 +243,12 @@ function Row({ w, sub, list, extra }: { w: WorkItem; sub: ReactNode; list: ListP
   return (
     <div className="wp-item">
       <WorkRow
-        w={{ ...w, body: full?.body ?? "", reason: full?.reason ?? w.reason }}
+        w={{ ...w, ...full, body: full?.body ?? "", reason: full?.reason ?? w.reason }}
         all={list.items}
+        links={links}
+        tree={tree}
+        reveal={list.reveal === w.id}
+        onLabel={list.onLabel}
         lead={list.showProject && <ProjectLink id={w.project} item={w.id} name={shape?.name ?? w.project} />}
         sub={sub}
         quiet
@@ -234,7 +257,7 @@ function Row({ w, sub, list, extra }: { w: WorkItem; sub: ReactNode; list: ListP
         open={isOpen}
         readOnly={!shape?.writes}
         onToggle={() => list.setOpen(isOpen ? null : w.id)}
-        onJump={(id) => list.setOpen(id)}
+        onJump={(id) => list.onJump(w.project, id)}
         onSave={save}
         onAnswered={reload}
       />
@@ -254,6 +277,28 @@ function ProjectLink({ id, item, name }: { id: string; item: string; name: strin
 function OpenList({ shown, by, nameOf, loaded, filtered, ...list }: ListProps & { shown: OpenWork[]; by: GroupBy; nameOf: (id: string) => string; loaded: boolean; filtered: boolean }) {
   const people = usePeople();
   const who = (k: string) => (k === "operator" ? "You" : whoLabel(bare(k), people));
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const fold = (id: string) =>
+    setFolded((cur) => {
+      const n = new Set(cur);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  const { reveal, items: every } = list;
+  // Going to an item unfolds what it's under.
+  useEffect(() => {
+    if (!reveal) return;
+    const ups = above(reveal, new Map(every.map((w) => [w.id, w])));
+    setFolded((cur) => new Set([...cur].filter((id) => !ups.some((w) => w.id === id))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal]);
+  /** By project, each item sits under what it's part of. */
+  const placed = (l: OpenWork[]): WorkNode<OpenWork>[] => {
+    if (by !== "project") return l.map((w) => ({ w, depth: 0, kids: [], context: false }));
+    const at = new Map(l.map((w, i) => [w.id, i]));
+    const mine = every.filter((w) => w.project === l[0]?.project).sort((a, b) => (at.get(a.id) ?? -1) - (at.get(b.id) ?? -1));
+    return rowsOf(treeOf(mine, (w) => at.has(w.id)), (n) => !folded.has(n.w.id));
+  };
   if (!loaded) return <div className="work-empty">Loading…</div>;
   if (!shown.length)
     return (
@@ -271,11 +316,23 @@ function OpenList({ shown, by, nameOf, loaded, filtered, ...list }: ListProps & 
             {g.hint && <span className="wp-hint">{g.hint}</span>}
           </h2>
           <div className="work-list" role="list">
-            {g.items.map((w) =>
+            {placed(g.items).map(({ w, ...n }) =>
               w.kind === "request" ? (
                 <AskedRow key={w.id} w={w} list={list} />
               ) : (
-                <Row key={w.id} w={w} list={list} sub={<Why w={w} items={list.items} turn={by !== "turn"} />} extra={<Move w={w} list={list} />} />
+                <Row
+                  key={w.id}
+                  w={w}
+                  list={list}
+                  tree={by === "project" ? { depth: n.depth, context: n.context, unfolded: n.kids.length ? !folded.has(w.id) : null, onFold: () => fold(w.id) } : undefined}
+                  sub={
+                    <>
+                      <In w={w} skip={by === "project"} />
+                      <Why w={w} items={list.items} turn={by !== "turn"} />
+                    </>
+                  }
+                  extra={<Move w={w} list={list} />}
+                />
               ),
             )}
           </div>
@@ -300,6 +357,12 @@ function AskedRow({ w, list }: { w: OpenWork; list: ListProps }) {
   }, [w.project, w.id, w.edited]);
   const shape = list.shapes.find((p) => p.id === w.project);
   return <RequestRow board={{ id: w.project }} w={full} lead={<ProjectLink id={w.project} item={w.id} name={shape?.name ?? w.project} />} readOnly={!shape?.writes} focus={false} onDone={list.reload} />;
+}
+
+/** What an item is part of, over its reason. */
+function In({ w, skip }: { w: WorkItem; skip?: boolean }) {
+  if (skip || !w.part_of?.length) return null;
+  return <span className="work-in">in {w.part_of.map((x) => x.title).join(" › ")}</span>;
 }
 
 /** The line under a title: why the item is where it is, and the last word on it. */
@@ -397,6 +460,7 @@ function Finished({ shown, nameOf, seen, now, older, days, onMore, filtered, ...
                     list={list}
                     sub={
                       <>
+                        <In w={w} />
                         {w.reason && <span className="wp-note">{w.reason.replace(/`/g, "")}</span>}
                         <span className="wp-why">
                           {w.assignee ? whoLabel(bare(w.assignee), people) : "nobody"} · {relTime(w.closed_at)} ago
