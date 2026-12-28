@@ -458,7 +458,7 @@ pub async fn serve(
         )
         .route(
             "/boards/{id}/links/{link}",
-            axum::routing::delete(delete_project_link),
+            post(post_project_link_settings).delete(delete_project_link),
         )
         .route("/boards/{id}/links/{link}/act", post(post_project_link_act))
         .route("/boards/{id}/search", get(get_project_search))
@@ -5208,6 +5208,9 @@ async fn link_op(s: &AppState, node: &str, op: &str, body: Value) -> Result<Valu
             "project_link_add" => {
                 aspen_node::projfiles::link_add(&inner, &project, &body["spec"]).map(|l| json!(l))
             }
+            "project_link_update" => {
+                aspen_node::projfiles::link_update(&inner, &project, &link, &body["spec"])
+            }
             "project_link_remove" => aspen_node::projfiles::link_remove(&inner, &project, &link)
                 .map(|_| json!({ "ok": true })),
             _ => aspen_node::projfiles::link_act(
@@ -5371,6 +5374,13 @@ async fn get_project_links(State(s): S, Path(id): Path<String>) -> impl IntoResp
             let mut v = json!(l);
             let r = reports.get(&l.id).cloned().unwrap_or(Value::Null);
             v["approved"] = r["approved"].clone();
+            // The keeping node's word, when its version gives it: this
+            // node's copy of the project may be a moment behind.
+            for k in ["mirror_deletes", "label", "cap_mb"] {
+                if let Some(x) = r.get(k) {
+                    v[k] = x.clone();
+                }
+            }
             v["status"] = r["status"].clone();
             v["pending_deletes"] = r["pending_deletes"].clone();
             v["reachable"] = json!(!unreachable.contains(&l.node));
@@ -5401,6 +5411,38 @@ async fn post_project_link(
             aspen_node::federation::broadcast_roster(&s.node.inner);
             Json(json!({ "ok": true, "link": v })).into_response()
         }
+        Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+/// POST /api/boards/{id}/links/{link} `{mirror_deletes?, label?, cap_mb?,
+/// delete_waiting?}` — change a linked folder's settings, on the node that
+/// keeps it. `delete_waiting`: which of the deletes that wait to carry out.
+async fn post_project_link_settings(
+    State(s): S,
+    Path((id, link)): Path<(String, String)>,
+    Json(spec): Json<Value>,
+) -> impl IntoResponse {
+    let Some(node) = link_node(&s, &id, &link) else {
+        return err(StatusCode::NOT_FOUND, "no such linked folder").into_response();
+    };
+    match link_op(
+        &s,
+        &node,
+        "project_link_update",
+        json!({ "project": id, "link": link, "spec": spec }),
+    )
+    .await
+    {
+        Ok(v) => {
+            aspen_node::federation::broadcast_roster(&s.node.inner);
+            Json(json!({ "ok": true, "link": v["link"], "failed": v["failed"] })).into_response()
+        }
+        Err(e) if aspen_node::federation::is_unknown_op(&e) => err(
+            StatusCode::BAD_REQUEST,
+            format!("the Aspen on {node} is too old to change a linked folder's settings. Update {node}, then save again."),
+        )
+        .into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, e).into_response(),
     }
 }

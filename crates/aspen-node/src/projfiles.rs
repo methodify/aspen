@@ -539,7 +539,10 @@ pub const LINK_CAP_MB: u64 = 2048;
 
 impl Link {
     pub fn cap(&self) -> u64 {
-        self.cap_mb.unwrap_or(LINK_CAP_MB).max(1) * 1024 * 1024
+        self.cap_mb
+            .unwrap_or(LINK_CAP_MB)
+            .max(1)
+            .saturating_mul(1024 * 1024)
     }
     pub fn label(&self) -> String {
         self.label
@@ -771,6 +774,98 @@ pub fn link_add(inner: &Arc<NodeInner>, project: &str, spec: &Value) -> Result<L
     Ok(link)
 }
 
+/// Change a linked folder's settings on the node that keeps it. Only what
+/// `spec` names changes: `mirror_deletes`, `label` (empty: none), `cap_mb`
+/// (null: the default). The node, the path and the prefix are what the link
+/// is, so they never change. Deletes that already wait go on waiting, except
+/// the ones named in `delete_waiting`, which are carried out in the folder.
+pub fn link_update(inner: &Arc<NodeInner>, project: &str, id: &str, spec: &Value) -> Result<Value> {
+    let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    let mut all = links(&b);
+    let l = all
+        .iter_mut()
+        .find(|l| l.id == id)
+        .ok_or_else(|| anyhow!("no linked folder {id}"))?;
+    if !ours(inner, project, l) {
+        bail!("this node does not keep that linked folder");
+    }
+    if let Some(m) = spec.get("mirror_deletes") {
+        l.mirror_deletes = m
+            .as_bool()
+            .ok_or_else(|| anyhow!("mirror_deletes is true or false"))?;
+    }
+    if let Some(v) = spec.get("label") {
+        l.label = v
+            .as_str()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned);
+    }
+    if let Some(v) = spec.get("cap_mb") {
+        let cap = match v {
+            Value::Null => None,
+            v => Some(
+                v.as_u64()
+                    .filter(|c| *c > 0)
+                    .ok_or_else(|| anyhow!("the size limit is a whole number of MB, 1 or more"))?,
+            ),
+        };
+        if cap != l.cap_mb {
+            l.cap_mb = cap;
+            // Below what it holds, no change to any file would be taken.
+            let held: u64 = inner
+                .store
+                .file_entries(Some(project))?
+                .iter()
+                .filter(|e| !e.deleted && l.rel(&e.path).is_some())
+                .map(|e| e.size)
+                .sum();
+            if held > l.cap() {
+                bail!(
+                    "the linked files already hold {} MB: give a size limit of at least that",
+                    held.div_ceil(1024 * 1024)
+                );
+            }
+        }
+    }
+    let l = l.clone();
+    crate::boards::patch_and_notify(inner, &json!({ "id": project, "links": all }))?;
+    // Only deletes that wait, so a name that isn't one deletes nothing.
+    let waiting: HashSet<String> = inner
+        .store
+        .link_pending(&l.scope(project))?
+        .into_iter()
+        .map(|(p, _, _)| p)
+        .collect();
+    let mut failed = Vec::new();
+    for rel in spec
+        .get("delete_waiting")
+        .and_then(|d| d.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p.as_str())
+        .filter(|p| waiting.contains(*p))
+    {
+        if let Err(e) = link_act(inner, project, id, "delete", Some(rel)) {
+            failed.push(format!("{rel}: {e:#}"));
+        }
+    }
+    wake();
+    Ok(json!({ "link": l, "failed": failed }))
+}
+
+/// Delete a file from a synced folder. One that is already gone is fine;
+/// one that can't be deleted (open in Office on Windows, for example) is an
+/// error, and the caller keeps its record of it: without the record, the
+/// next scan would take the file for a new one and put it back in the
+/// project.
+fn remove_synced(full: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(full) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Unlink a folder: the project stops syncing it. Its files stay, in the
 /// folder and in the project.
 pub fn link_remove(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<()> {
@@ -816,6 +911,11 @@ pub fn link_report(inner: &Arc<NodeInner>, project: &str) -> Vec<Value> {
             json!({
                 "id": l.id,
                 "approved": approved,
+                // As this node holds them: a change made here takes a
+                // moment to reach the project's copy on other nodes.
+                "mirror_deletes": l.mirror_deletes,
+                "label": l.label,
+                "cap_mb": l.cap_mb,
                 "status": st,
                 "pending_deletes": pending,
             })
@@ -853,7 +953,7 @@ pub fn link_act(
     match action {
         "delete" => {
             let (r, full) = rel_path(rel)?;
-            let _ = std::fs::remove_file(&full);
+            remove_synced(&full).map_err(|e| anyhow!("{r} could not be deleted: {e}"))?;
             inner.store.set_disk_state(&key, &r, None)?;
             inner.store.set_link_pending(&scope, &r, None)?;
             prune_dirs(&dir, full.parent());
@@ -1689,17 +1789,23 @@ fn sync_dir(
             if let Some(sha) = on_disk {
                 match link {
                     // Someone else's folder: a delete from the mesh waits
-                    // for the operator, the file kept (§C-3).
-                    Some(l) if !l.mirror_deletes => {
+                    // for the operator, the file kept (§C-3). One that
+                    // waited before deletes were turned on still waits.
+                    Some(l) if !l.mirror_deletes || pending.contains(&rel) => {
                         if !pending.contains(&rel) {
                             store.set_link_pending(&l.scope(&b.id), &rel, Some(&sha))?;
                         }
                     }
-                    _ => {
-                        let _ = std::fs::remove_file(&full);
-                        store.set_disk_state(key, &rel, None)?;
-                        prune_dirs(dir, full.parent());
-                    }
+                    _ => match remove_synced(&full) {
+                        Ok(()) => {
+                            store.set_disk_state(key, &rel, None)?;
+                            prune_dirs(dir, full.parent());
+                        }
+                        // Tried again at the next scan.
+                        Err(e) => {
+                            tracing::debug!(path = %full.display(), err = %e, "a deleted file is still in its folder")
+                        }
+                    },
                 }
             }
             continue;
@@ -1985,6 +2091,116 @@ mod tests {
     }
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_linked_folders_settings_change_and_waiting_deletes_keep_waiting() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        let dir = t.path().join("shared");
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["a.md", "b.md", "c.md", "d.md"] {
+            std::fs::write(dir.join(f), f).unwrap();
+        }
+        let p = "p1";
+        crate::boards::patch_and_notify(n, &json!({ "id": p, "name": "P" })).unwrap();
+        let l = link_add(n, p, &json!({ "path": dir, "prefix": "sp" })).unwrap();
+        let sync = || {
+            let b = board(n, p).unwrap();
+            let l = links(&b).remove(0);
+            sync_link(n, &b, &l).unwrap();
+        };
+        let waiting = || -> Vec<String> {
+            let w = n.store.link_pending(&l.scope(p)).unwrap();
+            w.into_iter().map(|(p, _, _)| p).collect()
+        };
+        sync();
+        // Off: deletes wait.
+        delete(n, p, "sp/a.md", "x").unwrap();
+        delete(n, p, "sp/b.md", "x").unwrap();
+        sync();
+        assert_eq!(waiting(), ["a.md", "b.md"]);
+
+        // On, with one of the two named (and a file nobody deleted, which
+        // stays): the other goes on waiting.
+        let got = link_update(
+            n,
+            p,
+            &l.id,
+            &json!({ "mirror_deletes": true, "delete_waiting": ["a.md", "d.md"] }),
+        )
+        .unwrap();
+        assert_eq!(got["link"]["mirror_deletes"], true);
+        assert_eq!(got["failed"], json!([]));
+        delete(n, p, "sp/c.md", "x").unwrap();
+        sync();
+        assert!(!dir.join("a.md").exists());
+        assert!(dir.join("b.md").exists());
+        assert!(!dir.join("c.md").exists());
+        assert!(dir.join("d.md").exists());
+        assert_eq!(waiting(), ["b.md"]);
+
+        // Only what is named changes; the fixed parts never do.
+        link_update(
+            n,
+            p,
+            &l.id,
+            &json!({ "label": " SharePoint ", "path": "/", "prefix": "other", "node": "z" }),
+        )
+        .unwrap();
+        let now = links(&board(n, p).unwrap()).remove(0);
+        assert_eq!(now.label.as_deref(), Some("SharePoint"));
+        assert!(now.mirror_deletes);
+        assert_eq!(
+            (&now.path, &now.prefix, &now.node),
+            (&l.path, &l.prefix, &l.node)
+        );
+
+        // A limit under what the folder holds is refused.
+        write(n, p, "sp/big.bin", &vec![7u8; 3 * 1024 * 1024], "x").unwrap();
+        let e = link_update(n, p, &l.id, &json!({ "cap_mb": 2 })).unwrap_err();
+        assert!(e.to_string().contains("already hold 4 MB"), "{e}");
+        assert!(link_update(n, p, &l.id, &json!({ "cap_mb": 0 })).is_err());
+        link_update(n, p, &l.id, &json!({ "cap_mb": 5, "label": "" })).unwrap();
+        let now = links(&board(n, p).unwrap()).remove(0);
+        assert_eq!((now.cap_mb, now.label), (Some(5), None));
+        link_update(n, p, &l.id, &json!({ "cap_mb": null })).unwrap();
+        assert_eq!(links(&board(n, p).unwrap()).remove(0).cap_mb, None);
+    }
+
+    /// A file the system won't delete stays recorded, so the delete is tried
+    /// again and the file doesn't come back into the project.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_that_cannot_be_deleted_does_not_come_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        let dir = t.path().join("shared");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.md"), "a").unwrap();
+        crate::boards::patch_and_notify(n, &json!({ "id": "p1", "name": "P" })).unwrap();
+        let spec = json!({ "path": dir, "prefix": "sp", "mirror_deletes": true });
+        let l = link_add(n, "p1", &spec).unwrap();
+        let sync = || sync_link(n, &board(n, "p1").unwrap(), &l).unwrap();
+        sync();
+        delete(n, "p1", "sp/a.md", "x").unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        // Root deletes it whatever the folder's mode says.
+        let root = std::fs::write(dir.join("probe"), "").is_ok();
+        sync();
+        sync();
+        mode(0o755);
+        if !root {
+            assert!(dir.join("a.md").exists());
+        }
+        let e = n.store.file_entry("p1", "sp/a.md").unwrap().unwrap();
+        assert!(e.deleted);
+        sync();
+        assert!(!dir.join("a.md").exists());
+    }
 
     fn e(path: &str, rev: &str, sha: &str, at: f64, anc: &[&str]) -> FileEntry {
         FileEntry {

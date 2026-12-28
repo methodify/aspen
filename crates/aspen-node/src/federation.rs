@@ -287,7 +287,7 @@ pub const GROUPS: &[&str] = &[
 
 /// A peer's answer to a call its version doesn't have: from the dispatcher
 /// before v0.68, from its authorization table since.
-pub(crate) fn is_unknown_op(error: &str) -> bool {
+pub fn is_unknown_op(error: &str) -> bool {
     error.starts_with("unknown remote op") || error.starts_with("forbidden: unknown op")
 }
 
@@ -411,6 +411,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_work"
         | "project_links"
         | "project_link_add"
+        | "project_link_update"
         | "project_link_remove"
         | "project_link_act"
         | "project_pull"
@@ -3919,6 +3920,7 @@ fn exposure_precheck(
             | "project_ask"
             | "project_links"
             | "project_link_add"
+            | "project_link_update"
             | "project_link_remove"
             | "project_link_act"
     );
@@ -4540,7 +4542,11 @@ async fn serve_api_req(
             Ok(json!(w))
         }
         // Linked folders this node keeps (PROPOSALS-2026-12-C).
-        "project_links" | "project_link_add" | "project_link_remove" | "project_link_act" => {
+        "project_links"
+        | "project_link_add"
+        | "project_link_update"
+        | "project_link_remove"
+        | "project_link_act" => {
             let project = body
                 .get("project")
                 .and_then(|v| v.as_str())
@@ -4553,6 +4559,15 @@ async fn serve_api_req(
                     project,
                     body.get("spec").unwrap_or(&Value::Null)
                 )?)),
+                "project_link_update" => {
+                    let inner = node.inner.clone();
+                    let (project, id) = (project.to_owned(), id.to_owned());
+                    let spec = body.get("spec").cloned().unwrap_or(Value::Null);
+                    tokio::task::spawn_blocking(move || {
+                        crate::projfiles::link_update(&inner, &project, &id, &spec)
+                    })
+                    .await?
+                }
                 "project_link_remove" => {
                     crate::projfiles::link_remove(&node.inner, project, id)?;
                     Ok(json!({ "ok": true }))

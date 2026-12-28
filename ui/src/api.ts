@@ -3354,6 +3354,12 @@ export const api = {
   projectLinks: (id: string) => request<{ links: ProjectLink[] }>(`/api/boards/${enc(id)}/links`),
   projectLinkAdd: (id: string, spec: { node: string; path: string; prefix?: string; label?: string; mirror_deletes?: boolean; cap_mb?: number }) =>
     post<{ ok: boolean; link: ProjectLink }>(`/api/boards/${enc(id)}/links`, spec),
+  /** Change a linked folder's settings, on the node that keeps it. */
+  projectLinkUpdate: (
+    id: string,
+    link: string,
+    spec: { mirror_deletes?: boolean; label?: string; cap_mb?: number | null; delete_waiting?: string[] },
+  ) => post<{ ok: boolean; link: ProjectLink; failed: string[] }>(`/api/boards/${enc(id)}/links/${enc(link)}`, spec),
   projectLinkRemove: (id: string, link: string) =>
     request<{ ok: boolean }>(`/api/boards/${enc(id)}/links/${enc(link)}`, { method: "DELETE" }),
   projectLinkAct: (id: string, link: string, action: "delete" | "keep" | "download" | "rescan", path?: string) =>

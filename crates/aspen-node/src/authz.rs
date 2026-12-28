@@ -482,6 +482,7 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/standards/notes/{nid}", PA),
     ("GET", "/boards/{id}/links", PR),
     ("POST", "/boards/{id}/links", TRUST),
+    ("POST", "/boards/{id}/links/{link}", TRUST),
     ("DELETE", "/boards/{id}/links/{link}", PA),
     ("POST", "/boards/{id}/links/{link}/act", NW),
     ("GET", "/boards/{id}/search", PR),
@@ -642,6 +643,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "runtime_update" => UW,
         "spawn" | "template_spawn" | "librarian_start" => SPAWN,
         "project_link_add"
+        | "project_link_update"
         | "served_root"
         | "repo_import_preflight"
         | "repo_import"
@@ -1708,6 +1710,22 @@ fn describe(
                 repo: None,
             }
         }
+        // It can make deletes reach the node's own folder.
+        "project_link_update" | "POST /boards/{id}/links/{link}" => {
+            let path = got("/link/path");
+            let name = path
+                .as_deref()
+                .map(|p| format!(" {}", folder(p)))
+                .unwrap_or_default();
+            Did {
+                words: format!(
+                    "changed the settings of {} on {node}",
+                    the("linked folder", name)
+                ),
+                detail: path,
+                repo: None,
+            }
+        }
         "POST /repos/trust" => {
             let path = asked("/path");
             Did {
@@ -1838,6 +1856,14 @@ mod tests {
                 Some("/home/ana/docs"),
                 None,
             ),
+            (
+                "POST /boards/{id}/links/{link}",
+                json!({"mirror_deletes": true}),
+                json!({"ok": true, "link": {"path": "/home/ana/docs"}}),
+                "changed the settings of the linked folder docs on macbook",
+                Some("/home/ana/docs"),
+                None,
+            ),
         ];
         for (what, body, answer, words, detail, repo) in cases {
             let d = did(what, "ann", body, answer);
@@ -1871,6 +1897,7 @@ mod tests {
             "transfer_install",
             "adoption",
             "project_link_add",
+            "project_link_update",
             "some_new_op",
         ] {
             let d = did(what, "", body.clone(), body.clone());
@@ -1964,6 +1991,7 @@ mod tests {
             "transfer_start",
             "transfer_install",
             "project_link_add",
+            "project_link_update",
             "worktree_add",
             "worktree_remove",
             "signin_start",

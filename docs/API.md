@@ -395,10 +395,15 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     node, path, prefix, mirror_deletes, cap_mb, label, approved, reachable, status: {scanned_at,
     error, files, offline, too_large}, pending_deletes: [{path, at}]}]}`;
     `POST /api/boards/{id}/links {node, path, prefix?, label?, mirror_deletes?, cap_mb?}` (asked of
-    `node`, which checks and approves the folder); `DELETE /api/boards/{id}/links/{link}`;
+    `node`, which checks and approves the folder);
+    `POST /api/boards/{id}/links/{link} {mirror_deletes?, label?, cap_mb?, delete_waiting?}` — change
+    its settings, on the node that keeps it: only what is named changes, `label: ""` and
+    `cap_mb: null` go back to the default, and a limit below what the linked files hold is refused.
+    Deletes that wait go on waiting, except the paths in `delete_waiting`. Returns
+    `{link, failed: [text]}`, `failed` being those it could not delete; `DELETE /api/boards/{id}/links/{link}`;
     `POST /api/boards/{id}/links/{link}/act {action: delete|keep|download|rescan, path?}`. A
     project save (`PUT /api/boards/{id}`) drops `links`. Mesh ops `project_links` (observe),
-    `project_link_add` (trust), `project_link_remove`, `project_link_act`. `total` in
+    `project_link_add` and `project_link_update` (trust), `project_link_remove`, `project_link_act`. `total` in
     `GET …/files` leaves out linked files (they have their own limit).
   - A project's home (Proposal J §4.6, docs/REPLICATION.md §6):
     `GET /api/boards/{id}/transcripts[?home=]` — `{home, transcripts: [{project, person, node,

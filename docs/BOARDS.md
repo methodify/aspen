@@ -353,6 +353,13 @@ it before the folder's copy goes (unless the link mirrors deletes); a delete mad
 reaches the project. Office lock files, OneDrive's conflict copies, and cloud-only placeholders
 are left out; a linked folder has its own size limit (2 GB by default).
 
+To change a linked folder's display name, its size limit, or what a delete on the mesh does, use
+**settings…** on its row in Files. The node, the folder, and the project folder it fills stay as
+they are: to change one, unlink the folder and link it again. If you turn deletes on while some
+already wait, you choose whether to delete those files from the folder or go on deciding on each
+one. A file that can't be deleted, for example because it is open in Office, is tried again at the
+next check. The folder's node must be on a version that has these settings, and must be reachable.
+
 ## 15. Project work (v0.67, PROPOSALS-2026-12-G)
 
 A project holds its team's work, its memory, and a watch over its members. Work items and

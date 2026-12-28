@@ -590,6 +590,82 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
   );
 }
 
+/** A linked folder's settings: what can change after it's linked, and the
+ *  parts that can't, to read. */
+function LinkSettings({ board, link: l, onSaved, onClose }: { board: Board; link: ProjectLink; onSaved: (l: ProjectLink, failed: string[], deleted: string[]) => void; onClose: () => void }) {
+  const [label, setLabel] = useState(l.label ?? "");
+  const [cap, setCap] = useState(l.cap_mb ? String(l.cap_mb) : "");
+  const [mirror, setMirror] = useState(!!l.mirror_deletes);
+  // What to do with the deletes that wait, asked when deletes are turned on.
+  const [clear, setClear] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const waiting = (l.pending_deletes ?? []).map((p) => p.path);
+  const asks = mirror && !l.mirror_deletes && waiting.length > 0;
+  const name = label.trim() || "linked folder";
+  const many = waiting.length === 1 ? "1 file" : `${waiting.length} files`;
+  const save = () => {
+    setBusy(true);
+    setErr(null);
+    void api
+      .projectLinkUpdate(board.id, l.id, {
+        // Only what changed, so a save here keeps what someone else set.
+        ...(label.trim() !== (l.label ?? "") ? { label: label.trim() } : {}),
+        ...((Number(cap) || null) !== (l.cap_mb ?? null) ? { cap_mb: Number(cap) || null } : {}),
+        ...(mirror !== !!l.mirror_deletes ? { mirror_deletes: mirror } : {}),
+        // The files listed here, and no others that came to wait since.
+        ...(asks && clear ? { delete_waiting: waiting } : {}),
+      })
+      .then((d) => onSaved(d.link, d.failed, asks && clear ? waiting : []))
+      .catch((e) => (setErr(e instanceof Error ? e.message : String(e)), setBusy(false)));
+  };
+  return (
+    <div className="project-link-form">
+      <div className="mono-meta project-link-help">
+        <span className="mono">{l.prefix}/</span> ↔ <span className="mono">{l.path}</span> on {l.node}. To change any of these, unlink the folder and link it again. Its files stay in both places.
+      </div>
+      <label className="mono-meta">
+        display name
+        <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="for example, SharePoint (empty: linked folder)" />
+      </label>
+      <label className="mono-meta">
+        size limit (MB)
+        <input className="input mono" inputMode="numeric" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^0-9]/g, ""))} placeholder="2048" />
+      </label>
+      <label className="mono-meta">
+        <input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} /> deletes on the mesh delete the folder's copy too
+      </label>
+      <div className="mono-meta project-link-help">
+        {mirror
+          ? `When an agent or a person deletes a file under ${l.prefix}/, ${l.node} deletes it from the folder without asking.`
+          : `When an agent or a person deletes a file under ${l.prefix}/, the folder keeps its copy until you confirm the delete here.`}
+      </div>
+      {asks && (
+        <fieldset className="project-link-waiting">
+          <legend className="mono-meta">{many} already deleted on the mesh, still in the folder</legend>
+          <ul className="mono-meta mono">
+            {waiting.map((p) => (
+              <li key={p}>{l.prefix}/{p}</li>
+            ))}
+          </ul>
+          <label className="mono-meta">
+            <input type="radio" name={`waiting-${l.id}`} checked={!clear} onChange={() => setClear(false)} /> keep waiting for me to decide on each one
+          </label>
+          <label className="mono-meta">
+            <input type="radio" name={`waiting-${l.id}`} checked={clear} onChange={() => setClear(true)} /> delete {many} from the folder when I save
+          </label>
+        </fieldset>
+      )}
+      {err && <div className="error-text mono-meta">{err}</div>}
+      <div className="project-compose-row">
+        <span style={{ flex: 1 }} />
+        <button type="button" className="btn ghost sm" onClick={onClose}>cancel</button>
+        <button type="button" className="btn primary sm" disabled={busy} onClick={save} title={`Save the settings of ${name}`}>{asks && clear ? `save and delete ${many}` : "save"}</button>
+      </div>
+    </div>
+  );
+}
+
 /** Folders kept in sync with part of the project's files
  *  (PROPOSALS-2026-12-C): a SharePoint library synced by OneDrive, for
  *  example. Linked by the operator only, on the node that has the folder. */
@@ -601,6 +677,7 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
   const [nodes, setNodes] = useState<string[]>([]);
   const [self, setSelf] = useState("");
   const [unlink, setUnlink] = useState<string | null>(null);
+  const [settings, setSettings] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(
     () =>
@@ -705,7 +782,7 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
             <input type="checkbox" checked={form.mirror} onChange={(e) => setForm({ ...form, mirror: e.target.checked })} /> deletes on the mesh delete the folder's copy too
           </label>
           <div className="mono-meta">
-            The node that has the folder checks and approves it. Files already in the folder and files already under that path in the project are merged; nothing is deleted.
+            You can change the name, the size limit, and what deletes do later, in the folder's settings. The node that has the folder checks and approves it. Files already in the folder and files already under that path in the project are merged; nothing is deleted.
           </div>
           <div className="project-compose-row">
             <span style={{ flex: 1 }} />
@@ -736,6 +813,7 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
             <div className="project-file-row">
               <span className="mono">{l.prefix}/</span>
               <span className="mono-meta">↔ {name} on {l.node}</span>
+              {l.mirror_deletes && <span className="chip mono" title={`A file deleted on the mesh is deleted from ${name} too. To change this, open settings.`}>deletes too</span>}
               <span className="mono-meta project-link-where" title={l.path}>{l.path}</span>
               <span style={{ flex: 1 }} />
               {l.reachable === false ? (
@@ -754,6 +832,18 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
               {!readOnly && (
                 <button type="button" className="btn ghost sm" onClick={() => void act(l, "rescan")} title="Check the folder for changes now.">check now</button>
               )}
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="btn ghost sm"
+                  aria-expanded={settings === l.id}
+                  disabled={l.reachable === false || l.approved === false}
+                  title={l.reachable === false ? `${l.node} keeps this folder and did not answer. To change its settings, wait until ${l.node} is back.` : "Change its name, its size limit, and what a delete on the mesh does."}
+                  onClick={() => setSettings(settings === l.id ? null : l.id)}
+                >
+                  settings…
+                </button>
+              )}
               {!readOnly &&
                 (unlink === l.id ? (
                   <>
@@ -764,6 +854,20 @@ function LinkedFolders({ board, readOnly, onChange }: { board: Board; readOnly: 
                   <button type="button" className="btn ghost sm" onClick={() => setUnlink(l.id)} title="Stop syncing this folder. Its files stay in the folder and in the project.">unlink…</button>
                 ))}
             </div>
+            {settings === l.id && !readOnly && (
+              <LinkSettings
+                board={board}
+                link={l}
+                onClose={() => setSettings(null)}
+                onSaved={(now, failed, deleted) => {
+                  setSettings(null);
+                  setErr(failed.length ? `Saved, but not deleted from the folder: ${failed.join("; ")}` : null);
+                  setLinks((ls) => (ls ?? []).map((x) => (x.id === now.id ? { ...x, ...now, pending_deletes: (x.pending_deletes ?? []).filter((p) => !deleted.includes(p.path)) } : x)));
+                  void load();
+                  onChange();
+                }}
+              />
+            )}
             {st?.error && <div className="mono-meta error-text">{st.error}</div>}
             {pend.length > 0 && (
               <div className="project-link-pending">

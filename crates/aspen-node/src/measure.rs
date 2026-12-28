@@ -251,7 +251,7 @@ pub fn feature_of_route(method: &str, template: &str) -> Option<&'static str> {
         ("POST", "/agents/{name}/branch") => "branch",
         ("POST", "/channels") => "channel",
         ("POST", "/boards/{id}/decisions") => "decision",
-        ("POST", "/boards/{id}/links") => "linked_folder",
+        ("POST", "/boards/{id}/links" | "/boards/{id}/links/{link}") => "linked_folder",
         ("POST", "/boards/{id}/pins") => "pin",
         ("PUT", "/plugins/library/{marketplace}/{plugin}") => "plugin",
         ("PUT", "/boards/{id}/files") => "project_file",
@@ -1233,7 +1233,7 @@ mod tests {
         }
         // Each route named in `feature_of_route`, so one that is renamed
         // doesn't stop counting without a word.
-        assert_eq!(routes, 35);
+        assert_eq!(routes, 36);
         for t in [
             "bus_send",
             "project_pin",
