@@ -544,6 +544,8 @@ pub async fn serve(
         app = app.fallback(embedded_ui);
     }
 
+    app = app.layer(axum::middleware::from_fn(no_other_frames));
+
     // The `http` mesh op (RELAY.md §11): a console peer's request runs
     // through this same router, with the node token set — the link
     // already proved who is asking.
@@ -1505,6 +1507,25 @@ async fn shutdown_signal(api_request: Arc<tokio::sync::Notify>) {
 async fn post_shutdown(State(s): S) -> impl IntoResponse {
     s.shutdown.notify_one();
     Json(json!({ "ok": true, "stopping": true }))
+}
+
+/// No other site may show the console in a frame. Its page carries the rest
+/// of its policy (ui/policy.ts), where this rule has no effect. A file under
+/// `/api` needs the token, and a console served elsewhere frames a PDF from
+/// here.
+async fn no_other_frames(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let page = !req.uri().path().starts_with("/api/");
+    let mut res = next.run(req).await;
+    if page {
+        res.headers_mut().insert(
+            axum::http::header::X_FRAME_OPTIONS,
+            axum::http::HeaderValue::from_static("SAMEORIGIN"),
+        );
+    }
+    res
 }
 
 /// The console, embedded. Release builds carry ui/dist inside the binary;

@@ -48,6 +48,17 @@ only), and `gh workflow run pages.yml --ref main` does the same by hand; the rel
 `console.zip` for anyone hosting it themselves. One-time repository
 setting: Pages source = GitHub Actions.
 
+**The page's policy** (`ui/policy.ts`). Every build carries a content
+security policy in the page: script runs only from the console's own
+files, never from inside the page. The console shows conversations and
+files from agents and from other people's machines, and it acts for you.
+It doesn't stop the page from sending data out, because the console
+connects to the machines and relays you choose. Whoever serves the
+console adds `frame-ancestors 'self'` as a header, which has no effect in
+a page; a node sends `X-Frame-Options`. If you add a font, a picture, or
+a connection from a new kind of place, change the policy too, and try it
+in a build: the dev server doesn't use it.
+
 **Connections** (`ui/src/connections.ts`). Hosted, the console keeps a
 named list, one active:
 

@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
+import { POLICY } from "./policy";
 
 // The UI's version is the workspace version — one number, bumped in one
 // place (Cargo.toml) — so the console can tell when it's stale relative to
@@ -39,6 +40,12 @@ export default defineConfig({
   base,
   plugins: [
     react(),
+    // Only in a build: the dev server puts a script of its own in the page.
+    {
+      name: "aspen-policy",
+      apply: "build",
+      transformIndexHtml: () => [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: POLICY }, injectTo: "head-prepend" }],
+    },
     // Installable, and a shell that survives the node (§1–2): the app
     // shell is precached; /api is never cached; a new build asks for a
     // reload rather than taking over.

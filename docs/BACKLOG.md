@@ -47,6 +47,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `console` A PDF opens as a PDF, whatever type its machine reports (w-56c9). Before, a changed node
   could send HTML under a `.pdf` name, and its script ran in the console. **raw ↗** opens only PDFs
   and pictures as themselves, and every other file as text.
+- `console` The console's page has a content policy (`ui/policy.ts`, w-e41c): script runs only from
+  the console's own files, never from inside a page, a document, or a message. The build carries it,
+  so every place that serves the console has it. It doesn't limit which machines the console connects
+  to, because you choose those.
+- `servicing` Another site can't show a node's console in a frame.
 
 ## Shipped — 2026-12-28: waiting notices and your message, in one turn (v0.88.0)
 
