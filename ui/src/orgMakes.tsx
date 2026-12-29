@@ -8,6 +8,8 @@ export interface OrgPlace {
   mesh: string;
   name: string;
   url: string;
+  /** Its controller answers the console's own views (orgApi.ts). */
+  views?: boolean;
 }
 
 /** Where someone can make a project: the meshes where a node makes it, and
@@ -21,7 +23,7 @@ export function placesToMake(meshes: Pick<MeshMembership, "mesh" | "controller">
 
 /** The organization whose controller serves this console, if one does. */
 export function servedBy(): OrgPlace[] {
-  return controller ? [{ mesh: controller.org, name: controller.name || controller.org, url: controller.api }] : [];
+  return controller ? [{ mesh: controller.org, name: controller.name || controller.org, url: controller.api, views: (controller.console_api ?? 0) >= 1 }] : [];
 }
 
 /** The page, with Library chosen in its form for a library. */

@@ -169,6 +169,27 @@ An organization keeps its root key offline and signs certificates, role
 lists, and notices with issuer keys the root vouches for. To learn how
 nodes check them, see [Issuer keys in MESHES.md](MESHES.md#issuer-keys-2026-12-i-the-chain).
 
+### Your organization in the console
+
+When your organization's controller serves the console, the console has a page for the
+organization, at `/org` (w-19a5, `ui/src/pages/Organization.tsx`). It works with no machine
+connected, and shows what is yours:
+
+- **Your workspace:** its state, what it's in use for, and when it stops by itself. You can start
+  it, stop it, and delete it. The page follows it while it starts and stops.
+- **Your machines and browsers:** what each runs, until when it's signed in, and its key's
+  fingerprint. You can add a machine and remove one. If you remove a browser where you're still
+  signed in, opening its console adds it again, so sign out there too.
+
+The page asks the controller under `/api/v1` (`ui/src/orgApi.ts`), as the person signed in. Each
+answer says what you may do and why not, and the controller decides again when you do it. The
+console keeps none of it in the browser, and takes no trust from it: certificates, issuers, and
+relays come only in the bundle it verifies. The examples in `ui/src/testdata/org-v1` are the
+controller's own, copied as they are.
+
+A controller offers the page with `console_api: 1` in `/.well-known/aspen-grove`. With an earlier
+controller, or in a console that something else serves, you get a link to the organization's pages.
+
 ## Not built yet
 
 These come after Part 2 (PROPOSALS-2026-12-I Part 2 §8):

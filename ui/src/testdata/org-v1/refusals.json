@@ -1,0 +1,52 @@
+{
+  "bad_form": {
+    "error": "bad_form",
+    "message": "That form didn't come from this page. Open the page again.",
+    "status": 403
+  },
+  "files_being_deleted": {
+    "error": "files_being_deleted",
+    "message": "The controller is deleting the files of your deleted workspace. You can start a new workspace when it has finished.",
+    "status": 409
+  },
+  "is_workspace": {
+    "error": "is_workspace",
+    "message": "\"ws-ana\" is a workspace. To remove it, delete the workspace.",
+    "status": 409
+  },
+  "no_role": {
+    "error": "no_role",
+    "message": "A workspace is for people who run agents. To have one, you need to be an owner, a builder, or a contributor on a project.",
+    "status": 403
+  },
+  "no_such_machine": {
+    "error": "no_such_machine",
+    "message": "You have no machine named \"ana-desk\" in this organization.",
+    "status": 404
+  },
+  "no_such_page": {
+    "error": "no_such_page",
+    "message": "The controller has no page at that address.",
+    "status": 404
+  },
+  "no_workspaces": {
+    "error": "no_workspaces",
+    "message": "This organization hosts no workspaces.",
+    "status": 503
+  },
+  "not_stopped": {
+    "error": "not_stopped",
+    "message": "Stop the workspace before you delete it.",
+    "status": 409
+  },
+  "signed_out": {
+    "error": "signed_out",
+    "message": "You're signed out. Sign in and try again.",
+    "status": 401
+  },
+  "stopping": {
+    "error": "stopping",
+    "message": "Your workspace is stopping. Start it again in a moment.",
+    "status": 409
+  }
+}

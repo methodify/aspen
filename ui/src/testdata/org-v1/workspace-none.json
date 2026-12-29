@@ -1,0 +1,13 @@
+{
+  "hosted": true,
+  "limits": {
+    "idle_secs": 1800,
+    "retention_secs": 2592000,
+    "unattended_secs": 28800
+  },
+  "may": [
+    "start"
+  ],
+  "why_not": {},
+  "workspace": null
+}

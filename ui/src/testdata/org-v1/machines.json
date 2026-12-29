@@ -1,0 +1,90 @@
+{
+  "add": "/add",
+  "machines": [
+    {
+      "added": "2026-12-28",
+      "fingerprint": "fe24-c41c-8f1b-b09e-ff3f-949f-c19d-2722",
+      "kind": "node",
+      "may": [
+        "remove"
+      ],
+      "name": "ana-laptop",
+      "renewed": "2026-12-29T07:41:00Z",
+      "runs": {
+        "agents": null,
+        "aspen": "0.88.0",
+        "older_running": false,
+        "reported": "2026-12-29T07:41:00Z",
+        "runtimes": [
+          {
+            "installed": true,
+            "name": "claude",
+            "version": "2.1.358"
+          },
+          {
+            "installed": false,
+            "name": "codex",
+            "version": null
+          }
+        ],
+        "started": null
+      },
+      "sign_in": {
+        "state": "renews",
+        "until": "2027-01-28"
+      },
+      "why_not": {}
+    },
+    {
+      "added": "2026-12-27",
+      "fingerprint": "eded-8f92-2de7-e369-0aef-f0a2-09e8-426e",
+      "kind": "node",
+      "may": [
+        "remove"
+      ],
+      "name": "ana-desk",
+      "renewed": "2026-12-29T07:41:00Z",
+      "runs": null,
+      "sign_in": {
+        "state": "needs_sign_in",
+        "until": "2026-12-29"
+      },
+      "why_not": {}
+    },
+    {
+      "added": "2026-12-26",
+      "fingerprint": "8a56-8efa-686f-abc0-428a-98d3-4b30-03ed",
+      "kind": "console",
+      "may": [
+        "remove"
+      ],
+      "name": "console-7f3a",
+      "renewed": "2026-12-29T07:41:00Z",
+      "runs": null,
+      "sign_in": {
+        "state": "session",
+        "until": null
+      },
+      "why_not": {}
+    },
+    {
+      "added": "2026-12-25",
+      "fingerprint": "4bb0-6f8e-4e3a-7715-d201-d573-d0aa-4237",
+      "kind": "workspace",
+      "may": [],
+      "name": "ws-ana",
+      "renewed": null,
+      "runs": null,
+      "sign_in": {
+        "state": "workspace",
+        "until": null
+      },
+      "why_not": {
+        "remove": "\"ws-ana\" is a workspace. To remove it, delete the workspace."
+      }
+    }
+  ],
+  "may": [
+    "add"
+  ]
+}

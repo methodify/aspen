@@ -64,8 +64,9 @@ CI runs it.
   column's head holds the mesh and +; its foot, the fleet's counts and the version; the rail, the
   bell. `[` collapses the column (remembered; below 1100 px it starts collapsed), and `\`
   enters focus mode, which hides both (Esc leaves). On a phone: a top bar and a bottom bar of
-  Now, Projects, Flow, Search and More. In an organization, the rail and More also link to the
-  controller's own pages.
+  Now, Projects, Flow, Search and More. In an organization, the rail and More also have the
+  organization: its page in the console when its controller serves the console and answers for it
+  (PEOPLE.md), else a link to the controller's own pages.
 - **Page heads** use `PageHeader`: the title, its tabs, one line of meta, and the page's actions
   on the right (a filter box, then the primary action).
 - **Settings live in one place.** A new setting goes on the Settings page (`ui/src/settings/`), in

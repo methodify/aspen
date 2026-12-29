@@ -157,7 +157,7 @@ export const saidTwice = (name: string, what: string): boolean => name === "cons
 export const PAGES: Record<string, string> = {
   now: "Now", flow: "Flow", session: "An agent", subagent: "A subagent", workflow: "A workflow", files: "An agent's files", changes: "An agent's changes",
   view: "A file", project: "A project", projects: "Projects", mesh: "Mesh → List", mesh_map: "Mesh → Map", mesh_machines: "Mesh → Machines",
-  mesh_health: "Mesh → Health", mesh_people: "Mesh → People", mesh_setup: "Mesh → Setup", history: "History", search: "Search", plugins: "Plugins",
+  mesh_health: "Mesh → Health", mesh_people: "Mesh → People", mesh_setup: "Mesh → Setup", org: "Organization", history: "History", search: "Search", plugins: "Plugins",
   usage: "Usage", settings: "Settings", preview: "Preview", attach: "Connect",
 };
 /** The features, by their names on the list. */

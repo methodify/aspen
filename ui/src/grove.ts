@@ -27,6 +27,9 @@ export interface WellKnown {
   name?: string;
   api: string;
   sign_in?: string;
+  /** The version of the API for the console's own views of the
+   *  organization (orgApi.ts); absent, it has pages of its own only. */
+  console_api?: number;
 }
 
 /** What the console keeps from a controller: where it is, and the trust
@@ -359,13 +362,13 @@ export interface WaitingMachine {
 
 export type Decided = { decided: "added" | "added_service" | "signed_in" | "denied"; name: string };
 
-async function read<T>(url: string): Promise<T> {
+export async function read<T>(url: string): Promise<T> {
   const r = await ask(url, { credentials: "include", cache: "no-store" });
   if (!r.ok) throw await refusal(r);
   return (await r.json()) as T;
 }
 
-async function send<T>(url: string, csrf: string, body: unknown = {}): Promise<T> {
+export async function send<T>(url: string, csrf: string, body: unknown = {}): Promise<T> {
   const r = await ask(url, {
     method: "POST",
     credentials: "include",

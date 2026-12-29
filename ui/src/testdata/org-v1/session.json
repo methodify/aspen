@@ -1,0 +1,13 @@
+{
+  "csrf": "the-token-for-x-csrf",
+  "org": {
+    "id": "contoso",
+    "name": "Contoso"
+  },
+  "person": {
+    "email": "ana@contoso.test",
+    "id": "3654cddefe433c14d58d6ee05168378e",
+    "name": "Ana"
+  },
+  "sign_in": "/sign-in"
+}

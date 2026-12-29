@@ -56,6 +56,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   this console acts for (w-19a5). If someone else signs in from another tab, the page starts over
   as them, and nothing you asked for is done in their name. The console also asks who is signed in once,
   not before every call.
+- `console` Your organization has a page in the console (w-19a5, PEOPLE.md): your workspace, which
+  you can start, stop, and delete, and your machines and browsers, which you can add and remove. It
+  needs a controller that serves the console and has the console's API. With an earlier one, you
+  get the link to its pages, as before.
+- `servicing` A workspace that was deleted, and started again within the time its files are kept,
+  starts on the first try. Its node asks at start whether it was removed, and enrolls again. Before,
+  the controller refused it, stopped it after 5 minutes, and only the next start worked.
 
 ## Shipped — 2026-12-28: waiting notices and your message, in one turn (v0.88.0)
 

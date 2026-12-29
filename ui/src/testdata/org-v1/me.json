@@ -1,0 +1,22 @@
+{
+  "admin": false,
+  "org": {
+    "id": "contoso",
+    "name": "Contoso"
+  },
+  "person": {
+    "email": "ana@contoso.test",
+    "id": "3654cddefe433c14d58d6ee05168378e",
+    "name": "Ana"
+  },
+  "roles": [
+    {
+      "archived": false,
+      "library": false,
+      "name": "Billing",
+      "project": "3cd6eb1f",
+      "role": "owner",
+      "via": null
+    }
+  ]
+}

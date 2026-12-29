@@ -1,0 +1,13 @@
+{
+  "hosted": true,
+  "limits": {
+    "idle_secs": 1800,
+    "retention_secs": 2592000,
+    "unattended_secs": 28800
+  },
+  "may": [],
+  "why_not": {
+    "start": "A workspace is for people who run agents. To have one, you need to be an owner, a builder, or a contributor on a project."
+  },
+  "workspace": null
+}

@@ -8,7 +8,7 @@ import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
 import { useMedia, usePoll } from "./hooks";
 import { Icon, type IconName } from "./icons";
 import { BoardMeter, Meter, presenceOf } from "./components";
-import { ORG_HINT, openOrg, useOrgLinks, type OrgLink } from "./orgLinks";
+import { ORG_HINT, ORG_PATH, openOrg, useOrgLinks, type OrgLink } from "./orgLinks";
 import { boardStatus, describeStatus, railProjects, useBoards } from "./boardStatus";
 import Now from "./pages/Now";
 import Conversations from "./pages/Conversations";
@@ -16,6 +16,7 @@ import Session from "./pages/Session";
 import View from "./pages/View";
 import Workflow from "./pages/Workflow";
 import WorkPage from "./pages/Work";
+import Organization from "./pages/Organization";
 import BoardPage, { BoardsPage } from "./pages/Board";
 import RemovedProjects from "./pages/RemovedProjects";
 import Plugins from "./pages/Plugins";
@@ -133,7 +134,7 @@ function MoreSheet({ open, onClose, asked, orgs }: { open: boolean; onClose: () 
       {orgs.length > 0 && (
         <MenuGroup label={orgs.length === 1 ? "Organization" : "Organizations"}>
           {orgs.map((o) => (
-            <MenuRow key={o.mesh} label={o.name} hint={ORG_HINT} onClick={() => { onClose(); openOrg(o); }} />
+            <MenuRow key={o.mesh} label={o.name} hint={ORG_HINT} onClick={() => { onClose(); openOrg(o, nav); }} />
           ))}
         </MenuGroup>
       )}
@@ -281,8 +282,12 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       )}
       {NAV.filter((n) => !n.low).map(item)}
       <span className="irail-gap" />
-      {/* Not a page of the console's, so a plain link: it leaves. */}
-      {orgs.map((o) => (
+      {/* The controller's pages aren't the console's: a plain link leaves. */}
+      {orgs.map((o) => o.views ? (
+        <NavLink key={o.mesh} to={ORG_PATH} className={({ isActive }) => `ri${isActive ? " on" : ""}`} title={`${o.name}: ${ORG_HINT}`} aria-label={o.name}>
+          <Icon name="org" size={19} />
+        </NavLink>
+      ) : (
         <a key={o.mesh} className="ri" href={o.url} {...(o.here ? {} : { target: "_blank", rel: "noreferrer" })} title={`${o.name}: ${ORG_HINT}${o.here ? "" : " (opens a new tab)"}`} aria-label={`${o.name}'s pages`}>
           <Icon name="org" size={19} />
         </a>
@@ -944,6 +949,7 @@ export default function App() {
               <Route path="/projects/removed" element={<RemovedProjects />} />
               <Route path="/project/:id" element={<BoardPage />} />
               <Route path="/work" element={<WorkPage />} />
+              <Route path={ORG_PATH} element={<Organization />} />
               <Route path="/library" element={<LibrariesPage />} />
               <Route path="/library/:id" element={<LibraryPage />} />
               <Route path="/plugins" element={<Plugins />} />

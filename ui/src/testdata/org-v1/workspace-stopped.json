@@ -1,0 +1,22 @@
+{
+  "hosted": true,
+  "limits": {
+    "idle_secs": 1800,
+    "retention_secs": 2592000,
+    "unattended_secs": 28800
+  },
+  "may": [
+    "start",
+    "delete"
+  ],
+  "why_not": {},
+  "workspace": {
+    "busy_why": null,
+    "files_gone": false,
+    "image": "registry.example/aspen-workspace:0.88.0",
+    "name": "ws-ana",
+    "since": "2026-12-29T07:41:00Z",
+    "state": "stopped",
+    "why": "Its person stopped it."
+  }
+}

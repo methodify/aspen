@@ -512,7 +512,7 @@ export default function Palette() {
               <span className="pal-sub">{ORG_HINT}</span>
             </>
           ),
-          run: () => openOrg(o),
+          run: () => openOrg(o, goto),
         },
       });
     }

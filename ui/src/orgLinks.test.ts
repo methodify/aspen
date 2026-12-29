@@ -18,8 +18,8 @@ describe("orgLinks", () => {
       ],
     );
     expect(got).toEqual([
-      { mesh: "contoso", name: "Contoso", url: "https://grove.contoso.test/", here: true },
-      { mesh: "acme", name: "acme", url: "https://acme.test/", here: false },
+      { mesh: "contoso", name: "Contoso", url: "https://grove.contoso.test/", here: true, views: false },
+      { mesh: "acme", name: "acme", url: "https://acme.test/", here: false, views: false },
     ]);
   });
   it("leaves out an address that isn't a web page's", () => {

@@ -196,6 +196,7 @@ const PAGES: &[&str] = &[
     "mesh_people",
     "mesh_setup",
     "now",
+    "org",
     "plugins",
     "preview",
     "project",
