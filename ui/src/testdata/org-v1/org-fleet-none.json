@@ -1,0 +1,20 @@
+{
+  "may": [
+    "set"
+  ],
+  "new_sign_in": [
+    "set",
+    "withdraw"
+  ],
+  "notice": null,
+  "runtimes": [
+    "claude",
+    "codex",
+    "agy"
+  ],
+  "standing": {},
+  "version": 0,
+  "why_not": {
+    "withdraw": "The organization asks for no versions."
+  }
+}

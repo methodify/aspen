@@ -1,0 +1,32 @@
+{
+  "choices": {
+    "code_reads": [
+      "allowed",
+      "off"
+    ],
+    "report": [
+      "versions",
+      "activity"
+    ],
+    "updates": [
+      "ask",
+      "managed"
+    ]
+  },
+  "limits": [
+    "code_reads"
+  ],
+  "machines": {
+    "accepted": 0,
+    "of": 1
+  },
+  "may": [
+    "set"
+  ],
+  "new_sign_in": [
+    "set"
+  ],
+  "terms": null,
+  "version": 0,
+  "why_not": {}
+}

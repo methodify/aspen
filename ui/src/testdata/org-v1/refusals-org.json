@@ -1,0 +1,42 @@
+{
+  "bad_date": {
+    "error": "bad_date",
+    "message": "From is a date as 2026-12-22, not \"tomorrow\".",
+    "status": 400
+  },
+  "bad_fleet": {
+    "error": "bad_fleet",
+    "message": "\"updates\" can't be \"sometimes\". The terms are updates (ask or managed) and report (versions or activity) and code_reads (allowed or off).",
+    "status": 400
+  },
+  "bad_setting": {
+    "error": "bad_setting",
+    "message": "The idle time is 1 minute to 7 days.",
+    "status": 400
+  },
+  "changed": {
+    "error": "changed",
+    "message": "Someone else changed the settings while you had them open. Read them again, and then make your change.",
+    "status": 409
+  },
+  "has_owner": {
+    "error": "has_owner",
+    "message": "Billing has an owner who can change its members: Ana. An administrator adds an owner only to a project that has none.",
+    "status": 409
+  },
+  "no_directory": {
+    "error": "no_directory",
+    "message": "The controller doesn't follow a directory.",
+    "status": 409
+  },
+  "not_admin": {
+    "error": "not_admin",
+    "message": "Only an organization administrator sees the organization.",
+    "status": 403
+  },
+  "sign_in_again": {
+    "error": "sign_in_again",
+    "message": "This change reaches everyone in the organization, so the controller asks for a sign-in from the last 15 minutes. To sign in again, open http://grove.test/sign-in?fresh=1.",
+    "status": 403
+  }
+}

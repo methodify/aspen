@@ -1,0 +1,77 @@
+{
+  "machines": [
+    {
+      "accepted": false,
+      "added": "2026-12-29",
+      "behind": [
+        {
+          "has": "0.89.0",
+          "wants": "0.90.0",
+          "what": "Aspen"
+        }
+      ],
+      "fingerprint": "cd77-9fd5-c15d-91bd-79f8-a0e5-08d4-bf5b",
+      "kind": "node",
+      "may": [
+        "remove"
+      ],
+      "name": "ana-laptop",
+      "person": {
+        "email": "ana@contoso.test",
+        "id": "a149884eb9e4c88733bec9f6ed43bc73",
+        "name": "Ana"
+      },
+      "quiet_days": 0,
+      "renewed": "2026-12-29T23:15:00Z",
+      "runs": {
+        "agents": null,
+        "aspen": "0.89.0",
+        "older_running": false,
+        "reported": "2026-12-29T23:15:00Z",
+        "runtimes": [
+          {
+            "installed": true,
+            "name": "claude",
+            "version": "2.1.358"
+          },
+          {
+            "installed": false,
+            "name": "codex",
+            "version": null
+          }
+        ],
+        "started": null
+      },
+      "sign_in": {
+        "state": "renews",
+        "until": "2027-01-28"
+      },
+      "signs": true,
+      "standing": "person",
+      "why_not": {}
+    }
+  ],
+  "person": {
+    "active": true,
+    "admin": false,
+    "checked": "2026-12-29T23:15:00Z",
+    "email": "ana@contoso.test",
+    "id": "a149884eb9e4c88733bec9f6ed43bc73",
+    "machines": 1,
+    "name": "Ana",
+    "projects": 1,
+    "since": "2026-12-29",
+    "workspace": null
+  },
+  "projects": [
+    {
+      "archived": false,
+      "id": "799dff80",
+      "library": false,
+      "name": "Billing",
+      "role": "owner",
+      "via": null
+    }
+  ],
+  "workspace": null
+}

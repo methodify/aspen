@@ -1,0 +1,54 @@
+{
+  "checkpoints": "/audit/checkpoints",
+  "events": [
+    {
+      "actor": {
+        "cert": null,
+        "device": null,
+        "person": "4ae7fe966ab70b9b554289bcd612d611"
+      },
+      "at": "2026-12-29T23:15:32Z",
+      "fields": {
+        "accept_by": 1801180799,
+        "note": "After the December fix",
+        "required": true,
+        "serial": 1,
+        "terms": {
+          "report": "versions",
+          "updates": "managed"
+        }
+      },
+      "kind": "terms.published",
+      "seq": 20
+    }
+  ],
+  "export": "/audit/export",
+  "kinds": [
+    "cert.issued",
+    "device.added",
+    "device.removed",
+    "fleet.published",
+    "fleet.withdrawn",
+    "member.added",
+    "notice.issued",
+    "person.signed_in",
+    "project.archived",
+    "project.created",
+    "project.restored",
+    "roles.issued",
+    "settings.changed",
+    "terms.published",
+    "workspaces.stopped_for_image"
+  ],
+  "may": [
+    "check",
+    "export"
+  ],
+  "names": [
+    {
+      "id": "4ae7fe966ab70b9b554289bcd612d611",
+      "name": "Admin"
+    }
+  ],
+  "older": null
+}

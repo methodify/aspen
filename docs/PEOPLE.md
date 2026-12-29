@@ -240,6 +240,32 @@ console keeps none of it in the browser, and takes no trust from it: certificate
 relays come only in the bundle it verifies. The examples in `ui/src/testdata/org-v1` are the
 controller's own, copied as they are.
 
+**For an administrator,** the page has more tabs (w-fc7e; `ui/src/pages/orgAdmin.tsx`,
+`orgRules.tsx`, and `orgRecord.tsx`). They need a controller that answers `/api/v1/org`, and
+nobody else is offered them:
+
+| Tab | What you see and do |
+|---|---|
+| **People** | Everyone who has signed in, their machines, and their projects. The directory decides who can use Aspen |
+| **Machines** | Every machine, whose it is, what it runs, and whether it's behind. Remove one, or export the list |
+| **Projects** | Every project and who is on it, and nothing of what's in it. Archive and restore. Add an owner when no owner can use Aspen |
+| **Workspaces** | Everyone's workspace, when one stops by itself, and the image it starts from. Stop and delete, but not start |
+| **Terms** | What you ask of people's machines: the terms they accept, and the versions they run (MESHES.md) |
+| **Audit** | Who did what, with filters and an export, a check of the record, the controller's keys, and signing everything again |
+
+- **A new sign-in.** A change that reaches everyone needs a sign-in from the last 15 minutes: the
+  terms, the versions, the workspaces' times and image, signing everything again, and giving a
+  project an owner. The button says **Sign in again to change this** when yours is older, and brings
+  you back. If it gets too old while you fill in a form, sign in again in a new tab. The form keeps
+  what you typed.
+- **Two administrators at once.** When someone else publishes while your form is open, the console
+  says so before it sends yours. You choose whether to start from what's there or keep what you
+  typed.
+- **Groups in the directory.** Where the controller follows a directory, an administrator can make
+  a workgroup that follows a group, and have it read again.
+
+The foot of the page names the version of the controller.
+
 A controller offers the page with `console_api: 1` in `/.well-known/aspen-grove`. With an earlier
 controller, or in a console that something else serves, you get a link to the organization's pages.
 

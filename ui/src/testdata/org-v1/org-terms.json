@@ -1,0 +1,45 @@
+{
+  "choices": {
+    "code_reads": [
+      "allowed",
+      "off"
+    ],
+    "report": [
+      "versions",
+      "activity"
+    ],
+    "updates": [
+      "ask",
+      "managed"
+    ]
+  },
+  "limits": [
+    "code_reads"
+  ],
+  "machines": {
+    "accepted": 0,
+    "of": 1
+  },
+  "may": [
+    "set"
+  ],
+  "new_sign_in": [
+    "set"
+  ],
+  "terms": {
+    "accept_by": "2027-01-28",
+    "digest": "2ee2a2569079759158c1021bbf11c24001ddbb252ee0ea25d999a763404a1584",
+    "issued": "2026-12-29",
+    "note": "After the December fix",
+    "refuses": false,
+    "required": true,
+    "serial": 1,
+    "values": {
+      "code_reads": "allowed",
+      "report": "versions",
+      "updates": "managed"
+    }
+  },
+  "version": 1,
+  "why_not": {}
+}

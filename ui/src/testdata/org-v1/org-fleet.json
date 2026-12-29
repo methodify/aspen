@@ -1,0 +1,32 @@
+{
+  "may": [
+    "set",
+    "withdraw"
+  ],
+  "new_sign_in": [
+    "set",
+    "withdraw"
+  ],
+  "notice": {
+    "aspen": "0.90.0",
+    "by": "2027-01-28",
+    "issued": "2026-12-29",
+    "note": "The January release",
+    "required": false,
+    "runtimes": {
+      "claude": "2.1.358"
+    },
+    "serial": 1,
+    "urgent": false
+  },
+  "runtimes": [
+    "claude",
+    "codex",
+    "agy"
+  ],
+  "standing": {
+    "person": 1
+  },
+  "version": 1,
+  "why_not": {}
+}

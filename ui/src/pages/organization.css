@@ -44,3 +44,40 @@
   .org-people select, .org-people input:not([type="checkbox"]), .org-people .btn { min-height: 40px; }
   .org-group-body { padding-left: 0; }
 }
+/* An administrator's views (orgAdmin.tsx, orgRules.tsx, orgRecord.tsx). */
+.org-find { width: 100%; margin: 8px 0; }
+.org-line .org-find { flex: 1 1 180px; width: auto; margin: 0; }
+.org-form { display: grid; gap: 14px; margin: 12px 0 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.org-form > label:not(.org-tick), .org-fields > label { display: grid; gap: 5px; font-size: 13px; min-width: 0; }
+.org-form .org-quiet, .org-form .org-must { font-size: 12.5px; line-height: 1.45; }
+.org-form .org-must { color: var(--sig-notice); }
+.org-form input[type="date"] { justify-self: start; }
+.org-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.org-tick { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; }
+.org-tick input { flex: none; margin: 3px 0 0; }
+.org-pair { display: flex; gap: 8px; }
+.org-pair input { width: 90px; }
+.org-moved { margin: 10px 0; padding: 10px 14px; border-radius: var(--r-sm); background: var(--bg-strip); font-size: 13px; line-height: 1.5; }
+.org-moved p { margin: 0; }
+.org-pairs { display: grid; gap: 8px; margin: 10px 0; font-size: 13.5px; }
+.org-pairs > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 4px 16px; }
+.org-pairs dt { color: var(--text-dim); }
+.org-pairs dd { margin: 0; overflow-wrap: anywhere; }
+.org-people p { margin: 4px 0; font-size: 13.5px; line-height: 1.5; }
+.org-people > .org-foot:last-child { margin-bottom: 14px; }
+.org-check-part { margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.org-filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 12.5px; }
+.org-filters select { flex: 0 1 190px; }
+.org-filters input { flex: none; }
+.org-events { margin: 0; padding: 0; list-style: none; }
+.org-events li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+.org-events p { margin: 0; }
+.org-events summary { cursor: pointer; overflow-wrap: anywhere; }
+.org-events dl { display: grid; gap: 4px; margin: 6px 0 4px; font-size: 12.5px; }
+.org-events dl > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; }
+.org-events dt { color: var(--text-dim); }
+.org-events dd { margin: 0; overflow-wrap: anywhere; }
+.org-version { margin: 0; padding: 0 4px; }
+@media (max-width: 760px) {
+  .org-pairs > div, .org-events dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

@@ -1,0 +1,61 @@
+{
+  "address": {
+    "proxy_hops": null,
+    "yours": null
+  },
+  "counts": {
+    "cannot_sign_in": 0,
+    "machines": 1,
+    "ownerless": 0,
+    "people": 3,
+    "projects": 1,
+    "services": 0,
+    "workspaces": {
+      "kept": 0,
+      "running": 0
+    }
+  },
+  "keys": [
+    {
+      "alg": "ed25519",
+      "fingerprint": "966d-bd28-6fa2-5d07-0706-8f2b-4a09-edbc",
+      "from": "2026-12-29",
+      "id": "iss:966dbd286fa25d07",
+      "in_use": true,
+      "until": "2027-03-29",
+      "uses": [
+        "cert",
+        "roles",
+        "notice",
+        "fleet",
+        "catalog"
+      ]
+    }
+  ],
+  "may": [
+    "sign_again",
+    "set_settings"
+  ],
+  "new_sign_in": [
+    "sign_again",
+    "set_settings"
+  ],
+  "org": {
+    "id": "contoso",
+    "name": "Contoso"
+  },
+  "settings": {
+    "idle_secs": {
+      "in_force": 1800,
+      "own": 1800,
+      "set": null
+    },
+    "unattended_secs": {
+      "in_force": 28800,
+      "own": 28800,
+      "set": null
+    },
+    "version": 0
+  },
+  "why_not": {}
+}

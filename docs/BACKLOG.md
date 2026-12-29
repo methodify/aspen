@@ -44,6 +44,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `console` **The organization, for its administrators** (w-fc7e): in a console that an organization's
+  controller serves, the organization page has tabs for people, machines, projects, workspaces,
+  terms, and the audit record. An administrator publishes terms, asks for versions, sets when a
+  workspace stops and which image it starts from, and gives a project without an owner a new one. A
+  change that reaches everyone asks for a new sign-in. This needs a controller that answers for the
+  organization. A workgroup can follow a group in the directory. The page names the controller's
+  version. PEOPLE.md.
 - `sessions` When an organization doesn't let its machines show code, the refusal says its name. In
   v0.89.0 it says its id.
 

@@ -1,0 +1,49 @@
+{
+  "hosted": true,
+  "image": {
+    "now": "registry.example/aspen-workspace:0.89.0",
+    "own": "registry.example/aspen-workspace:0.88.0",
+    "set": true
+  },
+  "limits": {
+    "idle_secs": 1800,
+    "retention_secs": 2592000,
+    "unattended_secs": 28800
+  },
+  "may": [
+    "set_image",
+    "stop_idle"
+  ],
+  "new_sign_in": [
+    "set_image"
+  ],
+  "version": 3,
+  "why_not": {},
+  "workspaces": [
+    {
+      "another_image": true,
+      "may": [
+        "stop"
+      ],
+      "person": {
+        "active": true,
+        "email": "ana@contoso.test",
+        "id": "a149884eb9e4c88733bec9f6ed43bc73",
+        "name": "Ana"
+      },
+      "why_not": {
+        "delete": "Stop the workspace before you delete it."
+      },
+      "workspace": {
+        "busy_why": null,
+        "files_gone": false,
+        "image": "registry.example/aspen-workspace:0.88.0",
+        "name": "ws-ana",
+        "others_may_start": true,
+        "since": "2026-12-29T23:15:00Z",
+        "state": "running",
+        "why": "Its person started it."
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "asked": "data",
+  "groups": [
+    {
+      "id": "group-0001-platform",
+      "mapped": false,
+      "name": "Data platform"
+    }
+  ],
+  "state": "found"
+}

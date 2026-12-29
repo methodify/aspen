@@ -1,0 +1,31 @@
+{
+  "may": [
+    "archive"
+  ],
+  "members": [
+    {
+      "active": true,
+      "email": "ana@contoso.test",
+      "name": "Ana",
+      "person": "a149884eb9e4c88733bec9f6ed43bc73",
+      "role": "owner",
+      "via": null
+    }
+  ],
+  "new_sign_in": [
+    "give_owner"
+  ],
+  "project": {
+    "archived": false,
+    "archived_on": null,
+    "id": "799dff80",
+    "library": false,
+    "name": "Billing"
+  },
+  "signed": {
+    "serial": 3
+  },
+  "why_not": {
+    "give_owner": "Billing has an owner who can change its members: Ana. An administrator adds an owner only to a project that has none."
+  }
+}

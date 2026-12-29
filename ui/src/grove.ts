@@ -30,6 +30,8 @@ export interface WellKnown {
   /** The version of the API for the console's own views of the
    *  organization (orgApi.ts); absent, it has pages of its own only. */
   console_api?: number;
+  /** What the controller itself runs. */
+  controller?: { version?: string; commit?: string; core?: string };
 }
 
 /** What the console keeps from a controller: where it is, and the trust

@@ -2,7 +2,8 @@
 // can give a role to. Everyone signed in sees them all; a workgroup's
 // owners change it, and one that follows the directory gets its people
 // from there.
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { orgAdmin, type DirectoryAnswer } from "../orgAdmin";
 import { LOOK, orgGroups, useOrgAnswer, type WorkgroupsAnswer } from "../orgApi";
 import { Confirm, LineForm, useChange } from "../orgParts";
 
@@ -46,7 +47,53 @@ export function Workgroups({ list, me }: { list: ReturnType<typeof useOrgAnswer<
           <input aria-label="Name of a new workgroup" placeholder="a new workgroup's name" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} />
         </LineForm>
       )}
+      {data?.may.includes("map") && <FollowGroup onMade={(id) => { setOpen(id); void refresh(); }} />}
     </section>
+  );
+}
+
+/** A workgroup whose people come from a group in the directory. */
+function FollowGroup({ onMade }: { onMade: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState<DirectoryAnswer | null>(null);
+  const { busy, err, run, say } = useChange();
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    // An empty question says whether the directory lets the controller read.
+    const t = window.setTimeout(() => void orgAdmin.directory(q.trim()).then((a) => live && setFound(a)).catch((e: unknown) => live && say(e instanceof Error ? e.message : String(e))), q ? 300 : 0);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [open, q, say]);
+  if (!open) return <div className="org-foot"><button type="button" className="btn ghost sm" onClick={() => setOpen(true)}>Follow a group in the directory</button></div>;
+  const follow = (id: string) => void run(async () => {
+    const g = await orgAdmin.mapGroup(id);
+    setOpen(false);
+    setQ("");
+    onMade(g.workgroup.id);
+  });
+  return (
+    <div className="org-check-part">
+      <p className="org-quiet">The new workgroup gets its people from the group, and follows it. Only those who have signed in here count.</p>
+      {err && <div className="error-bar" role="alert">{err}</div>}
+      {found?.state === "refused" ? (
+        <p className="org-must">The directory doesn't let the controller read groups. It needs the application permission GroupMember.Read.All.</p>
+      ) : (
+        <input className="org-find" type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="the start of the group's name" aria-label="the start of the group's name" />
+      )}
+      {found?.state === "failed" && <p className="org-must">The controller couldn't ask the directory. Try again in a moment.</p>}
+      {found?.state === "found" && found.asked === q.trim() && found.groups.length === 0 && <p className="org-quiet">No group's name starts with that.</p>}
+      {found?.state === "found" && found.groups.map((g) => (
+        <div className="org-person" key={g.id}>
+          <div className="org-what"><b>{g.name}</b></div>
+          <div className="org-acts">{g.mapped ? <span className="chip">followed already</span> : <button type="button" className="btn sm" disabled={busy} aria-label={`Follow ${g.name}`} onClick={() => follow(g.id)}>Follow</button>}</div>
+        </div>
+      ))}
+      <div className="org-foot"><button type="button" className="btn ghost sm" onClick={() => setOpen(false)}>Cancel</button></div>
+    </div>
   );
 }
 
@@ -55,6 +102,7 @@ function Group({ id, me, onList, onGone }: { id: string; me: string; onList: () 
   const { busy, err, run, say } = useChange();
   const [email, setEmail] = useState("");
   const [name, setName] = useState<string | null>(null);
+  const [read, setRead] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ person: string; name: string } | "delete" | null>(null);
   if (!data) return error ? <div className="error-bar" role="alert">{error}</div> : <p className="org-quiet">Asking the organization…</p>;
   const g = data.workgroup;
@@ -69,6 +117,7 @@ function Group({ id, me, onList, onGone }: { id: string; me: string; onList: () 
       {err && <div className="error-bar" role="alert">{err}</div>}
       {g.kind === "directory" && <p className="org-quiet">Follows {g.directory_name ?? "a group"} in the directory{g.synced ? `, last read ${g.synced.slice(0, 10)}` : ""}. Its people come from there.</p>}
       {g.sync_error && <p className="org-must">{g.sync_error}</p>}
+      {may("sync") && <div className="org-foot"><button className="btn ghost sm" disabled={busy} onClick={() => void change(() => orgAdmin.syncGroup(id).then((a) => { setRead(a.read ? `${a.read.joined} joined and ${a.read.left} left.` : null); return a; }))}>Read the directory now</button>{read && <span className="org-quiet" role="status">{read}</span>}</div>}
       {data.members.map((m) => (
         <div className="org-person" key={m.person}>
           <div className="org-what">

@@ -1,5 +1,9 @@
 {
   "csrf": "the-token-for-x-csrf",
+  "new_sign_in": {
+    "path": "/sign-in?fresh=1",
+    "until": "2026-12-29T10:19:00Z"
+  },
   "org": {
     "id": "contoso",
     "name": "Contoso"
