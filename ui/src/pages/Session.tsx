@@ -1935,13 +1935,28 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     }
   }
 
+  // What it's set to can change elsewhere: Mesh → Agents, or another console.
+  const keptModel = useRef<string | null>(null);
+  const setup = agent?.setup;
+  useEffect(() => {
+    const now = setup?.model ?? null;
+    if (now) setModelValue(now);
+    else if (keptModel.current) setModelValue("default");
+    keptModel.current = now;
+  }, [setup?.model]);
+  useEffect(() => {
+    if (setup?.mode) setModeValue(setup.mode);
+  }, [setup?.mode]);
+
   async function loadRuntime() {
     try {
       const rt = await api.runtime(name);
       setRuntime(rt);
       const inv = rt.inventory;
       const m = inv?.["model"];
-      if (typeof m === "string" && m) setModelValue(m);
+      // The model kept for it, when the node says one (setup.rs).
+      if (keptModel.current) setModelValue(keptModel.current);
+      else if (typeof m === "string" && m) setModelValue(m);
       const pm = inv?.["permissionMode"] ?? inv?.["permission_mode"] ?? rt.runtime?.mode;
       if (typeof pm === "string" && pm) setModeValue(pm);
     } catch {

@@ -930,6 +930,7 @@ async fn cli_main() -> Result<()> {
             // Runtime versions, and an update a restart cut off
             // (PROPOSALS-2026-12-M).
             aspen_node::runtimes::spawn_loop(node.inner.clone());
+            aspen_node::setup::fill(&node.inner);
             // Adoption: notice forks/resumes of our agents' sessions made
             // outside Aspen (docs/SERVICING.md-adjacent; see adoption.rs).
             aspen_node::adoption::spawn_scanner(node.inner.clone(), 15);

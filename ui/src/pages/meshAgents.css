@@ -1,0 +1,50 @@
+/* Mesh → Agents: every agent and what it runs with (MeshAgents.tsx). */
+.fleet { display: flex; flex-direction: column; gap: 12px; }
+.fleet-bar, .fleet-tally { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fleet-bar .head-filter { flex: 1 1 220px; max-width: 320px; }
+.fleet-bar select { width: auto; max-width: 190px; font-family: var(--font-body); }
+.fleet-bar select.on { border-color: var(--focus); color: var(--text-hi); }
+.fleet-more { display: none; }
+.fleet-tally .chip { border: 0; cursor: pointer; font: 12.5px/1.6 var(--font-body); }
+.fleet-tally .chip[aria-pressed="true"] { outline: 2px solid var(--focus); }
+.fleet-tally .chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fleet-picked { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--r-md); background: var(--bg-strip-2); font-size: 13.5px; }
+.fleet-card { border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--shadow-card); overflow-x: auto; }
+.fleet-table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+.fleet-table th, .fleet-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.fleet-table tbody tr:last-child td { border-bottom: 0; }
+.fleet-table tbody tr:hover td, .fleet-table tr.on td { background: var(--bg-strip); }
+.fleet-table th { white-space: nowrap; }
+.fleet-table th button { padding: 0; border: 0; background: none; color: var(--text-mid); font: 600 12.5px/1.2 var(--font-body); cursor: pointer; }
+.fleet-table th button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fleet-table tr.off td { color: var(--text-mid); }
+.fleet-check { width: 20px; }
+.fleet-check input { width: 16px; height: 16px; margin: 1px 0 0; }
+.fleet-who a { color: var(--text-hi); font-weight: 600; text-decoration: none; }
+.fleet-who a:hover { text-decoration: underline; }
+.fleet-sub { display: block; margin-top: 2px; color: var(--text-dim); font-size: 12px; }
+.fleet-differs { color: var(--sig-notice); }
+.fleet-none, .fleet-note { margin: 0; color: var(--text-dim); font-size: 13px; }
+.fleet-none { padding: 16px; }
+.fleet-set form, .fleet-set { display: flex; flex-direction: column; gap: 12px; }
+.fleet-set label { display: flex; flex-direction: column; gap: 4px; color: var(--text-mid); font-size: 13px; }
+.fleet-set p { margin: 0; line-height: 1.5; }
+.fleet-hint { color: var(--text-dim); font-size: 13px; }
+.fleet-warn { color: var(--sig-notice); font-size: 13px; }
+.fleet-failed { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.fleet-acts { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 760px) {
+  .fleet-bar .head-filter { flex-basis: 180px; max-width: none; }
+  .fleet-more { display: inline-flex; min-height: 40px; }
+  .fleet-bar select:not(.open) { display: none; }
+  .fleet-bar select { flex: 1 1 calc(50% - 8px); min-width: 0; max-width: none; min-height: 40px; }
+  .fleet-table thead { display: none; }
+  .fleet-table, .fleet-table tbody { display: block; }
+  .fleet-table tr { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 1fr); gap: 8px 10px; padding: 12px; border-bottom: 1px solid var(--line); }
+  .fleet-table tr:last-child { border-bottom: 0; }
+  .fleet-table td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .fleet-table td.fleet-check { grid-row: 1 / span 4; width: auto; }
+  .fleet-table .fleet-check input { width: 22px; height: 22px; }
+  .fleet-table td.fleet-who { grid-column: 2 / -1; }
+  .fleet-table td[data-label]::before { content: attr(data-label); display: block; color: var(--text-dim); font: 12px/1.4 var(--font-body); }
+}

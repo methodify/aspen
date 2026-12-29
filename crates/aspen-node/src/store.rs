@@ -1076,6 +1076,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE agents ADD COLUMN effort TEXT",
         "ALTER TABLE agents ADD COLUMN consults INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE agents ADD COLUMN side_tools TEXT",
+        // The model picked for it, and the one its last reply named (setup.rs).
+        "ALTER TABLE agents ADD COLUMN model TEXT",
+        "ALTER TABLE agents ADD COLUMN ran_model TEXT",
         "ALTER TABLE boards ADD COLUMN decisions TEXT",
         "ALTER TABLE boards ADD COLUMN roots TEXT",
         "ALTER TABLE boards ADD COLUMN links TEXT",
@@ -1815,6 +1818,46 @@ impl BusStore {
         conn.execute(
             "UPDATE agents SET effort=?2 WHERE name=?1",
             params![name, effort],
+        )?;
+        Ok(())
+    }
+
+    /// The model picked for an agent, and the one its last reply named
+    /// (setup.rs).
+    pub fn agent_models(&self, name: &str) -> (Option<String>, Option<String>) {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT model, ran_model FROM agents WHERE name=?1",
+            params![name],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or_default()
+    }
+
+    pub fn set_agent_model(&self, name: &str, model: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE agents SET model=?2 WHERE name=?1",
+            params![name, model],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_agent_ran_model(&self, name: &str, model: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE agents SET ran_model=?2 WHERE name=?1",
+            params![name, model],
+        )?;
+        Ok(())
+    }
+
+    /// Only where none is known: a reply can come while transcripts are read.
+    pub fn fill_agent_ran_model(&self, name: &str, model: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE agents SET ran_model=?2 WHERE name=?1 AND ran_model IS NULL",
+            params![name, model],
         )?;
         Ok(())
     }
@@ -4741,13 +4784,13 @@ impl BusStore {
         Ok(rows)
     }
 
-    /// Give `new` what the operator set on `old`: its effort, and what it may
+    /// Give `new` what the operator set on `old`: its model and effort, and what it may
     /// ask of other agents.
     pub fn carry_setup(&self, old: &str, new: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "UPDATE agents SET (effort, consults, side_tools) =
-               (SELECT o.effort, o.consults, o.side_tools FROM agents o WHERE o.name=?1)
+            "UPDATE agents SET (model, effort, consults, side_tools) =
+               (SELECT o.model, o.effort, o.consults, o.side_tools FROM agents o WHERE o.name=?1)
              WHERE name=?2",
             params![old, new],
         )?;

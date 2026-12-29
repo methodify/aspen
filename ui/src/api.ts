@@ -399,6 +399,24 @@ export interface Agent {
   effort?: string | null;
   /** The operator allowed it to ask side copies of other agents. */
   consults?: boolean;
+  /** What it's set to run with, and what it says it runs; null from a node
+   *  that doesn't say (before v0.89.0). */
+  setup?: AgentSetup | null;
+}
+
+export interface AgentSetup {
+  /** The model it's set to; null is its runtime's default. */
+  model: string | null;
+  /** The model that setting means on its machine, when its runtime says. */
+  resolves: string | null;
+  /** The model its last reply named. */
+  ran_model: string | null;
+  /** Its permission mode, while it runs. */
+  mode: string | null;
+  mode_label: string | null;
+  posture: Posture | null;
+  /** The runtime version it runs. */
+  version: string | null;
 }
 
 export type Urgency = "gating" | "normal" | "notice";

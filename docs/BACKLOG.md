@@ -50,6 +50,15 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   change them there. PEOPLE.md, "Your organization in the console".
 - `console` The organization page shows a card that has no rows yet: while it waits for the
   controller, and when the controller can't answer. In v0.88.1 such a card was hidden.
+- `console` `sessions` **Every agent, and what it runs with** (w-52f1): Mesh has an **Agents** tab
+  with every agent's runtime and version, the model it's set to, the model its last reply named,
+  its effort, and its permission mode. You can filter by each of them and sort, and the address
+  keeps both. Pick agents to set their model, effort, or mode together, on any node. A stopped
+  agent takes a model or an effort for its next start. After you update, an agent whose model was
+  picked before shows **default**, because Aspen didn't keep the pick: if it still answers with
+  that model, it's marked as different.
+- `sessions` A model you pick for an agent is kept when the agent starts again. Before, the agent
+  went back to its runtime's default at each start, such as after an update.
 
 ## Shipped — 2026-12-29: files from another machine, and what the console may run (v0.88.1)
 

@@ -408,7 +408,8 @@ pub fn on_up(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) {
     });
 }
 
-fn started_with(inner: &NodeInner, s: &ManagedSession) -> Option<String> {
+/// The version a running agent started with, when known.
+pub(crate) fn started_with(inner: &NodeInner, s: &ManagedSession) -> Option<String> {
     let pid = s.handle.pid()?;
     inner
         .runtimes

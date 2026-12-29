@@ -2020,6 +2020,7 @@ fn delivery_note(inner: &Arc<NodeInner>, recipient: &str) -> String {
                                 consults: false,
                                 role: None,
                                 hosted: false,
+                                setup: None,
                             }),
                         ))
                     }

@@ -162,7 +162,7 @@ whoever messaged you are always allowed.
 | `POST /api/agents/{name}/reload` | — | inventory | reload one live session's plugins/skills/commands |
 | `GET /api/agents/{name}/runtime` | — | `{ handshake, inventory }` | the runtime's own view: handshake `commands[]`/`models[]`/`output_style`, and the `system/init` inventory (tools/skills/mcp as loaded). Source for slash autocomplete |
 | `GET /api/agents/{name}/context` | — | context usage | rich breakdown from `get_context_usage`: `categories`, `gridRows`, `maxTokens`, `autoCompactThreshold`… Poll at turn end, never mid-turn |
-| `POST /api/agents/{name}/model` | `{ model }` | `{}` | switch model (null/"default" resets). Takes effect next turn — say so |
+| `POST /api/agents/{name}/model` | `{ model }` | `{}` | set the model (null/"default" resets). A running agent uses it from its next turn, and it's kept for each start (before v0.89.0: only until the agent started again). Works on a stopped agent |
 | `POST /api/agents/{name}/mode` | `{ mode }` | `{}` | permission mode: default/acceptEdits/bypassPermissions/plan/dontAsk |
 | `POST /api/agents/{name}/title` | `{ title }` | `{}` | operator display title (null clears; the @name stays the bus identity) |
 | `POST /api/agents/{name}/charter` | `{ charter }` | `{}` | update the stored charter — applies at next spawn/revive. A resumed Claude or Codex session keeps the instructions it started with, so Aspen gives it the changed lines: Codex as a developer message (`thread/inject_items`), Claude as a message with its next turn (w-7dfa) |
@@ -467,6 +467,10 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
 - `POST /api/agents/{name}/effort` `{effort: low|medium|high|xhigh|max|null}` — the effort a Claude
   agent runs at: kept for its next start (`--effort`), set now on a running one with the harness's
   own `/effort` (no model turn); `null` is the model's default. Agents carry `effort`.
+- Agents carry `setup` (from v0.89.0, `setup.rs`), what each is set to and what it says it runs:
+  `model` (the one set; null is the runtime's default), `resolves` (what that means on its machine,
+  when the runtime says), `ran_model` (the one its last reply named, kept while it's stopped),
+  `mode`, `mode_label` and `posture` (while it runs), and `version` (its runtime's).
 - Agents carry `fork_pending` internally (not in the API): a forking spawn sets it, the runtime's
   announced id clears it, and a revive while set forks again.
 

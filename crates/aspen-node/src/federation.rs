@@ -70,6 +70,10 @@ pub struct RemoteAgent {
     /// running when its node stops or loses the link.
     #[serde(default)]
     pub hosted: bool,
+    /// Its model, mode and runtime version (setup.rs); None from a node
+    /// that doesn't say.
+    #[serde(default)]
+    pub setup: Option<Value>,
 }
 
 pub struct MeshState {
@@ -2072,6 +2076,7 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
                 "last_active": inner.last_active(a),
                 "effort": inner.store.agent_effort(&a.name),
                 "consults": inner.store.agent_consults(&a.name),
+                "setup": crate::setup::of(inner, a, live.as_ref()),
                 "role": a.charter.as_deref().map(crate::projects::role_line).filter(|r| !r.is_empty()),
                 "mcp": live.as_ref().map(|m| crate::node::mcp_summary(m)),
                 "plugins": live.as_ref().map(|m| json!(m.plugins)),

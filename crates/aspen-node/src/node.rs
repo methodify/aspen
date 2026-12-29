@@ -62,6 +62,12 @@ pub struct WorkSummary {
     /// The model named in the latest assistant message — what the
     /// session is actually running on, whatever the select says.
     pub model: Option<String>,
+    /// The model its last reply named: a pick doesn't change it (setup.rs).
+    #[serde(skip)]
+    pub ran_model: Option<String>,
+    /// Its permission mode, when the runtime said or someone set it.
+    #[serde(skip)]
+    pub mode: Option<String>,
     /// Files this session has edited/written (tool inputs with a path).
     pub files_touched: std::collections::BTreeSet<String>,
     pub tool_calls: u32,
@@ -2406,6 +2412,12 @@ impl Node {
             }
             _ => {}
         }
+        // The model picked for it (setup.rs). Another runtime doesn't have
+        // the same models.
+        let same = harness == self.inner.harness_of(name);
+        let model = crate::setup::picked(opts.model.as_deref())
+            .map(str::to_owned)
+            .or_else(|| self.inner.store.agent_models(name).0.filter(|_| same));
         // Plugins by scope (plugins.rs): every enclosing rule's plugin, at
         // its cached version, as plugin dirs — for harnesses that take them.
         let (active_plugins, missing_plugins) = match (
@@ -2468,7 +2480,7 @@ impl Node {
             resume: opts.resume.clone(),
             fork: opts.fork,
             resume_at: opts.resume_at.clone(),
-            model: opts.model.clone(),
+            model: model.clone(),
             mode: opts.permission_mode.clone(),
             posture,
             policy,
@@ -2551,6 +2563,7 @@ impl Node {
             opts.extra_args.as_deref(),
             harness,
         )?;
+        self.inner.store.set_agent_model(name, model.as_deref())?;
         let changed = crate::instructions::started(
             &self.inner,
             name,
@@ -2967,6 +2980,8 @@ impl Node {
             *managed.turn_state.lock().unwrap() = TurnState::Busy;
             *managed.busy_since.lock().unwrap() = Some(t);
         }
+        managed.summary.lock().unwrap().mode =
+            memo.get("mode").and_then(|m| m.as_str()).map(str::to_owned);
         // What runs in the background (workflows, tasks, subagents): the
         // old node knew it from turn ends; this one works it out now, not
         // at the next turn end, which an idle agent may not reach for
@@ -4853,18 +4868,25 @@ impl Node {
         Ok(v)
     }
 
-    /// Switch a session's model (takes effect next turn).
+    /// The model an agent runs on: kept for its next start, and on a
+    /// running one from its next turn. None goes back to the default.
     pub async fn set_model(&self, name: &str, model: Option<&str>) -> Result<()> {
-        let sess = self
-            .inner
-            .live(name)
-            .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
-        sess.handle.set_model(model).await?;
-        // The readouts name the pick now, not at the next reply. Back to
-        // default waits for the reply to say which model that is.
-        if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
-            sess.summary.lock().unwrap().model = Some(m.to_owned());
+        self.agent_row(name)?;
+        let model = crate::setup::picked(model);
+        if let Some(sess) = self.inner.live(name) {
+            sess.handle.set_model(model).await?;
+            // The readouts name the pick now, not at the next reply. Back to
+            // default waits for the reply to say which model that is.
+            if let Some(m) = model {
+                sess.summary.lock().unwrap().model = Some(m.to_owned());
+            }
         }
+        self.inner.store.set_agent_model(name, model)?;
+        let _ = self
+            .inner
+            .store
+            .record_event(name, "model", serde_json::json!({ "model": model }));
+        crate::federation::broadcast_roster(&self.inner);
         Ok(())
     }
 
@@ -4918,6 +4940,9 @@ impl Node {
                         crate::addr::bare(name)
                     )
                 })?;
+        }
+        if let Some(s) = self.inner.live(name) {
+            crate::setup::mode_is(&s, mode);
         }
         // A librarian is the one agent of its folder, so the choice stays
         // for its next start.
@@ -5656,6 +5681,7 @@ async fn pump(
                 // in the select resolves to this.
                 if let Some(m) = model.filter(|m| !m.is_empty() && *m != "<synthetic>") {
                     sess.summary.lock().unwrap().model = Some(m.to_owned());
+                    crate::setup::answered_with(&inner, &sess, m);
                 }
                 // Each message carries its request's usage: what the model
                 // was sent is how full the context is now.
@@ -5819,6 +5845,14 @@ async fn pump(
                 });
             }
             SessionEvent::Status { raw }
+                if raw.get("subtype").and_then(|t| t.as_str()) == Some("status") =>
+            {
+                // Claude says so whoever changed it, itself included.
+                if let Some(m) = raw.get("permissionMode").and_then(|m| m.as_str()) {
+                    crate::setup::mode_is(&sess, m);
+                }
+            }
+            SessionEvent::Status { raw }
                 if raw.get("type").and_then(|t| t.as_str()) == Some("mcp_startup") =>
             {
                 schedule_mcp_refresh(&inner, &sess, 800);
@@ -5857,6 +5891,9 @@ async fn pump(
             }
             SessionEvent::RuntimeInit { raw, .. } => {
                 *sess.inventory.lock().unwrap() = Some(raw.clone());
+                if let Some(m) = raw.get("permissionMode").and_then(|m| m.as_str()) {
+                    crate::setup::mode_is(&sess, m);
+                }
                 schedule_mcp_refresh(&inner, &sess, 1500);
                 // The runtime's announced id is the head. On a fork it is
                 // new — move the agent to it and record where it came from.
