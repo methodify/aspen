@@ -12,7 +12,8 @@ conversation, and nothing about it changes.
 ## Turn it on
 
 To let an agent consult others, open its setup menu (**⋯**) and turn on
-**consult**. It's off at first, because each question uses your plan.
+**consult**. It's off at first, because each question uses your plan. A question
+to a project ([ASKING.md](ASKING.md)) doesn't need it.
 
 Then ask the agent to do it: "Ask a side copy of `@main@shippy` why it has a
 separate worker."

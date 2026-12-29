@@ -3394,6 +3394,10 @@ async fn post_agent(State(s): S, Json(body): Json<SpawnBody>) -> impl IntoRespon
             Err(e) => err(StatusCode::BAD_GATEWAY, format!("via node '{node}': {e}")).into_response(),
         };
     }
+    let project = body.project.as_deref().filter(|p| !p.trim().is_empty());
+    if let Err(e) = aspen_node::boards::may_join(&s.node.inner, project) {
+        return err(StatusCode::FORBIDDEN, e.to_string()).into_response();
+    }
     // The trust gate (reference §7.7): headless sessions never show the
     // workspace-trust dialog, so the console owns it. A repo that would
     // auto-run anything requires explicit consent once.
@@ -4134,7 +4138,17 @@ async fn get_boards(State(s): S) -> impl IntoResponse {
         Ok(mut b) => {
             // Only the projects the caller may read (T5).
             b.retain(|b| aspen_node::authz::may_read_project(&s.node.inner, &b.id));
-            Json(json!(b)).into_response()
+            let b: Vec<Value> = b
+                .iter()
+                .map(|b| {
+                    let mut v = json!(b);
+                    if let Some(y) = aspen_node::boards::yours(&s.node.inner, b) {
+                        v["yours"] = y;
+                    }
+                    v
+                })
+                .collect();
+            Json(b).into_response()
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     }

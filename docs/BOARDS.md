@@ -429,7 +429,8 @@ A project splits in two:
 - **Who is on a project** is its `agents` list: `{id, agent, node, person,
   added_by, at, edited, removed?}`, merged as a set by `id` (the agent's
   address). A desk's layout no longer decides it. Adding or removing your
-  own person's agent needs `agent.run.write` on the project; anyone else's
+  own person's agent needs `agent.run.read` or `agent.run.write` on the
+  project, and removing it only `project.read`; anyone else's
   needs `project.admin`. A peer's entry must be true to its sender:
   `person` is the sending node's person and `node` one of that person's
   nodes, both read from certificates, or the entry is refused (`authz.rs`

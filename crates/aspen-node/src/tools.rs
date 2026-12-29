@@ -152,7 +152,8 @@ const WORK_REQUEST_DESC: &str = "Ask another project for work, without joining i
 the project you ask (its name or id); the request lands in its ledger as kind 'request', and \
 nobody there takes it until a member accepts it. You are told when it's accepted or declined, \
 and again when an accepted request is closed. To see where your requests stand, use work_list \
-with which 'sent'. For work in your own project, use work_add.";
+with which 'sent'. For work in your own project, use work_add, unless your person's role there \
+only allows requests.";
 const WORK_ACCEPT_DESC: &str = "Accept a request another project sent yours: it becomes an \
 ordinary item (kind task unless you say otherwise), ready for the team, and the sender is told. \
 work_list with which 'requests' lists the open ones.";
@@ -764,7 +765,15 @@ impl BusTools {
                 },
             }
         };
-        crate::authz::allowed_about(&self.inner, need, &caller, &about)?;
+        let to = args.get("to").and_then(|t| t.as_str()).unwrap_or("");
+        let own = name == "bus_send"
+            && caller.owner
+            && !caller.mesh_owner
+            && to_own_person(&self.inner, &self.me, to.trim());
+        if !own {
+            crate::authz::allowed_about(&self.inner, need, &caller, &about)
+                .map_err(|e| format!("{e}.{}", crate::standing::instead(&self.inner, &self.me)))?;
+        }
         match name {
             "bus_send" => bus_send(&self.inner, &self.me, args),
             "bus_status" => bus_status(&self.inner, &self.me),
@@ -1454,6 +1463,10 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
         Some(c) => out.push(format!("\nCharter:\n{c}")),
         None => out.push("\nNo charter.".into()),
     }
+    let role = crate::standing::shown(inner, &b, me);
+    if !role.is_empty() {
+        out.push(format!("\n{role}"));
+    }
     out.push("\nTeam:".into());
     for m in crate::projects::team(inner, &b) {
         let agent = m["agent"].as_str().unwrap_or("?");
@@ -1644,6 +1657,39 @@ fn bus_send(inner: &Arc<NodeInner>, me: &str, args: Value) -> Result<String, Str
     Ok(format!("Sent ({urgency}) to {}.\n{}", to, notes.join("\n")))
 }
 
+/// Who a channel reaches. A custom channel carries explicit members (which
+/// may span repos and nodes, and may include @operator); a bare repo name
+/// falls back to that repo's auto-membership.
+fn channel_members(inner: &Arc<NodeInner>, channel: &str) -> Result<Vec<String>, String> {
+    let e = |e: anyhow::Error| e.to_string();
+    if inner.store.channel_exists(channel).unwrap_or(false) {
+        let m = inner.store.custom_channel_members(channel).map_err(e)?;
+        return Ok(m.iter().map(|m| canonical_member(m)).collect());
+    }
+    let mut members = inner.store.channel_members(channel).map_err(e)?;
+    if let Some(mesh) = inner.mesh() {
+        for (name, _node) in mesh.remote_channel_members(channel) {
+            if !members.contains(&name) {
+                members.push(name);
+            }
+        }
+    }
+    Ok(members)
+}
+
+/// Whether a message to `to` stays with the agent's own person: them, their
+/// agents, or a channel with no one else's. No role on a project is needed
+/// for it (w-6204).
+fn to_own_person(inner: &Arc<NodeInner>, me: &str, to: &str) -> bool {
+    let own = |k: &str| k == "operator" || crate::authz::about_agent(inner, k).own_agent;
+    if let Some(name) = to.strip_prefix('@').filter(|n| !n.starts_with("person:")) {
+        return resolve_agent(inner, me, name).is_ok_and(|k| own(&k));
+    }
+    to.strip_prefix('#')
+        .and_then(|c| channel_members(inner, c).ok())
+        .is_some_and(|l| l.iter().all(|m| own(m)))
+}
+
 /// The one send path, shared by the agent-facing MCP tool and the operator
 /// API. Returns per-recipient delivery notes.
 pub fn send_message(
@@ -1699,31 +1745,7 @@ pub fn send_message(
         }
         vec![target]
     } else if let Some(channel) = to.strip_prefix('#') {
-        let mut members: Vec<String> = Vec::new();
-        // A custom channel carries explicit members (which may span repos
-        // and nodes, and may include @operator); a bare repo name falls
-        // back to that repo's auto-membership.
-        if inner.store.channel_exists(channel).unwrap_or(false) {
-            for m in inner
-                .store
-                .custom_channel_members(channel)
-                .map_err(|e| e.to_string())?
-            {
-                members.push(canonical_member(&m));
-            }
-        } else {
-            members = inner
-                .store
-                .channel_members(channel)
-                .map_err(|e| e.to_string())?;
-            if let Some(mesh) = inner.mesh() {
-                for (name, _node) in mesh.remote_channel_members(channel) {
-                    if !members.contains(&name) {
-                        members.push(name);
-                    }
-                }
-            }
-        }
+        let members = channel_members(inner, channel)?;
         let others: Vec<String> = members.into_iter().filter(|m| m != from).collect();
         if others.is_empty() {
             return Err(format!(

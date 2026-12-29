@@ -52,6 +52,10 @@ A person has at most one role on each project:
 | `builder` | read, write files, memory, and work, send requests, decide, message the project's agents, and read other members' agents |
 | `observer` | read the project |
 
+An organization's controller adds `contributor`: read the project, put their
+own agents on it, ask it questions, and send it work requests. A personal mesh
+doesn't have that role.
+
 The mesh's owner is owner of every project. With more than one person, a
 project with no role list allows only the owner, and stays on the nodes of
 the person who made it.
@@ -74,7 +78,37 @@ Some things never depend on a role:
 Aspen checks the role everywhere a person can act: every API route, every
 mesh op, every agent tool, and every version a peer sends in a merge. A
 refusal says which capability the role lacks, for example "Ana Ruiz's role
-on that project doesn't allow work.write".
+on that project doesn't allow changing its work items (work.write)".
+
+### Your own agents on a project
+
+A role with `agent.run.read` or `agent.run.write` lets you put your own agents
+on the project. Aspen checks it before it starts one there. Taking your own
+agent off needs no role beyond seeing the project. Until every node on the
+project runs v0.89.0, a node with an earlier version refuses an agent that has
+only `agent.run.read`, and its person doesn't see it.
+
+Neither capability says anything about code. An agent works in its person's own
+clone, and the git host decides what they can push.
+
+### What an agent is told
+
+An agent reads its person's role on each project when it starts, when it joins,
+and when the role or the list of agents that answer changes. The lines say what
+the role leaves out, who answers questions, and how to ask for work. When a role
+stops a tool call, the refusal ends with what works instead. The code is
+`standing.rs`.
+
+A message to the agent's own person, or to their other agents, needs no role.
+
+### What the console shows
+
+On a project with more than one person, `GET /api/boards` says what your role
+allows (`yours`), and the project page hides the rest. **Brief** says which role
+you have. Another person's agent that your role doesn't let you open
+(`desk.read`) isn't on your desk or in the column; **Team** lists it with whose
+it is. If the node refuses a change, the page goes back to what the project has
+and says why.
 
 ## Messages between people
 

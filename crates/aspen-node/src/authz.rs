@@ -71,14 +71,35 @@ pub enum Cap {
     /// Steer, stop, or answer prompts for another person's agent.
     DeskControl,
     /// Run your own agents on the project: add them to it or take them
-    /// off (Proposal J §4.4).
+    /// off (Proposal J §4.4), and let one answer for it.
     AgentRun,
+    /// Have your own agents on the project's team, whatever else your role
+    /// allows: `agent.run.read` or `agent.run.write` (w-6204). A
+    /// contributor's agent reads the project, asks, and requests work.
+    AgentJoin,
     /// Ask the project a question that a side copy of an agent answers
     /// (asking.rs).
     ConsultAsk,
 }
 
 impl Cap {
+    /// Those a console asks about, to show only what a person can use.
+    pub const ALL: [Cap; 13] = [
+        Cap::ProjectRead,
+        Cap::ProjectAdmin,
+        Cap::FilesWrite,
+        Cap::MemoryWrite,
+        Cap::WorkWrite,
+        Cap::WorkRequest,
+        Cap::ProposalApprove,
+        Cap::AgentMessage,
+        Cap::DeskRead,
+        Cap::DeskControl,
+        Cap::AgentRun,
+        Cap::AgentJoin,
+        Cap::ConsultAsk,
+    ];
+
     /// The capability's name in a role list.
     pub const fn name(self) -> &'static str {
         match self {
@@ -93,8 +114,34 @@ impl Cap {
             Cap::DeskRead => "desk.read",
             Cap::DeskControl => "desk.control",
             Cap::AgentRun => "agent.run.write",
+            Cap::AgentJoin => "agent.run.read",
             Cap::ConsultAsk => "consult.ask",
         }
+    }
+
+    /// What it lets a person do, for a refusal.
+    pub const fn does(self) -> &'static str {
+        match self {
+            Cap::ProjectRead => "reading it",
+            Cap::ProjectAdmin => "changing the project or its team",
+            Cap::FilesWrite => "changing its files",
+            Cap::MemoryWrite => "changing its memory",
+            Cap::WorkWrite => "changing its work items",
+            Cap::WorkRequest => "asking it for work",
+            Cap::ProposalApprove => "making its decisions",
+            Cap::AgentMessage => "messages to its agents",
+            Cap::DeskRead => "opening other people's agents",
+            Cap::DeskControl => "controlling other people's agents",
+            Cap::AgentRun => "letting an agent answer for it",
+            Cap::AgentJoin => "putting your own agents on it",
+            Cap::ConsultAsk => "asking it questions",
+        }
+    }
+
+    /// Whether `person`'s role on `list` has it.
+    pub fn held(self, list: &aspen_wire::identity::RoleList, person: &str, now: u64) -> bool {
+        list.allows(person, self.name(), now)
+            || (self == Cap::AgentJoin && list.allows(person, Cap::AgentRun.name(), now))
     }
 }
 
@@ -854,16 +901,16 @@ pub fn check_about(
                     ))
                 };
             }
-            let ok = about.projects.iter().any(|p| {
-                roles
-                    .list(p)
-                    .is_some_and(|l| l.allows(&person.id, cap.name(), now))
-            });
+            let ok = about
+                .projects
+                .iter()
+                .any(|p| roles.list(p).is_some_and(|l| cap.held(&l, &person.id, now)));
             if ok {
                 Ok(())
             } else {
                 Err(format!(
-                    "forbidden: {who}'s role on that project doesn't allow {}; {OWNER_GIVES}",
+                    "forbidden: {who}'s role on that project doesn't allow {} ({}); {OWNER_GIVES}",
+                    cap.does(),
                     cap.name()
                 ))
             }
@@ -1085,7 +1132,7 @@ pub fn about_agent(inner: &Arc<NodeInner>, agent: &str) -> About {
 /// share: an agent there is as much the person's own as one here (their
 /// workspace, w-354a). Never on a mesh before people, where no certificate
 /// names a person.
-fn same_persons_node(inner: &NodeInner, node: Option<&str>) -> bool {
+pub fn same_persons_node(inner: &NodeInner, node: Option<&str>) -> bool {
     let (Some(node), Some(mesh)) = (node, inner.mesh()) else {
         return false;
     };
@@ -1276,7 +1323,7 @@ pub fn board_field_cap(field: &str) -> Option<Cap> {
 }
 
 /// Whether a peer may make this `agents` entry (Proposal J §4.4): its own
-/// person's agent, on one of that person's nodes, with `agent.run.write`
+/// person's agent, on one of that person's nodes, with [`Cap::AgentJoin`]
 /// on the project; anyone's with `project.admin`. `sender` is the
 /// sender's desk key (`owner` for the mesh's owner), and
 /// `node_is_senders` whether the entry's node is a node of that person,
@@ -1293,7 +1340,9 @@ pub fn agent_entry_allowed(
         return true;
     }
     let person = entry.get("person").and_then(|p| p.as_str()).unwrap_or("");
-    may_run && person == sender && node_is_senders
+    // Taking one's own agent off needs no role.
+    let off = entry.get("removed").and_then(|r| r.as_bool()) == Some(true);
+    (may_run || off) && person == sender && node_is_senders
 }
 
 /// A trust-class op went through: tell every console of the owner and put
@@ -2463,6 +2512,9 @@ mod tests {
             AgentMessage,
             DeskRead,
             DeskControl,
+            AgentRun,
+            AgentJoin,
+            ConsultAsk,
         ] {
             assert!(
                 aspen_wire::identity::CAPABILITIES.contains(&c.name()),

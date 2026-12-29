@@ -33,6 +33,7 @@ import Search from "./pages/Search";
 import Palette from "./Palette";
 import { Feedback, openFeedback } from "./feedback";
 import { NewMenu, NewProjectHost, openNewProject } from "./newProject";
+import { isClosed } from "./yours";
 import { NewSessionHost, openNewSession } from "./sessionStart";
 import { setOwnerName, setSelfNode } from "./agentAddr";
 import { NoticesBell, NoticesProvider } from "./notices";
@@ -472,7 +473,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
                     {st.activity > 0 && <span className="rail-activity-pip" title={`${st.activity} agent${st.activity === 1 ? "" : "s"} in this project with work running in the background`} aria-label="background activity in this project" />}
                   </NavLink>
                   {open &&
-                    st.members.map((a) => (
+                    st.members.filter((a) => !isClosed(b, a.name)).map((a) => (
                       <Link
                         key={a.name}
                         to={`/project/${b.id}?agent=${encodeURIComponent(a.name)}`}

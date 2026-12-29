@@ -329,6 +329,74 @@ pub fn served(inner: &NodeInner, mut b: Board, key: &str) -> Board {
     b
 }
 
+/// What the request's caller is on a project, for the console to show only
+/// what they can use (w-6204). None on a project with one person.
+///
+/// `role` is absent for the mesh's owner, who may do everything. `may` has
+/// the capabilities ([`crate::authz::Cap::name`]), `whose` the person of
+/// each agent that is someone else's, and `closed` those of them the
+/// caller's role doesn't let them open.
+pub fn yours(inner: &Arc<NodeInner>, b: &Board) -> Option<Value> {
+    use crate::authz::{allowed_about, ctl_need, About, Cap};
+    let mesh = inner.mesh()?;
+    let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+    let list = mesh.role_list(&b.id);
+    let key = desk_key(inner, Some(&c));
+    let mine = |node: &str, person: &str| {
+        if c.owner {
+            node == inner.node_name() || crate::authz::same_persons_node(inner, Some(node))
+        } else {
+            person == key
+        }
+    };
+    let name = |node: &str, person: &str| {
+        mesh.peer_cert(node)
+            .and_then(|x| x.body())
+            .and_then(|x| x.person)
+            .map(|p| p.name)
+            .or_else(|| {
+                let m = list.as_ref()?.members.iter().find(|m| m.person == person)?;
+                Some(m.name.clone())
+            })
+            .filter(|n| !n.is_empty())
+    };
+    let me = match &c.person {
+        Some(p) if !c.owner => Some(p.id.clone()),
+        _ => crate::holders::me(inner, &mesh_of(inner, b)).person,
+    };
+    let mut whose = serde_json::Map::new();
+    for e in b
+        .agents
+        .as_ref()
+        .and_then(|a| a.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let s = |k: &str| e[k].as_str().unwrap_or("");
+        if e["removed"] != true && !mine(s("node"), s("person")) {
+            whose.insert(s("agent").to_owned(), json!(name(s("node"), s("person"))));
+        }
+    }
+    let others = list
+        .as_ref()
+        .is_some_and(|l| l.members.iter().any(|m| Some(&m.person) != me.as_ref()));
+    if !others && whose.is_empty() {
+        return None;
+    }
+    let about = About::project(&b.id);
+    let may: Vec<&str> = Cap::ALL
+        .into_iter()
+        .filter(|cap| allowed_about(inner, ctl_need(*cap), &c, &about).is_ok())
+        .map(Cap::name)
+        .collect();
+    let closed: Vec<&String> = match may.contains(&Cap::DeskRead.name()) {
+        true => vec![],
+        false => whose.keys().collect(),
+    };
+    let role = me.and_then(|p| list.as_ref()?.role_of(&p).map(str::to_owned));
+    Some(json!({ "role": role, "may": may, "closed": closed, "whose": whose }))
+}
+
 /// A board as a node before Proposal J §4.4 knows it: the record with
 /// the owner's desk, its fields stamped as the desk's.
 pub fn legacy_row(inner: &NodeInner, b: Board) -> Value {
@@ -400,7 +468,7 @@ pub fn served_boards(inner: &NodeInner, with_deleted: bool) -> Result<Vec<Board>
 /// sends its bench says who is on the project: its panes and bench. One
 /// that sends only its layout can add members (a pane placed), never
 /// remove them. Adding or removing your own person's agent needs
-/// `agent.run.write` on the project; anyone else's, `project.admin`.
+/// [`crate::authz::Cap::AgentJoin`] on the project; anyone else's, `project.admin`.
 fn membership_change(
     inner: &Arc<NodeInner>,
     seen: &Board,
@@ -451,10 +519,11 @@ fn membership_change(
         let node = a.rsplit_once('@').map(|(_, n)| n).unwrap_or("");
         let person = node_key(inner, node);
         if let Some(c) = caller.as_ref() {
-            let need = if person == key {
-                crate::authz::Cap::AgentRun
-            } else {
-                crate::authz::Cap::ProjectAdmin
+            // Whoever sees the project can take their own agent off it.
+            let need = match (person == key, gone) {
+                (true, true) => crate::authz::Cap::ProjectRead,
+                (true, false) => crate::authz::Cap::AgentJoin,
+                (false, _) => crate::authz::Cap::ProjectAdmin,
             };
             if let Err(e) = crate::authz::allowed_about(
                 inner,
@@ -472,6 +541,38 @@ fn membership_change(
         out.push(e);
     }
     Ok(out)
+}
+
+/// Whether the caller may put an agent of their own on project `id`, asked
+/// before one starts for it: added without the role, it would show here and
+/// no other node would take it (w-6204). A project this node has no record
+/// of yet is checked again when it arrives ([`may_join_as`]).
+pub fn may_join(inner: &Arc<NodeInner>, id: Option<&str>) -> Result<()> {
+    let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+    match id {
+        Some(id) => may_join_as(inner, id, &c),
+        None => Ok(()),
+    }
+}
+
+pub fn may_join_as(inner: &Arc<NodeInner>, id: &str, c: &crate::caller::Caller) -> Result<()> {
+    let Some(b) = find(inner, id).filter(|b| !b.deleted) else {
+        return Ok(());
+    };
+    crate::authz::allowed_about(
+        inner,
+        crate::authz::ctl_need(crate::authz::Cap::AgentJoin),
+        c,
+        &crate::authz::About::project(id),
+    )
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "forbidden: {}'s role on \u{201c}{}\u{201d} doesn't allow agents of their own on it. Start the \
+             agent on no project, or ask an owner of the project for a role that does",
+            c.by().name,
+            b.name
+        )
+    })
 }
 
 /// Tombstone the project and tell its members it is gone.
@@ -736,6 +837,12 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
         };
         say(agent, body);
     }
+    // Who answers, or whether it takes requests: after the membership, since
+    // a new member's briefing said it.
+    let says = |b: &Board| (crate::asking::live(b), crate::projects::work_on(b));
+    if !after.deleted && before.map(says) != Some(says(after)) {
+        crate::standing::tell(inner);
+    }
 }
 
 /// What a new member needs to be up to speed without asking anyone
@@ -784,6 +891,7 @@ fn briefing(inner: &Arc<NodeInner>, b: &Board, agent: &str) -> String {
             ));
         }
     }
+    out.push_str(&crate::standing::on_joining(inner, b, agent));
     out.push_str(&crate::project_memory::instructions(b));
     out.push_str(&crate::standards::line(inner, b));
     let files = crate::projfiles::listing(inner, &b.id);
@@ -808,7 +916,11 @@ fn briefing(inner: &Arc<NodeInner>, b: &Board, agent: &str) -> String {
             }
         }
     }
-    out.push_str("\n\nproject_post reaches the whole team; project_get shows all of this again.");
+    out.push_str(if crate::standing::may_post(inner, b) {
+        "\n\nproject_post reaches the whole team; project_get shows all of this again."
+    } else {
+        "\n\nproject_get shows all of this again."
+    });
     out
 }
 

@@ -899,7 +899,7 @@ pub fn told(inner: &NodeInner, b: &Board, r: &Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use aspen_wire::identity::{Issuer, IssuerStatement, MeshRoot, NodeIdentity, Person, RoleList};
 
@@ -966,6 +966,11 @@ mod tests {
     /// Ana's node, with Bo (a builder), Cy (an observer), and an outsider's
     /// node as peers, and the project `app`.
     fn rig(dir: &Path) -> crate::node::Node {
+        rig_as(dir, "owner")
+    }
+
+    /// The same, with Ana in another role.
+    pub(crate) fn rig_as(dir: &Path, ana: &str) -> crate::node::Node {
         let root = MeshRoot::create("acme");
         let key = NodeIdentity::create("issuer");
         let now = crate::store::now_epoch() as u64;
@@ -1000,10 +1005,20 @@ mod tests {
                 url: None,
             })
             .collect();
+        let mut roles = json!(aspen_wire::identity::starting_roles());
+        // As Grove signs it.
+        roles["contributor"] = json!([
+            "project.read",
+            "agent.run.read",
+            "proposal.write",
+            "proposal.comment",
+            "consult.ask",
+            "work.request"
+        ]);
         let list: RoleList = serde_json::from_value(json!({
             "v": 1, "org": "acme", "project": "app", "serial": 1, "issued_at": now, "not_after": now + 9999,
-            "roles": aspen_wire::identity::starting_roles(),
-            "members": [{ "person": "ana", "name": "ANA", "role": "owner" },
+            "roles": roles,
+            "members": [{ "person": "ana", "name": "ANA", "role": ana },
                         { "person": "bo", "name": "BO", "role": "builder" },
                         { "person": "cy", "name": "CY", "role": "observer" }],
         }))

@@ -2364,6 +2364,8 @@ impl Node {
         }
         // The memory of each project it is on (PROPOSALS-2026-12-G §G2).
         charter.push_str(&crate::project_memory::for_agent(&self.inner, name));
+        // What its person's role allows on each, and who answers (w-6204).
+        charter.push_str(&crate::standing::for_agent(&self.inner, name));
         // The names of the standards they use, and nothing more (w-82e4).
         charter.push_str(&crate::standards::for_agent(&self.inner, name));
         // Harness defaults (PROPOSALS-MCP.md §5): this node's synced row,
@@ -3042,6 +3044,7 @@ impl Node {
         }
         let node = self.clone();
         let key = key.to_owned();
+        let caller = crate::caller::current().unwrap_or_else(|| crate::caller::local(&self.inner));
         tokio::spawn(async move {
             if let Some(pid) = project.as_deref() {
                 // A project made a moment ago on another console reaches
@@ -3058,7 +3061,8 @@ impl Node {
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
-                let placed = crate::projects::place_member(&node.inner, pid, &key);
+                let placed = crate::boards::may_join_as(&node.inner, pid, &caller)
+                    .and_then(|_| crate::projects::place_member(&node.inner, pid, &key));
                 // One project per agent (PROPOSALS-2026-12-H): starting it
                 // into this project takes it off any other.
                 if placed.is_ok() {
@@ -4364,6 +4368,7 @@ impl Node {
             interactive: true,
             ..Default::default()
         };
+        crate::boards::may_join(&self.inner, pick_str("project").as_deref())?;
         let sess = self.spawn_agent(&name, repo, opts).await?;
         if let Some(effort) = pick_str("effort") {
             if let Err(e) = self.set_effort(&sess.name, Some(&effort)).await {

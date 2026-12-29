@@ -483,7 +483,15 @@ pub fn guidance(inner: &Arc<NodeInner>, agent: &str) -> String {
     } else {
         crate::projects::of_agent(inner, agent)
             .into_iter()
-            .filter_map(|b| crate::projfiles::folder_for(inner, agent, &b).map(|f| (b.name, f)))
+            .filter_map(|b| {
+                let post = if crate::standing::may_post(inner, &b) {
+                    "project_post reaches the whole team; "
+                } else {
+                    ""
+                };
+                let f = crate::projfiles::folder_for(inner, agent, &b)?;
+                Some((b.name, format!("{f} ({post}project_get shows it).")))
+            })
             .collect()
     };
     let goals: std::collections::HashMap<String, String> = if n.boards.is_empty() {
@@ -515,9 +523,7 @@ pub fn guidance(inner: &Arc<NodeInner>, agent: &str) -> String {
             line.push_str(&format!("\n{g}"));
         }
         if let Some(f) = folders.get(b) {
-            line.push_str(&format!(
-                "\nIts shared files: {f} (project_post reaches the whole team; project_get shows it)."
-            ));
+            line.push_str(&format!("\nIts shared files: {f}"));
         }
         lines.push(line);
     }

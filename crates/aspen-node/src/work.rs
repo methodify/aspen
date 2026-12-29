@@ -153,6 +153,15 @@ impl WorkItem {
         serde_json::from_value(self.metadata.get("request")?.clone()).ok()
     }
 
+    /// A request that no one has answered: all that a role which only
+    /// allows requests can add.
+    pub fn is_open_request(&self) -> bool {
+        self.kind == REQUEST
+            && self.status == "open"
+            && !self.deleted
+            && self.request().is_some_and(|r| r.state == "open")
+    }
+
     fn set_request(&mut self, r: &RequestInfo) {
         if !self.metadata.is_object() {
             self.metadata = json!({});
@@ -910,7 +919,17 @@ pub fn request(
     if crate::projects::status(to) == "archived" {
         bail!("\u{201c}{}\u{201d} is archived", to.name);
     }
-    if from_project.is_some_and(|f| f.id == to.id) {
+    // A contributor asks the project they're on (w-6204).
+    let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
+    if from_project.is_some_and(|f| f.id == to.id)
+        && crate::authz::allowed_about(
+            inner,
+            crate::authz::ctl_need(crate::authz::Cap::WorkWrite),
+            &c,
+            &crate::authz::About::project(&to.id),
+        )
+        .is_ok()
+    {
         bail!("that is your own project: add the item with work_add");
     }
     let info = RequestInfo {

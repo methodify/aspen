@@ -36,8 +36,9 @@ const KEPT: usize = 4000;
 /// Who a question goes to.
 #[derive(Debug, Clone)]
 enum To {
-    /// An agent of the same person, by its key.
-    Own(String),
+    /// An agent of the same person, by its key, and whether a project lists
+    /// it as answering: then it needs no switch (w-6204).
+    Own(String, bool),
     /// Another person's, through a project (asking.rs).
     Project {
         project: String,
@@ -231,15 +232,23 @@ pub fn allow(inner: &Arc<NodeInner>, agent: &str, on: bool) -> Result<Value> {
     Ok(json!({ "ok": true, "consults": on }))
 }
 
+/// Whether `me` may ask its person's other agents. A question to a project
+/// needs no switch: the person who lists an agent as answering allowed it,
+/// within an allowance they set.
+fn switched_on(inner: &NodeInner, me: &str) -> Result<(), String> {
+    if inner.store.agent_consults(me) {
+        return Ok(());
+    }
+    Err(
+        "the operator hasn't allowed you to ask side copies of their other agents. Each question \
+         uses their plan. They can turn it on in your setup menu, under \u{201c}consult\u{201d}. To ask an \
+         agent that answers for a project, pass 'project': that needs no permission here."
+            .into(),
+    )
+}
+
 /// The tool `agent_consult`, for agent `me`.
 pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
-    if !inner.store.agent_consults(me) {
-        return Err(
-            "the operator hasn't allowed you to ask side copies of other agents. Each question uses \
-             their plan. They can turn it on in your setup menu, under \u{201c}consult\u{201d}."
-                .into(),
-        );
-    }
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
     let slot = (me.to_owned(), s("copy").to_owned());
     let known = asked_from_here().lock().unwrap().get(&slot).cloned();
@@ -251,7 +260,10 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     let to = match (known, s("project"), s("agent")) {
         (Some(t), _, _) => t,
         (None, "", "") => return Err("say which agent, with 'agent', or a 'project'".into()),
-        (None, "", to) => To::Own(crate::tools::resolve_agent(inner, me, to)?),
+        (None, "", to) => {
+            switched_on(inner, me)?;
+            To::Own(crate::tools::resolve_agent(inner, me, to)?, false)
+        }
         (None, _, _) if !s("copy").is_empty() => {
             return Err("that side copy is closed; leave out 'copy' to open a new one".into())
         }
@@ -264,7 +276,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
                 return Ok(crate::asking::told(inner, &b, &r));
             }
             match crate::asking::target(inner, &b, which)? {
-                crate::asking::Target::Own(k) => To::Own(k),
+                crate::asking::Target::Own(k) => To::Own(k, true),
                 crate::asking::Target::Other {
                     node,
                     agent,
@@ -278,9 +290,13 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
             }
         }
     };
+    // Also for a copy that was opened before it was turned off.
+    if matches!(to, To::Own(_, false)) {
+        switched_on(inner, me)?;
+    }
     let here = inner.node_name();
     let key = match &to {
-        To::Own(k) => k.clone(),
+        To::Own(k, _) => k.clone(),
         To::Project { node, agent, .. } => format!("{agent}@{node}"),
     };
     let (agent, node) = match crate::addr::node_of(&key) {
@@ -314,7 +330,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
         .map(|a| a.repo)
         .unwrap_or_default();
     let wait = match &to {
-        To::Own(k) => (me.to_owned(), k.clone()),
+        To::Own(k, _) => (me.to_owned(), k.clone()),
         To::Project { project, .. } => (me.to_owned(), format!("{project} {key}")),
     };
     let question = if s("question").is_empty() && files.is_empty() && yes("large_ok") {
@@ -390,7 +406,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
     }
     drop(open);
     let plan = match &to {
-        To::Own(_) => "the operator's plan".to_owned(),
+        To::Own(..) => "the operator's plan".to_owned(),
         To::Project { person, .. } => format!("{person}'s plan, not your operator's"),
     };
     Ok(told(&agent, &r, &plan))

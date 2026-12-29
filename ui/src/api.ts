@@ -1548,6 +1548,17 @@ export interface Board {
   query?: { node?: string; channel?: string; state?: "busy" | "live" | "attention" | "activity" | "any"; name?: string; style?: "grid" | "main" };
   updated_at: number;
   deleted?: boolean;
+  /** What this console's person is on the project; only with more than one
+   *  person on it, and never sent back (yours.ts). */
+  yours?: {
+    /** Null for the mesh's owner. */
+    role: string | null;
+    may: string[];
+    /** Other people's agents that the role doesn't let them open. */
+    closed: string[];
+    /** Other people's agents, with each one's person. */
+    whose: Record<string, string | null>;
+  };
 }
 
 /** The target node's report after a move/copy (PROPOSALS §5). */

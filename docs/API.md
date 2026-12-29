@@ -321,7 +321,11 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
   `tab_order`, `rail`, `pairs`, and a derived `bench` are that person's; `agents` says who is on the
   project. A `PUT` writes desk fields to the caller's desk, which needs only `project.read`; each shared
   field needs its own capability (`403` without it), and a pane or bench change that adds or removes an
-  agent needs `agent.run.write` for your own and `project.admin` for anyone else's.
+  agent needs `agent.run.read` or `agent.run.write` for your own (`project.read` to remove it) and
+  `project.admin` for anyone else's.
+- On a project with more than one person, a board has `yours`: `{role, may, closed, whose}`. `may` has
+  the capabilities the caller holds there, `whose` maps each agent that is someone else's to its
+  person, and `closed` lists those of them the caller can't open. Without `yours`, nothing is limited.
 - `PUT /api/boards/{id}` body: a **patch**, the fields the operator changed (`name`, `layout`, `query`,
   `pairs`, `bench`, `tab_order`, `status`, `charter`, `notes`, `rail`); a field absent is kept, `null`
   clears it (an older console sends the whole board, which works the same). Each field sent is

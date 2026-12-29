@@ -63,6 +63,11 @@ export function segmentIds(segs: { bus: boolean }[], uuid: string): string[] {
   const main = Math.max(0, segs.findIndex((s) => !s.bus));
   return segs.map((_, i) => (i === main ? uuid : `${uuid}#${i}`));
 }
+
+/** Claude's own reply to a turn that a missing sign-in stopped: "Not logged
+ *  in · Please run /login". */
+export const saysSignIn = (text: string): boolean => /^[^\n]{1,200}·\s*Please run \/login\.?$/.test(text.trim());
+
 const INTERRUPT_MARKER = "[Request interrupted";
 
 // ---------------------------------------------------------------------------

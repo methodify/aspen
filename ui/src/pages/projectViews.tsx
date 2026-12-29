@@ -21,6 +21,7 @@ import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
 import { MentionField } from "../mentions";
+import { can, isClosed, roleSays, whoseIs } from "../yours";
 
 export interface TeamMember {
   agent: string;
@@ -175,7 +176,7 @@ function DecisionsCard({ board, readOnly, onChanged }: { board: Board; readOnly:
         <span className="brief-card-title">Decisions</span>
         <span className="mono-meta">{pinned.length} · pinned for every agent on the team</span>
       </div>
-      {pinned.length === 0 && <div className="brief-card-body brief-empty">No decisions yet. To pin one for every agent, post it as a decision.</div>}
+      {pinned.length === 0 && <div className="brief-card-body brief-empty">No decisions yet.{!readOnly && " To pin one for every agent, post it as a decision."}</div>}
       {pinned.map((d, i) => row(d, i + 1))}
       {old.length > 0 && (
         <button type="button" className="link mono-meta brief-more" onClick={() => setShowOld(!showOld)}>
@@ -268,18 +269,21 @@ function TeamCard({
         const a = lookup(agents, m.agent);
         const state = a?.live ? (a.turn_state === "busy" ? "busy" : a.summary?.limit ? "paused" : "idle") : "stopped";
         const name = bare(m.agent);
+        const whose = whoseIs(board, m.agent);
+        const closed = isClosed(board, m.agent);
+        const removes = !readOnly && (!whose || can(board, "project.admin"));
         return (
           <div key={m.agent} className={`brief-member${m.benched ? " benched" : ""}`}>
             <Meter presence={presenceOf(a?.live ?? false, a?.turn_state ?? null)} />
             <div className="brief-member-who">
-              <Link className="mono brief-member-name" to={agentPath(a?.name ?? m.agent, board.id)}>@{name}</Link>
-              <span className="brief-member-role" title={a?.charter ?? undefined}>{roleOf(a) ?? "no charter"}</span>
+              {closed ? <span className="mono brief-member-name">@{name}</span> : <Link className="mono brief-member-name" to={agentPath(a?.name ?? m.agent, board.id)}>@{name}</Link>}
+              <span className="brief-member-role" title={a?.charter ?? undefined}>{whose && `${whose}'s · `}{roleOf(a) ?? "no charter"}</span>
               {a?.summary?.watch && <WatchLine name={a.name} harness={a.harness} watch={a.summary.watch} />}
             </div>
             {attention.has(a?.name ?? m.agent) && <span className="rail-wait-pip" title="waiting on you" aria-label="waiting on you" />}
             <span className="chip mono">{a?.node ?? m.agent.split("@")[2] ?? "this node"}</span>
             <span className={`mono-meta brief-member-state ${state}`}>{state}{a?.last_active ? ` ${relTime(a.last_active)}` : ""}</span>
-            <span className="seg brief-member-place" role="group" aria-label={`where @${name} sits`}>
+            {!closed && <span className="seg brief-member-place" role="group" aria-label={`where @${name} sits`}>
               <button
                 type="button"
                 className={m.benched ? "" : "on"}
@@ -300,8 +304,8 @@ function TeamCard({
               >
                 bench
               </button>
-            </span>
-            {!readOnly &&
+            </span>}
+            {removes &&
               (confirm === m.agent ? (
                 <span className="brief-member-confirm">
                   <button type="button" className="btn sm" onClick={() => { setConfirm(null); onRemove(m); }}>remove</button>
@@ -315,9 +319,9 @@ function TeamCard({
           </div>
         );
       })}
-      {!readOnly && (
+      {!readOnly && can(board, "agent.run.read") && (
         <button type="button" className="brief-add" onClick={onAdd}>
-          <span className="brief-add-plus">+</span> add an agent <span className="mono-meta">from anywhere on the mesh, or a new one</span>
+          <span className="brief-add-plus">+</span> {can(board, "project.admin") ? "add an agent" : "add an agent of yours"} <span className="mono-meta">from anywhere on the mesh, or a new one</span>
         </button>
       )}
       {events && events.length > 0 && (
@@ -353,8 +357,8 @@ function NotesCard({ board, readOnly, onSave }: { board: Board; readOnly: boolea
   return (
     <details className="brief-card brief-notes">
       <summary className="brief-card-head">
-        <span className="brief-card-title">Your notes</span>
-        <span className="mono-meta">only you · never sent to an agent{lines ? ` · ${lines} line${lines === 1 ? "" : "s"}` : ""}</span>
+        <span className="brief-card-title">{board.yours ? "Notes" : "Your notes"}</span>
+        <span className="mono-meta">{board.yours ? "everyone on the project can read them" : "only you"} · never sent to an agent{lines ? ` · ${lines} line${lines === 1 ? "" : "s"}` : ""}</span>
       </summary>
       <div className="brief-card-body">
         <textarea
@@ -410,14 +414,18 @@ export function BriefView({
   onRemove: (m: TeamMember) => void;
   onAdd: () => void;
 }) {
+  const fixed = (cap: string) => readOnly || !can(board, cap);
+  const admin = fixed("project.admin");
+  const says = roleSays(board);
   return (
     <div className="brief">
+      {says && <p className="brief-role">{says}</p>}
       <div className="brief-col">
-        <GoalCard board={board} members={members} readOnly={readOnly} reloadKey={reloadKey} onSave={onGoal} onChanged={onChanged} />
-        <CharterCard board={board} readOnly={readOnly} onSave={(v) => onSave("charter", v)} />
-        <DecisionsCard board={board} readOnly={readOnly} onChanged={onChanged} />
-        <PatternsCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
-        {board.settings?.memory && <MemoryCard board={board} readOnly={readOnly} reloadKey={reloadKey} />}
+        <GoalCard board={board} members={members} readOnly={admin} reloadKey={reloadKey} onSave={onGoal} onChanged={onChanged} />
+        <CharterCard board={board} readOnly={admin} onSave={(v) => onSave("charter", v)} />
+        <DecisionsCard board={board} readOnly={fixed("proposal.approve")} onChanged={onChanged} />
+        <PatternsCard board={board} readOnly={admin} reloadKey={reloadKey} />
+        {board.settings?.memory && <MemoryCard board={board} readOnly={fixed("memory.write")} reloadKey={reloadKey} />}
       </div>
       <div className="brief-col">
         <TeamCard
@@ -435,7 +443,7 @@ export function BriefView({
         <PeopleCard board={board} />
         <AnswersCard board={board} agents={agents} readOnly={readOnly} reloadKey={reloadKey} />
         {board.settings?.work && <WorkBriefCard board={board} reloadKey={reloadKey} />}
-        <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />
+        <NotesCard board={board} readOnly={admin} onSave={(v) => onSave("notes", v)} />
       </div>
     </div>
   );

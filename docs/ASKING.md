@@ -34,8 +34,9 @@ open.
 
 ## Ask
 
-Turn on **consult** for the agent that asks. It then uses `agent_consult` with a
-project:
+Any agent on the project can ask, when its person's role allows it. There's
+nothing to turn on: **consult** is only for asking your own other agents. The
+agent uses `agent_consult` with a project:
 
 | Call | Result |
 |---|---|
@@ -46,8 +47,8 @@ project:
 Over 100,000 tokens, the first call says what it would read, and the asker calls
 again with `large_ok`.
 
-An agent asks its own person's agents as before, with no permission and no
-allowance, also when the project lists them.
+An agent that a project lists also answers its own person's agents on that
+project, with no permission and no allowance.
 
 Everyone on the project can see who answers, also an observer, who can't ask.
 

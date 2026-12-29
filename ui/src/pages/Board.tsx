@@ -24,8 +24,9 @@ import { StartWhere, type StartPlace } from "../startWhere";
 import { findAgent, sameAgent } from "../agentAddr";
 import { SessionView } from "./Session";
 import View from "./View";
-import { addMember, benchPane, benchSwap, boardPatch, leaveOtherProjects, mapTree, panesOf, placeOnBoard, placeOnBoardId, projectsOf, removePane, stageBench, unbench } from "../boardOps";
+import { addMember, benchPane, benchSwap, boardPatch, leaveOtherProjects, mapTree, panesOf, placeOnBoard, placeOnBoardId, projectsOf, removePane, unbench } from "../boardOps";
 import { useTrustedStart } from "../trust";
+import { can, isClosed, keepClosed, openBench, openDesk, refusal, refused, whoseIs } from "../yours";
 import "./board.css";
 import "./projects.css";
 import { Modal } from "../channels";
@@ -243,6 +244,8 @@ export default function BoardPage() {
   const [deleteAsk, setDeleteAsk] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const saveTimer = useRef<number | null>(null);
+  // The last change the node refused, and why, until a change is saved.
+  const [refusedWhy, setRefusedWhy] = useState<string | null>(null);
   // The board as the node last had it: saves send only what changed from
   // it (A-9), and a re-read replaces it while nothing local is pending.
   const savedRef = useRef<Board | null>(null);
@@ -295,7 +298,7 @@ export default function BoardPage() {
         const b = all.find((x) => x.id === id);
         if (cancelled) return;
         if (b) {
-          if (first || (!pending.current && JSON.stringify(b.stamps) !== JSON.stringify(savedRef.current?.stamps))) {
+          if (first || (!pending.current && JSON.stringify([b.stamps, b.yours]) !== JSON.stringify([savedRef.current?.stamps, savedRef.current?.yours]))) {
             savedRef.current = b;
             setBoard(b);
           }
@@ -346,7 +349,7 @@ export default function BoardPage() {
     (f: (b: Board) => Board) => {
       setBoard((cur) => {
         if (!cur) return cur;
-        const next = { ...f(cur), updated_at: Date.now() / 1000 };
+        const next = { ...keepClosed(cur, f(cur)), updated_at: Date.now() / 1000 };
         if (saveTimer.current) window.clearTimeout(saveTimer.current);
         pending.current = true;
         saveTimer.current = window.setTimeout(() => {
@@ -361,8 +364,14 @@ export default function BoardPage() {
               // The node's stamps, so the next re-read sees no change.
               const fresh = (await api.boards()).find((x) => x.id === next.id);
               savedRef.current = fresh ?? next;
+              setRefusedWhy(null);
             })
-            .catch((e) => setErr(`save: ${e instanceof Error ? e.message : "failed"}`))
+            .catch((e) => {
+              if (!refused(e)) return setErr(`save: ${e instanceof Error ? e.message : "failed"}`);
+              // Back to what the node has, unless you changed more since.
+              setBoard((now) => (now === next ? savedRef.current : now));
+              setRefusedWhy(`That change wasn't made. ${refusal(e)}`);
+            })
             .finally(() => {
               pending.current = false;
             });
@@ -398,12 +407,12 @@ export default function BoardPage() {
       if (q.style === "main") panes.sort((x, y) => (attention.has(y.agent ?? "") ? 1 : 0) - (attention.has(x.agent ?? "") ? 1 : 0));
       return autoLayout(panes, q.style ?? "grid");
     }
-    return board.layout;
+    return openDesk(board);
   }, [board, agents, attention]);
 
   const panes = useMemo(() => (tree ? panesOf(tree) : []), [tree]);
   const sessionPanes = panes.filter((p) => p.kind === "session" && p.agent);
-  const bench = useMemo(() => (board && !board.query ? stageBench(board) : []), [board]);
+  const bench = useMemo(() => (board && !board.query ? openBench(board) : []), [board]);
   const byName = useMemo(() => new Map(agents.map((a) => [a.name, a] as const)), [agents]);
   const agentOf = (n: string): Agent | undefined => byName.get(n) ?? findAgent(agents, n);
   // Unread (§4.1): the member wrote since the operator last had it in view.
@@ -693,7 +702,10 @@ export default function BoardPage() {
   const members: TeamMember[] = [
     ...sessionPanes.map((p) => ({ agent: p.agent!, pane: p.id, benched: false })),
     ...bench.map((e) => ({ agent: e.agent, benched: true })),
+    ...(board.yours?.closed ?? []).map((agent) => ({ agent, benched: true })),
   ];
+  const admin = can(board, "project.admin");
+  const runs = (a: Agent) => !whoseIs(board, a.name) || can(board, "desk.control");
 
   // ---- renderers
   const renderPane = (p: BoardPane, index: number) => {
@@ -1011,13 +1023,13 @@ export default function BoardPage() {
       .catch((e) => setErr(e instanceof Error ? e.message : "failed to save the template"));
   };
   const exportJson = () => {
-    void navigator.clipboard?.writeText(JSON.stringify(board, null, 2));
+    void navigator.clipboard?.writeText(JSON.stringify({ ...board, yours: undefined }, null, 2));
     setErr("project JSON copied to the clipboard");
   };
   const benchedNames = new Set(bench.map((e) => agentOf(e.agent)?.name ?? e.agent));
-  const stoppedOnStage = boardStatus(board, agents, waiting).members.filter((a) => !a.live && !a.moved_to && !benchedNames.has(a.name));
+  const stoppedOnStage = boardStatus(board, agents, waiting).members.filter((a) => !a.live && !a.moved_to && !benchedNames.has(a.name) && !isClosed(board, a.name) && runs(a));
   // Every running member, desk and bench: what "stop all" stops.
-  const runningMembers = boardStatus(board, agents, waiting).members.filter((a) => a.live);
+  const runningMembers = boardStatus(board, agents, waiting).members.filter((a) => a.live && runs(a));
   const stopAll = () => {
     setStopping(true);
     setReviveNote(null);
@@ -1090,7 +1102,7 @@ export default function BoardPage() {
               }}
             />
           ) : (
-            <button className="board-name" onClick={() => { setNameDraft(board.name); setRenaming(true); }} title="Rename">
+            <button className="board-name" disabled={!admin} onClick={() => { setNameDraft(board.name); setRenaming(true); }} title={admin ? "Rename" : undefined}>
               {board.name}
             </button>
           )}
@@ -1229,14 +1241,14 @@ export default function BoardPage() {
         </div>
         {!dynamic && (
           <MenuGroup label="Project">
-            <MenuRow label="Settings…" hint="Work items, project memory, what members do when idle, and when you're told." onClick={() => { setProjMenu(false); setSettingsOpen(true); }} />
+            {admin && <MenuRow label="Settings…" hint="Work items, project memory, what members do when idle, and when you're told." onClick={() => { setProjMenu(false); setSettingsOpen(true); }} />}
             <MenuRow
               label={board.rail?.shown !== false ? "Hide from the column" : "Show in the column"}
               hint="Show or hide this project in the working-set column, on every console you open."
               disabled={pstatus !== "active"}
               onClick={() => { setProjMenu(false); update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: b.rail?.shown === false } })); }}
             />
-            {pstatus === "active" ? (
+            {!admin ? null : pstatus === "active" ? (
               <>
                 <MenuRow label="Pause" hint="Hide it from the column and stop sending its agents project updates. The agents keep running and stay on the team." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
                 <MenuRow label="Archive" hint="Close it: read-only, and no longer a team. Each agent is told on its next turn. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "archived" })); }} />
@@ -1270,7 +1282,7 @@ export default function BoardPage() {
         <MenuGroup label="More">
           {!dynamic && <MenuRow label="Save as template" hint="Save the charter and each agent's setup, to start the same team again later." onClick={() => { setProjMenu(false); saveTemplate(); }} />}
           <MenuRow label="Export" hint="Copy this project's settings as JSON." onClick={() => { setProjMenu(false); exportJson(); }} />
-          <MenuRow label="Delete…" hint="Delete this project (asks first). The agents keep running." onClick={() => { setProjMenu(false); setDeleteAsk(true); }} />
+          {admin && <MenuRow label="Delete…" hint="Delete this project (asks first). The agents keep running." onClick={() => { setProjMenu(false); setDeleteAsk(true); }} />}
         </MenuGroup>
       </SessionMenu>
       {settingsOpen && (
@@ -1281,7 +1293,12 @@ export default function BoardPage() {
         </Modal>
       )}
       <ErrorBar error={err} />
-      {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team. To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</div>}
+      {refusedWhy && (
+        <div className="error-bar" role="alert">
+          {refusedWhy} <button type="button" className="link" onClick={() => setRefusedWhy(null)}>dismiss</button>
+        </div>
+      )}
+      {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team.{admin && <> To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</>}</div>}
       {view === "brief" ? (
         <div className="project-view">
           <BriefView
@@ -1309,18 +1326,18 @@ export default function BoardPage() {
           <WorkView
             board={board}
             members={members.map((m) => m.agent)}
-            readOnly={locked}
+            readOnly={locked || !can(board, "work.write")}
             onSettings={(patch) => void saveSettings(patch).catch((e) => setErr(`save: ${e instanceof Error ? e.message : "failed"}`))}
             onOpenSettings={() => setSettingsOpen(true)}
           />
         </div>
       ) : view === "files" ? (
         <div className="project-view">
-          <ProjectFilesTab board={board} readOnly={archived} />
+          <ProjectFilesTab board={board} readOnly={archived || !can(board, "files.write")} />
         </div>
       ) : view === "search" ? (
         <div className="project-view">
-          <SearchView board={board} members={members.map((m) => m.agent)} />
+          <SearchView board={board} members={members.map((m) => m.agent).filter((a) => !isClosed(board, a))} />
         </div>
       ) : tabsMode ? (
         <div className="board-tabs-wrap">
@@ -1383,7 +1400,7 @@ export default function BoardPage() {
                 </span>
               );
             })}
-            {!locked && (
+            {!locked && can(board, "agent.run.read") && (
               <button type="button" className="board-tab-add" onClick={() => setPicker(ADD)} title="Add an agent to this project: one that exists, or start a new one. It gets a pane next to the largest one." aria-label="add an agent">
                 +
               </button>
@@ -1452,6 +1469,7 @@ export default function BoardPage() {
           attention={attention}
           title={picker === ADD ? "Add to the project" : undefined}
           project={dynamic ? undefined : { id: board.id, name: board.name }}
+          ownOnly={!admin}
           members={new Set([...sessionPanes.map((p) => p.agent!), ...bench.map((e) => e.agent)])}
           onPick={(pane) => {
             if (pane.agent && !dynamic) void leaveOtherProjects(pane.agent, board.id).then((left) => left.length && window.dispatchEvent(new Event("aspen:boards")));
@@ -1572,9 +1590,13 @@ function Picker({
   title = "What goes in this pane?",
   members,
   project,
+  ownOnly = false,
 }: {
   agents: Agent[];
   attention: Set<string>;
+  /** Only the person's own agents: their role doesn't let them add anyone
+   *  else's. */
+  ownOnly?: boolean;
   onPick: (p: BoardPane) => void;
   onClose: () => void;
   title?: string;
@@ -1619,7 +1641,7 @@ function Picker({
     }
   }
   const list = agents
-    .filter((a) => !a.moved_to && (!q || a.name.toLowerCase().includes(q.toLowerCase()) || (a.title ?? "").toLowerCase().includes(q.toLowerCase())))
+    .filter((a) => !a.moved_to && !(ownOnly && allBoards.some((b) => whoseIs(b, a.name))) && (!q || a.name.toLowerCase().includes(q.toLowerCase()) || (a.title ?? "").toLowerCase().includes(q.toLowerCase())))
     .sort((x, y) => Number(y.live) - Number(x.live) || x.name.localeCompare(y.name));
   return (
     <div className="trust-backdrop" onClick={onClose} role="presentation">

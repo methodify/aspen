@@ -8,6 +8,8 @@ import { HomeBanner, useHomeless } from "../homeBanner";
 import { agentPath, ProjectCrumb, useAgentBase, useMovedRedirect, useProjectId, viewPath } from "../agentRoutes";
 import { QueuePanel, useQueue, WaitingNotes } from "../queuePanel";
 import { CONTINUE_TEXT, LimitLine } from "../usageLimit";
+import { SignInDialog } from "../signIn";
+import { useNodeName } from "../nodeName";
 import { WatchLine } from "../watchMark";
 import { GoalChip } from "../goalMark";
 import { scoped } from "../profiles";
@@ -88,6 +90,7 @@ import {
   mergeAfter,
   uuidOf,
   prependHistory,
+  saysSignIn,
 } from "./../transcript";
 import { useAppData } from "./../App";
 import { relTime } from "./../components";
@@ -343,7 +346,7 @@ function LastReply({ at }: { at: number | null }) {
   );
 }
 
-const AssistantBubble = memo(function AssistantBubble({ item, source, agent, repo }: { item: AssistantBubbleItem; source?: boolean; agent?: string; repo?: string | null }) {
+const AssistantBubble = memo(function AssistantBubble({ item, source, agent, repo, onSignIn }: { item: AssistantBubbleItem; source?: boolean; agent?: string; repo?: string | null; onSignIn?: () => void }) {
   // Written in another folder (before a repo move): relative paths resolve there.
   const base = item.cwd && repo && !within(item.cwd, repo) ? item.cwd : null;
   return (
@@ -364,6 +367,7 @@ const AssistantBubble = memo(function AssistantBubble({ item, source, agent, rep
       ) : (
         item.open && <span className="dim">…</span>
       )}
+      {onSignIn && saysSignIn(item.text) && <button type="button" className="btn primary sm bubble-act" onClick={onSignIn}>Sign in</button>}
       {item.open && item.text && <span className="caret" aria-hidden="true" />}
     </div>
   );
@@ -1725,6 +1729,10 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [artifactsSignal]);
   const [ctlNote, setCtlNote] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState(false);
+  const openSignIn = useCallback(() => setSignIn(true), []);
+  const isClaude = !subagent && (agent?.harness ?? "claude") === "claude";
+  const agentWhere = useNodeName(agent?.remote ? agent.node : null);
   const [ctlError, setCtlError] = useState<string | null>(null);
   // The ⋯ menu (PROPOSALS-2026-09-G.md): the controls, folded.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -2396,6 +2404,17 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     if (/^\/artifacts?(\s|$)/.test(text)) {
       setDraft("");
       setArtifactsSignal((n) => n + 1);
+      return;
+    }
+    // Claude takes neither in a session Aspen runs (w-6204).
+    if (/^\/login\s*$/.test(text) && isClaude) {
+      setDraft("");
+      setSignIn(true);
+      return;
+    }
+    if (/^\/logout\s*$/.test(text) && isClaude) {
+      setDraft("");
+      setCtlNote(`Signing out would stop every Claude agent on ${agentWhere}. To do it, run "claude auth logout" on that machine.`);
       return;
     }
     if (/^\/recap(\s|$)/.test(text) && canRecap) {
@@ -3082,7 +3101,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     const source = renderMode === "source";
     switch (item.kind) {
       case "assistant":
-        return <AssistantBubble key={item.id} item={item} source={source} agent={name} repo={agent?.repo ?? null} />;
+        return <AssistantBubble key={item.id} item={item} source={source} agent={name} repo={agent?.repo ?? null} onSignIn={isClaude ? openSignIn : undefined} />;
       case "user":
         return <UserBubble key={item.id} item={item} />;
       case "notice":
@@ -3737,6 +3756,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         </MenuGroup>
         <div className="menu-foot mono-meta">every row here is also in the palette (⌘K / ctrl+K)</div>
       </SessionMenu>
+      {signIn && <SignInDialog node={agent?.remote ? agent.node : ""} self={!agent?.remote} harness="claude" onClose={() => setSignIn(false)} />}
         {forgetOpen && <ForgetAgentDialog name={name} onClose={() => setForgetOpen(false)} />}
         {moveRepoOpen && agent && <MoveRepoDialog agent={agent} onClose={() => setMoveRepoOpen(false)} />}
         {moveOpen &&

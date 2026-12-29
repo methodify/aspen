@@ -2325,7 +2325,10 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
         // A new role list may remove this node from a project, or bring it
         // back (Proposal J §4.5).
         let inner2 = inner.clone();
-        tokio::task::spawn_blocking(move || crate::holders::apply_removals(&inner2));
+        tokio::task::spawn_blocking(move || {
+            crate::holders::apply_removals(&inner2);
+            crate::standing::tell(&inner2);
+        });
         broadcast_roster(inner);
     }
     // The peer's own certificate, newer than the one on file.
@@ -2637,7 +2640,10 @@ pub fn take_roles_in(
     }
     tracing::info!(mesh = %org, lists = took, "took newer role lists");
     let inner2 = inner.clone();
-    tokio::task::spawn_blocking(move || crate::holders::apply_removals(&inner2));
+    tokio::task::spawn_blocking(move || {
+        crate::holders::apply_removals(&inner2);
+        crate::standing::tell(&inner2);
+    });
     broadcast_roster(inner);
     took
 }
@@ -5353,6 +5359,8 @@ async fn serve_api_req(
                     .and_then(aspen_core::Posture::parse),
                 ..Default::default()
             };
+            let project = body.get("project").and_then(|p| p.as_str());
+            crate::boards::may_join(&node.inner, project.filter(|p| !p.trim().is_empty()))?;
             let ack = body.get("acknowledge_trust").and_then(|a| a.as_bool()) == Some(true);
             let repo_path = crate::node::normalize_repo(std::path::Path::new(repo));
             let (autorun, trusted) = node.trust_state(&repo_path);
@@ -6136,7 +6144,7 @@ fn gate_board(
             .unwrap_or_default();
         let sender = crate::holders::peer(inner, &gate.peer);
         let sender_key = crate::boards::holder_key(&sender);
-        let may_run = gate.may(id, crate::authz::Cap::AgentRun);
+        let may_run = gate.may(id, crate::authz::Cap::AgentJoin);
         let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
         let kept: Vec<Value> = theirs
             .into_iter()
@@ -6347,7 +6355,8 @@ fn merge_work(
             || match &held {
                 None => {
                     gate.may(&w.project, crate::authz::Cap::WorkWrite)
-                        || gate.may(&w.project, crate::authz::Cap::WorkRequest)
+                        || (w.is_open_request()
+                            && gate.may(&w.project, crate::authz::Cap::WorkRequest))
                 }
                 Some(h) => {
                     gate.may(&w.project, crate::authz::Cap::WorkWrite)

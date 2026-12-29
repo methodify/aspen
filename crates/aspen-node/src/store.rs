@@ -1141,6 +1141,9 @@ fn additive_columns(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS machine_note_told(
            note TEXT NOT NULL, agent TEXT NOT NULL, at REAL NOT NULL,
            PRIMARY KEY(note, agent));
+         CREATE TABLE IF NOT EXISTS role_told(
+           agent TEXT NOT NULL, project TEXT NOT NULL, text TEXT NOT NULL,
+           PRIMARY KEY(agent, project));
          CREATE TABLE IF NOT EXISTS answer_permits(
            agent TEXT NOT NULL, project TEXT NOT NULL, allowance INTEGER NOT NULL,
            at REAL NOT NULL, PRIMARY KEY(agent, project));
@@ -4285,6 +4288,33 @@ impl BusStore {
         Ok(n > 0)
     }
 
+    /// What each agent was last told about its person's role, by agent and
+    /// project (standing.rs).
+    pub fn role_told(&self) -> Result<std::collections::HashMap<(String, String), String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT agent, project, text FROM role_told")?;
+        let rows = stmt.query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn set_role_told(&self, agent: &str, project: &str, text: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO role_told(agent, project, text) VALUES(?1, ?2, ?3)",
+            params![agent, project, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_role_told(&self, agent: &str, project: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM role_told WHERE agent=?1 AND project=?2",
+            params![agent, project],
+        )?;
+        Ok(())
+    }
+
     pub fn untell_machine_note(&self, id: &str, agent: &str) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -4836,6 +4866,7 @@ impl BusStore {
             "DELETE FROM bookmarks WHERE agent=?1",
             "DELETE FROM queued_inputs WHERE agent=?1",
             "DELETE FROM machine_note_told WHERE agent=?1",
+            "DELETE FROM role_told WHERE agent=?1",
             "DELETE FROM answer_permits WHERE agent=?1",
             "DELETE FROM asked WHERE agent=?1",
             "DELETE FROM channel_members WHERE member=?1",
@@ -4986,6 +5017,7 @@ impl BusStore {
             ("inputs", "agent"),
             ("queued_inputs", "agent"),
             ("machine_note_told", "agent"),
+            ("role_told", "agent"),
             ("replicas", "agent"),
             ("adoptions", "of_agent"),
             ("adoptions", "resolved_as"),

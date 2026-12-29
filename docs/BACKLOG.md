@@ -44,6 +44,18 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `sessions` `console` **Two people on a project** (w-6204, first part): a contributor can put
+  their own agents on a project, and every node sees them. Before, the agent showed only on the
+  contributor's own node. An agent can ask a project without the **consult** switch. An agent is
+  told its person's role on the project, who answers questions, and what works instead when a role
+  stops it. A contributor's agent can send a work request to the project it's on. PEOPLE.md,
+  ASKING.md.
+- `console` On a project with more than one person, the page shows what your role allows. A change
+  that the node refuses goes back at once, with the reason.
+- `console` `/login` opens the sign-in dialog for the agent's machine, and Claude's "Not logged
+  in" reply has a **Sign in** button. `/logout` says how to sign the machine out.
+- `protocol` From someone whose role only allows requests, a node takes a new work item only when
+  it's a request that waits for an answer.
 - `console` **A project's people, a library's catalog, and workgroups** (w-71c9): in a console that
   an organization's controller serves, a project's Brief shows its people and their roles, a library
   has a **People** tab with its catalog, and the organization page has a **Workgroups** tab. Owners
