@@ -67,6 +67,12 @@ function WorkspaceCard({ onState }: { onState: (state: string) => void }) {
     await run(what).catch((e: unknown) => setErr(said(e)));
     setBusy(false);
   };
+  const others = async (on: boolean) => {
+    setBusy(true);
+    setErr(null);
+    await act(() => orgApi.othersMayStart(on)).catch((e: unknown) => setErr(said(e)));
+    setBusy(false);
+  };
   const cfg = loadConfig();
   const through = !!w && !!cfg?.enabled && cfg.node === w.name;
   const inUse = w ? busyWords(w.busy_why) : null;
@@ -86,6 +92,15 @@ function WorkspaceCard({ onState }: { onState: (state: string) => void }) {
             </div>
             {workspaceSays(data).map((l) => <p key={l}>{l}</p>)}
             {data.why_not.delete && <p>{data.why_not.delete}</p>}
+            {w && w.state !== "deleted" && w.others_may_start !== undefined && (
+              <label className="org-others">
+                <input type="checkbox" checked={w.others_may_start} disabled={busy} onChange={(e) => void others(e.target.checked)} />
+                <span>
+                  Other people's machines can start my workspace
+                  <span className="org-quiet">When it's stopped, a question or a message from someone on a project with you starts it, a few times a day at most.</span>
+                </span>
+              </label>
+            )}
           </div>
           <div className="org-acts">
             {data.may.includes("start") && <button className="btn primary sm" disabled={busy} onClick={() => void now("start")}>Start</button>}

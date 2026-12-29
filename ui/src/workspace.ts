@@ -23,7 +23,7 @@ export interface WorkspaceChoice {
 /** Why a workspace is as it is. The controller's record speaks of "its
  *  person", and that's who reads it here. */
 export function whyLine(why: string): string {
-  return why.replace(/^Its person /, "You ");
+  return why.replace(/^Its person /, "You ").replace(/^One of its person's /, "One of your ");
 }
 
 /** What to say about a workspace that isn't running. */

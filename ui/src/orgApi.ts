@@ -27,6 +27,9 @@ export interface OrgWorkspace {
   busy_why: string | null;
   /** A deleted one's files are gone too. */
   files_gone: boolean;
+  /** Whether a question or a message from another person's machine starts
+   *  it when it's stopped. An older controller has no such setting. */
+  others_may_start?: boolean;
 }
 
 export interface WorkspaceAnswer extends Acts {
@@ -65,6 +68,7 @@ export const orgApi = {
   me: () => get<MeAnswer>("me"),
   workspace: () => get<WorkspaceAnswer>("workspace"),
   workspaceAct: (what: "start" | "stop" | "delete") => act<WorkspaceAnswer>(`workspace/${what}`),
+  othersMayStart: (on: boolean) => act<WorkspaceAnswer>("workspace/others-may-start", { on }),
   machines: () => get<MachinesAnswer>("machines"),
   removeMachine: (name: string) => act<MachinesAnswer>(`machines/${encodeURIComponent(name)}/remove`),
 };

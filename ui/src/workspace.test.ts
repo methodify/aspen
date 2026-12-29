@@ -10,6 +10,7 @@ describe("the person's workspace", () => {
     expect(workspaceLine({ workspace: null, starting: true })).toContain("Starting your workspace");
     expect(workspaceLine({ workspace: w("stopped", "No one used it."), starting: false })).toBe("ws-ana is stopped. No one used it.");
     expect(workspaceLine({ workspace: w("stopped", "Its person stopped it."), starting: false })).toBe("ws-ana is stopped. You stopped it.");
+    expect(workspaceLine({ workspace: w("stopped", "One of its person's machines had a question for it."), starting: false })).toContain("One of your machines had");
     expect(workspaceLine({ workspace: w("starting"), starting: false })).toContain("Starting ws-ana");
     expect(workspaceLine({ workspace: w("stopping"), starting: true })).toContain("is stopping");
   });

@@ -210,7 +210,9 @@ organization, at `/org` (w-19a5, `ui/src/pages/Organization.tsx`). It works with
 connected, and shows what is yours:
 
 - **Your workspace:** its state, what it's in use for, and when it stops by itself. You can start
-  it, stop it, and delete it. The page follows it while it starts and stops.
+  it, stop it, and delete it. The page follows it while it starts and stops. You choose whether
+  other people's machines can start it: a question for an agent there, or a message, does that when
+  the workspace is stopped (ASKING.md).
 - **Your machines and browsers:** what each runs, until when it's signed in, and its key's
   fingerprint. You can add a machine and remove one. Removing a browser signs it out too.
 

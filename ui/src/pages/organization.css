@@ -10,6 +10,9 @@
 .org-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .org-name b { font-weight: 600; overflow-wrap: anywhere; }
 .org-quiet, .org-what p.org-quiet { color: var(--text-dim); font-size: 12px; }
+.org-others { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.org-others input { flex: none; margin: 3px 0 0; }
+.org-others .org-quiet { display: block; }
 .org-print { font-family: var(--font-mono); }
 .org-what p.org-must { color: var(--sig-notice); }
 .org-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
