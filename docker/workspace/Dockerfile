@@ -4,7 +4,13 @@
 # person's volume at ASPEN_DATA (/data).
 #
 # Build from the repository's root:
-#   docker build -f docker/workspace/Dockerfile -t aspen-workspace .
+#   docker build -f docker/workspace/Dockerfile -t aspen-workspace \
+#     --build-arg ASPEN_BUILD_COMMIT=$(git rev-parse HEAD) .
+#
+# The commit is what `aspen --version` says; .git isn't sent to the build.
+# To leave Claude Code out, add --build-arg CLAUDE_CODE=none; to choose its
+# version, name it there. scripts/workspace-image makes the image of a
+# release, with the release's own program in place of the `node` stage.
 #
 # With Litestream, which restores the node's database at start and copies it
 # away while the node runs (docs/SERVICING.md):
@@ -25,7 +31,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY --from=ui /src/ui/dist ui/dist
-RUN cargo build --release -p aspen && strip target/release/aspen
+ARG ASPEN_BUILD_COMMIT=
+RUN cargo build --release --locked -p aspen && strip target/release/aspen
 
 # Litestream, pinned to a release and to the checksums it published.
 FROM node:22-bookworm AS litestream-bin
@@ -42,12 +49,13 @@ RUN set -e; case "$(dpkg --print-architecture)" in \
     tar -xzf /tmp/l.tar.gz -C /usr/local/bin litestream
 
 FROM node:22-bookworm-slim AS workspace
+ARG CLAUDE_CODE=latest
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates tini openssh-client \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g @anthropic-ai/claude-code \
+ && { [ "$CLAUDE_CODE" = none ] || npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE"; } \
  && npm cache clean --force
-COPY --from=node /src/target/release/aspen /usr/local/bin/aspen
+COPY --chmod=755 --from=node /src/target/release/aspen /usr/local/bin/aspen
 COPY docker/workspace/entrypoint.sh /usr/local/bin/aspen-workspace
 # ASPEN_FROM_IMAGE: the node says that updates come with a new image.
 ENV ASPEN_DATA=/data ASPEN_FROM_IMAGE=1

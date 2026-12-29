@@ -586,6 +586,7 @@ keeps the databases on the container's own disk at `/local`, restores
 
 To build it, run
 `docker build -f docker/workspace/Dockerfile --target litestream -t aspen-workspace-litestream .`
+(RELEASING.md says how a release's image is made)
 
 - **Where the copy goes.** Set `ASPEN_LITESTREAM_URL`, for example
   `abs://<account>@<container>` for Azure Blob Storage or `s3://<bucket>`.

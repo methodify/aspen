@@ -52,6 +52,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `sessions` A file that can't be deleted from a synced folder, for example because it is open in
   Office, no longer comes back into the project. Aspen tries the delete again at the next check.
 
+## Queued — the workspace image, published with each release
+
+- `servicing` `scripts/workspace-image` builds the workspace image of a release and publishes it, from
+  a maintainer's machine (RELEASING.md, w-a50e). It holds the release's own program.
+- `servicing` In an image built from `docker/workspace/Dockerfile`, `aspen --version` can name its
+  commit: pass `ASPEN_BUILD_COMMIT`. It said `unknown`. `CLAUDE_CODE` chooses the version of Claude
+  Code, or leaves it out.
+
 ## Shipped — 2026-12-27: how work items fit together, and work given from another machine (v0.87.3)
 
 - `console` A project's **Work** tab has a tree: each item under what it's part of, with how many of

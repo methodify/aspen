@@ -24,13 +24,23 @@ fn main() {
         git.join("refs/heads").display()
     );
 
-    let sha = Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output()
+    // A build without the repository's .git (docker/workspace/Dockerfile)
+    // says which commit it is.
+    println!("cargo:rerun-if-env-changed=ASPEN_BUILD_COMMIT");
+    let given = std::env::var("ASPEN_BUILD_COMMIT")
         .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_owned())
+        .map(|s| s.trim().chars().take(7).collect::<String>())
+        .filter(|s| !s.is_empty());
+    let sha = given
+        .or_else(|| {
+            Command::new("git")
+                .args(["rev-parse", "--short", "HEAD"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim().to_owned())
+        })
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=ASPEN_GIT_SHA={sha}");
 

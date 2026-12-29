@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Build and publish the workspace image of a release, from this machine.
+# A step of each release (docs/RELEASING.md), after the release's files
+# are on GitHub.
+#
+#   scripts/workspace-image build 0.87.3      make it and check it
+#   scripts/workspace-image push 0.87.3       publish what `build` made
+#
+# To make a release's image again, for a newer Claude Code, give it a tag
+# of its own: 0.87.3-2. A published tag never changes.
+#
+# The program inside is the release's own, checked against the release's
+# SHA256SUMS. CLAUDE_CODE names the version of Claude Code to install
+# (default: the newest), or `none`.
+#
+# Where it goes is a setting of this clone:
+#   git config aspen.workspaceImage  <registry>/<owner>/<name>
+#   git config aspen.workspaceSource <URL of the repo it takes its access from>
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stop() { echo "workspace-image: $1" >&2; exit 1; }
+
+what="${1:-}"; tag="${2:-}"
+[[ "$what" =~ ^(build|push)$ && "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] \
+  || { echo "usage: scripts/workspace-image build|push <version>[-<n>]" >&2; exit 2; }
+version="${tag%%-*}"
+here="aspen-workspace-release:$tag"
+image="$(git config aspen.workspaceImage || true)"
+source="$(git config aspen.workspaceSource || true)"
+[ -n "$image" ] && [ -n "$source" ] || stop "set aspen.workspaceImage and aspen.workspaceSource first: the top of this script says how"
+commit="$(git rev-parse -q --verify "refs/tags/v$version^{commit}")" || stop "there's no tag v$version here"
+in_image() { docker run --rm --network none --entrypoint sh "$here" -c "$1"; }
+
+# What the image holds, and stop when it isn't the release's program.
+contents() {
+  local said sum claude
+  said="$(in_image 'aspen --version')"
+  [[ "$said" == "aspen $version (${commit:0:7}"* ]] || stop "the program in $here says: $said. v$version is ${commit:0:7}"
+  sum="$(in_image 'sha256sum /usr/local/bin/aspen' | cut -d' ' -f1)"
+  claude="$(in_image 'command -v claude >/dev/null && claude --version || echo none')"
+  printf 'aspen        %s\nprogram      sha256:%s\nclaude code  %s\nlitestream   %s\n' \
+    "$said" "$sum" "$claude" "$(in_image 'litestream version')"
+}
+
+if [ "$what" = build ]; then
+  [ -z "$(git status --porcelain docker/workspace .dockerignore)" ] || stop "docker/workspace has changes that aren't committed"
+  work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+  file=aspen-x86_64-unknown-linux-gnu
+  gh release download "v$version" --dir "$work" --pattern "$file" --pattern SHA256SUMS
+  (cd "$work" && grep " $file\$" SHA256SUMS | sha256sum -c -) || stop "the release's program doesn't match its SHA256SUMS"
+  # Takes the place of the Dockerfile's `node` stage, so nothing compiles.
+  mkdir -p "$work/node/src/target/release"
+  mv "$work/$file" "$work/node/src/target/release/aspen"
+  docker buildx build --load --pull --platform linux/amd64 \
+    -f docker/workspace/Dockerfile --target litestream \
+    --build-context "node=$work/node" \
+    --build-arg "CLAUDE_CODE=${CLAUDE_CODE:-latest}" \
+    --label "org.opencontainers.image.title=Aspen workspace" \
+    --label "org.opencontainers.image.source=$source" \
+    --label "org.opencontainers.image.version=$tag" \
+    --label "org.opencontainers.image.revision=$commit" \
+    -t "$here" .
+  contents
+  echo "Built $here. To publish it as $image:$tag, run: scripts/workspace-image push $tag"
+  exit
+fi
+
+docker image inspect "$here" >/dev/null 2>&1 || stop "this machine has no image $here. Run: scripts/workspace-image build $tag"
+held="$(contents)" || exit 1
+# Only an answer that says "not there" lets the push go on: a registry
+# that can't be read could hold this tag.
+if found="$(docker manifest inspect "$image:$tag" 2>&1)"; then
+  stop "$image:$tag is published already. A published tag doesn't change: use $version-<n>"
+elif ! grep -qiE "manifest unknown|no such manifest|name unknown" <<<"$found"; then
+  stop "couldn't tell whether $image:$tag is published: $found
+Sign Docker in to the registry with a token that can write packages"
+fi
+docker tag "$here" "$image:$tag"
+docker push "$image:$tag"
+digest="$(docker image inspect "$image:$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' | sed -n "s|^$image@||p")"
+[[ "$digest" == sha256:* ]] || stop "pushed, but couldn't read the digest"
+printf 'Published %s:%s\ndigest       %s\n%s\n' "$image" "$tag" "$digest" "$held"
