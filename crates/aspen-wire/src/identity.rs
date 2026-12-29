@@ -803,6 +803,8 @@ pub const CAPABILITIES: &[&str] = &[
     "consult.ask",
     "desk.read",
     "desk.control",
+    // Read the project's code on another person's machine that allows it.
+    "code.read",
 ];
 
 /// How long a role list lasts on a personal mesh, and when the console
@@ -829,6 +831,7 @@ pub fn starting_roles() -> std::collections::BTreeMap<String, Vec<String>> {
         "agent.message",
         "consult.ask",
         "desk.read",
+        "code.read",
     ]
     .iter()
     .map(|c| c.to_string())

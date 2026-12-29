@@ -378,3 +378,16 @@
   .pfiles-list .fl-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
   .pfiles-list .fl-name { white-space: normal; overflow-wrap: anywhere; }
 }
+/* A project's code (projectCode.tsx). */
+.code-place { display: grid; gap: 2px; }
+.code-place > .work-actions { margin-left: -8px; }
+.code-path { overflow-wrap: anywhere; }
+.code-found { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.code-found > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.code-found-what { display: grid; gap: 2px; }
+.code-pick { display: flex; gap: 8px; }
+.code-pick input { flex: 1; min-width: 0; }
+.work-form .use-blocked { color: var(--sig-normal); }
+.code-files pre { max-height: 30vh; overflow: auto; margin: 8px 0 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--bg-strip); font: 12.5px/1.5 var(--font-mono); }
+.code-files summary { cursor: pointer; font-size: 13px; }
+.code-files input { width: 100%; margin-top: 8px; }

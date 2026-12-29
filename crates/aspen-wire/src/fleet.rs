@@ -19,7 +19,13 @@ use crate::identity::{Signed, FLEET_CTX, TERMS_CTX};
 pub const TERMS: &[(&str, &[&str])] = &[
     ("updates", &["ask", "managed"]),
     ("report", &["versions", "activity"]),
+    ("code_reads", &["allowed", "off"]),
 ];
+
+/// Terms that only say what an organization doesn't allow, and that ask for
+/// nothing from a machine's owner. They apply once they're signed, and a
+/// change of one doesn't ask the owner to accept again.
+pub const LIMITS: &[&str] = &["code_reads"];
 
 /// The runtimes a notice may name.
 pub const RUNTIMES: &[&str] = &["claude", "codex", "agy"];
@@ -71,8 +77,14 @@ impl Terms {
 
     /// Whether accepting one of the two is accepting the other: the same
     /// terms, whatever the serial, the dates, and the note.
+    /// Nor a change of one of the [`LIMITS`].
     pub fn same_as(&self, other: &Self) -> bool {
-        full(&self.terms) == full(&other.terms)
+        let asks = |t: &Self| {
+            let mut m = full(&t.terms);
+            m.retain(|k, _| !LIMITS.contains(&k.as_str()));
+            m
+        };
+        asks(self) == asks(other)
     }
 
     /// Terms this release can't act on, so can't accept: `name: value`.
@@ -213,6 +225,8 @@ pub fn words(name: &str, value: &str, org_name: &str) -> Option<String> {
         ("updates", "ask") => format!("{org} can ask for newer versions of Aspen and the agent runtimes. You decide when this machine updates."),
         ("updates", "managed") => format!("{org} decides when this machine updates. Its administrators can make it update Aspen and the agent runtimes (Claude, Codex, and agy) at any time. This covers the whole machine, also your own work and work for other organizations. An urgent update can interrupt agents that are working."),
         ("report", "versions") => sees,
+        ("code_reads", "allowed") => format!("{org} lets you share folders of this machine with the people on a project, so that their agents can read the code there. Nothing is shared until you choose a folder."),
+        ("code_reads", "off") => format!("{org} doesn't let this machine show code to other people's agents. A folder that you shared with a project isn't read while this holds."),
         ("report", "activity") => format!("{sees} They can also see when Aspen started on this machine and how many agents are running, also agents that work on something else."),
         _ => return None,
     })

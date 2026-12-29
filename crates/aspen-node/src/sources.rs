@@ -12,6 +12,10 @@
 //! only the node's owner's other nodes. A repository on another person's
 //! machine, or on one that is off, is named and never passed over.
 //!
+//! The same tools read the parts of the code that an agent's own projects
+//! list, also on another person's machine (code.rs). There the op is
+//! `project_code_read`, with its own checks.
+//!
 //! What it answers of a repository: the files Git tracks or would track, so
 //! nothing it ignores, without those that usually hold secrets. Every answer
 //! names the commit, because a standard says where each file came from.
@@ -199,14 +203,43 @@ struct Repo {
     state: State,
     /// The source projects it belongs to, as (library, project, name).
     of: BTreeSet<(String, String, String)>,
+    /// It's a part of the code of a project that the agent is on.
+    part: Option<crate::code::Part>,
 }
 
 impl Repo {
     fn at(&self) -> String {
-        format!("{}@{}", self.name, self.node)
+        match &self.part {
+            Some(_) if self.node.is_empty() => self.name.clone(),
+            Some(_) => format!("{} on {}", self.name, self.node),
+            None => format!("{}@{}", self.name, self.node),
+        }
+    }
+    /// Its name in a list to pick from.
+    fn pick(&self) -> String {
+        match &self.part {
+            Some(p) => format!("{} (in project {:?})", p.name, p.project_name),
+            None => self.at(),
+        }
+    }
+    fn part(p: crate::code::Part) -> Repo {
+        Repo {
+            name: p.name.clone(),
+            node: p.at.as_ref().map(|(n, _)| n.clone()).unwrap_or_default(),
+            agent: String::new(),
+            state: State::On,
+            of: BTreeSet::new(),
+            part: Some(p),
+        }
     }
     /// Why it can't be read, for one that can't.
     fn why(&self) -> Option<String> {
+        if let Some(p) = &self.part {
+            return p.at.as_ref().err().map(|e| match p.kept.as_str() {
+                "" => e.clone(),
+                k => format!("{e}. It's kept in {k:?}"),
+            });
+        }
         match self.state {
             State::Here | State::On => None,
             State::Off => Some(format!(
@@ -249,6 +282,7 @@ fn repos_of(inner: &Arc<NodeInner>, b: &Board) -> Vec<Repo> {
                 node,
                 state,
                 of: BTreeSet::new(),
+                part: None,
             });
     }
     m.into_values().collect()
@@ -258,17 +292,32 @@ fn repos_of(inner: &Arc<NodeInner>, b: &Board) -> Vec<Repo> {
 /// can't be read, with why.
 fn repos(inner: &Arc<NodeInner>, me: &str, which: &str) -> Result<(Vec<Repo>, Vec<String>)> {
     let all = of_agent(inner, me);
-    if all.is_empty() {
-        bail!("you're on no library with source projects. A person who administers the library adds them");
+    let parts = crate::code::of_agent(inner, me);
+    if all.is_empty() && parts.is_empty() {
+        bail!("no project of yours lists its code, and you're on no library with source projects. A person who administers the project adds its parts, on its Brief");
     }
     let mine: Vec<&From> = all
         .iter()
         .filter(|f| which.is_empty() || named(f, which))
         .collect();
-    if mine.is_empty() {
-        let names: BTreeSet<&str> = all.iter().map(|f| f.source.name.as_str()).collect();
+    let parts: Vec<crate::code::Part> = parts
+        .into_iter()
+        .filter(|p| {
+            which.is_empty() || p.project == which || p.project_name.eq_ignore_ascii_case(which)
+        })
+        .collect();
+    if mine.is_empty() && parts.is_empty() {
+        let names: BTreeSet<String> = all
+            .iter()
+            .map(|f| f.source.name.clone())
+            .chain(
+                crate::code::of_agent(inner, me)
+                    .into_iter()
+                    .map(|p| p.project_name),
+            )
+            .collect();
         bail!(
-            "no source project is called {which:?}; there are: {}",
+            "no project with code to read is called {which:?}; there are: {}",
             names.into_iter().collect::<Vec<_>>().join(", ")
         );
     }
@@ -295,12 +344,14 @@ fn repos(inner: &Arc<NodeInner>, me: &str, which: &str) -> Result<(Vec<Repo>, Ve
             }
         }
     }
-    Ok((m.into_values().collect(), not))
+    let mut out: Vec<Repo> = parts.into_iter().map(Repo::part).collect();
+    out.extend(m.into_values());
+    Ok((out, not))
 }
 
 fn one_repo(all: Vec<Repo>, which: &str) -> Result<Repo> {
     let which = which.trim();
-    let list = |l: &[Repo]| l.iter().map(Repo::at).collect::<Vec<_>>().join(", ");
+    let list = |l: &[Repo]| l.iter().map(Repo::pick).collect::<Vec<_>>().join(", ");
     if which.is_empty() {
         bail!("say which repository, with 'repo': {}", list(&all));
     }
@@ -309,20 +360,34 @@ fn one_repo(all: Vec<Repo>, which: &str) -> Result<Repo> {
         .filter(|r| r.at() == which || r.name == which)
         .cloned()
         .collect();
+    let hits = match hits.is_empty() {
+        true => all
+            .iter()
+            .filter(|r| r.name.eq_ignore_ascii_case(which))
+            .cloned()
+            .collect(),
+        false => hits,
+    };
     match hits.as_slice() {
         [one] => match one.why() {
             Some(w) => Err(anyhow!("{} can't be read now: {w}", one.at())),
             None => Ok(one.clone()),
         },
         [] => Err(anyhow!(
-            "no repository {which:?} in the source projects; there are: {}",
+            "no repository {which:?} in your projects' code; there are: {}",
             list(&all)
         )),
-        many => Err(anyhow!("which one: {}?", list(many))),
+        many => Err(anyhow!(
+            "which one: {}? Pass the project's name in 'project' too",
+            list(many)
+        )),
     }
 }
 
-async fn look(inner: &Arc<NodeInner>, r: &Repo, body: Value) -> Result<Value> {
+async fn look(inner: &Arc<NodeInner>, me: &str, r: &Repo, body: Value) -> Result<Value> {
+    if let Some(p) = &r.part {
+        return crate::code::ask(inner, me, p, body).await;
+    }
     if r.state == State::Here {
         return serve(inner, &r.agent, body).await;
     }
@@ -356,7 +421,7 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: Value) -> Result<V
 }
 
 /// A repository as a librarian sees it.
-struct Tree {
+pub(crate) struct Tree {
     /// As the agent's record has it: Git for Windows takes no other form.
     root: PathBuf,
     /// The same with its links followed, to compare with.
@@ -364,12 +429,19 @@ struct Tree {
     /// Relative, `/`-separated, sorted.
     files: Vec<String>,
     /// Files left out because they usually hold secrets.
-    left_out: usize,
-    git: bool,
+    pub left_out: usize,
+    /// Files that the folder's person left out.
+    pub by_person: usize,
+    pub git: bool,
 }
 
 impl Tree {
     fn open(root: &Path) -> Result<Tree> {
+        Tree::open_without(root, &[])
+    }
+
+    /// Without the paths in `out`: files, folders, and patterns.
+    pub fn open_without(root: &Path, out: &[String]) -> Result<Tree> {
         let real =
             std::fs::canonicalize(root).map_err(|e| anyhow!("the folder can't be opened: {e}"))?;
         let (git, mut files) = match git_files(root) {
@@ -379,10 +451,14 @@ impl Tree {
         files.sort();
         let all = files.len();
         files.retain(|f| !secret(f));
+        let kept = files.len();
+        let out = Out::new(out)?;
+        files.retain(|f| !out.has(f));
         Ok(Tree {
             root: root.to_owned(),
             real,
-            left_out: all - files.len(),
+            left_out: all - kept,
+            by_person: kept - files.len(),
             files,
             git,
         })
@@ -395,7 +471,72 @@ impl Tree {
         crate::changes::git_ok(&self.root, args).ok()
     }
 
-    fn answer(&self, body: &Value) -> Result<Value> {
+    /// Whether a path is a file, or a folder with a file, that is shown.
+    pub fn shows(&self, path: &str) -> Result<bool> {
+        let p = clean(path)?;
+        Ok(p.is_empty() || self.children(&p).is_some() || self.files.contains(&p))
+    }
+
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    pub fn origin(&self) -> Option<String> {
+        let o = self.run(&["remote", "get-url", "origin"])?;
+        Some(bare_url(o.trim()))
+    }
+
+    /// Settings files with a line that seems to hold a password or a key,
+    /// for the folder's person to look at before anyone reads them. Not
+    /// every one is found.
+    pub fn to_check(&self) -> Vec<&str> {
+        const KINDS: &[&str] = &[
+            ".config",
+            ".json",
+            ".xml",
+            ".yml",
+            ".yaml",
+            ".ini",
+            ".properties",
+            ".settings",
+            ".toml",
+            ".pubxml",
+            ".cfg",
+            ".conf",
+            ".ps1",
+            ".bat",
+            ".cmd",
+            ".sh",
+            ".udl",
+            ".dtsconfig",
+        ];
+        let words = "(password|passwd|pwd|secret|api[_-]?key|account[_-]?key|access[_-]?key|token)";
+        let re = regex_lite::Regex::new(&format!(
+            r#"(?i){words}["']?\s*[:=]\s*["']?[^\s"'<>{{}}$%(]{{4,}}|{words}[^\n]{{0,60}}value\s*=\s*"[^"{{}}$%]{{4,}}""#
+        ))
+        .expect("a fixed expression");
+        let started = Instant::now();
+        self.files
+            .iter()
+            .map(String::as_str)
+            .filter(|f| {
+                let low = f.to_lowercase();
+                KINDS.iter().any(|k| low.ends_with(k))
+            })
+            .take_while(|_| started.elapsed() < Duration::from_secs(5))
+            .filter(|f| {
+                let at = self.root.join(f);
+                std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file() && m.len() < 256 * 1024)
+                    && std::fs::read(&at)
+                        .ok()
+                        .and_then(|b| crate::projfiles::as_text(&b).map(|t| re.is_match(t)))
+                        .unwrap_or(false)
+            })
+            .take(200)
+            .collect()
+    }
+
+    pub fn answer(&self, body: &Value) -> Result<Value> {
         let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("");
         let n = |k: &str| body.get(k).and_then(|v| v.as_u64()).map(|n| n as usize);
         let mut v = match s("what") {
@@ -671,9 +812,27 @@ fn clean(path: &str) -> Result<String> {
 /// when it has no `/`; else any part of the path, in any case.
 fn by_name(name: &str) -> Result<impl Fn(&str) -> bool> {
     let name = name.trim().replace('\\', "/");
-    let glob = name.contains(['*', '?']);
+    let is_glob = name.contains(['*', '?']);
+    let re = glob(&name)?;
+    let low = name.to_lowercase();
+    let whole = name.contains('/');
+    Ok(move |f: &str| {
+        if !is_glob {
+            return f.to_lowercase().contains(&low);
+        }
+        re.is_match(if whole {
+            f
+        } else {
+            f.rsplit('/').next().unwrap_or(f)
+        })
+    })
+}
+
+/// A path pattern as an expression: `*` and `?` stay in one folder, and
+/// `**` doesn't.
+fn glob(name: &str) -> Result<regex_lite::Regex> {
     let mut re = String::from("^");
-    let mut rest = name.as_str();
+    let mut rest = name;
     while let Some(c) = rest.chars().next() {
         let (part, n) = if rest.starts_with("**/") {
             ("(.*/)?".to_owned(), 3)
@@ -690,23 +849,48 @@ fn by_name(name: &str) -> Result<impl Fn(&str) -> bool> {
         rest = &rest[n..];
     }
     re.push('$');
-    let re = regex_lite::Regex::new(&re).map_err(|e| anyhow!("'name': {e}"))?;
-    let low = name.to_lowercase();
-    let whole = name.contains('/');
-    Ok(move |f: &str| {
-        if !glob {
-            return f.to_lowercase().contains(&low);
+    regex_lite::Regex::new(&re).map_err(|e| anyhow!("'name': {e}"))
+}
+
+/// The paths that a folder's person leaves out. A name counts in any case:
+/// leaving out one too many is the safe way to be wrong.
+struct Out {
+    paths: Vec<String>,
+    patterns: Vec<regex_lite::Regex>,
+}
+
+impl Out {
+    fn new(list: &[String]) -> Result<Out> {
+        let mut o = Out {
+            paths: vec![],
+            patterns: vec![],
+        };
+        for p in list {
+            let p = p.to_lowercase();
+            if p.contains(['*', '?']) {
+                o.patterns.push(glob(&p)?);
+            } else {
+                o.paths.push(p);
+            }
         }
-        re.is_match(if whole {
-            f
-        } else {
-            f.rsplit('/').next().unwrap_or(f)
-        })
-    })
+        Ok(o)
+    }
+
+    fn has(&self, f: &str) -> bool {
+        let f = f.to_lowercase();
+        let name = f.rsplit('/').next().unwrap_or(&f);
+        self.paths.iter().any(|p| {
+            f.strip_prefix(p.as_str())
+                .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+        }) || self
+            .patterns
+            .iter()
+            .any(|re| re.is_match(&f) || re.is_match(name))
+    }
 }
 
 /// A repository's address without a name or a password in it.
-fn bare_url(u: &str) -> String {
+pub(crate) fn bare_url(u: &str) -> String {
     match u.split_once("://") {
         Some((scheme, rest)) => {
             let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
@@ -744,7 +928,10 @@ pub(crate) fn copy(
     path: &str,
 ) -> Result<(Vec<u8>, String)> {
     let r = one_repo(repos(inner, me, "")?.0, repo)?;
-    let v = crate::pins::block(look(inner, &r, json!({ "what": "file", "path": path })))??;
+    if r.part.is_some() {
+        bail!("{} is code of a project you're on, and not of a source project. Only a source project's files go in a draft", r.name);
+    }
+    let v = crate::pins::block(look(inner, me, &r, json!({ "what": "file", "path": path })))??;
     for (lib, project, _) in &r.of {
         library::source_read(inner, lib, project);
     }
@@ -774,6 +961,7 @@ pub(crate) fn original(inner: &Arc<NodeInner>, lib: &Board, from: &str) -> Resul
     let r = one_repo(all, repo)?;
     let v = crate::pins::block(look(
         inner,
+        "",
         &r,
         json!({ "what": "file", "path": path, "commit": commit }),
     ))??;
@@ -792,13 +980,23 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
             library::source_read(inner, lib, project);
         }
     };
+    let one = !s("repo").is_empty();
     let many = |l: Vec<Repo>, body: Value| {
         crate::pins::block(futures_util::future::join_all(l.into_iter().map(|r| {
             let body = body.clone();
             async move {
+                let sleeps = r
+                    .part
+                    .as_ref()
+                    .is_some_and(|p| matches!(p.at, Ok((_, true))));
                 let a = match r.why() {
                     Some(w) => Err(anyhow!(w)),
-                    None => look(inner, &r, body).await,
+                    // Nobody asked for this one by name.
+                    None if sleeps && !one => Err(anyhow!(
+                        "{} is a workspace that's stopped. Reading this one by its name starts it",
+                        r.node
+                    )),
+                    None => look(inner, me, &r, body).await,
                 };
                 (r, a)
             }
@@ -809,13 +1007,24 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
             let got = many(all, json!({ "what": "about" }))?;
             let mut out = Vec::new();
             for (r, a) in &got {
-                let of: Vec<String> =
+                let mut of: Vec<String> =
                     r.of.iter()
                         .map(|(_, _, n)| format!("\u{201c}{n}\u{201d}"))
                         .collect();
+                let mut said = String::new();
+                if let Some(p) = &r.part {
+                    of.push(format!("\u{201c}{}\u{201d}", p.project_name));
+                    if !p.what.is_empty() {
+                        said.push_str(&format!("\n  its people say: {:?}", p.what));
+                    }
+                    if !p.kept.is_empty() && a.is_ok() {
+                        said.push_str(&format!("\n  kept in {:?}", p.kept));
+                    }
+                }
+                let head = format!("{} (in {}){said}", r.at(), of.join(", "));
                 out.push(match a {
-                    Ok(v) => format!("{} (in {})\n{}", r.at(), of.join(", "), about_text(v)),
-                    Err(e) => format!("{} (in {})\n  Not read: {e:#}.", r.at(), of.join(", ")),
+                    Ok(v) => format!("{head}\n{}", about_text(v)),
+                    Err(e) => format!("{head}\n  Not read: {e:#}."),
                 });
             }
             out.extend(not.iter().map(|n| format!("Not read: {n}.")));
@@ -850,7 +1059,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
             let r = one_repo(all, s("repo"))?;
             let n = |k: &str| args.get(k).and_then(|v| v.as_u64());
             let body = json!({ "what": "read", "path": s("path"), "from": n("from"), "lines": n("lines") });
-            let v = crate::pins::block(look(inner, &r, body))??;
+            let v = crate::pins::block(look(inner, me, &r, body))??;
             read(&r);
             Ok(read_text(&r.at(), &v))
         }
@@ -860,7 +1069,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
                 "what": "log", "path": s("path"),
                 "limit": args.get("limit").and_then(|v| v.as_u64()),
             });
-            let v = crate::pins::block(look(inner, &r, body))??;
+            let v = crate::pins::block(look(inner, me, &r, body))??;
             read(&r);
             Ok(log_text(&r.at(), &v))
         }

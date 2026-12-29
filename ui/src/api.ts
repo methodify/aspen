@@ -1705,6 +1705,65 @@ export interface ProjectAnswers {
   may_list: boolean;
   admin: boolean;
 }
+/** A machine that offers a part of a project's code (docs/CODE.md). */
+export interface CodePlace {
+  id: string;
+  node: string;
+  person_name: string;
+  mine: boolean;
+  up: boolean;
+  /** It's a stopped workspace, which a read can start. */
+  starts: boolean;
+  /** Its person lets the project read it. Null when the machine can't say. */
+  holds: boolean | null;
+  /** Only its own person gets these two. */
+  path: string | null;
+  leave_out: string[] | null;
+}
+export interface CodePart {
+  id: string;
+  name: string;
+  what: string;
+  kept: string;
+  places: CodePlace[];
+}
+export interface ProjectCode {
+  parts: CodePart[];
+  /** What the team's folders hold that isn't listed; for whoever changes
+   *  the list. `origin` is what the part keeps, to tell it from others. */
+  found: { origin: string; name: string; kept: string; agents: string[] }[];
+  /** The folders of your own agents. */
+  folders: { node: string; agent: string; path: string | null; key: string }[];
+  /** Your machines that are on. */
+  nodes: string[];
+  admin: boolean;
+  may_offer: boolean;
+  may_read: boolean;
+  /** The organization doesn't allow it. */
+  off: boolean;
+}
+/** What other people's agents could read in a folder. */
+export interface CodeLook {
+  git: boolean;
+  origin: string | null;
+  count: number;
+  /** Left out because their kind usually holds secrets. */
+  secrets: number;
+  left_out: number;
+  files: string[];
+  /** Files with a line that looks like a password or a key. */
+  check: string[];
+}
+export interface CodeRead {
+  ts: number;
+  part: string;
+  person_name: string;
+  role: string;
+  by: string;
+  what: string;
+  path: string;
+  refused: string | null;
+}
 /** One question from another person, as the agent's person sees it. */
 export interface AskedOnce {
   agent: string;
@@ -3537,6 +3596,18 @@ export const api = {
     request<{ ok: boolean }>(`/api/boards/${enc(id)}/answers`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry, text }) }),
   answerRemove: (id: string, entry: string) =>
     request<{ ok: boolean }>(`/api/boards/${enc(id)}/answers`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry }) }),
+  projectCode: (id: string) => request<ProjectCode>(`/api/boards/${enc(id)}/code`),
+  codePart: (id: string, part: { id?: string; name: string; what: string; kept: string; origin?: string }) =>
+    request<{ id: string }>(`/api/boards/${enc(id)}/code`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(part) }),
+  codeRemove: (id: string, entry: string) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/code`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: entry }) }),
+  codeLook: (id: string, body: { node: string; path: string; leave_out: string[] }) =>
+    request<CodeLook>(`/api/boards/${enc(id)}/code/look`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  codeAllow: (id: string, body: { node: string; part: string; path: string; leave_out: string[] }) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/code/place`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  codeStop: (id: string, body: { node: string; part: string }) =>
+    request<{ ok: boolean }>(`/api/boards/${enc(id)}/code/place`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  codeReads: (id: string, node: string) => request<{ reads: CodeRead[] }>(`/api/boards/${enc(id)}/code/reads?node=${encodeURIComponent(node)}`),
   agentAnswers: (agent: string) => request<AgentAnswers>(`/api/agents/${enc(agent)}/answers`),
   answersSet: (agent: string, body: { project: string; allowance: number; text?: string }) =>
     request<{ ok: boolean }>(`/api/agents/${enc(agent)}/answers`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),

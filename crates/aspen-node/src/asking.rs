@@ -176,18 +176,20 @@ fn home() -> Option<std::ffi::OsString> {
 /// Why an agent in this folder can't answer other people: its copy reads
 /// the whole folder.
 fn folder_refused(inner: &NodeInner, repo: &Path) -> Option<String> {
+    folder_holds(inner, repo)
+        .map(|what| format!("its folder holds {what}, and a copy can read the whole folder"))
+}
+
+/// What a folder holds that no other person's agent may read.
+pub(crate) fn folder_holds(inner: &NodeInner, repo: &Path) -> Option<&'static str> {
     let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
     let repo = real(repo);
     let holds = |p: &Path| real(p).starts_with(&repo);
     if home().is_some_and(|h| holds(Path::new(&h))) {
-        return Some(
-            "its folder holds your home folder, and a copy can read the whole folder".into(),
-        );
+        return Some("your home folder");
     }
     if inner.data_dir.as_deref().is_some_and(holds) {
-        return Some(
-            "its folder holds Aspen's own data, and a copy can read the whole folder".into(),
-        );
+        return Some("Aspen's own data");
     }
     None
 }
@@ -358,18 +360,29 @@ fn room(
 // ---------------------------------------------------------------- answering
 
 /// Who asks, as this node can vouch for it.
-struct Asker {
+pub(crate) struct Asker {
     id: String,
-    name: String,
-    role: String,
+    pub name: String,
+    pub role: String,
     node: String,
     /// The asking agent, by its node's word.
-    by: String,
+    pub by: String,
 }
 
 /// Checks 1 and 2: a person with a certificate in the project's mesh and a
 /// role on the project, and why that role doesn't allow asking, if so.
 fn asker(inner: &NodeInner, b: &Board, by: &str) -> Result<(Asker, Option<String>), String> {
+    asker_for(inner, b, by, Cap::ConsultAsk, "asking")
+}
+
+/// The same for another capability: `doing` is what the role doesn't allow.
+pub(crate) fn asker_for(
+    inner: &NodeInner,
+    b: &Board,
+    by: &str,
+    cap: Cap,
+    doing: &str,
+) -> Result<(Asker, Option<String>), String> {
     let c = crate::caller::current().ok_or("a question comes over a link")?;
     let person = c
         .person
@@ -385,10 +398,10 @@ fn asker(inner: &NodeInner, b: &Board, by: &str) -> Result<(Asker, Option<String
         .mesh()
         .and_then(|m| m.role_list(&b.id))
         .and_then(|l| l.role_of(&person.id).map(str::to_owned));
-    let why = match (may(inner, &c, Cap::ConsultAsk, &b.id), &role) {
+    let why = match (may(inner, &c, cap, &b.id), &role) {
         (Ok(()), _) => None,
         (Err(_), Some(r)) => Some(format!(
-            "{}'s role on “{}”, {r}, doesn't allow asking",
+            "{}'s role on “{}”, {r}, doesn't allow {doing}",
             person.name, b.name
         )),
         // Not recorded: someone outside the project can't write in the

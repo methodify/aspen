@@ -977,7 +977,15 @@ fn ignored_files(root: &Path, most: usize) -> Vec<String> {
 }
 
 /// Folders a search leaves out: what builds and package managers write.
-const SKIP: [&str; 5] = ["node_modules", "target", "dist", ".venv", "__pycache__"];
+const SKIP: [&str; 6] = [
+    "node_modules",
+    "target",
+    "dist",
+    ".venv",
+    "__pycache__",
+    // Where TFS keeps its own copies of a workspace's files.
+    "$tf",
+];
 
 pub(crate) fn walk_files(root: &Path) -> Vec<String> {
     let mut out = Vec::new();

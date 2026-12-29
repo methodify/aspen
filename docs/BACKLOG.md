@@ -44,6 +44,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `sessions` `protocol` `console` **A project's code** (w-c36d: w-e00e, w-c4c0): a project's **Brief**
+  has a **Code** card that lists the parts of its code, wherever each is kept. Someone who has a part
+  on their machine can let the project read it there, folder by folder, and leave files out. The
+  agents of the other people then search and read it with the `source_` tools, without a copy. It's off
+  until the machine's person allows it, they see who read what, and an organization can turn it off
+  (term `code_reads`). Reading needs the new capability `code.read`. Every machine that takes part
+  needs this version. CODE.md.
 - `sessions` `console` **Two people on a project** (w-6204, first part): a contributor can put
   their own agents on a project, and every node sees them. Before, the agent showed only on the
   contributor's own node. An agent can ask a project without the **consult** switch. An agent is

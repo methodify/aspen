@@ -203,7 +203,7 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
         {
             if matches!(
                 f.as_str(),
-                "id" | "edited_by" | "mesh" | "creator" | "agents" | "answers"
+                "id" | "edited_by" | "mesh" | "creator" | "agents" | "answers" | "code"
             ) {
                 continue;
             }
@@ -850,7 +850,13 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
     }
     // Who answers, or whether it takes requests: after the membership, since
     // a new member's briefing said it.
-    let says = |b: &Board| (crate::asking::live(b), crate::projects::work_on(b));
+    let says = |b: &Board| {
+        (
+            crate::asking::live(b),
+            crate::projects::work_on(b),
+            crate::code::parts(b),
+        )
+    };
     if !after.deleted && before.map(says) != Some(says(after)) {
         crate::standing::tell(inner);
     }

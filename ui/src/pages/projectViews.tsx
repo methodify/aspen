@@ -13,6 +13,7 @@ import { IndexResults, SearchWaiting } from "../searchResults";
 import { streamSearch, type SearchStream } from "../searchStream";
 import { MemoryCard } from "./projectMemory";
 import { AnswersCard } from "./projectAnswers";
+import { CodeCard } from "./projectCode";
 import { GoalCard } from "./projectGoal";
 import { PatternsCard } from "./projectPatterns";
 import { WorkBriefCard } from "./projectWork";
@@ -445,6 +446,7 @@ export function BriefView({
         />
         <PeopleCard board={board} />
         <AnswersCard board={board} agents={agents} readOnly={readOnly} reloadKey={reloadKey} />
+        <CodeCard board={board} readOnly={readOnly} reloadKey={reloadKey} />
         {board.settings?.work && <WorkBriefCard board={board} reloadKey={reloadKey} />}
         <NotesCard board={board} readOnly={admin} onSave={(v) => onSave("notes", v)} />
       </div>

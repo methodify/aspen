@@ -17,16 +17,17 @@ const ANSWER: Duration = Duration::from_secs(15);
 /// How long a workspace that is starting has to be linked.
 const START: Duration = Duration::from_secs(180);
 
-/// Return once `node`, where `agent` runs, is linked. A stopped workspace is
+/// Return once `node` is linked. `what` says why it's asked, for a
+/// refusal: "where @a runs". A stopped workspace is
 /// started for it; any other machine that is off is refused at once.
-pub async fn reach(mesh: &MeshState, node: &str, agent: &str) -> Result<()> {
-    within(mesh, node, agent, ANSWER, START).await
+pub async fn reach(mesh: &MeshState, node: &str, what: &str) -> Result<()> {
+    within(mesh, node, what, ANSWER, START).await
 }
 
 async fn within(
     mesh: &MeshState,
     node: &str,
-    agent: &str,
+    what: &str,
     answer: Duration,
     start: Duration,
 ) -> Result<()> {
@@ -47,7 +48,7 @@ async fn within(
         }
     }
     if !left {
-        bail!("{node}, where @{agent} runs, is off or can't be reached. It has to be on to answer");
+        bail!("{node}, {what}, is off or can't be reached. It has to be on to answer");
     }
     loop {
         if mesh.link_up(node) {
@@ -65,25 +66,25 @@ async fn within(
         match said.as_deref() {
             None if asked.elapsed() < answer => {}
             None => bail!(
-                "{node}, where @{agent} runs, is a workspace that's stopped, and its organization's relay didn't say \
+                "{node}, {what}, is a workspace that's stopped, and its organization's relay didn't say \
                  whether it starts. It may be starting: ask again in a few minutes"
             ),
             Some("starting") if asked.elapsed() < start => {}
             Some("starting") => bail!(
-                "{node}, where @{agent} runs, is a workspace that was stopped. It was asked to start, and wasn't on \
+                "{node}, {what}, is a workspace that was stopped. It was asked to start, and wasn't on \
                  after {} minutes. Ask again later",
                 start.as_secs() / 60
             ),
             Some("off") => bail!(
-                "{node}, where @{agent} runs, is a workspace that's stopped, and its person doesn't let other \
+                "{node}, {what}, is a workspace that's stopped, and its person doesn't let other \
                  people's machines start it. Ask again when it's on"
             ),
             Some("limit") => bail!(
-                "{node}, where @{agent} runs, is a workspace that's stopped, and other people's machines have \
+                "{node}, {what}, is a workspace that's stopped, and other people's machines have \
                  started it as often as a day allows. Ask again later"
             ),
             Some(_) => bail!(
-                "{node}, where @{agent} runs, is a workspace that's stopped, and it couldn't be started. Ask again later"
+                "{node}, {what}, is a workspace that's stopped, and it couldn't be started. Ask again later"
             ),
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -155,7 +156,7 @@ mod tests {
             }
         });
         let (answer, start) = (Duration::from_millis(500), Duration::from_millis(900));
-        match within(m, "ws-bo", "a@r", answer, start).await {
+        match within(m, "ws-bo", "where @a@r runs", answer, start).await {
             Ok(()) => "reached".into(),
             Err(e) => e.to_string(),
         }
@@ -193,12 +194,18 @@ mod tests {
     #[tokio::test]
     async fn a_laptop_that_is_off_is_refused_at_once() {
         let (m, mut rx) = off();
-        let e = reach(&m, "pc", "a@r").await.unwrap_err().to_string();
+        let e = reach(&m, "pc", "where @a@r runs")
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("has to be on"), "{e}");
         assert!(rx.try_recv().is_err());
         // And a workspace with no relay of its organization up.
         m.relay_up.lock().unwrap().clear();
-        let e = reach(&m, "ws-bo", "a@r").await.unwrap_err().to_string();
+        let e = reach(&m, "ws-bo", "where @a@r runs")
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("has to be on"), "{e}");
     }
 }

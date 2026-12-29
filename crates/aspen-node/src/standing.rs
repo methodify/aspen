@@ -116,6 +116,11 @@ fn text(inner: &NodeInner, b: &Board, agent: &str) -> Result<String, ()> {
     } else if asks && limited.is_some() {
         out.push_str(" No agent answers questions about it yet.");
     }
+    let code = crate::code::told(b, role.as_ref().is_none_or(|r| r.may(Cap::CodeRead)));
+    if !code.is_empty() {
+        out.push_str(if out.is_empty() { "" } else { " " });
+        out.push_str(&code);
+    }
     if let Some(r) = limited {
         if r.may(Cap::WorkRequest) && crate::projects::work_on(b) {
             out.push_str(" To ask for work, use work_request.");
@@ -220,8 +225,8 @@ pub fn tell(inner: &Arc<NodeInner>) {
             }
             let say = if new.is_empty() {
                 format!(
-                    "[project] Your person's role on \u{201c}{}\u{201d}, or who answers questions about it, \
-                     changed. What you were told about that no longer applies.",
+                    "[project] Your person's role on \u{201c}{}\u{201d}, who answers questions about it, or \
+                     the list of its code changed. What you were told about that no longer applies.",
                     b.name
                 )
             } else {

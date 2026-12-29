@@ -459,6 +459,12 @@ they accepted holds until they accept something else.
   no person to ask, so it takes the terms in force.
 - A release that doesn't know one of the terms can't accept them. It says to
   update Aspen.
+- `code_reads` is a limit, not a request: `off` stops the organization's
+  machines from showing code to other people's agents ([CODE.md](CODE.md)). It
+  holds as soon as the machine has the signed terms, and a change of it alone
+  needs no new yes. Without it, or with `allowed`, each person decides. A
+  release before v0.89.0 doesn't know this term, so a controller sends it only
+  when it's `off`.
 
 When the controller refuses to renew with `terms`, the card says so, the node
 reports at once, and it tries again an hour later or as soon as you accept.
@@ -527,13 +533,13 @@ set on the project wins over that record, also when they set it earlier. Roles a
 data: a role names a set of capabilities from the vocabulary in
 `aspen-wire/src/identity.rs` (`project.read`, `project.admin`,
 `files.write`, `memory.write`, `work.write`, `work.request`,
-`proposal.approve`, `agent.message`, `desk.read`, `desk.control`, and the
-rest). Capabilities are code. The starting roles are:
+`proposal.approve`, `agent.message`, `desk.read`, `desk.control`, `code.read`,
+and the rest). Capabilities are code. The starting roles are:
 
 | Role | Grants |
 |---|---|
 | `owner` | every capability |
-| `builder` | reading, writing files, memory, and work, requests, decisions, messaging agents, and reading other members' agents |
+| `builder` | reading, writing files, memory, and work, requests, decisions, messaging agents, reading other members' agents, and reading shared code |
 | `observer` | `project.read` |
 
 A roster carries a project's list only to the project's holders (below),

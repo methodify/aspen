@@ -354,7 +354,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
             if !s("copy").is_empty() && !mesh.link_up(n) {
                 bail!("{n}, where that side copy runs, is off or can't be reached; leave out 'copy' to open a new one");
             }
-            crate::waking::reach(&mesh, n, &agent).await?;
+            crate::waking::reach(&mesh, n, &format!("where @{agent} runs")).await?;
         }
         if let To::Project { project, node, .. } = &to {
             body["project"] = json!(project);

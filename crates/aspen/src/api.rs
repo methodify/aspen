@@ -244,6 +244,18 @@ pub async fn serve(
                 .put(put_project_answer)
                 .delete(delete_project_answer),
         )
+        .route(
+            "/boards/{id}/code",
+            get(get_project_code)
+                .put(put_project_code)
+                .delete(delete_project_code),
+        )
+        .route("/boards/{id}/code/look", post(post_code_look))
+        .route(
+            "/boards/{id}/code/place",
+            put(put_code_place).delete(delete_code_place),
+        )
+        .route("/boards/{id}/code/reads", get(get_code_reads))
         .route("/agents/{name}/take", post(post_take))
         .route("/search", get(get_search))
         .route(
@@ -5857,6 +5869,7 @@ async fn put_board(
         "memory",
         "agents",
         "answers",
+        "code",
         "creator",
     ] {
         o.remove(k);
@@ -11376,6 +11389,99 @@ async fn delete_project_answer(
     answered(
         aspen_node::asking::remove(&s.node.inner, &board, &b.id).map(|()| json!({ "ok": true })),
     )
+}
+
+// ---------------------------------------- a project's code (docs/CODE.md)
+
+/// GET /api/boards/{id}/code: its parts, where each can be read, and what
+/// the team's folders suggest.
+async fn get_project_code(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    answered(aspen_node::code::report(&s.node.inner, &board).await)
+}
+
+/// PUT /api/boards/{id}/code `{id?, name, what, kept, origin?}`: add a part,
+/// or change one.
+async fn put_project_code(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    answered(aspen_node::code::put_part(&s.node.inner, &board, &b))
+}
+
+/// DELETE /api/boards/{id}/code `{id}`: take a part off, or one machine
+/// that offers it.
+async fn delete_project_code(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    let Some(board) = project_board(&s, &id) else {
+        return err(StatusCode::NOT_FOUND, "no such project").into_response();
+    };
+    let which = b["id"].as_str().unwrap_or("");
+    answered(aspen_node::code::remove(&s.node.inner, &board, which))
+}
+
+/// An op of code.rs on the machine that has the folder: `body.node`, or
+/// this one.
+async fn code_op(
+    s: &AppState,
+    op: &str,
+    project: &str,
+    mut body: Value,
+) -> axum::response::Response {
+    body["project"] = json!(project);
+    let node = body["node"].as_str().unwrap_or("").to_owned();
+    if !node.is_empty() && !is_self_node(s, &node) {
+        return proxy(s, &node, op, "", body).await;
+    }
+    answered(aspen_node::code::serve(&s.node.inner, op, &body).await)
+}
+
+/// POST /api/boards/{id}/code/look `{node?, path, leave_out?}`: what other
+/// people's agents could read there.
+async fn post_code_look(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    code_op(&s, "code_look", &id, b).await
+}
+
+/// PUT /api/boards/{id}/code/place `{node?, part, path, leave_out?}`: let
+/// the project read a folder of that machine.
+async fn put_code_place(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    code_op(&s, "code_allow", &id, b).await
+}
+
+/// DELETE /api/boards/{id}/code/place `{node?, part}`.
+async fn delete_code_place(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    code_op(&s, "code_stop", &id, b).await
+}
+
+/// GET /api/boards/{id}/code/reads?node=: what other people's agents read
+/// on that machine, for its person.
+async fn get_code_reads(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<NodeOnly>,
+) -> impl IntoResponse {
+    code_op(&s, "code_reads", &id, json!({ "node": q.node })).await
 }
 
 #[derive(Deserialize)]

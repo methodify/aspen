@@ -427,6 +427,12 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_goal"
         | "project_answers"
         | "project_ask"
+        | "project_code"
+        | "project_code_read"
+        | "code_look"
+        | "code_allow"
+        | "code_stop"
+        | "code_reads"
         | "memory_files"
         | "memory_conflicts"
         | "memory_resolve" => "projects",
@@ -3956,6 +3962,8 @@ fn exposure_precheck(
             | "project_answers"
             | "project_goal"
             | "project_ask"
+            | "project_code"
+            | "project_code_read"
             | "project_links"
             | "project_link_add"
             | "project_link_update"
@@ -4298,6 +4306,8 @@ async fn serve_api_req(
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
         "project_ask" => crate::asking::serve(&node.inner, &body).await,
+        "project_code" | "project_code_read" | "code_look" | "code_allow" | "code_stop"
+        | "code_reads" => crate::code::serve(&node.inner, op, &body).await,
         "project_goal" => {
             let b = crate::boards::find(&node.inner, body["project"].as_str().unwrap_or(""));
             Ok(b.map_or(serde_json::Value::Null, |b| {
@@ -6229,6 +6239,40 @@ fn gate_board(
             })
             .collect();
         o.insert("answers".into(), Value::Array(kept));
+    }
+    // And for the project's code (code.rs).
+    if let Some(Value::Array(theirs)) = o.get("code").cloned() {
+        let ours: Vec<Value> = cur
+            .get("code")
+            .and_then(|a| a.as_array().cloned())
+            .unwrap_or_default();
+        let sender_key = crate::boards::holder_key(&crate::holders::peer(inner, &gate.peer));
+        let is_senders = |node: &str| {
+            node == gate.peer
+                || (node != inner.node_name() && crate::boards::node_key(inner, node) == sender_key)
+        };
+        let may_join = gate.may(id, crate::authz::Cap::AgentJoin);
+        let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
+        let kept: Vec<Value> = theirs
+            .into_iter()
+            .filter_map(|e| {
+                let held = ours.iter().find(|x| x.get("id") == e.get("id"));
+                if held == Some(&e)
+                    || crate::code::entry_allowed(
+                        &e,
+                        held,
+                        &sender_key,
+                        &is_senders,
+                        may_join,
+                        may_admin,
+                    )
+                {
+                    return Some(e);
+                }
+                held.cloned()
+            })
+            .collect();
+        o.insert("code".into(), Value::Array(kept));
     }
     for &f in crate::store::BOARD_FIELDS {
         let Some(cap) = crate::authz::board_field_cap(f) else {

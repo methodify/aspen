@@ -54,6 +54,13 @@ impl State {
         self.accepted.as_ref()?.terms()
     }
 
+    /// What a term of [`fleet::LIMITS`] says now: the newest signed terms
+    /// count, accepted or not.
+    pub fn limit(&self, name: &str) -> Option<String> {
+        let newest = self.offered.as_ref().or(self.accepted.as_ref())?;
+        newest.terms()?.value(name).map(str::to_owned)
+    }
+
     /// The offered terms, when they wait for the owner: none are accepted,
     /// or ones that say something else.
     pub fn open(&self) -> Option<Terms> {
@@ -157,6 +164,21 @@ pub fn update_first(unknown: &[String]) -> String {
         env!("CARGO_PKG_VERSION"),
         unknown.join(", ")
     )
+}
+
+/// Whether the organization whose mesh is `org` lets this machine show code
+/// to other people's agents. True in a mesh with no terms.
+pub fn code_reads(inner: &NodeInner, org: &str) -> bool {
+    let (Some(mesh), Some(dir)) = (inner.mesh(), inner.data_dir.as_deref()) else {
+        return true;
+    };
+    let configs = mesh.configs();
+    let Some(cfg) = configs.iter().find(|c| c.mesh == org) else {
+        return true;
+    };
+    state(dir, org, &cfg.root_public)
+        .limit("code_reads")
+        .is_none_or(|v| v == "allowed")
 }
 
 /// Leaving an organization ends its terms and its fleet notice here.
@@ -326,6 +348,15 @@ mod tests {
         assert_eq!(for_report(&now()), (None, false));
         accept(d, "contoso", &o.root, &first).unwrap();
         assert!(now().open().is_none());
+        // A limit applies at once, and asks for no new yes.
+        assert_eq!(now().limit("code_reads").unwrap(), "allowed");
+        let narrow = doc(&o, 4, &[("updates", "ask"), ("code_reads", "off")]);
+        let d2 = tempfile::tempdir().unwrap();
+        accept(d2.path(), "contoso", &o.root, &first).unwrap();
+        super::take(d2.path(), "contoso", &o.root, &o.issuers, &narrow).unwrap();
+        let s = state(d2.path(), "contoso", &o.root);
+        assert_eq!(s.limit("code_reads").unwrap(), "off");
+        assert!(s.open().is_none());
         // The same terms under a new serial need no new yes.
         assert!(take(&doc(&o, 4, &[("report", "versions")])));
         assert!(now().open().is_none());

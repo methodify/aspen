@@ -66,19 +66,20 @@ const STANDARDS_REVIEW_DESC: &str = "Answer about a new version of a standard yo
 which closes its work item. `later`: the project stays on its version; with `until`, the question \
 comes back on that date. `differs`: the project goes another way. `taken`: you ask the person who \
 administers the project to take the new version, and the item goes to them.";
-const SOURCE_REPOS_DESC: &str = "For an agent on a library: the repositories of the projects the \
-library harvests, on every machine, with the branch, the commit, and the top folder of each. It names \
-the ones you can't read now, and why. To read the projects' decisions, files, work, and memory, pass \
-the project's name to project_get, project_read, project_search, project_recall, and work_list.";
-const SOURCE_SEARCH_DESC: &str = "For an agent on a library: search the source projects' \
-repositories, on every machine, by the text in files (`text`), by path (`name`), or both. Files that \
-Git ignores and files that usually hold secrets are left out.";
-const SOURCE_READ_DESC: &str = "For an agent on a library: read a file, or list a folder, in a source \
-project's repository on any machine. The first line of the answer says the repository, the commit, and \
-the path: keep it with whatever you take from the file. You can't change anything there.";
-const SOURCE_LOG_DESC: &str = "For an agent on a library: the commits of a source project's \
-repository, newest first, with their messages. Give a path for one file's history, which often says \
-why it is the way it is.";
+const SOURCE_REPOS_DESC: &str =
+    "The code of your projects: the parts each project lists, what each is, \
+and where it can be read, also when it isn't in your folder. For an agent on a library, also the \
+repositories of the projects the library harvests. It names the ones you can't read now, and why.";
+const SOURCE_SEARCH_DESC: &str = "Search code that isn't in your folder: a part of a project's code, or \
+all of them, wherever each one is, by the text in files (`text`), by path (`name`), or both. Files that \
+Git ignores and files that usually hold secrets are left out. For your own folder, use your own tools.";
+const SOURCE_READ_DESC: &str =
+    "Read a file, or list a folder, in a part of a project's code on any \
+machine that lets the project read it. The first line of the answer says where it's from and which \
+commit: keep it with whatever you take from the file. You can't change anything there.";
+const SOURCE_LOG_DESC: &str = "The commits of a part of a project's code, newest first, with their \
+messages, when it's in Git. Give a path for one file's history, which often says why it is the way it \
+is.";
 const LIBRARY_GUIDE_DESC: &str = "For an agent on a library: how to find patterns in a person's \
 projects with them, what belongs in a standard and what doesn't, and how one is written. Read it before \
 a harvest, and again when your conversation was compacted.";
@@ -188,7 +189,7 @@ fn library_arg() -> Value {
 }
 
 fn source_arg() -> Value {
-    json!({ "type": "string", "description": "Only this source project: its name or id." })
+    json!({ "type": "string", "description": "Only this project, or for a library this source project: its name or id." })
 }
 
 fn project_arg() -> Value {
@@ -588,6 +589,7 @@ impl aspen_core::ToolProvider for BusTools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "project": source_arg(),
                         "repo": { "type": "string", "description": "As source_repos names it." },
                         "path": { "type": "string", "description": "A file or folder, relative to the repository. Leave it out for the top folder." },
                         "from": { "type": "integer", "description": "The first line, counted from 1." },
@@ -602,6 +604,7 @@ impl aspen_core::ToolProvider for BusTools {
                 input_schema: json!({
                     "type": "object",
                     "properties": {
+                        "project": source_arg(),
                         "repo": { "type": "string", "description": "As source_repos names it." },
                         "path": { "type": "string", "description": "Only commits that changed this file or folder." },
                         "limit": { "type": "integer", "description": "20 unless you say; 100 at most." }

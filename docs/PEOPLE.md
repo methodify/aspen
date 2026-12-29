@@ -89,7 +89,9 @@ project runs v0.89.0, a node with an earlier version refuses an agent that has
 only `agent.run.read`, and its person doesn't see it.
 
 Neither capability says anything about code. An agent works in its person's own
-clone, and the git host decides what they can push.
+clone, and the git host decides what they can push. With `code.read`, a person's
+agents can also read the parts of a project's code that someone lets the project
+read on their machine ([CODE.md](CODE.md)).
 
 ### What an agent is told
 

@@ -3486,6 +3486,7 @@ impl Node {
             .store
             .record_event(&new, "rename", serde_json::json!({ "from": name }));
         crate::asking::tidy(&self.inner);
+        crate::code::tidy(&self.inner);
         crate::federation::broadcast_roster(&self.inner);
         Ok(new)
     }
@@ -4512,6 +4513,7 @@ impl Node {
             tracing::warn!(agent = %name, err = %e, "its projects still name the old address");
         }
         crate::asking::tidy(&self.inner);
+        crate::code::tidy(&self.inner);
         self.inner
             .tick_delivery(crate::addr::strip_node(&full, &me));
         // Within a node, the move itself is in the new name's history.

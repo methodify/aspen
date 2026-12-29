@@ -80,11 +80,14 @@ pub enum Cap {
     /// Ask the project a question that a side copy of an agent answers
     /// (asking.rs).
     ConsultAsk,
+    /// Read the project's code where a member's machine lets the project
+    /// (code.rs).
+    CodeRead,
 }
 
 impl Cap {
     /// Those a console asks about, to show only what a person can use.
-    pub const ALL: [Cap; 13] = [
+    pub const ALL: [Cap; 14] = [
         Cap::ProjectRead,
         Cap::ProjectAdmin,
         Cap::FilesWrite,
@@ -98,6 +101,7 @@ impl Cap {
         Cap::AgentRun,
         Cap::AgentJoin,
         Cap::ConsultAsk,
+        Cap::CodeRead,
     ];
 
     /// The capability's name in a role list.
@@ -116,6 +120,7 @@ impl Cap {
             Cap::AgentRun => "agent.run.write",
             Cap::AgentJoin => "agent.run.read",
             Cap::ConsultAsk => "consult.ask",
+            Cap::CodeRead => "code.read",
         }
     }
 
@@ -135,6 +140,7 @@ impl Cap {
             Cap::AgentRun => "letting an agent answer for it",
             Cap::AgentJoin => "putting your own agents on it",
             Cap::ConsultAsk => "asking it questions",
+            Cap::CodeRead => "reading its code",
         }
     }
 
@@ -471,6 +477,14 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("GET", "/boards/{id}/answers", PR),
     ("PUT", "/boards/{id}/answers", RUN),
     ("DELETE", "/boards/{id}/answers", PA),
+    ("GET", "/boards/{id}/code", PR),
+    ("PUT", "/boards/{id}/code", PA),
+    ("DELETE", "/boards/{id}/code", PA),
+    // A folder of a machine's own person's: theirs alone (code.rs).
+    ("POST", "/boards/{id}/code/look", NW),
+    ("PUT", "/boards/{id}/code/place", NW),
+    ("DELETE", "/boards/{id}/code/place", NW),
+    ("GET", "/boards/{id}/code/reads", NR),
     ("POST", "/boards/{id}/pins", FW),
     ("DELETE", "/boards/{id}/pins/{pid}", FW),
     ("GET", "/boards/{id}/goal", PR),
@@ -622,7 +636,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
-        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" => PR,
+        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" | "project_code" => PR,
         // A project's home (Proposal J §4.6): on the project, then the
         // handler's own check (whose agent, whose transcript).
         "project_replica_offsets"
@@ -634,6 +648,8 @@ pub fn op_need(op: &str) -> Option<Need> {
         // The handler checks `consult.ask` on every question (asking.rs), so
         // that the agent's person sees who was refused.
         "project_ask" => PR,
+        // The same for `code.read` (code.rs).
+        "project_code_read" => PR,
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,
@@ -670,6 +686,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "adoptions"
         | "node_logs"
         | "answers_get"
+        | "code_reads"
         // The code itself, so the node's owner only (sources.rs).
         | "repo_look"
         | "machine_notices" => NR,
@@ -682,6 +699,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "trust_seen"
         | "machine_notice_post" | "machine_notice_retract"
         | "answers_set" | "answers_stop"
+        | "code_look" | "code_allow" | "code_stop"
         | "consult" | "set_consults" | "set_side_tools" | "runtime_again" | "runtime_dismiss" => NW,
         "node_update_status" | "runtime_status" | "node_backup" => UR,
         "node_backup_set" | "node_backup_now" | "node_backup_open" | "node_backup_plan"
@@ -1318,6 +1336,8 @@ pub fn board_field_cap(field: &str) -> Option<Cap> {
         "agents" => None,
         // Too: see [`crate::asking::entry_allowed`].
         "answers" => None,
+        // Too: see [`crate::code::entry_allowed`].
+        "code" => None,
         _ => Some(ProjectAdmin),
     }
 }

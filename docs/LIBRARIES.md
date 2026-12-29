@@ -130,7 +130,8 @@ Aspen finds a project's repositories through its agents: each one where a member
 - **A repository that can't be read is named, with the reason:** its machine is off, runs an
   older version of Aspen, or belongs to another person. The right to read a project says
   nothing about the code on someone else's disk. To read that repository, clone it on a
-  machine of yours, and add an agent there to the project.
+  machine of yours, and add an agent there to the project. An agent on the project itself can
+  read a part that the other person shares with it ([CODE.md](CODE.md)).
 - **A library reads projects of its own mesh only,** so what one mesh holds never gets into
   the other.
 

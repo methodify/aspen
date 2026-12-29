@@ -412,6 +412,12 @@ pub struct Board {
     /// id. An entry permits nothing by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers: Option<serde_json::Value>,
+    /// The project's code (code.rs): its parts, `[{id, name, what, kept,
+    /// origin?, by, at, edited, removed?}]`, and the machines that have one,
+    /// `[{id, of, node, person, person_name, at, edited, removed?}]`. A set
+    /// merged by id. An entry permits nothing by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<serde_json::Value>,
     /// The project's goal (project_goal.rs), replaced whole like the charter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<serde_json::Value>,
@@ -470,6 +476,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "settings",
     "memory",
     "answers",
+    "code",
     "goal",
     "edited_by",
     "deleted",
@@ -713,8 +720,10 @@ pub fn merge_board_json(
             cs
         };
         let present = inc.get(f).is_some();
-        let (v, t) = if matches!(f, "decisions" | "pins" | "memory" | "agents" | "answers")
-            && cur.is_some()
+        let (v, t) = if matches!(
+            f,
+            "decisions" | "pins" | "memory" | "agents" | "answers" | "code"
+        ) && cur.is_some()
         {
             // A set: whoever sends it adds to it.
             let v = merge_decisions(cv, iv);
@@ -1098,6 +1107,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN agents TEXT",
         // Who answers for the project (asking.rs).
         "ALTER TABLE boards ADD COLUMN answers TEXT",
+        // The project's code (code.rs).
+        "ALTER TABLE boards ADD COLUMN code TEXT",
         // The project's goal (project_goal.rs).
         "ALTER TABLE boards ADD COLUMN goal TEXT",
     ] {
@@ -1151,6 +1162,11 @@ fn additive_columns(conn: &Connection) -> Result<()> {
            id INTEGER PRIMARY KEY, agent TEXT NOT NULL, project TEXT NOT NULL,
            ts REAL NOT NULL, counted INTEGER NOT NULL, refused INTEGER NOT NULL,
            rec TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS code_permits(
+           project TEXT NOT NULL, part TEXT NOT NULL, path TEXT NOT NULL,
+           leave_out TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(project, part));
+         CREATE TABLE IF NOT EXISTS code_reads(
+           id INTEGER PRIMARY KEY, project TEXT NOT NULL, part TEXT NOT NULL, rec TEXT NOT NULL);
          CREATE INDEX IF NOT EXISTS asked_by_agent ON asked(agent, project, ts);
          CREATE TABLE IF NOT EXISTS desks(
            project TEXT NOT NULL, person TEXT NOT NULL, desk TEXT NOT NULL,
@@ -1962,6 +1978,92 @@ impl BusStore {
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// The folder this machine's person lets a project read as one of its
+    /// parts, and what they leave out.
+    pub fn code_permit(&self, project: &str, part: &str) -> Option<(PathBuf, Vec<String>)> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT path, leave_out FROM code_permits WHERE project=?1 AND part=?2",
+            params![project, part],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok()
+        // A list that can't be read must not come out as nothing left out.
+        .and_then(|(p, l)| Some((PathBuf::from(p), serde_json::from_str(&l).ok()?)))
+    }
+
+    pub fn set_code_permit(
+        &self,
+        project: &str,
+        part: &str,
+        path: &str,
+        leave_out: &[String],
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO code_permits(project, part, path, leave_out, at) VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(project, part) DO UPDATE SET path=?3, leave_out=?4",
+            params![
+                project,
+                part,
+                path,
+                serde_json::to_string(leave_out)?,
+                now_epoch()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn drop_code_permit(&self, project: &str, part: &str) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM code_permits WHERE project=?1 AND part=?2",
+            params![project, part],
+        )?;
+        Ok(())
+    }
+
+    /// Every such folder here, as (project, part).
+    pub fn code_permits(&self) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT project, part FROM code_permits")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Keep that another person's agent read a part, or was refused: the
+    /// last 1,000 of each project.
+    pub fn record_code_read(
+        &self,
+        project: &str,
+        part: &str,
+        rec: &serde_json::Value,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO code_reads(project, part, rec) VALUES(?1, ?2, ?3)",
+            params![project, part, rec.to_string()],
+        )?;
+        conn.execute(
+            "DELETE FROM code_reads WHERE project=?1 AND id <=
+               (SELECT id FROM code_reads WHERE project=?1 ORDER BY id DESC LIMIT 1 OFFSET 1000)",
+            params![project],
+        )?;
+        Ok(())
+    }
+
+    /// Those reads, newest first.
+    pub fn code_reads(&self, project: &str, limit: usize) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt =
+            conn.prepare("SELECT rec FROM code_reads WHERE project=?1 ORDER BY id DESC LIMIT ?2")?;
+        let rows = stmt.query_map(params![project, limit as i64], |r| r.get::<_, String>(0))?;
+        Ok(rows
+            .flatten()
+            .filter_map(|t| serde_json::from_str(&t).ok())
+            .collect())
     }
 
     /// Keep a question of another person's, answered or refused, for the
@@ -3296,7 +3398,7 @@ impl BusStore {
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal FROM boards ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code FROM boards ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
@@ -3365,6 +3467,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     goal: r
                         .get::<_, Option<String>>(25)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    code: r
+                        .get::<_, Option<String>>(26)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -3788,10 +3893,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24, answers=?25, goal=?26",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24, answers=?25, goal=?26, code=?27",
             params![
                 b.id,
                 b.name,
@@ -3818,7 +3923,8 @@ impl BusStore {
                 b.creator,
                 j(&b.agents),
                 j(&b.answers),
-                j(&b.goal)
+                j(&b.goal),
+                j(&b.code)
             ],
         )?;
         Ok(())
@@ -6158,6 +6264,7 @@ mod plugin_library_tests {
             settings: None,
             memory: None,
             answers: None,
+            code: None,
             goal: None,
             edited_by: None,
             updated_at: 1.0,

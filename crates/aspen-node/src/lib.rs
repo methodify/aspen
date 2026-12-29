@@ -22,6 +22,7 @@ pub mod boards;
 pub mod caller;
 pub mod catalog;
 pub mod changes;
+pub mod code;
 pub mod consult;
 pub mod delivery;
 pub mod federation;
