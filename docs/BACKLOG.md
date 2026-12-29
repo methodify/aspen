@@ -50,6 +50,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   told its person's role on the project, who answers questions, and what works instead when a role
   stops it. A contributor's agent can send a work request to the project it's on. PEOPLE.md,
   ASKING.md.
+- `sessions` `protocol` **A question starts a stopped workspace** (w-6204): when an agent that answers
+  for a project is in a stopped workspace, asking it starts the workspace and waits up to 3 minutes.
+  The asker is told when its person doesn't allow that, or when the day's limit is reached. This
+  needs a controller that answers the note. ASKING.md, RELAY.md.
+- `console` When no other person's machine that holds a project can be reached, and no project home,
+  its **Brief** says whose they are and how old your copy is.
 - `console` On a project with more than one person, the page shows what your role allows. A change
   that the node refuses goes back at once, with the reason.
 - `console` `/login` opens the sign-in dialog for the agent's machine, and Claude's "Not logged

@@ -712,6 +712,8 @@ pub async fn report(inner: &Arc<NodeInner>, b: &Board) -> Result<Value> {
             json!({
                 "id": e["id"], "agent": agent, "node": node, "person_name": name,
                 "text": e["text"], "text_by": e["text_by"], "at": e["at"], "mine": mine, "up": up,
+                // Off, and a question can start it.
+                "starts": !up && mesh.as_ref().is_some_and(|m| !m.wake_relays(&node).is_empty()),
                 "holds": its.as_ref().map(|v| v.is_object()),
                 "answered": its.as_ref().and_then(|v| v["answered"].as_u64()),
                 "allowance": its.as_ref().and_then(|v| v["allowance"].as_u64()),
@@ -799,7 +801,7 @@ fn choose(entries: &[Value], which: &str) -> Result<Value, String> {
 pub enum Target {
     /// An agent of the asker's own person: asked as before (consult.rs).
     Own(String),
-    /// Another person's, on their node.
+    /// Another person's, on their node, which may be off.
     Other {
         node: String,
         agent: String,
@@ -823,11 +825,6 @@ pub fn target(inner: &Arc<NodeInner>, b: &Board, which: &str) -> Result<Target, 
         .ok_or_else(|| format!("{node}, where @{agent} runs, isn't known here"))?;
     if mesh.whose(&cert) == Some("you") {
         return Ok(Target::Own(agent));
-    }
-    if !mesh.link_up(&node) {
-        return Err(format!(
-            "{node}, where @{agent} runs, is off or can't be reached. It has to be on to answer"
-        ));
     }
     let person = cert
         .body()
@@ -881,6 +878,9 @@ pub fn told(inner: &NodeInner, b: &Board, r: &Value) -> String {
             format!("{}'s", s(e, "person_name"))
         };
         let state = match (e["up"] == true, e["holds"].as_bool()) {
+            (false, _) if e["starts"] == true => {
+                "in a workspace that's stopped; a question can start it, which takes up to 3 minutes"
+            }
             (false, _) => "its machine is off",
             (true, Some(true)) => "on",
             (true, Some(false)) => "its person doesn't let it answer now",

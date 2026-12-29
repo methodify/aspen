@@ -1558,6 +1558,10 @@ export interface Board {
     closed: string[];
     /** Other people's agents, with each one's person. */
     whose: Record<string, string | null>;
+    /** Set while no other person's machine that holds the project, and no
+     *  project home, can be reached: this copy may be behind. `since` is
+     *  when one was last linked, in seconds. Older nodes send nothing. */
+    apart?: { who: string[]; home: boolean; since: number | null } | null;
   };
 }
 
@@ -1683,6 +1687,8 @@ export interface ProjectAnswer {
   mine: boolean;
   /** Its machine is on. */
   up: boolean;
+  /** It's in a stopped workspace, which a question can start. */
+  starts?: boolean;
   /** Its person allows it there. Null when the machine can't say. */
   holds: boolean | null;
   answered: number | null;

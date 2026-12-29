@@ -120,6 +120,16 @@ the origin retries later. The embedded and standalone hosts keep the
 mailbox in memory (lost on restart — the origin re-hands); the worker
 keeps it in Durable Object storage and sweeps by alarm.
 
+**Starting a workspace.** For a question to an agent in a stopped workspace, the
+asking node stores a note with the id `wake` for it. The note's sealed payload is
+`{"t":"wake"}`, which the workspace's node drops. An organization's relay answers each
+one with `Wake { node, state }`: `starting` (also when it is on already), `off` (its
+person doesn't let other people's machines start it), `limit` (they started it as often
+as a day allows), or `failed`. It keeps no note that it won't start the workspace for. A
+node sends the note only to the relays that the organization's configuration names, and
+takes the answer only from those. A relay that doesn't know the note doesn't answer, and
+the node stops waiting after 15 seconds (`waking.rs`).
+
 ## 5. The Cloudflare worker
 
 Rewritten (2026-09-05) on the **WebSocket hibernation API**: the object is

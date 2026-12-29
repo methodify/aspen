@@ -6,6 +6,7 @@ import { fmtTokens } from "./pages/sessionExtras";
 /** What a person needs to know about an entry before asking: null when it
  *  can answer. */
 export function answerTrouble(a: ProjectAnswer): string | null {
+  if (!a.up && a.starts) return `${a.node} is a workspace that's stopped. A question can start it.`;
   if (!a.up) return `${a.node} is off or can't be reached, so it can't answer now.`;
   if (a.holds === null) return `${a.node} didn't say whether it answers.`;
   if (!a.holds) return a.mine ? "It doesn't answer: you haven't allowed it." : `It doesn't answer: ${a.person_name} hasn't allowed it.`;

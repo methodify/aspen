@@ -145,6 +145,11 @@ impl Drop for Side {
     }
 }
 
+/// Whether a copy that answers another person is open here.
+pub fn answers_others() -> bool {
+    OUTSIDE.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 type Sides = Mutex<HashMap<String, Arc<Mutex<Side>>>>;
 /// How many open copies answer another person. A copy that is answering
 /// holds its lock, so this can't be read from the copies.

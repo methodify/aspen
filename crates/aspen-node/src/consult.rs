@@ -348,6 +348,14 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, St
         "large_ok": yes("large_ok"),
     });
     let r = crate::pins::block(async {
+        if let Some(n) = &node {
+            let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+            // A copy ends with its node, so there is nothing to start for one.
+            if !s("copy").is_empty() && !mesh.link_up(n) {
+                bail!("{n}, where that side copy runs, is off or can't be reached; leave out 'copy' to open a new one");
+            }
+            crate::waking::reach(&mesh, n, &agent).await?;
+        }
         if let To::Project { project, node, .. } = &to {
             body["project"] = json!(project);
             body["agent"] = json!(agent);

@@ -334,7 +334,8 @@ pub fn served(inner: &NodeInner, mut b: Board, key: &str) -> Board {
 ///
 /// `role` is absent for the mesh's owner, who may do everything. `may` has
 /// the capabilities ([`crate::authz::Cap::name`]), `whose` the person of
-/// each agent that is someone else's, and `closed` those of them the
+/// each agent that is someone else's, `apart` whose machines hold the
+/// project while none can be reached ([`crate::apart`]), and `closed` those of them the
 /// caller's role doesn't let them open.
 pub fn yours(inner: &Arc<NodeInner>, b: &Board) -> Option<Value> {
     use crate::authz::{allowed_about, ctl_need, About, Cap};
@@ -393,8 +394,9 @@ pub fn yours(inner: &Arc<NodeInner>, b: &Board) -> Option<Value> {
         true => vec![],
         false => whose.keys().collect(),
     };
+    let apart = crate::apart::from_others(inner, b, me.as_deref());
     let role = me.and_then(|p| list.as_ref()?.role_of(&p).map(str::to_owned));
-    Some(json!({ "role": role, "may": may, "closed": closed, "whose": whose }))
+    Some(json!({ "role": role, "may": may, "closed": closed, "whose": whose, "apart": apart }))
 }
 
 /// A board as a node before Proposal J §4.4 knows it: the record with

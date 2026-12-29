@@ -134,7 +134,22 @@ pub enum RelayFrame {
     /// relay → node: the mailbox for `to` is full; the origin keeps the row
     /// pending and tries again later.
     MailboxFull { to: String },
+    /// relay → node: what became of a note stored with the id [`WAKE_ID`]
+    /// for the workspace `node` (an organization's relay sends it; no other
+    /// relay does). `state` is `starting` (also when it's starting already
+    /// or is on), `off` (its person doesn't let other people's machines
+    /// start it), `limit` (they started it as often as a day allows), or
+    /// `failed`. A node takes a state it doesn't know as `failed`.
+    Wake { node: String, state: String },
 }
+
+/// The id of the note that asks an organization's relay to start a stopped
+/// workspace. A sender has one such note for each workspace, since an item
+/// replaces an earlier one with its id. Its sealed payload is
+/// `{"t":"wake"}`, which the workspace's node drops. The relay answers each
+/// one with [`RelayFrame::Wake`], and keeps none that it won't start the
+/// workspace for, so an old note starts nothing later.
+pub const WAKE_ID: &str = "wake";
 
 /// Mailbox limits, shared by every relay implementation.
 pub const MAILBOX_MAX_ITEMS: usize = 200;

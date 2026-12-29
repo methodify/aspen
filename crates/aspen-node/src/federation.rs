@@ -110,6 +110,9 @@ pub struct MeshState {
     /// Bus rows handed to a relay mailbox: uuid → when. Re-handed after a
     /// while if still pending (the mailbox may have been full or lost).
     pub mailed: Mutex<HashMap<String, f64>>,
+    /// workspace → what its organization's relay last said about starting
+    /// it, and when (waking.rs).
+    pub wakes: Mutex<HashMap<String, (std::time::Instant, String)>>,
     /// The roster ticker has been started.
     pub ticker_started: std::sync::atomic::AtomicBool,
     /// The mailbox re-hand ticker has been started.
@@ -698,6 +701,26 @@ impl MeshState {
         v.into_iter().next()
     }
 
+    /// The connected relays that can start the stopped workspace `peer`:
+    /// the ones its organization configured. Empty when `peer` isn't a
+    /// workspace, or no such relay is up.
+    pub fn wake_relays(&self, peer: &str) -> Vec<String> {
+        let workspace = self
+            .peer_cert(peer)
+            .is_some_and(|c| c.kind() == "workspace");
+        let Some(org) = self.mesh_of_peer(peer).filter(|_| workspace) else {
+            return vec![];
+        };
+        let urls: Vec<String> = self
+            .configs()
+            .into_iter()
+            .filter(|c| c.mesh == org && c.controller.is_some())
+            .flat_map(|c| c.relay_urls())
+            .collect();
+        let up = self.relay_up.lock().unwrap();
+        urls.into_iter().filter(|u| up.contains_key(u)).collect()
+    }
+
     /// A dial to `url` failed: back off exponentially (5s doubling) up to
     /// `cap` seconds. Returns the consecutive-failure count, so the caller
     /// can log the first loudly and the rest quietly.
@@ -782,6 +805,7 @@ impl MeshState {
             relay_running: Mutex::new(std::collections::HashSet::new()),
             relay_up: Mutex::new(HashMap::new()),
             mailed: Mutex::new(HashMap::new()),
+            wakes: Mutex::new(HashMap::new()),
             ticker_started: std::sync::atomic::AtomicBool::new(false),
             mail_ticker_started: std::sync::atomic::AtomicBool::new(false),
             relay_errors: Mutex::new(HashMap::new()),
@@ -3224,6 +3248,9 @@ pub async fn run_link(
         );
     }
     mesh.note(&peer, |h| h.last_down = Some(crate::store::now_epoch()));
+    if is_node {
+        crate::apart::closed(&inner, &peer);
+    }
     // Pending mail for agents homed there takes the mailbox from now on —
     // don't wait for the periodic tick.
     for r in inner.store.pending_recipients().unwrap_or_default() {
@@ -5843,7 +5870,9 @@ pub fn ensure_dialers(inner: Arc<NodeInner>) {
         tokio::spawn(async move {
             // After a failed renewal, wait 10 minutes before the next try.
             let mut wait: u32 = 0;
+            let mut contact = Default::default();
             loop {
+                crate::apart::tick(&inner3, &mut contact);
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                 trust_sweep(&inner3);
                 // Memberships made with `aspen login` renew with their
@@ -7165,6 +7194,14 @@ async fn relay_read_loop(
             RelayFrame::Mail { from, id, data } => {
                 receive_mail(inner, mesh, &from, &id, &data);
             }
+            // Only what this node asked for, from the organization's own
+            // relay: any other could say anything.
+            RelayFrame::Wake { node, state } => {
+                if mesh.wake_relays(&node).iter().any(|u| u == relay_url) {
+                    let now = std::time::Instant::now();
+                    mesh.wakes.lock().unwrap().insert(node, (now, state));
+                }
+            }
             RelayFrame::MailboxFull { to } => {
                 tracing::warn!(peer = %to, "relay mailbox full; rows stay pending");
                 // Forget our hand-off so the next tick tries again later.
@@ -7259,6 +7296,20 @@ const MAIL_RETRY_SECS: f64 = 10.0 * 60.0;
 /// Seal `payload` to `peer` and hand it to a connected relay's mailbox.
 /// Err when no relay is up or the peer's cert isn't on file.
 pub fn mailbox_send(mesh: &MeshState, peer: &str, id: &str, payload: &Value) -> Result<()> {
+    let best = mesh
+        .preferred_relay_up()
+        .ok_or_else(|| anyhow!("no relay connected"))?;
+    mailbox_send_on(mesh, &best, peer, id, payload)
+}
+
+/// The same, on the relay at `url`.
+pub fn mailbox_send_on(
+    mesh: &MeshState,
+    url: &str,
+    peer: &str,
+    id: &str,
+    payload: &Value,
+) -> Result<()> {
     use aspen_wire::relay::RelayFrame;
     let cert = mesh
         .peer_cert(peer)
@@ -7269,11 +7320,8 @@ pub fn mailbox_send(mesh: &MeshState, peer: &str, id: &str, payload: &Value) -> 
         id: id.to_owned(),
         data: serde_json::to_string(&env)?,
     })?;
-    let best = mesh
-        .preferred_relay_up()
-        .ok_or_else(|| anyhow!("no relay connected"))?;
     let up = mesh.relay_up.lock().unwrap();
-    let (_, tx) = up.get(&best).ok_or_else(|| anyhow!("no relay connected"))?;
+    let (_, tx) = up.get(url).ok_or_else(|| anyhow!("no relay connected"))?;
     tx.send(frame).map_err(|_| anyhow!("relay writer closed"))
 }
 

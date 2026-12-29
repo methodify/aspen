@@ -58,6 +58,19 @@ export function roleSays(b: With): string | null {
   return `You're ${an(y.role)} ${y.role} on this project. You can ${list}.${asks.length ? ` Your agents can ${asks.join(" and ")}.` : ""}`;
 }
 
+/** That this copy of the project may be behind, or null. `when` puts a time
+ *  in words. */
+export function behindSays(b: With, when: (ms: number) => string): string | null {
+  const a = b.yours?.apart;
+  if (!a) return null;
+  const off = [...(a.home ? ["The project home"] : []), ...a.who.map((n) => `${n}'s machines`)];
+  if (off.length === 0) off.push("The other machines that have this project");
+  const names = off.length > 1 ? `${off.slice(0, -1).join(", ")} and ${off.at(-1)}` : off[0];
+  const verb = off.length === 1 && a.home ? "is" : "are";
+  const age = a.since ? `This copy is from ${when(a.since * 1000)}, and may be behind.` : "This copy may be behind.";
+  return `${names} ${verb} off or can't be reached. ${age}`;
+}
+
 /** The node refused a change, rather than not hearing of it. */
 export const refused = (e: unknown): boolean => e instanceof ApiError && e.status >= 400 && e.status < 500;
 

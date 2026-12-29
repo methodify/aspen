@@ -9,6 +9,7 @@
 
 pub mod addr;
 pub mod adoption;
+pub mod apart;
 pub mod artifacts;
 pub mod asking;
 pub mod attention;
@@ -92,6 +93,7 @@ pub mod transfer;
 pub mod trust;
 pub mod truststore;
 pub mod turn_cost;
+pub mod waking;
 pub mod watchdog;
 pub mod when;
 pub mod winfw;

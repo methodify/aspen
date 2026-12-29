@@ -21,7 +21,8 @@ import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
 import { MentionField } from "../mentions";
-import { can, isClosed, roleSays, whoseIs } from "../yours";
+import { fmtMessageTime } from "./sessionExtras";
+import { behindSays, can, isClosed, roleSays, whoseIs } from "../yours";
 
 export interface TeamMember {
   agent: string;
@@ -417,9 +418,11 @@ export function BriefView({
   const fixed = (cap: string) => readOnly || !can(board, cap);
   const admin = fixed("project.admin");
   const says = roleSays(board);
+  const behind = behindSays(board, fmtMessageTime);
   return (
     <div className="brief">
       {says && <p className="brief-role">{says}</p>}
+      {behind && <p className="brief-role">{behind}</p>}
       <div className="brief-col">
         <GoalCard board={board} members={members} readOnly={admin} reloadKey={reloadKey} onSave={onGoal} onChanged={onChanged} />
         <CharterCard board={board} readOnly={admin} onSave={(v) => onSave("charter", v)} />

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type Board, type BoardNode } from "./api";
 import { panesOf } from "./boardOps";
 import { saysSignIn } from "./transcript";
-import { can, isClosed, keepClosed, openBench, openDesk, refusal, refused, roleSays, whoseIs } from "./yours";
+import { behindSays, can, isClosed, keepClosed, openBench, openDesk, refusal, refused, roleSays, whoseIs } from "./yours";
 
 const pane = (id: string, agent: string): BoardNode => ({ kind: "session", id, agent });
 const olga = "main@web@n1";
@@ -24,6 +24,16 @@ describe("what a person can use on a project", () => {
     expect(next.bench?.map((e) => e.agent)).toEqual([olga]);
     expect(openBench(next)).toEqual([]);
     expect(keepClosed(two, two)).toBe(two);
+  });
+
+  it("says when nobody else's copy can be reached", () => {
+    const b = board(pane("p1", olga), contributor);
+    const at = () => "14:20";
+    const apart = (who: string[], home: boolean, since: number | null) => behindSays({ yours: { ...b.yours!, apart: { who, home, since } } }, at);
+    expect(behindSays(b, at)).toBeNull();
+    expect(apart(["Olga"], false, 5)).toBe("Olga's machines are off or can't be reached. This copy is from 14:20, and may be behind.");
+    expect(apart([], true, null)).toBe("The project home is off or can't be reached. This copy may be behind.");
+    expect(apart(["Bo", "Olga"], true, null)).toContain("The project home, Bo's machines and Olga's machines are off");
   });
 
   it("knows whose an agent is", () => {

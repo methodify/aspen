@@ -156,8 +156,8 @@ pub fn is_workspace(inner: &NodeInner) -> bool {
 }
 
 /// What a report says: what keeps the workspace busy, if anything (`turn`,
-/// a model `sign_in` waiting for its person, or `background` work that
-/// outlives a turn), and the soonest time to start the workspace again — a
+/// a model `sign_in` waiting for its person, `background` work that outlives
+/// a turn, or a `consult`: an open copy that answers another person), and the soonest time to start the workspace again — a
 /// paused agent set to continue at the reset, or deferred work coming due
 /// for an agent that takes work.
 pub fn state(inner: &Arc<NodeInner>) -> (Option<&'static str>, Option<f64>) {
@@ -173,6 +173,9 @@ pub fn state(inner: &Arc<NodeInner>) -> (Option<&'static str>, Option<f64>) {
         Some("sign_in")
     } else if sessions.iter().any(|s| running(s)) {
         Some("background")
+    } else if crate::sidecopy::answers_others() {
+        // Ends 15 minutes after the last question.
+        Some("consult")
     } else {
         None
     };

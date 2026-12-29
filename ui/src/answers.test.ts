@@ -8,6 +8,7 @@ describe("answerTrouble", () => {
   it("says why an entry can't answer, and nothing when it can", () => {
     expect(answerTrouble(a)).toBeNull();
     expect(answerTrouble({ ...a, up: false, holds: null })).toContain("mac is off");
+    expect(answerTrouble({ ...a, up: false, holds: null, starts: true })).toContain("A question can start it");
     expect(answerTrouble({ ...a, holds: null })).toContain("didn't say");
     expect(answerTrouble({ ...a, holds: false })).toContain("Ana hasn't allowed it");
     expect(answerTrouble({ ...a, holds: false, mine: true })).toContain("you haven't allowed it");

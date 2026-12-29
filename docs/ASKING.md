@@ -80,6 +80,26 @@ A refusal says which check failed.
 An agent is refused when its folder holds your home folder or Aspen's data,
 because a copy reads the whole folder.
 
+## When the agent's machine is off
+
+An agent answers only while its machine is on, and the asker is told when it
+isn't. A stopped **workspace** in an organization starts for the question:
+
+1. The asking node checks the role and the list on its own copy of the project.
+2. It leaves a note for the workspace at the organization's relay. The note
+   doesn't hold the question.
+3. The relay says whether the workspace starts. When its person doesn't let other
+   people's machines start it, or they started it as often as a day allows, the
+   asker hears that.
+4. The asking node waits for the link, 3 minutes at most, and then asks, with
+   every check of the answering node. The question is never stored at the relay.
+
+This needs a controller whose relay knows the note. An earlier one can start the
+workspace too, but doesn't say so: the asker is told to ask again in a few
+minutes. A workspace stays on while a copy that answers another person is open,
+which ends 15 minutes after the last question. A copy ends when its workspace
+stops.
+
 ## What the copy gets
 
 The node writes the first lines: the asker's person, role, and machine, which it
@@ -115,7 +135,6 @@ it.
 
 ## Not yet
 
-- Starting a stopped workspace for a question.
 - MCP tools for a copy that answers other people.
 - Handing one exchange to the working agent, and a copy that stays open for a
   piece of work.
