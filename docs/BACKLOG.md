@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued — files from another machine
+## Shipped — 2026-12-29: files from another machine, and what the console may run (v0.88.1)
 
 - `console` A PDF opens as a PDF, whatever type its machine reports (w-56c9). Before, a changed node
   could send HTML under a `.pdf` name, and its script ran in the console. **raw ↗** opens only PDFs
@@ -52,6 +52,9 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   so every place that serves the console has it. It doesn't limit which machines the console connects
   to, because you choose those.
 - `servicing` Another site can't show a node's console in a frame.
+
+## Shipped — 2026-12-29: your organization in the console (v0.88.1)
+
 - `console` In an organization's console, a change you make goes to the controller only as the person
   this console acts for (w-19a5). If someone else signs in from another tab, the page starts over
   as them, and nothing you asked for is done in their name. The console also asks who is signed in once,
