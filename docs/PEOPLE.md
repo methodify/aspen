@@ -178,8 +178,7 @@ connected, and shows what is yours:
 - **Your workspace:** its state, what it's in use for, and when it stops by itself. You can start
   it, stop it, and delete it. The page follows it while it starts and stops.
 - **Your machines and browsers:** what each runs, until when it's signed in, and its key's
-  fingerprint. You can add a machine and remove one. If you remove a browser where you're still
-  signed in, opening its console adds it again, so sign out there too.
+  fingerprint. You can add a machine and remove one. Removing a browser signs it out too.
 
 The page asks the controller under `/api/v1` (`ui/src/orgApi.ts`), as the person signed in. Each
 answer says what you may do and why not, and the controller decides again when you do it. The

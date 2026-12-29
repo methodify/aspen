@@ -198,9 +198,9 @@ function MachinesCard({ workspace }: { workspace: string }) {
         <Confirm title={`Remove ${gone.name}?`} verb="Remove" run={() => act(() => orgApi.removeMachine(gone.name))} onClose={() => setGone(null)}>
           {gone.kind === "console" ? (
             gone.name === me ? (
-              <p>You're using this browser now. It can no longer reach machines in the organization, until you open the console here again while you're signed in. To keep it out, sign out on the organization's pages.</p>
+              <p>You're using this browser now. Removing it signs you out here, and it can no longer reach machines in the organization. If you sign in here again, it's added again.</p>
             ) : (
-              <p>That browser can no longer reach machines in the organization. If you're still signed in there, opening its console adds it again, so sign out there too.</p>
+              <p>That browser is signed out, and can no longer reach machines in the organization. Signing in there again adds it again.</p>
             )
           ) : (
             <>
