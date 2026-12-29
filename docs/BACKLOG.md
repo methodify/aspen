@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued — waiting notices and your message, in one turn
+## Shipped — 2026-12-28: waiting notices and your message, in one turn (v0.88.0)
 
 - `sessions` When notices wait for an agent, they now go in the same message as yours, before your
   words (w-8fa6). Before, Aspen sent them first as a message of their own. An idle agent could take a
@@ -52,7 +52,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `sessions` A slash command goes alone, and the notices wait for the next message.
 - `sessions` A session's title comes from your first words, not from a notice that came with them.
 
-## Queued — a linked folder's settings
+## Shipped — 2026-12-28: a linked folder's settings (v0.88.0)
 
 - `console` A linked folder in a project's **Files** has **settings…**: its display name, its size
   limit, and whether a delete on the mesh deletes the folder's copy too. Before, you chose these
@@ -62,7 +62,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `sessions` A file that can't be deleted from a synced folder, for example because it is open in
   Office, no longer comes back into the project. Aspen tries the delete again at the next check.
 
-## Queued — for organizations
+## Shipped — 2026-12-28: for organizations (v0.88.0)
 
 - `console` The rail has a link to your organization's own pages, at its controller (w-2f66). In a
   console that the controller serves, it opens in the same tab. In a node's console, it opens in a new
@@ -73,7 +73,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   certificate (w-2271). It says once that the organization gives none, and `aspen tls status` says
   the same.
 
-## Queued — the workspace image, published with each release
+## Shipped — 2026-12-28: the workspace image, published with each release (v0.88.0)
 
 - `servicing` `scripts/workspace-image` builds the workspace image of a release and publishes it, from
   a maintainer's machine (RELEASING.md, w-a50e). It holds the release's own program.
