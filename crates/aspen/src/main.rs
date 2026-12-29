@@ -2765,7 +2765,16 @@ fn tls_command(data_dir: &std::path::Path, cmd: TlsCommand) -> Result<()> {
                 None if root_here => println!(
                     "CA:     none yet — minted on the first request, or now with `aspen tls ca`"
                 ),
-                None => println!("CA:     not known here yet — arrives in the root's next roster"),
+                // Only a linked root sends one, and an organization's root
+                // is on no machine.
+                None => match mesh.as_ref().and_then(tls::org_name) {
+                    Some(org) => println!(
+                        "CA:     none — {org} doesn't give its machines an https certificate"
+                    ),
+                    None => {
+                        println!("CA:     not known here yet — arrives in the root's next roster")
+                    }
+                },
             }
             match tls::leaf_info(data_dir)? {
                 Some(l) => {

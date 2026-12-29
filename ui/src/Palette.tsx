@@ -23,6 +23,7 @@ import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
 import { presenceOf, useTheme } from "./components";
 import type { Presence } from "./components";
+import { ORG_HINT, openOrg, useOrgLinks } from "./orgLinks";
 import { CATALOG, found, labelOf, SECTIONS, sectionOf, settingPath } from "./settings/catalog";
 import "./palette.css";
 
@@ -91,6 +92,7 @@ export default function Palette() {
   const nav = useNavigate();
   const { agents } = useAppData();
   const boards = useBoards();
+  const orgs = useOrgLinks();
   const sessionCmds = useSessionCommands();
 
   const [open, setOpen] = useState(false);
@@ -494,6 +496,27 @@ export default function Palette() {
       }
     }
 
+    // An organization's own pages, at its controller.
+    for (const o of orgs) {
+      const s = Math.max(score(t, o.name), score(t, `organization ${o.name}`));
+      if (s < 0) continue;
+      ranked.push({
+        s,
+        order: order++,
+        item: {
+          key: `org:${o.mesh}`,
+          section: "Navigate",
+          node: (
+            <>
+              <span>{o.name}</span>
+              <span className="pal-sub">{ORG_HINT}</span>
+            </>
+          ),
+          run: () => openOrg(o),
+        },
+      });
+    }
+
     // Each project's views (W3): Desk, Brief and Files.
     for (const b of boards.filter((b) => !isLibrary(b))) {
       for (const [view, q] of [["Desk", ""], ["Brief", "?view=brief"], ["Files", "?view=files"]] as const) {
@@ -711,7 +734,7 @@ export default function Palette() {
     }
 
     return out;
-  }, [q, agents, boards, channels, repos, doSend, doInterrupt, fill, goto, theme, toggleTheme]);
+  }, [q, agents, boards, orgs, channels, repos, doSend, doInterrupt, fill, goto, theme, toggleTheme]);
 
   const selIdx = items.length === 0 ? 0 : Math.min(sel, items.length - 1);
 

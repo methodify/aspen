@@ -52,6 +52,17 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `sessions` A file that can't be deleted from a synced folder, for example because it is open in
   Office, no longer comes back into the project. Aspen tries the delete again at the next check.
 
+## Queued — for organizations
+
+- `console` The rail has a link to your organization's own pages, at its controller (w-2f66). In a
+  console that the controller serves, it opens in the same tab. In a node's console, it opens in a new
+  one. It's in **More** on a phone, and in the palette.
+- `console` `sessions` An organization's project home shows no sign-in on **Mesh**, **Machines**, and
+  refuses to start one (w-3e41). It runs no agents.
+- `servicing` A machine in an organization no longer warns every 10 minutes that it has no https
+  certificate (w-2271). It says once that the organization gives none, and `aspen tls status` says
+  the same.
+
 ## Queued — the workspace image, published with each release
 
 - `servicing` `scripts/workspace-image` builds the workspace image of a release and publishes it, from

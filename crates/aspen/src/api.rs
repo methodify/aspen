@@ -704,6 +704,16 @@ pub async fn serve(
             },
             if serving {
                 "certificate installed"
+            } else if state
+                .node
+                .inner
+                .data_dir
+                .as_deref()
+                .map(aspen_node::mesh::MeshFiles::new)
+                .and_then(|f| aspen_node::tls::org_without_root(&state.node.inner, &f))
+                .is_some()
+            {
+                "no certificate; the organization doesn't give its machines one"
             } else {
                 "no certificate yet — issued by the mesh root once linked (aspen tls status)"
             }

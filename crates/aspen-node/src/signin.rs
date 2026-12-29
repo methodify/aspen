@@ -233,8 +233,15 @@ fn strip_ansi(s: &str) -> String {
 }
 
 /// The runtimes this node can sign in: those it has an adapter for.
+///
+/// None on an organization's project home: it runs no agents and is
+/// nobody's, so no person's account belongs there, also when its image
+/// has the program.
 pub fn runtimes(inner: &NodeInner) -> Vec<Arc<dyn Runtime>> {
     let mut out: Vec<Arc<dyn Runtime>> = Vec::new();
+    if crate::holders::is_home(inner) {
+        return out;
+    }
     if let Some(a) = inner.adapter(Harness::Claude) {
         out.push(Arc::new(Claude {
             program: a.binary().to_owned(),
@@ -244,6 +251,12 @@ pub fn runtimes(inner: &NodeInner) -> Vec<Arc<dyn Runtime>> {
 }
 
 fn runtime_for(inner: &NodeInner, harness: &str) -> anyhow::Result<Arc<dyn Runtime>> {
+    if crate::holders::is_home(inner) {
+        anyhow::bail!(
+            "{} is an organization's project home: it runs no agents, so there's nothing to sign in to",
+            inner.node_name()
+        );
+    }
     runtimes(inner)
         .into_iter()
         .find(|r| r.harness().as_str() == harness)

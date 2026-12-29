@@ -7891,6 +7891,47 @@ mod capability_tests {
         (st, iss)
     }
 
+    /// An organization's project home offers no sign-in, and a member of an
+    /// organization asks nobody for an https certificate while no linked
+    /// machine holds the root.
+    #[tokio::test]
+    async fn a_home_signs_in_to_nothing_and_an_organization_gives_no_certificate() {
+        let t = tempfile::tempdir().unwrap();
+        for kind in ["service", "node"] {
+            let node = crate::node::Node::open(&t.path().join(kind)).unwrap();
+            let n = &node.inner;
+            let files = crate::mesh::MeshFiles::new(n.data_dir.as_deref().unwrap());
+            assert_eq!(crate::tls::org_without_root(n, &files), None, "no mesh");
+            let (st, _) = in_contoso(kind);
+            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            assert_eq!(
+                crate::tls::org_without_root(n, &files),
+                None,
+                "no controller"
+            );
+            let (st, _) = in_contoso(kind);
+            st.config.write().unwrap().controller = serde_json::from_value(
+                json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
+            )
+            .unwrap();
+            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            assert_eq!(
+                crate::tls::org_without_root(n, &files).as_deref(),
+                Some("Contoso")
+            );
+            // A runtime that nobody has, so that nothing runs here.
+            let e = crate::signin::start(n, "none", "test")
+                .await
+                .err()
+                .unwrap()
+                .to_string();
+            assert_eq!(e.contains("project home"), kind == "service", "{e}");
+            if kind == "service" {
+                assert!(crate::signin::runtimes(n).is_empty());
+            }
+        }
+    }
+
     /// Bo is on a project of an organization's, and can't read the library
     /// that one of its patterns comes from. The project's home can.
     #[tokio::test]

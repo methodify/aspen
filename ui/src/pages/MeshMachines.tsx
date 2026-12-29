@@ -100,15 +100,18 @@ function Answers({ n }: { n: MeshHostNode }) {
     );
   }
   const words = n.serves.map((g) => GROUP_WORD[g] ?? g);
-  const runsAgents = n.serves.includes("agents");
   return (
     <p className="mach-answers mono-meta" title="What other nodes ask this one for. A node that doesn't answer something isn't asked for it.">
       <span className="mach-answers-label">Answers</span> {words.join(" · ")}
-      {!runsAgents && ". Runs no agents."}
-      {runsAgents && !n.serves.includes("search") && ` · ${n.node} doesn't answer search.`}
+      {!runsAgents(n) && ". Runs no agents."}
+      {runsAgents(n) && !n.serves.includes("search") && ` · ${n.node} doesn't answer search.`}
     </p>
   );
 }
+
+/** Whether agents can run there: not on an organization's project home. A
+ *  node from before v0.68 doesn't say, and runs them. */
+const runsAgents = (n: MeshHostNode) => !n.serves || n.serves.includes("agents");
 
 function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSignIn: (harness: string) => void }) {
   const last = n.samples[n.samples.length - 1];
@@ -129,12 +132,12 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
       {last && <span className="mono-meta" title="when this reading was taken">{stale ? `last reading ${relTime(last.at)} ago` : `${relTime(last.at)} ago`}</span>}
     </div>
   );
-  const signin = n.signin?.length ? (
+  const signin = runsAgents(n) && n.signin?.length ? (
     <div className="mach-signin">
       <SignInRows node={n.node} self={n.self} list={n.signin} onSignIn={onSignIn} />
     </div>
   ) : null;
-  const notices = n.link_up !== false && (!n.serves || n.serves.includes("agents")) ? <MachineNoticeRows node={n.node} /> : null;
+  const notices = n.link_up !== false && runsAgents(n) ? <MachineNoticeRows node={n.node} /> : null;
   if (!last) {
     return (
       <section className="mach mach-none">
@@ -246,7 +249,7 @@ export default function MeshMachines() {
   const asked = params.get("signin");
   useEffect(() => {
     const n = asked ? data?.nodes.find((x) => x.node === asked) : undefined;
-    if (!n) return;
+    if (!n || !runsAgents(n)) return;
     const st = n.signin?.find((s) => signInLevel(s) !== "ok") ?? n.signin?.[0];
     setDialog({ node: n.node, self: n.self, harness: st?.harness ?? "claude" });
     const next = new URLSearchParams(params);

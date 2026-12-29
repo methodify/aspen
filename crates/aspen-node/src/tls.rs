@@ -585,6 +585,27 @@ fn linked_root(inner: &NodeInner) -> Option<String> {
         .map(|(n, _)| n.clone())
 }
 
+/// The organization this node can't get a certificate from: its mesh has a
+/// controller, which gives none, and no linked peer holds the root.
+pub fn org_without_root(inner: &NodeInner, files: &MeshFiles) -> Option<String> {
+    let mesh = inner.mesh()?;
+    let name = mesh.mesh_name();
+    let cfg = mesh.configs().into_iter().find(|c| c.mesh == name)?;
+    let org = org_name(&cfg)?;
+    let root = matches!(files.load_root(), Ok(Some(_))) || linked_root(inner).is_some();
+    (!root).then_some(org)
+}
+
+/// What the organization that a mesh belongs to is called, if it has one.
+pub fn org_name(cfg: &crate::mesh::MeshConfig) -> Option<String> {
+    let c = cfg.controller.as_ref()?;
+    Some(if c.name.is_empty() {
+        cfg.mesh.clone()
+    } else {
+        c.name.clone()
+    })
+}
+
 /// Ask for (or, on the root, mint) a leaf for this node's names and load
 /// it. Returns a one-line summary.
 pub async fn renew(inner: &Arc<NodeInner>) -> Result<String> {
@@ -644,9 +665,12 @@ pub async fn renew(inner: &Arc<NodeInner>) -> Result<String> {
 
 /// The renewal loop: once a minute, when a listener beyond loopback
 /// exists, renew if the leaf is missing, within 30 days of expiry, or
-/// names it no longer covers; back off ten minutes after a failure.
+/// names it no longer covers; back off ten minutes after a failure. A node
+/// of an organization that gives no certificates has nobody to ask, so it
+/// says so once and doesn't.
 pub fn spawn_loop(inner: Arc<NodeInner>) {
     tokio::spawn(async move {
+        let mut told = "";
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
             if inner
@@ -669,6 +693,23 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
             let (due, why) = needs_renewal(&d, &names);
             if !due {
                 *inner.tls.next_try.lock().unwrap() = now + 3600.0;
+                continue;
+            }
+            if let Some(org) = org_without_root(&inner, &MeshFiles::new(&d)) {
+                *inner.tls.last_error.lock().unwrap() = None;
+                *inner.tls.next_try.lock().unwrap() = now + 600.0;
+                if told != why {
+                    told = why;
+                    // One that a person installed by hand is theirs to
+                    // replace, so they hear of it.
+                    if matches!(leaf_info(&d), Ok(None)) {
+                        tracing::info!(
+                            "tls: {org} doesn't give its machines an https certificate; this node has none"
+                        );
+                    } else {
+                        tracing::warn!(why, "tls: {org} doesn't give its machines an https certificate, so the one installed here isn't renewed");
+                    }
+                }
                 continue;
             }
             *inner.tls.last_attempt.lock().unwrap() = Some(now);

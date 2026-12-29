@@ -8,6 +8,7 @@ import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
 import { useMedia, usePoll } from "./hooks";
 import { Icon, type IconName } from "./icons";
 import { BoardMeter, Meter, presenceOf } from "./components";
+import { ORG_HINT, openOrg, useOrgLinks, type OrgLink } from "./orgLinks";
 import { boardStatus, describeStatus, railProjects, useBoards } from "./boardStatus";
 import Now from "./pages/Now";
 import Conversations from "./pages/Conversations";
@@ -105,7 +106,7 @@ const NAV: { to: string; key: string; label: string; icon: IconName; hint: strin
 
 /** The phone's More sheet: every rail item that is not on the bottom bar,
  *  the palette, and this console's own (install, version, feedback). */
-function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => void; asked: number }) {
+function MoreSheet({ open, onClose, asked, orgs }: { open: boolean; onClose: () => void; asked: number; orgs: OrgLink[] }) {
   const nav = useNavigate();
   const { node } = useAppData();
   const [, setTick] = useState(0);
@@ -129,6 +130,13 @@ function MoreSheet({ open, onClose, asked }: { open: boolean; onClose: () => voi
         ))}
         <MenuRow label="Command palette" hint="every agent control and page, by name" onClick={() => { onClose(); window.dispatchEvent(new Event("aspen:palette")); }} />
       </MenuGroup>
+      {orgs.length > 0 && (
+        <MenuGroup label={orgs.length === 1 ? "Organization" : "Organizations"}>
+          {orgs.map((o) => (
+            <MenuRow key={o.mesh} label={o.name} hint={ORG_HINT} onClick={() => { onClose(); openOrg(o); }} />
+          ))}
+        </MenuGroup>
+      )}
       <MenuGroup label="This console">
         {pwa.canInstall && <MenuRow label="Install as app" hint="its own window, and the needs-you count on the icon" onClick={() => { onClose(); void pwa.install(); }} />}
         {pwa.needRefresh ? (
@@ -244,6 +252,7 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
   const needs = inbox.length;
   const { libraries } = useLibraries();
   const asked = libraries.reduce((n, l) => n + l.questions, 0);
+  const orgs = useOrgLinks();
   const [moreOpen, setMoreOpen] = useState(false);
   const [pwaTick, setPwaTick] = useState({ needRefresh: pwa.needRefresh });
   useEffect(() => pwa.onChange(() => setPwaTick({ needRefresh: pwa.needRefresh })), []);
@@ -272,13 +281,19 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       )}
       {NAV.filter((n) => !n.low).map(item)}
       <span className="irail-gap" />
+      {/* Not a page of the console's, so a plain link: it leaves. */}
+      {orgs.map((o) => (
+        <a key={o.mesh} className="ri" href={o.url} {...(o.here ? {} : { target: "_blank", rel: "noreferrer" })} title={`${o.name}: ${ORG_HINT}${o.here ? "" : " (opens a new tab)"}`} aria-label={`${o.name}'s pages`}>
+          <Icon name="org" size={19} />
+        </a>
+      ))}
       {NAV.filter((n) => n.low).map(item)}
       <button type="button" className="ri ri-more" onClick={() => setMoreOpen(true)} title={moreWhy ? `More: ${moreWhy}` : "More"} aria-label={moreWhy ? `More: ${moreWhy}` : "More"} aria-haspopup="menu" aria-expanded={moreOpen}>
         <Icon name="more" size={19} />
         <span className="ri-label">More</span>
         {asked > 0 ? <span className="pill" title={moreWhy}>{asked}</span> : pwaTick.needRefresh ? <span className="ri-note" title={moreWhy} /> : null}
       </button>
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} asked={asked} />
+      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} asked={asked} orgs={orgs} />
       {!phone && (
         <>
           <span className="irail-rule" />
