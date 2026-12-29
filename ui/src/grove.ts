@@ -276,6 +276,39 @@ export function standsWith(acts: { id: string } | null, now: Pick<Session, "pers
   return now.person.id === acts.id ? "keep" : "change";
 }
 
+/** Calls to the controller as one person, for as long as the page is open.
+ *  The session is asked for once, and its token goes with every change. The
+ *  token belongs to that session, so when someone else signs in from
+ *  another tab the controller refuses it, and nothing is done in their
+ *  name: `change` is called instead. The same person's new session is used
+ *  from there on. */
+export function asOne(
+  ask: () => Promise<Session | null>,
+  on: { signIn: () => Promise<never>; change: () => Promise<never> },
+): <T>(f: (s: Session) => Promise<T>) => Promise<T> {
+  let kept: Session | null = null;
+  return async (f) => {
+    for (let again = false; ; again = true) {
+      const s: Session | null = kept ?? (await ask());
+      if (!s) return on.signIn();
+      kept = s;
+      try {
+        return await f(s);
+      } catch (e) {
+        if (!(e instanceof Refusal)) throw e;
+        if (e.code === "signed_out") {
+          kept = null;
+          return on.signIn();
+        }
+        if (e.code !== "bad_form" || again) throw e;
+        const now = await ask();
+        if (now && now.person.id !== s.person.id) return on.change();
+        kept = now;
+      }
+    }
+  };
+}
+
 /** The bundle `POST /cert/console` answers with. */
 export interface ConsoleBundle {
   cert: CertLike & { root_public: string; root_sig: string };

@@ -52,6 +52,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   so every place that serves the console has it. It doesn't limit which machines the console connects
   to, because you choose those.
 - `servicing` Another site can't show a node's console in a frame.
+- `console` In an organization's console, a change you make goes to the controller only as the person
+  this console acts for (w-19a5). If someone else signs in from another tab, the page starts over
+  as them, and nothing you asked for is done in their name. The console also asks who is signed in once,
+  not before every call.
 
 ## Shipped — 2026-12-28: waiting notices and your message, in one turn (v0.88.0)
 
