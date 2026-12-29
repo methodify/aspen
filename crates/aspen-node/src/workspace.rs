@@ -44,10 +44,30 @@ impl Env {
 /// token, new at every start, is left unused. Returns what was done.
 pub fn enroll_if_needed(files: &MeshFiles, env: &Env) -> Result<Option<String>> {
     let member = membership(files, &env.org)?;
-    if member.is_some_and(|ctl| ctl.stopped.is_none()) {
+    if member.is_some_and(|ctl| ctl.stopped.is_none() && !is_out(files, &env.org, &ctl)) {
         return Ok(None);
     }
     enroll(files, env).map(Some)
+}
+
+/// Whether the controller says this machine is out of the organization. A
+/// workspace is deleted while it's stopped, so its node never hears of it:
+/// it asks at the next start, while the token still works. Any other
+/// answer, or none, leaves the membership as it is.
+fn is_out(files: &MeshFiles, org: &str, ctl: &Controller) -> bool {
+    let Ok(Some(id)) = files.load_identity() else {
+        return false;
+    };
+    match grove::roles(&ctl.api, &id, org) {
+        Ok(_) => false,
+        Err(e) => {
+            let out = grove::refusal(&e).is_some_and(|r| grove::halts(&r.code));
+            if !out {
+                tracing::warn!(mesh = %org, error = %format!("{e:#}"), "couldn't ask the controller whether this workspace is still in the organization");
+            }
+            out
+        }
+    }
 }
 
 /// The organization's controller record when this node belongs to `org`.
@@ -241,5 +261,73 @@ pub async fn report_due(inner: &Arc<NodeInner>) {
             });
             tracing::warn!(mesh = %org, error = %format!("{e:#}"), "couldn't report to the workspace's controller");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    /// A controller that gives one answer to one call. Returns its address
+    /// and the path it was asked for.
+    fn answers(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", l.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s);
+            let (mut first, mut len) = (String::new(), 0);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = h.to_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap();
+                }
+            }
+            r.read_exact(&mut vec![0; len]).unwrap();
+            r.get_mut().write_all(reply.as_bytes()).unwrap();
+            first.split(' ').nth(1).unwrap().to_owned()
+        });
+        (api, t)
+    }
+
+    #[test]
+    fn asks_whether_it_was_removed_while_it_was_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = MeshFiles::new(dir.path());
+        files
+            .save_identity(&NodeIdentity::create("ws-ana"))
+            .unwrap();
+        let ctl = |api: &str| -> Controller {
+            serde_json::from_value(
+                serde_json::json!({ "url": api, "api": api, "renew_every": 60, "renewed_at": 1 }),
+            )
+            .unwrap()
+        };
+        let removed = r#"{"error":"removed","message":"gone"}"#;
+        for (status, body, out) in [
+            ("403 Forbidden", removed, true),
+            ("200 OK", r#"{"roles":[]}"#, false),
+            (
+                "503 Service Unavailable",
+                r#"{"error":"no_database"}"#,
+                false,
+            ),
+        ] {
+            let (api, asked) = answers(status, body);
+            assert_eq!(is_out(&files, "contoso", &ctl(&api)), out, "{status}");
+            assert_eq!(asked.join().unwrap(), "/roles");
+        }
+        // No controller there: the membership stands.
+        assert!(!is_out(&files, "contoso", &ctl("http://127.0.0.1:1")));
     }
 }

@@ -565,8 +565,11 @@ Code's sign-in and transcripts, are on the person's volume at `ASPEN_DATA`.
 
 - **Enrolling.** With `ASPEN_CONTROLLER`, `ASPEN_ORG`, `ASPEN_NODE`, and
   `ASPEN_ENROLL_TOKEN` set, `aspen up` enrolls at `POST /workspace/enroll`
-  before the node opens, unless it already belongs to the organization. If
-  enrolling fails, `aspen up` exits.
+  before the node opens, unless it already belongs to the organization. A
+  node that has a membership asks the controller first (`POST /roles`): a
+  workspace that was deleted, and started again from its kept files, was
+  removed while it was stopped, and enrolls again. If enrolling fails,
+  `aspen up` exits.
 - **Reporting.** Every 60 seconds, and when it changes, the node tells the
   controller whether the workspace is busy and when to start it again
   (`POST /workspace/report`, `aspen-node/src/workspace.rs`). `busy` comes
