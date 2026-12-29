@@ -166,19 +166,15 @@ pub fn update_first(unknown: &[String]) -> String {
     )
 }
 
-/// Whether the organization whose mesh is `org` lets this machine show code
-/// to other people's agents. True in a mesh with no terms.
-pub fn code_reads(inner: &NodeInner, org: &str) -> bool {
-    let (Some(mesh), Some(dir)) = (inner.mesh(), inner.data_dir.as_deref()) else {
-        return true;
-    };
+/// The name of the organization whose mesh is `org`, when it doesn't let
+/// this machine show code to other people's agents. None when it does, and
+/// in a mesh with no terms.
+pub fn code_reads_off(inner: &NodeInner, org: &str) -> Option<String> {
+    let mesh = inner.mesh()?;
     let configs = mesh.configs();
-    let Some(cfg) = configs.iter().find(|c| c.mesh == org) else {
-        return true;
-    };
-    state(dir, org, &cfg.root_public)
-        .limit("code_reads")
-        .is_none_or(|v| v == "allowed")
+    let cfg = configs.iter().find(|c| c.mesh == org)?;
+    let says = state(inner.data_dir.as_deref()?, org, &cfg.root_public).limit("code_reads")?;
+    (says != "allowed").then(|| crate::tls::org_name(cfg).unwrap_or_else(|| org.to_owned()))
 }
 
 /// Leaving an organization ends its terms and its fleet notice here.

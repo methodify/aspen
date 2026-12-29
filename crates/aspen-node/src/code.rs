@@ -296,8 +296,8 @@ fn allow(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
     may(inner, &c, Cap::AgentJoin, &b.id)?;
     let mesh = crate::boards::mesh_of(inner, &b);
-    if !crate::terms::code_reads(inner, &mesh) {
-        bail!("{mesh} doesn't let its machines show code to other people's agents");
+    if let Some(org) = crate::terms::code_reads_off(inner, &mesh) {
+        bail!("{org} doesn't let its machines show code to other people's agents");
     }
     let path = folder(inner, s(body, "path"))?;
     let out = left_out(body)?;
@@ -398,9 +398,9 @@ pub async fn read(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
         return Err(refuse(why.clone()));
     }
     let mesh = crate::boards::mesh_of(inner, &b);
-    if !own && !crate::terms::code_reads(inner, &mesh) {
+    if let Some(org) = crate::terms::code_reads_off(inner, &mesh).filter(|_| !own) {
         return Err(refuse(format!(
-            "{mesh} doesn't let its machines show code to other people's agents"
+            "{org} doesn't let its machines show code to other people's agents"
         )));
     }
     let me = inner.node_name();
@@ -603,7 +603,7 @@ pub async fn report(inner: &Arc<NodeInner>, b: &Board) -> Result<Value> {
         "admin": admin,
         "may_offer": c.owner && may(inner, &c, Cap::AgentJoin, &b.id).is_ok(),
         "may_read": may(inner, &c, Cap::CodeRead, &b.id).is_ok(),
-        "off": !crate::terms::code_reads(inner, &of),
+        "off": crate::terms::code_reads_off(inner, &of).is_some(),
     }))
 }
 
