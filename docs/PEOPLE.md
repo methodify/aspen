@@ -180,6 +180,22 @@ connected, and shows what is yours:
 - **Your machines and browsers:** what each runs, until when it's signed in, and its key's
   fingerprint. You can add a machine and remove one. Removing a browser signs it out too.
 
+The page's **Workgroups** tab lists the organization's workgroups (w-71c9). Everyone sees who is in
+each one. A workgroup's owners rename it, add and remove people, and delete it. One that follows a
+group in the directory gets its people from there.
+
+A project's people are on the project's own page, as a **People** card on its **Brief**. A library
+has a **People** tab, which also shows its catalog. An owner can:
+
+- Add a person or a workgroup, change a role, and remove one.
+- Archive the project for everyone, and restore it.
+- On a library, choose who has to use a pattern: every project, or the projects of a workgroup.
+
+Everyone else on the project sees the same people and can leave. The controller doesn't answer a
+person who isn't on the project, and the console then shows no card. The controller signs each
+change, and a machine that's off follows it when it's back. A **team** is a project's agents, and
+comes from the nodes; **people** come from the controller.
+
 The page asks the controller under `/api/v1` (`ui/src/orgApi.ts`), as the person signed in. Each
 answer says what you may do and why not, and the controller decides again when you do it. The
 console keeps none of it in the browser, and takes no trust from it: certificates, issuers, and

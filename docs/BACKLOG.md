@@ -42,6 +42,15 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- `console` **A project's people, a library's catalog, and workgroups** (w-71c9): in a console that
+  an organization's controller serves, a project's Brief shows its people and their roles, a library
+  has a **People** tab with its catalog, and the organization page has a **Workgroups** tab. Owners
+  change them there. PEOPLE.md, "Your organization in the console".
+- `console` The organization page shows a card that has no rows yet: while it waits for the
+  controller, and when the controller can't answer. In v0.88.1 such a card was hidden.
+
 ## Shipped — 2026-12-29: files from another machine, and what the console may run (v0.88.1)
 
 - `console` A PDF opens as a PDF, whatever type its machine reports (w-56c9). Before, a changed node

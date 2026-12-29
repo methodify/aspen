@@ -1,0 +1,19 @@
+{
+  "follows_directory": false,
+  "may": [
+    "create"
+  ],
+  "workgroups": [
+    {
+      "id": "a126a4e9",
+      "kind": "grove",
+      "members": 2,
+      "mine": true,
+      "name": "Field team",
+      "owners": [
+        "Ana"
+      ],
+      "projects": 1
+    }
+  ]
+}

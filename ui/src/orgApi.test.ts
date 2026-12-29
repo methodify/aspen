@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { busyWords, FOLLOW, kindWord, LOOK, paceOf, signInWords, span, stateWord, type MachinesAnswer, type WorkspaceAnswer } from "./orgApi";
+import { busyWords, FOLLOW, kindWord, LOOK, paceOf, roleHint, signInWords, span, stateWord, viaWords, type CatalogAnswer, type MachinesAnswer, type ProjectAnswer, type WorkgroupAnswer, type WorkgroupsAnswer, type WorkspaceAnswer } from "./orgApi";
+import { listed } from "./pages/orgProject";
 import { workspaceSays } from "./pages/Organization";
 
 // The controller's own examples: real answers with invented names, held to
@@ -42,5 +43,35 @@ describe("the organization's answers", () => {
   });
   it("says a length of time", () => {
     expect([1800, 3600, 28800, 2592000, 60, 5400].map(span)).toEqual(["30 minutes", "1 hour", "8 hours", "30 days", "1 minute", "90 minutes"]);
+  });
+});
+
+describe("projects, catalogs, and workgroups", () => {
+  it("says how someone is on a project", () => {
+    const { members } = example<ProjectAnswer>("project");
+    expect(members.map((m) => viaWords(m.via))).toEqual(["through Field team (observer)", "", "through Field team (observer)"]);
+    expect(members.filter((m) => !m.direct).map((m) => m.name)).toEqual(["Cam"]);
+  });
+  it("offers a member who isn't an owner nothing but leaving", () => {
+    const a = example<ProjectAnswer>("project-as-member");
+    expect(a.may).toEqual([]);
+    expect(a.members.flatMap((m) => m.may.map((w) => `${m.name} ${w}`))).toEqual(["Ben remove"]);
+  });
+  it("knows every role that can be given", () => {
+    for (const r of example<ProjectAnswer>("project").roles) expect(roleHint(r)).not.toBe("");
+    expect(roleHint("king")).toBe("");
+  });
+  it("lists each pattern once, at its newest version that isn't withdrawn", () => {
+    const c = example<CatalogAnswer>("catalog");
+    expect(listed(c)).toEqual([{ name: "easy-auth", version: 1, by: "Ana", on: "2026-12-29" }]);
+    const s = c.standards[0]!;
+    const more = { ...c, standards: [s, { ...s, version: 2 }, { ...s, version: 3, withdrawn_on: "2026-12-30" }, { ...s, name: "a", withdrawn_on: "2026-12-30" }] };
+    expect(listed(more).map((x) => [x.name, x.version])).toEqual([["a", null], ["easy-auth", 2]]);
+  });
+  it("reads the workgroups", () => {
+    const { workgroups, may } = example<WorkgroupsAnswer>("workgroups");
+    expect(may).toContain("create");
+    expect(example<WorkgroupAnswer>("workgroup").workgroup.id).toBe(workgroups[0]!.id);
+    expect(example<WorkgroupAnswer>("workgroup-as-member").may).toEqual([]);
   });
 });

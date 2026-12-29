@@ -1,0 +1,39 @@
+{
+  "may": [],
+  "members": [
+    {
+      "active": true,
+      "email": "ana@contoso.test",
+      "may": [],
+      "name": "Ana",
+      "owner": true,
+      "person": "b6b12f25e251c46a7fb1f8fec7e1f397",
+      "why_not": {}
+    },
+    {
+      "active": true,
+      "email": "cam@contoso.test",
+      "may": [],
+      "name": "Cam",
+      "owner": false,
+      "person": "1e4e35a315e230927fa827c0cf06efb0",
+      "why_not": {}
+    }
+  ],
+  "projects": [
+    {
+      "id": "28863bdb",
+      "name": "Billing",
+      "role": "observer"
+    }
+  ],
+  "why_not": {},
+  "workgroup": {
+    "directory_name": null,
+    "id": "a126a4e9",
+    "kind": "grove",
+    "name": "Field team",
+    "sync_error": null,
+    "synced": null
+  }
+}

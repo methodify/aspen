@@ -1,0 +1,77 @@
+{
+  "bad_request": {
+    "error": "bad_request",
+    "message": "The request is malformed.",
+    "status": 400
+  },
+  "bad_role": {
+    "error": "bad_role",
+    "message": "There is no role \"king\".",
+    "status": 400
+  },
+  "last_owner": {
+    "error": "last_owner",
+    "message": "A project needs an owner. Make someone else an owner first.",
+    "status": 409
+  },
+  "name_taken": {
+    "error": "name_taken",
+    "message": "There is already a workgroup named Field team. Choose another name.",
+    "status": 409
+  },
+  "no_such_person": {
+    "error": "no_such_person",
+    "message": "No one with the address nobody@contoso.test has signed in to this organization yet. Ask them to sign in once, then add them.",
+    "status": 404
+  },
+  "no_such_project": {
+    "error": "no_such_project",
+    "message": "There is no such project.",
+    "status": 404
+  },
+  "no_such_workgroup": {
+    "error": "no_such_workgroup",
+    "message": "There is no such workgroup.",
+    "status": 404
+  },
+  "not_allowed": {
+    "error": "not_allowed",
+    "message": "Only an owner of the project changes its members.",
+    "status": 403
+  },
+  "not_listed": {
+    "error": "not_listed",
+    "message": "The library's catalog lists no version of that standard, so it can't be required.",
+    "status": 409
+  },
+  "not_steward": {
+    "error": "not_steward",
+    "message": "Only an administrator, or a person who may publish in the library, says what it requires.",
+    "status": 403
+  },
+  "project_archived": {
+    "error": "project_archived",
+    "message": "Billing is archived. To change who is on it, restore it first.",
+    "status": 409
+  },
+  "unknown_kind": {
+    "error": "unknown_kind",
+    "message": "A new project is a project or a library.",
+    "status": 400
+  },
+  "via_workgroup": {
+    "error": "via_workgroup",
+    "message": "Cam is on the project through a workgroup: Field team. To take them off, remove the workgroup from the project, or leave the workgroup.",
+    "status": 409
+  },
+  "workgroup_last_owner": {
+    "error": "last_owner",
+    "message": "A workgroup needs an owner. Make someone else an owner first, or delete the workgroup.",
+    "status": 409
+  },
+  "workgroup_not_allowed": {
+    "error": "not_allowed",
+    "message": "Only an owner of the workgroup changes it.",
+    "status": 403
+  }
+}

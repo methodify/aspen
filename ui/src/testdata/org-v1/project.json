@@ -1,0 +1,101 @@
+{
+  "may": [
+    "add_member",
+    "add_workgroup",
+    "archive"
+  ],
+  "members": [
+    {
+      "active": true,
+      "direct": "owner",
+      "email": "ana@contoso.test",
+      "last_owner": true,
+      "may": [
+        "set_role"
+      ],
+      "name": "Ana",
+      "person": "b6b12f25e251c46a7fb1f8fec7e1f397",
+      "role": "owner",
+      "via": [
+        {
+          "id": "a126a4e9",
+          "name": "Field team",
+          "role": "observer"
+        }
+      ],
+      "why_not": {
+        "remove": "A project needs an owner. Make someone else an owner first."
+      }
+    },
+    {
+      "active": true,
+      "direct": "contributor",
+      "email": "ben@contoso.test",
+      "last_owner": false,
+      "may": [
+        "set_role",
+        "remove"
+      ],
+      "name": "Ben",
+      "person": "ce3e330e56507c18e029c2057498b2a4",
+      "role": "contributor",
+      "via": [],
+      "why_not": {}
+    },
+    {
+      "active": true,
+      "direct": null,
+      "email": "cam@contoso.test",
+      "last_owner": false,
+      "may": [
+        "set_role"
+      ],
+      "name": "Cam",
+      "person": "1e4e35a315e230927fa827c0cf06efb0",
+      "role": "observer",
+      "via": [
+        {
+          "id": "a126a4e9",
+          "name": "Field team",
+          "role": "observer"
+        }
+      ],
+      "why_not": {
+        "remove": "Cam is on the project through a workgroup: Field team. To take them off, remove the workgroup from the project, or leave the workgroup."
+      }
+    }
+  ],
+  "project": {
+    "archived": false,
+    "archived_on": null,
+    "id": "28863bdb",
+    "library": false,
+    "name": "Billing"
+  },
+  "role": "owner",
+  "roles": [
+    "owner",
+    "builder",
+    "contributor",
+    "reviewer",
+    "observer"
+  ],
+  "signed": {
+    "at": "2026-12-29T17:56:00Z",
+    "serial": 3
+  },
+  "why_not": {},
+  "workgroups": [
+    {
+      "id": "a126a4e9",
+      "kind": "grove",
+      "may": [
+        "set_role",
+        "remove"
+      ],
+      "members": 2,
+      "name": "Field team",
+      "role": "observer"
+    }
+  ]
+}

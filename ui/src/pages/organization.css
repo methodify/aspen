@@ -19,3 +19,25 @@
   .org-card .org-row { grid-template-columns: minmax(0, 1fr); }
   .org-acts { justify-content: flex-start; }
 }
+/* People, workgroups, and a catalog (orgProject.tsx, orgWorkgroups.tsx). */
+.org-people { overflow: visible; }
+.org-person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 9px 0; }
+.org-person + .org-person { border-top: 1px solid var(--line); }
+.org-person .org-what { flex: 1 1 180px; font-size: 14px; overflow-wrap: anywhere; }
+.org-person b { font-weight: 600; }
+.org-person .org-acts { align-items: center; }
+.org-people select, .org-people input:not([type="checkbox"]) { min-width: 0; max-width: 100%; }
+.org-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; }
+.org-line input { flex: 1 1 180px; }
+.org-sub { margin: 14px 0 0; color: var(--text-dim); font: 500 13px/1.4 var(--font-body); }
+.org-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.org-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.org-people > h3 + p.org-quiet { margin-bottom: 12px; }
+.org-group { border-top: 1px solid var(--line); }
+.org-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; width: 100%; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.org-group-body { padding: 0 0 12px 14px; }
+.org-people p.org-quiet, .org-people p.org-must { margin: 3px 0 0; font-size: 12.5px; line-height: 1.45; }
+@media (max-width: 760px) {
+  .org-people select, .org-people input:not([type="checkbox"]), .org-people .btn { min-height: 40px; }
+  .org-group-body { padding-left: 0; }
+}

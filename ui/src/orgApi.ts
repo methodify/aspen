@@ -6,7 +6,7 @@
 // certificates, issuers, and relays come only in the bundle that
 // orgConsole.ts verifies.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { read, send } from "./grove";
+import { read, Refusal, send } from "./grove";
 import { asPerson } from "./orgConsole";
 
 /** What the person may do with what an answer holds. The controller
@@ -59,7 +59,7 @@ export interface MeAnswer {
 }
 
 const get = <T>(what: string) => asPerson((api) => read<T>(`${api}/api/v1/${what}`));
-const act = <T>(what: string) => asPerson((api, csrf) => send<T>(`${api}/api/v1/${what}`, csrf));
+const act = <T>(what: string, body?: unknown) => asPerson((api, csrf) => send<T>(`${api}/api/v1/${what}`, csrf, body));
 
 export const orgApi = {
   me: () => get<MeAnswer>("me"),
@@ -67,6 +67,91 @@ export const orgApi = {
   workspaceAct: (what: "start" | "stop" | "delete") => act<WorkspaceAnswer>(`workspace/${what}`),
   machines: () => get<MachinesAnswer>("machines"),
   removeMachine: (name: string) => act<MachinesAnswer>(`machines/${encodeURIComponent(name)}/remove`),
+};
+
+export interface OrgGroupRef {
+  id: string;
+  name: string;
+}
+
+/** Someone on a project. Their role is the strongest of their own
+ *  (`direct`) and their workgroups' (`via`). */
+export interface OrgMember extends Acts {
+  person: string;
+  name: string;
+  email: string;
+  active: boolean;
+  role: string;
+  direct: string | null;
+  via: (OrgGroupRef & { role: string })[];
+  last_owner: boolean;
+}
+
+export interface OrgProjectGroup extends OrgGroupRef {
+  /** `grove`, or `directory` for one that follows a directory group. */
+  kind: string;
+  role: string;
+  members: number;
+  may: string[];
+}
+
+export interface ProjectAnswer extends Acts {
+  project: { id: string; name: string; library: boolean; archived: boolean; archived_on: string | null };
+  /** The person's own role. */
+  role: string;
+  members: OrgMember[];
+  workgroups: OrgProjectGroup[];
+  /** The roles someone can be given, strongest first. */
+  roles: string[];
+  /** The newest role list the controller signed. */
+  signed: { serial: number; at: string } | null;
+}
+
+export interface CatalogAnswer extends Acts {
+  serial: number;
+  standards: { name: string; version: number; added_by: string; added_on: string; withdrawn_on: string | null }[];
+  required: { name: string; set_by: string; since: string; workgroup: OrgGroupRef | null; may: string[] }[];
+  /** Those a pattern can be required of, for a person who may. */
+  workgroups: OrgGroupRef[];
+}
+
+export interface WorkgroupsAnswer {
+  workgroups: (OrgGroupRef & { kind: string; members: number; owners: string[]; projects: number; mine: boolean })[];
+  follows_directory: boolean;
+  may: string[];
+}
+
+export interface WorkgroupAnswer extends Acts {
+  workgroup: OrgGroupRef & { kind: string; directory_name: string | null; synced: string | null; sync_error: string | null };
+  members: (Acts & { person: string; name: string; email: string; active: boolean; owner: boolean })[];
+  projects: (OrgGroupRef & { role: string })[];
+}
+
+const at = encodeURIComponent;
+const onProject = <T = ProjectAnswer>(id: string, what: string, body?: unknown) => act<T>(`projects/${at(id)}/${what}`, body);
+const onGroup = <T = WorkgroupAnswer>(id: string, what: string, body?: unknown) => act<T>(`workgroups/${at(id)}/${what}`, body);
+
+export const orgProjects = {
+  get: (id: string) => get<ProjectAnswer>(`projects/${at(id)}`),
+  setMember: (id: string, email: string, role: string) => onProject(id, "members", { email, role }),
+  removeMember: (id: string, person: string) => onProject(id, `members/${at(person)}/remove`),
+  setGroup: (id: string, workgroup: string, role: string) => onProject(id, "workgroups", { workgroup, role }),
+  removeGroup: (id: string, workgroup: string) => onProject(id, `workgroups/${at(workgroup)}/remove`),
+  archive: (id: string) => onProject(id, "archive"),
+  restore: (id: string) => onProject(id, "restore"),
+  catalog: (id: string) => get<CatalogAnswer>(`projects/${at(id)}/catalog`),
+  require: (id: string, name: string, workgroup?: string) => onProject<CatalogAnswer>(id, "catalog/require", { name, ...(workgroup ? { workgroup } : {}) }),
+  stopRequiring: (id: string, name: string) => onProject<CatalogAnswer>(id, "catalog/stop-requiring", { name }),
+};
+
+export const orgGroups = {
+  list: () => get<WorkgroupsAnswer>("workgroups"),
+  create: (name: string) => act<WorkgroupAnswer>("workgroups", { name }),
+  get: (id: string) => get<WorkgroupAnswer>(`workgroups/${at(id)}`),
+  rename: (id: string, name: string) => onGroup(id, "rename", { name }),
+  setMember: (id: string, email: string, owner: boolean) => onGroup(id, "members", { email, owner }),
+  removeMember: (id: string, person: string) => onGroup(id, `members/${at(person)}/remove`),
+  remove: (id: string) => onGroup<WorkgroupsAnswer>(id, "delete"),
 };
 
 /** How long until the next look: a workspace on its way is followed until
@@ -81,6 +166,8 @@ export const paceOf = (a: WorkspaceAnswer | null) => (a?.workspace && ["starting
 export function useOrgAnswer<T>(load: () => Promise<T>, pace: (a: T | null) => number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The controller has no such thing for this person, or no such view yet.
+  const [none, setNone] = useState(false);
   const turn = useRef(0);
   const take = useCallback((ask: () => Promise<T>) => {
     const mine = ++turn.current;
@@ -88,13 +175,16 @@ export function useOrgAnswer<T>(load: () => Promise<T>, pace: (a: T | null) => n
       if (mine !== turn.current) return;
       setData(a);
       setError(null);
+      setNone(false);
     });
   }, []);
   const refresh = useCallback(() => {
     const asked = take(load);
     const mine = turn.current;
     return asked.catch((e: unknown) => {
-      if (mine === turn.current) setError(said(e));
+      if (mine !== turn.current) return;
+      setError(said(e));
+      setNone(e instanceof Refusal && e.status === 404);
     });
   }, [take, load]);
   const every = pace(data);
@@ -111,7 +201,7 @@ export function useOrgAnswer<T>(load: () => Promise<T>, pace: (a: T | null) => n
     const t = window.setInterval(() => document.visibilityState === "visible" && void refresh(), every);
     return () => window.clearInterval(t);
   }, [refresh, every]);
-  return { data, error, refresh, act: take };
+  return { data, error, none, refresh, act: take };
 }
 
 export const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -138,6 +228,19 @@ export const stateWord = (state: string) => STATE[state] ?? state;
 
 const KIND: Record<string, string> = { node: "Your machine", console: "A browser", workspace: "Your workspace" };
 export const kindWord = (kind: string) => KIND[kind] ?? kind;
+
+const ROLE: Record<string, string> = {
+  owner: "Everything, and who is on the project",
+  builder: "Runs agents, and changes files and work",
+  contributor: "Reads, asks the project's agents, and sends requests",
+  reviewer: "Reads and comments",
+  observer: "Reads",
+};
+/** What a role is for, in a few words; "" for one this console doesn't know. */
+export const roleHint = (role: string) => ROLE[role] ?? "";
+
+/** How someone who isn't there by a role of their own is on a project. */
+export const viaWords = (via: OrgMember["via"]) => (via.length ? `through ${via.map((v) => `${v.name} (${v.role})`).join(", ")}` : "");
 
 /** What keeps a machine in the organization. */
 export function signInWords(s: OrgMachine["sign_in"], day: (d: string) => string): string {

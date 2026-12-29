@@ -1,0 +1,39 @@
+{
+  "may": [
+    "require"
+  ],
+  "project": {
+    "archived": false,
+    "id": "eb0ffc66",
+    "name": "Patterns"
+  },
+  "required": [
+    {
+      "may": [
+        "stop_requiring"
+      ],
+      "name": "easy-auth",
+      "set_by": "Ana",
+      "since": "2026-12-29",
+      "workgroup": null
+    }
+  ],
+  "serial": 1,
+  "standards": [
+    {
+      "added_by": "Ana",
+      "added_on": "2026-12-29",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "easy-auth",
+      "version": 1,
+      "withdrawn_on": null
+    }
+  ],
+  "why_not": {},
+  "workgroups": [
+    {
+      "id": "a126a4e9",
+      "name": "Field team"
+    }
+  ]
+}

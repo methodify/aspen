@@ -16,6 +16,7 @@ import { AnswersCard } from "./projectAnswers";
 import { GoalCard } from "./projectGoal";
 import { PatternsCard } from "./projectPatterns";
 import { WorkBriefCard } from "./projectWork";
+import { PeopleCard } from "./orgProject";
 import { WatchLine } from "../watchMark";
 import { Meter, presenceOf, relTime } from "../components";
 import { findAgent } from "../agentAddr";
@@ -431,6 +432,7 @@ export function BriefView({
           onRemove={onRemove}
           onAdd={onAdd}
         />
+        <PeopleCard board={board} />
         <AnswersCard board={board} agents={agents} readOnly={readOnly} reloadKey={reloadKey} />
         {board.settings?.work && <WorkBriefCard board={board} reloadKey={reloadKey} />}
         <NotesCard board={board} readOnly={readOnly} onSave={(v) => onSave("notes", v)} />

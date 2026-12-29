@@ -1,0 +1,29 @@
+{
+  "kinds": [
+    "project",
+    "library"
+  ],
+  "may": [
+    "create"
+  ],
+  "projects": [
+    {
+      "archived": false,
+      "id": "28863bdb",
+      "library": false,
+      "members": 3,
+      "name": "Billing",
+      "role": "owner",
+      "via": null
+    },
+    {
+      "archived": false,
+      "id": "eb0ffc66",
+      "library": true,
+      "members": 1,
+      "name": "Patterns",
+      "role": "owner",
+      "via": null
+    }
+  ]
+}

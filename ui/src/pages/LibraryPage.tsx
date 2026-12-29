@@ -16,6 +16,7 @@ import { scoped } from "../profiles";
 import { MenuRow, SessionMenu } from "../sessionBar";
 import { SessionView } from "./Session";
 import { Chip, PatternView } from "./libraryPattern";
+import { LibraryPeople, orgHas } from "./orgProject";
 import { RequiredList } from "./requiredList";
 import "./libraries.css";
 
@@ -79,7 +80,7 @@ export function LibrariesPage() {
 }
 
 type Layout = "chat" | "both" | "list";
-type Tab = "patterns" | "learns" | "uses";
+type Tab = "patterns" | "learns" | "uses" | "people";
 const LAYOUT = "aspen.library.layout";
 const SORT = "aspen.library.sort";
 
@@ -110,7 +111,7 @@ function OneLibrary({ id }: { id: string }) {
       // A pattern is a place to come back from; the rest isn't.
       { replace: k !== "pattern" },
     );
-  const tab = (["learns", "uses"].includes(params.get("tab") ?? "") ? params.get("tab") : "patterns") as Tab;
+  const tab = ([...(orgHas(info?.mesh) ? ["people"] : []), "learns", "uses"].includes(params.get("tab") ?? "") ? params.get("tab") : "patterns") as Tab;
   const narrow = useMedia("(max-width: 1000px)");
   const [kept, setKept] = useState<Layout>(() => (localStorage.getItem(LAYOUT) as Layout | null) ?? "both");
   const layout: Layout = narrow && kept === "both" ? "list" : kept;
@@ -205,6 +206,7 @@ function OneLibrary({ id }: { id: string }) {
               { id: "patterns" as const, label: "Patterns" },
               { id: "learns" as const, label: "Learns from", title: "the projects that the librarian reads" },
               { id: "uses" as const, label: "Used by", title: "the projects that use its patterns" },
+              ...(orgHas(info?.mesh) && info ? [{ id: "people" as const, label: "People", title: "who is on this library, and what your organization's catalog lists and requires" }] : []),
             ]}
           />
         }
@@ -242,6 +244,8 @@ function OneLibrary({ id }: { id: string }) {
         !error && <div className="stage-body mono-meta">reading the library…</div>
       ) : tab === "learns" ? (
         <Learns lib={id} view={data} admin={admin} onHarvest={() => put("harvest", "1")} />
+      ) : tab === "people" ? (
+        <LibraryPeople id={id} />
       ) : tab === "uses" ? (
         <Uses view={data} onStart={data.standards.some((s) => s.latest) ? start : undefined} />
       ) : (

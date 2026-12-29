@@ -16,7 +16,7 @@
 .set-section > header p { margin: 2px 0 0; color: var(--text-mid); font: 14px/1.5 var(--font-body); }
 
 .set-card { padding: 4px 20px; border-radius: var(--r-lg); background: var(--bg-panel); box-shadow: var(--shadow-card); min-width: 0; }
-.set-card:not(:has(.set-row)) { display: none; }
+.set-card:not(.org-card, :has(.set-row)) { display: none; }
 .set-card > h3 { margin: 0; padding: 12px 0 2px; color: var(--text-dim); font: 500 13px/1.4 var(--font-body); letter-spacing: 0; text-transform: none; }
 .set-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 6px 24px; align-items: center; padding: 13px 0; }
 .set-row.here { box-shadow: -12px 0 0 var(--accent-dim), 12px 0 0 var(--accent-dim); background: var(--accent-dim); }

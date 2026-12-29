@@ -1,0 +1,90 @@
+{
+  "may": [
+    "restore"
+  ],
+  "members": [
+    {
+      "active": true,
+      "direct": "owner",
+      "email": "ana@contoso.test",
+      "last_owner": true,
+      "may": [],
+      "name": "Ana",
+      "person": "b6b12f25e251c46a7fb1f8fec7e1f397",
+      "role": "owner",
+      "via": [
+        {
+          "id": "a126a4e9",
+          "name": "Field team",
+          "role": "observer"
+        }
+      ],
+      "why_not": {
+        "remove": "A project needs an owner. Make someone else an owner first."
+      }
+    },
+    {
+      "active": true,
+      "direct": "builder",
+      "email": "ben@contoso.test",
+      "last_owner": false,
+      "may": [],
+      "name": "Ben",
+      "person": "ce3e330e56507c18e029c2057498b2a4",
+      "role": "builder",
+      "via": [],
+      "why_not": {}
+    },
+    {
+      "active": true,
+      "direct": null,
+      "email": "cam@contoso.test",
+      "last_owner": false,
+      "may": [],
+      "name": "Cam",
+      "person": "1e4e35a315e230927fa827c0cf06efb0",
+      "role": "observer",
+      "via": [
+        {
+          "id": "a126a4e9",
+          "name": "Field team",
+          "role": "observer"
+        }
+      ],
+      "why_not": {}
+    }
+  ],
+  "project": {
+    "archived": true,
+    "archived_on": "2026-12-29",
+    "id": "28863bdb",
+    "library": false,
+    "name": "Billing"
+  },
+  "role": "owner",
+  "roles": [
+    "owner",
+    "builder",
+    "contributor",
+    "reviewer",
+    "observer"
+  ],
+  "signed": {
+    "at": "2026-12-29T17:56:00Z",
+    "serial": 5
+  },
+  "why_not": {
+    "add_member": "Billing is archived. To change who is on it, restore it first.",
+    "add_workgroup": "Billing is archived. To change who is on it, restore it first."
+  },
+  "workgroups": [
+    {
+      "id": "a126a4e9",
+      "kind": "grove",
+      "may": [],
+      "members": 2,
+      "name": "Field team",
+      "role": "observer"
+    }
+  ]
+}

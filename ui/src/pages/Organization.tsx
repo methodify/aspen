@@ -2,20 +2,21 @@
 // workspace it runs for you, and your machines and browsers in it. What you
 // may do comes with each answer (`may`, `why_not`), and the controller
 // decides again. It works with no machine connected.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Navigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Navigate, useSearchParams } from "react-router-dom";
 import "../settings/settings.css";
 import "./organization.css";
 import { AddMachine } from "../addMachine";
-import { Modal } from "../channels";
+import { Confirm } from "../orgParts";
 import { relTime } from "../components";
 import { orgViews } from "../orgLinks";
-import { busyWords, kindWord, LOOK, orgApi, paceOf, said, signInWords, span, stateWord, useOrgAnswer, type OrgMachine, type WorkspaceAnswer } from "../orgApi";
+import { busyWords, kindWord, LOOK, orgApi, orgGroups, paceOf, said, signInWords, span, stateWord, useOrgAnswer, type OrgMachine, type WorkspaceAnswer } from "../orgApi";
 import { controller } from "../orgConsole";
-import { PageHeader } from "../pageHead";
+import { PageHeader, Tabs } from "../pageHead";
 import { serverNow } from "../api";
 import { loadConfig, loadIdentity } from "../tunnel";
 import { whyLine } from "../workspace";
+import { Workgroups } from "./orgWorkgroups";
 
 const NEVER = 24 * 3600_000;
 const never = () => NEVER;
@@ -48,35 +49,6 @@ export function workspaceSays(a: WorkspaceAnswer): string[] {
   if (a.limits && (w ? ["starting", "running"].includes(w.state) : a.may.includes("start")))
     lines.push(`It stops by itself after ${span(a.limits.idle_secs)} with nothing to do, and after ${span(a.limits.unattended_secs)} with no console open.`);
   return lines.filter(Boolean);
-}
-
-/** A change to confirm: what it does, and the button that does it. */
-function Confirm({ title, verb, children, run, onClose }: { title: string; verb: string; children: ReactNode; run: () => Promise<void>; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const go = async () => {
-    setBusy(true);
-    setErr(null);
-    try {
-      await run();
-      onClose();
-    } catch (e) {
-      setErr(said(e));
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal title={title} onClose={onClose}>
-      <div className="org-confirm">
-        {children}
-        {err && <div className="error-bar" role="alert">{err}</div>}
-        <div className="signin-actions">
-          <button className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn danger" disabled={busy} onClick={() => void go()}>{verb}</button>
-        </div>
-      </div>
-    </Modal>
-  );
 }
 
 function WorkspaceCard({ onState }: { onState: (state: string) => void }) {
@@ -222,17 +194,40 @@ export default function Organization() {
 function Views() {
   const [workspace, setWorkspace] = useState("");
   const { data: me, error } = useOrgAnswer(orgApi.me, never);
+  // An earlier controller has no workgroups here: then there's no tab.
+  const groups = useOrgAnswer(orgGroups.list, often);
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("view") === "workgroups" && !groups.none ? "workgroups" : "you";
   return (
     <div className="page org-page">
       <PageHeader
         title={me?.org.name ?? controller?.name ?? "Organization"}
+        tabs={
+          (groups.data || tab === "workgroups") && (
+            <Tabs
+              label="organization view"
+              value={tab}
+              onChange={(t) => setParams(t === "you" ? {} : { view: t }, { replace: true })}
+              items={[
+                { id: "you" as const, label: "You", title: "Your workspace, and your machines and browsers" },
+                { id: "workgroups" as const, label: "Workgroups", title: "Groups of people that a project can give a role to" },
+              ]}
+            />
+          )
+        }
         meta={me && <span title={me.person.email}>Signed in as {me.person.name}{me.admin ? ", an administrator" : ""}</span>}
         actions={<a className="btn sm" href={controller?.api} title="The pages your organization's controller serves">Organization's pages</a>}
       />
       <div className="org-body">
         {error && <div className="error-bar" role="alert">{error}</div>}
-        <WorkspaceCard onState={setWorkspace} />
-        <MachinesCard workspace={workspace} />
+        {tab === "workgroups" ? (
+          <Workgroups list={groups} me={me?.person.id ?? ""} />
+        ) : (
+          <>
+            <WorkspaceCard onState={setWorkspace} />
+            <MachinesCard workspace={workspace} />
+          </>
+        )}
       </div>
     </div>
   );
