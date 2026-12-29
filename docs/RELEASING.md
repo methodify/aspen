@@ -39,6 +39,8 @@ The first time on a machine:
    `git config aspen.workspaceSource <the repo's URL>`.
 2. Sign Docker in to the registry with a token that can write packages.
 
+The first push under a new name can end with `denied` after the layers are up. Run `push` again.
+
 The first time under a new name, an owner of the package opens its page after the push, connects it
 to the repo whose readers may pull it, and lets it inherit that repo's access. Check that it's private.
 
