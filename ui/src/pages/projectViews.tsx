@@ -3,7 +3,7 @@
 import { ProjectPlayer } from "../mediaPlayer";
 import { ProjectDownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
+import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, pageBlob, prettyJson, type FileKind } from "../fileBody";
 import "./view.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
@@ -503,7 +503,7 @@ function FilePreview({ board, file, version, readOnly, onSaved, onOpen }: { boar
         const k = kindOf(b.type, file.path);
         setKind(k);
         if (k === "image" || k === "pdf") {
-          url = URL.createObjectURL(b);
+          url = URL.createObjectURL(k === "pdf" ? pageBlob(b, k) : b);
           setBlobUrl(url);
         } else if (k === "markdown" || k === "json" || k === "text") {
           if (b.size > TEXT_MAX) setErr(tooLarge(b.size));

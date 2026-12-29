@@ -11,7 +11,7 @@ import { api, type Agent, type Board, type FileEntry, type FileListing, type Pro
 import { useAppData } from "../App";
 import { boardStatus, useBoards, projectStatus } from "../boardStatus";
 import { relTime } from "../components";
-import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, prettyJson, type FileKind } from "../fileBody";
+import { hasModes, isExternal, isMedia, kindOf, MarkdownBody, Numbered, pageBlob, prettyJson, type FileKind } from "../fileBody";
 import { GoToFile } from "../goToFile";
 import { viewHref } from "../pathLinks";
 import { FilesView } from "./projectViews";
@@ -595,7 +595,7 @@ function FileOpen({
         const t = await b.text();
         if (!stop) setText(t);
       } else {
-        url = URL.createObjectURL(b);
+        url = URL.createObjectURL(k === "pdf" ? pageBlob(b, k) : b);
         setBlobUrl(url);
       }
     })().catch((e) => !stop && setErr(e instanceof Error ? e.message : String(e)));

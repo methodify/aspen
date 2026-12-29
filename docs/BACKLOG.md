@@ -42,6 +42,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued — files from another machine
+
+- `console` A PDF opens as a PDF, whatever type its machine reports (w-56c9). Before, a changed node
+  could send HTML under a `.pdf` name, and its script ran in the console. **raw ↗** opens only PDFs
+  and pictures as themselves, and every other file as text.
+
 ## Shipped — 2026-12-28: waiting notices and your message, in one turn (v0.88.0)
 
 - `sessions` When notices wait for an agent, they now go in the same message as yours, before your

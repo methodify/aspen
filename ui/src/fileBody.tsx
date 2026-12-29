@@ -58,6 +58,15 @@ export function kindOf(media: string, name: string): FileKind {
   return "binary";
 }
 
+/** A file's bytes with a type that's safe to open as a page or in a frame.
+ *  A blob URL carries the console's origin, and the type is what the file's
+ *  node says it is: HTML or SVG would run script here. A PDF and a picture
+ *  made of pixels keep a type of their own; anything else is text. */
+export function pageBlob(b: Blob, kind: FileKind | null): Blob {
+  const type = kind === "pdf" ? "application/pdf" : /^image\/(png|jpeg|gif|webp|avif|bmp)$/i.test(b.type) ? b.type : "text/plain";
+  return b.type === type ? b : b.slice(0, b.size, type);
+}
+
 /** Whether a kind has a second way to read it (markdown: source; JSON: as
  *  written). */
 export function hasModes(kind: FileKind | null): boolean {

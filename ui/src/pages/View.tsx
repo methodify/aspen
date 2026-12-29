@@ -15,7 +15,7 @@ import { ServeFolder } from "../serveFolder";
 import { canShareFiles, copyFile, prepareFile, qualifiedAgent, shareFile, TapAgain, type AspenFileRef } from "../fileActions";
 import "./view.css";
 import { fmtBytes } from "./sessionExtras";
-import { hasModes, isMedia, kindOf, MarkdownBody, Numbered, prettyJson } from "../fileBody";
+import { hasModes, isMedia, kindOf, MarkdownBody, Numbered, pageBlob, prettyJson } from "../fileBody";
 import { DownloadButton, TEXT_MAX, tooLarge, VIEW_MAX } from "../fileDownload";
 import { AgentPlayer } from "../mediaPlayer";
 import { PinToProject } from "./projectRepos";
@@ -84,7 +84,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   // A blob URL carries the console's origin: an HTML or SVG file an agent
   // wrote, opened from it as a page, would run script here and could read
-  // the node token. "raw ↗" opens those as text instead (the image view
+  // the node token. "raw ↗" opens those as text instead (pageBlob; the image view
   // keeps the real type; an <img> runs no script). Direct, the node sends
   // a sandbox policy for them (the 2026-10 quality pass).
   const [rawBlobUrl, setRawBlobUrl] = useState<string | null>(null);
@@ -103,16 +103,11 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
       .fileWhole(name, path, () => !cancelled)
       .then((b) => {
         if (cancelled) return;
-        const url = URL.createObjectURL(b);
-        urls.push(url);
+        const page = URL.createObjectURL(pageBlob(b, kind));
+        const url = kind === "image" ? URL.createObjectURL(b) : page;
+        urls.push(page, url);
         setBlobUrl(url);
-        if (/^(text\/html|application\/xhtml|image\/svg|text\/xml|application\/xml)/i.test(b.type)) {
-          const safe = URL.createObjectURL(new Blob([b], { type: "text/plain" }));
-          urls.push(safe);
-          setRawBlobUrl(safe);
-        } else {
-          setRawBlobUrl(url);
-        }
+        setRawBlobUrl(page);
       })
       .catch((e) => {
         if (!cancelled) setErr(e instanceof Error ? e.message : String(e));
@@ -121,7 +116,7 @@ export default function View(props: { agent?: string; path?: string; embedded?: 
       cancelled = true;
       for (const u of urls) URL.revokeObjectURL(u);
     };
-  }, [name, path, wanted, stat?.mtime]);
+  }, [name, path, wanted, kind, stat?.mtime]);
   const raw = viaTunnel ? (blobUrl ?? "") : api.fileUrl(name, path);
   const rawLink = viaTunnel ? (rawBlobUrl ?? "") : raw;
 
