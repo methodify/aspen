@@ -533,7 +533,16 @@ fn membership_change(
                 c,
                 &crate::authz::About::project(&seen.id),
             ) {
-                anyhow::bail!("{e}");
+                let what = if gone { "takes off" } else { "adds" };
+                let whose = if person == key {
+                    ""
+                } else {
+                    ", another person's agent"
+                };
+                anyhow::bail!(
+                    "{}. The change {what} @{a}{whose}",
+                    e.to_string().trim_end_matches('.')
+                );
             }
         }
         let mut e = crate::store::agent_entry(a, &person, &by, now);

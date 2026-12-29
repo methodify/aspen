@@ -712,7 +712,8 @@ pub async fn report(inner: &Arc<NodeInner>, b: &Board) -> Result<Value> {
             json!({
                 "id": e["id"], "agent": agent, "node": node, "person_name": name,
                 "text": e["text"], "text_by": e["text_by"], "at": e["at"], "mine": mine, "up": up,
-                // Off, and a question can start it.
+                // Off, and a question may start it: its person's setting and
+                // the day's count are the controller's, and not known here.
                 "starts": !up && mesh.as_ref().is_some_and(|m| !m.wake_relays(&node).is_empty()),
                 "holds": its.as_ref().map(|v| v.is_object()),
                 "answered": its.as_ref().and_then(|v| v["answered"].as_u64()),
@@ -879,7 +880,7 @@ pub fn told(inner: &NodeInner, b: &Board, r: &Value) -> String {
         };
         let state = match (e["up"] == true, e["holds"].as_bool()) {
             (false, _) if e["starts"] == true => {
-                "in a workspace that's stopped; a question can start it, which takes up to 3 minutes"
+                "in a workspace that's stopped; a question may start it, which takes up to 3 minutes"
             }
             (false, _) => "its machine is off",
             (true, Some(true)) => "on",
