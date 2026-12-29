@@ -3,19 +3,22 @@
 // may do comes with each answer (`may`, `why_not`), and the controller
 // decides again. It works with no machine connected.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import "../settings/settings.css";
 import "./organization.css";
 import { AddMachine } from "../addMachine";
 import { Confirm } from "../orgParts";
 import { relTime } from "../components";
 import { orgViews } from "../orgLinks";
-import { busyWords, kindWord, LOOK, orgApi, orgGroups, paceOf, said, signInWords, span, stateWord, useOrgAnswer, type OrgMachine, type WorkspaceAnswer } from "../orgApi";
-import { controller } from "../orgConsole";
-import { PageHeader, Tabs, type TabItem } from "../pageHead";
+import { busyWords, kindWord, LOOK, orgApi, orgGroups, orgProjects, projectWords, paceOf, said, signInWords, span, stateWord, useOrgAnswer, type OrgMachine } from "../orgApi";
+import { useBoards } from "../boardStatus";
+import { NewLibrary } from "../libraryDialogs";
+import { openNewProject } from "../newProject";
+import { controller, signOut } from "../orgConsole";
+import { orgTabs, workspaceSays, type TabId } from "../orgPage";
+import { PageHeader, Tabs } from "../pageHead";
 import { serverNow } from "../api";
 import { loadConfig, loadIdentity } from "../tunnel";
-import { whyLine } from "../workspace";
 import { orgAdmin, type OrgAnswer } from "../orgAdmin";
 import { NewSignInProvider } from "../orgNew";
 import { Machines, People, Projects, Workspaces } from "./orgAdmin";
@@ -35,26 +38,6 @@ function ago(at: string): string {
   return serverNow() - t < 120 ? "just now" : `${relTime(t)} ago`;
 }
 const stamp = (at: string) => (at.includes("T") && !Number.isNaN(Date.parse(at)) ? new Date(at).toLocaleString() : at);
-
-/** Well past the half minute a start takes. */
-const late = (since: string) => serverNow() - Date.parse(since) / 1000 > 180;
-
-/** What to say under a workspace's name, a sentence or two to a line. */
-export function workspaceSays(a: WorkspaceAnswer): string[] {
-  const w = a.workspace;
-  const lines: string[] = [];
-  if (w) {
-    const busy = busyWords(w.busy_why);
-    lines.push([w.why ? whyLine(w.why) : "", busy ? `In use: ${busy}.` : ""].filter(Boolean).join(" "));
-    if (w.state === "starting") lines.push(late(w.since) ? "It's taking longer than usual." : "Starting can take half a minute.");
-    if (w.state === "deleted" && w.files_gone) lines.push("Its files are deleted too.");
-    if (w.state === "deleted" && !w.files_gone && a.limits && a.may.includes("start")) lines.push(`Its files are kept for ${span(a.limits.retention_secs)} after that. A workspace you start in that time has them.`);
-  } else if (a.may.includes("start")) lines.push("You don't have one yet. The organization runs it for you, and starting it makes it.");
-  if (a.why_not.start) lines.push(a.why_not.start);
-  if (a.limits && (w ? ["starting", "running"].includes(w.state) : a.may.includes("start")))
-    lines.push(`It stops by itself after ${span(a.limits.idle_secs)} with nothing to do, and after ${span(a.limits.unattended_secs)} with no console open.`);
-  return lines.filter(Boolean);
-}
 
 function WorkspaceCard({ onState }: { onState: (state: string) => void }) {
   const { data, error, act } = useOrgAnswer(orgApi.workspace, paceOf);
@@ -206,31 +189,59 @@ function MachinesCard({ workspace }: { workspace: string }) {
   );
 }
 
+/** Your projects and libraries as the controller has them: also with no
+ *  machine connected, and the ones a machine doesn't have yet. */
+function ProjectsCard() {
+  const nav = useNavigate();
+  const { data, error, refresh } = useOrgAnswer(orgProjects.list, often);
+  const held = useBoards();
+  const [making, setMaking] = useState(false);
+  useEffect(() => {
+    const again = () => void refresh();
+    window.addEventListener("aspen:boards", again);
+    return () => window.removeEventListener("aspen:boards", again);
+  }, [refresh]);
+  const rows = [...(data?.projects ?? [])].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name));
+  return (
+    <section className="set-card org-card org-people" aria-label="Your projects">
+      <div className="org-head">
+        <h3>Your projects</h3>
+        {data?.may.includes("create") && (
+          <div className="org-acts">
+            {data.kinds.includes("library") && <button className="btn sm" onClick={() => setMaking(true)}>New library</button>}
+            <button className="btn sm" onClick={() => openNewProject()}>New project</button>
+          </div>
+        )}
+      </div>
+      {error && <div className="error-bar" role="alert">{error}</div>}
+      {!data && !error && <p className="org-quiet">Asking the organization…</p>}
+      {data && !rows.length && <p className="org-quiet">You're on no project yet. Make one, or ask a project's owner to add you.</p>}
+      {rows.map((p) => {
+        const to = `/${p.library ? "library" : "project"}/${encodeURIComponent(p.id)}`;
+        return (
+          <div className="org-person" key={p.id}>
+            <div className="org-what">
+              <div className="org-name">
+                {held.some((b) => b.id === p.id) ? <Link to={to}><b>{p.name}</b></Link> : <b>{p.name}</b>}
+                {p.library && <span className="chip">Library</span>}
+                {p.archived && <span className="chip off">Archived</span>}
+              </div>
+              <p className="org-quiet">{projectWords(p)}</p>
+            </div>
+          </div>
+        );
+      })}
+      {data && rows.some((p) => !held.some((b) => b.id === p.id)) && (
+        <p className="org-quiet">{held.length ? "One without a link isn't on the machine you're connected through." : "To open one, connect to one of your machines."}</p>
+      )}
+      {making && <NewLibrary onClose={() => setMaking(false)} onMade={(id) => nav(`/library/${encodeURIComponent(id)}?harvest=1`)} />}
+    </section>
+  );
+}
+
 export default function Organization() {
   if (!orgViews()) return <Navigate to="/" replace />;
   return <Views />;
-}
-
-type TabId = "you" | "workgroups" | "people" | "machines" | "projects" | "workspaces" | "rules" | "record";
-
-/** The page's tabs: yours, and an administrator's when the controller
- *  answered them. */
-export function orgTabs(groups: boolean, org: OrgAnswer | null): TabItem<TabId>[] {
-  const c = org?.counts;
-  return [
-    { id: "you", label: "You", title: "Your workspace, and your machines and browsers" },
-    ...(groups ? [{ id: "workgroups" as const, label: "Workgroups", title: "Groups of people that a project can give a role to" }] : []),
-    ...(c
-      ? [
-          { id: "people" as const, label: "People", count: c.people, title: "Everyone who has signed in" },
-          { id: "machines" as const, label: "Machines", count: c.machines, title: "Every machine, whose it is, and what it runs" },
-          { id: "projects" as const, label: "Projects", count: c.projects, title: c.ownerless ? `Every project; ${c.ownerless} without an owner` : "Every project and who is on it" },
-          ...(c.workspaces ? [{ id: "workspaces" as const, label: "Workspaces", count: c.workspaces.kept, title: `${c.workspaces.running} running` }] : []),
-          { id: "rules" as const, label: "Terms", title: "What you ask of people's machines" },
-          { id: "record" as const, label: "Audit", title: "Who did what, and the controller's keys" },
-        ]
-      : []),
-  ];
 }
 
 function Views() {
@@ -241,6 +252,7 @@ function Views() {
   // The same for an administrator's views, which nobody else is offered.
   const admin = !!me?.admin;
   const org = useOrgAnswer<OrgAnswer | null>(useCallback(() => (admin ? orgAdmin.overview() : Promise.resolve(null)), [admin]), often);
+  const [leaving, setLeaving] = useState(false);
   const [params, setParams] = useSearchParams();
   const items = orgTabs(!!groups.data, org.data);
   const asked = params.get("view");
@@ -258,7 +270,12 @@ function Views() {
           items.length > 1 && <Tabs label="organization view" value={tab} onChange={(t) => go(t)} items={items} />
         }
         meta={me && <span title={me.person.email}>Signed in as {me.person.name}{me.admin ? ", an administrator" : ""}</span>}
-        actions={<a className="btn sm" href={controller?.api} title="The pages your organization's controller serves">Organization's pages</a>}
+        actions={
+          <>
+            <a className="btn sm" href={controller?.api} title="The pages your organization's controller serves">Organization's pages</a>
+            {me && <button className="btn sm" onClick={() => setLeaving(true)}>Sign out</button>}
+          </>
+        }
       />
       <div className="org-body">
         {error && <div className="error-bar" role="alert">{error}</div>}
@@ -287,11 +304,17 @@ function Views() {
         ) : (
           <>
             <WorkspaceCard onState={setWorkspace} />
+            <ProjectsCard />
             <MachinesCard workspace={workspace} />
           </>
         )}
         {version && <p className="org-quiet org-version">{name}'s controller runs Aspen Grove {version}.</p>}
       </div>
+      {leaving && (
+        <Confirm title={`Sign out of ${name}?`} verb="Sign out" run={signOut} onClose={() => setLeaving(false)}>
+          <p>The console stops working in this browser, in every tab, until you sign in again. Your machines stay signed in, and your agents go on working.</p>
+        </Confirm>
+      )}
     </div>
   );
   return admin ? <NewSignInProvider>{page}</NewSignInProvider> : page;

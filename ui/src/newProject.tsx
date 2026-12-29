@@ -12,7 +12,9 @@ import { useAppData } from "./App";
 import { Modal } from "./channels";
 import { starterFor, type PickedStandard } from "./libraries";
 import { PatternPick } from "./libraryPick";
-import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
+import { ORG_PATH } from "./orgLinks";
+import { makeAtOrg } from "./orgMake";
+import { OrgHint, OrgMakes, placesToMake, servedBy, useConnected, useMakesHere, type OrgPlace } from "./orgMakes";
 import { Segmented } from "./pageHead";
 import { MenuRow, SessionMenu } from "./sessionBar";
 import { openNewSession } from "./sessionStart";
@@ -74,13 +76,19 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
   const [first, setFirst] = useState<"now" | "later">("now");
   const [meshes, setMeshes] = useState<string[]>([]);
   const [orgs, setOrgs] = useState<OrgPlace[]>(servedBy);
-  const [mesh, setMesh] = useState(init.mesh ?? "");
+  const [mesh, setMesh] = useState(init.mesh ?? servedBy()[0]?.mesh ?? "");
   const [place, setPlace] = useState<StartPlace | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   // A project made by a try whose agent didn't start: the next try goes on
   // with it.
   const made = useRef<string | null>(null);
+  // The organization that serves this console makes it, and names it.
+  const here = useMakesHere();
+  const [named, setNamed] = useState(false);
+  const connected = useConnected();
+  // Made with no machine to keep more than its name.
+  const bare = here === true && first === "later" && !connected;
   useEffect(() => {
     if (servedBy().length) return;
     api
@@ -93,18 +101,27 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
       })
       .catch(() => setMeshes([]));
   }, []);
-  const project = { name, charter: what, mesh: meshes.length + orgs.length > 1 ? mesh : undefined, standards: picked };
+  const project = { name, charter: what, mesh: meshes.length + orgs.length > 1 ? mesh : undefined, standards: picked, org: here === true, onMade: () => setNamed(true) };
+  const [saving, setSaving] = useState(false);
   const alone = async () => {
     setErr(null);
+    setSaving(true);
     try {
+      if (bare) {
+        if (!made.current) await makeAtOrg(name, "project");
+        onClose();
+        nav(ORG_PATH);
+        return;
+      }
       const id = await saveProject(project, made);
       onClose();
       nav(`/project/${id}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+      setSaving(false);
     }
   };
-  const more = (
+  const more = here ? null : (
     <button
       type="button"
       className="link np-more"
@@ -118,11 +135,11 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
   );
   // An organization's library starts projects of the same organization.
   const asked = orgs.filter((o) => o.mesh === init.mesh);
-  if (orgs.length && (!meshes.length || asked.length)) {
+  if (!here && orgs.length && (!meshes.length || asked.length)) {
     return (
       <Modal title="New project" onClose={onClose}>
         <div className="np-dialog np-form">
-          <OrgMakes orgs={asked.length ? asked : orgs} what="project" />
+          {here === null ? <p className="np-hint">Asking the organization…</p> : <OrgMakes orgs={asked.length ? asked : orgs} what="project" />}
         </div>
       </Modal>
     );
@@ -132,11 +149,13 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
       <div className="np-dialog np-form new-project">
         <label className="np-field">
           <span className="label">Name</span>
-          <input id="np-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, billing rewrite" autoFocus />
+          <input id="np-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, billing rewrite" autoFocus disabled={named} />
+          {named && <span className="np-hint">{name.trim()} is made. What's left is to finish setting it up.</span>}
         </label>
         <label className="np-field">
           <span className="label">What are you building?</span>
-          <textarea id="np-what" rows={3} value={what} onChange={(e) => setWhat(e.target.value)} placeholder="Every agent on the project reads this first. You can change it later, on the Brief." />
+          <textarea id="np-what" rows={3} disabled={bare} value={what} onChange={(e) => setWhat(e.target.value)} placeholder="Every agent on the project reads this first. You can change it later, on the Brief." />
+          {bare && <span className="np-hint">No machine is connected, so only the name is saved. When one is, write this on the project's Brief.</span>}
         </label>
         {meshes.length > 1 && (
           <label className="np-field">
@@ -158,7 +177,7 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
             <span className="np-hint">Its work, files, and roles go only to this mesh's nodes. You can't change it later.</span>
           </label>
         )}
-        <OrgHint orgs={orgs} what="project" />
+        {!here && <OrgHint orgs={orgs} what="project" />}
         <PatternPick key={mesh} mesh={mesh} first={init.library} value={picked} test={!!init.prompt} onChange={setPicked} />
         <div className="np-field">
           <span className="label">First agent</span>
@@ -215,8 +234,8 @@ function NewProjectDialog({ init, onClose }: { init: NewProjectStart; onClose: (
             <button type="button" className="btn ghost" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="btn primary" disabled={first === "now" || !name.trim()} onClick={() => void alone()}>
-              Create project
+            <button type="button" className="btn primary" disabled={first === "now" || saving || !name.trim()} onClick={() => void alone()}>
+              {named ? "Finish" : "Create project"}
             </button>
           </div>
         )}

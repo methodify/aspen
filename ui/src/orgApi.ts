@@ -111,6 +111,25 @@ export interface ProjectAnswer extends Acts {
   signed: { serial: number; at: string } | null;
 }
 
+/** A project or library the person is on. */
+export interface OrgProjectRow {
+  id: string;
+  name: string;
+  role: string;
+  /** The workgroup their role comes through (`group:Field team`), when it
+   *  isn't their own. */
+  via: string | null;
+  members: number;
+  archived: boolean;
+  library: boolean;
+}
+
+export interface ProjectsAnswer {
+  projects: OrgProjectRow[];
+  may: string[];
+  kinds: string[];
+}
+
 export interface CatalogAnswer extends Acts {
   serial: number;
   standards: { name: string; version: number; added_by: string; added_on: string; withdrawn_on: string | null }[];
@@ -136,6 +155,8 @@ const onProject = <T = ProjectAnswer>(id: string, what: string, body?: unknown) 
 const onGroup = <T = WorkgroupAnswer>(id: string, what: string, body?: unknown) => act<T>(`workgroups/${at(id)}/${what}`, body);
 
 export const orgProjects = {
+  list: () => get<ProjectsAnswer>("projects"),
+  create: (name: string, kind: "project" | "library") => act<ProjectAnswer>("projects", { name, kind }),
   get: (id: string) => get<ProjectAnswer>(`projects/${at(id)}`),
   setMember: (id: string, email: string, role: string) => onProject(id, "members", { email, role }),
   removeMember: (id: string, person: string) => onProject(id, `members/${at(person)}/remove`),
@@ -245,6 +266,10 @@ export const roleHint = (role: string) => ROLE[role] ?? "";
 
 /** How someone who isn't there by a role of their own is on a project. */
 export const viaWords = (via: OrgMember["via"]) => (via.length ? `through ${via.map((v) => `${v.name} (${v.role})`).join(", ")}` : "");
+
+/** Your place on a project, in the list of yours. */
+export const projectWords = (p: OrgProjectRow) =>
+  [`You're ${/^[aeiou]/.test(p.role) ? "an" : "a"} ${p.role}${p.via ? `, through ${p.via.replace(/^group:/, "")}` : ""}`, `${p.members} ${p.members === 1 ? "person" : "people"}`].join(" · ");
 
 /** What keeps a machine in the organization. */
 export function signInWords(s: OrgMachine["sign_in"], day: (d: string) => string): string {

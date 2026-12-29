@@ -402,9 +402,9 @@ export function machineCode(typed: string): string {
   return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : "";
 }
 
-/** Where to sign in: the controller's page, sent back to this one after. */
-export function signInUrl(w: { api: string; sign_in?: string }): string {
-  const here = location.pathname + location.search + location.hash;
+/** Where to sign in: the controller's page, sent back to `here` after,
+ *  which is this page unless said. */
+export function signInUrl(w: { api: string; sign_in?: string }, here = location.pathname + location.search + location.hash): string {
   const path = w.sign_in || "/sign-in";
   const base = /^https?:/.test(path) ? path : `${w.api}${path}`;
   return `${base}${base.includes("?") ? "&" : "?"}next=${encodeURIComponent(here)}`;

@@ -138,6 +138,10 @@ export function loadIdentity(): ConsoleIdentity | null {
     return null;
   }
 }
+/** After a sign-out: the next sign-in here makes new keys. */
+export function forgetIdentity(): void {
+  localStorage.removeItem(scoped(ID_KEY));
+}
 export function saveIdentity(id: ConsoleIdentity): void {
   // Never overwrite a certified identity for one mesh with one certified
   // for another: a save that would do that is a bug upstream, not a

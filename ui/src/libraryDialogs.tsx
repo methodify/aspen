@@ -1,6 +1,7 @@
 // The Library page's dialogs: a new library, a harvest, and publishing
 // (docs/LIBRARIES.md).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { addressOf } from "./agentAddr";
 import { api, type Harness, type LibraryView, type MeshRepoNode } from "./api";
 import { passOn } from "./catalogAsk";
@@ -9,7 +10,9 @@ import { useBoards } from "./boardStatus";
 import { Modal } from "./channels";
 import { relTime } from "./components";
 import { askable, firstPick, harvestable, publishPlan, type Pattern } from "./libraries";
-import { OrgHint, OrgMakes, placesToMake, servedBy, type OrgPlace } from "./orgMakes";
+import { ORG_PATH } from "./orgLinks";
+import { arrives, makeAtOrg } from "./orgMake";
+import { OrgHint, OrgMakes, placesToMake, servedBy, useConnected, useMakesHere, type OrgPlace } from "./orgMakes";
 import { fmtTokens } from "./pages/sessionExtras";
 import { RuntimeOptions } from "./runtimeOptions";
 import { EFFORTS } from "./startDialog";
@@ -17,6 +20,14 @@ import { EFFORTS } from "./startDialog";
 export const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (id: string) => void }) {
+  const nav = useNavigate();
+  // As for a project (newProject.tsx): the organization that serves this
+  // console makes it, and a machine keeps what belongs in it.
+  const here = useMakesHere();
+  const connected = useConnected();
+  const bare = here === true && !connected;
+  const made = useRef<string | null>(null);
+  const [named, setNamed] = useState(false);
   const [name, setName] = useState("");
   const [about, setAbout] = useState("");
   const [meshes, setMeshes] = useState<string[]>([]);
@@ -36,11 +47,11 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
       })
       .catch(() => setMeshes([]));
   }, []);
-  if (!meshes.length && orgs.length) {
+  if (!here && !meshes.length && orgs.length) {
     return (
       <Modal title="New library" onClose={onClose}>
         <div className="np-dialog np-form">
-          <OrgMakes orgs={orgs} what="library" />
+          {here === null ? <p className="np-hint">Asking the organization…</p> : <OrgMakes orgs={orgs} what="library" />}
         </div>
       </Modal>
     );
@@ -49,6 +60,21 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
     setBusy(true);
     setErr(null);
     try {
+      if (here) {
+        if (!made.current) {
+          made.current = await makeAtOrg(name, "library");
+          setNamed(true);
+        }
+        if (bare) {
+          onClose();
+          nav(ORG_PATH);
+          return;
+        }
+        await arrives(made.current, name);
+        if (about.trim()) await api.patchBoard(made.current, { charter: about.trim() });
+        onMade(made.current);
+        return;
+      }
       const r = await api.libraryMake({ name: name.trim(), about: about.trim() || undefined, mesh: meshes.length + orgs.length > 1 ? mesh : undefined });
       window.dispatchEvent(new Event("aspen:boards"));
       onMade(r.id);
@@ -62,11 +88,13 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
       <div className="np-dialog np-form">
         <label className="np-field">
           <span className="label">Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, Data pipelines" autoFocus />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="for example, Data pipelines" autoFocus disabled={named} />
+          {named && <span className="np-hint">{name.trim()} is made. What's left is to finish setting it up.</span>}
         </label>
         <label className="np-field">
           <span className="label">What belongs in it?</span>
-          <textarea rows={3} value={about} onChange={(e) => setAbout(e.target.value)} placeholder="The librarian uses this to decide what to suggest." />
+          <textarea rows={3} value={about} disabled={bare} onChange={(e) => setAbout(e.target.value)} placeholder="The librarian uses this to decide what to suggest." />
+          {bare && <span className="np-hint">No machine is connected, so only the name is saved. When one is, write this on the library's page.</span>}
         </label>
         {meshes.length > 1 && (
           <label className="np-field">
@@ -81,7 +109,7 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
             <span className="np-hint">It learns from this mesh's projects, and only they can use it. You can't change it later.</span>
           </label>
         )}
-        <OrgHint orgs={orgs} what="library" />
+        {!here && <OrgHint orgs={orgs} what="library" />}
         <p className="np-hint">It gets its own librarian. You can harvest one project into several libraries.</p>
         {err && <div className="error-text">{err}</div>}
         <div className="np-actions">
@@ -89,7 +117,7 @@ export function NewLibrary({ onClose, onMade }: { onClose: () => void; onMade: (
             Cancel
           </button>
           <button type="button" className="btn primary" disabled={busy || !name.trim()} onClick={() => void make()}>
-            Create library
+            {named ? "Finish" : "Create library"}
           </button>
         </div>
       </div>

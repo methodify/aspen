@@ -1,6 +1,9 @@
 // An organization makes its projects and its libraries at its controller,
 // which gives the roles on them: a node refuses one made anywhere else.
-import type { MeshMembership } from "./api";
+import { useEffect, useState } from "react";
+import { api, type MeshMembership } from "./api";
+import { usePoll } from "./hooks";
+import { orgProjects } from "./orgApi";
 import { controller } from "./orgConsole";
 
 /** An organization, and the page where its projects are made. */
@@ -28,6 +31,32 @@ export function servedBy(): OrgPlace[] {
 
 /** The page, with Library chosen in its form for a library. */
 export const orgPage = (o: OrgPlace, what: "project" | "library") => `${o.url.replace(/\/+$/, "")}/projects${what === "library" ? "?new=library" : ""}`;
+
+/** Whether this console can make one in the organization that serves it:
+ *  null until its controller has said. An earlier controller has only its
+ *  own page for that. */
+export function useMakesHere(): boolean | null {
+  const [asks] = useState(() => servedBy().some((o) => o.views));
+  const [here, setHere] = useState<boolean | null>(asks ? null : false);
+  useEffect(() => {
+    if (!asks) return;
+    let live = true;
+    orgProjects.list().then(
+      (a) => live && setHere(a.may.includes("create")),
+      () => live && setHere(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [asks]);
+  return here;
+}
+
+/** Whether a machine answers this console now. */
+export function useConnected(): boolean {
+  const { data, error } = usePoll(api.mesh, 4_000);
+  return !!data && !error;
+}
 
 /** In place of the form, when only an organization can make it. */
 export function OrgMakes({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "library" }) {

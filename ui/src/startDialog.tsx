@@ -8,7 +8,9 @@ import { RuntimeOptions } from "./runtimeOptions";
 import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
 import { api, templateFits, type Board, type Harness, type Template } from "./api";
 import { useAppData } from "./App";
+import { openNewProject } from "./newProject";
 import { controller } from "./orgConsole";
+import { arrives, makeAtOrg } from "./orgMake";
 import { isHomeFolder, repoHandle, suggestHome } from "./boardOps";
 
 const NAME_RE = /^[A-Za-z0-9_-]+$/;
@@ -56,6 +58,10 @@ export interface ProjectToMake {
   mesh?: string;
   /** The patterns it starts from (docs/LIBRARIES.md). */
   standards?: PickedStandard[];
+  /** The organization that serves this console makes it (orgMake.ts). */
+  org?: boolean;
+  /** It's made, whatever comes after: its name can't change here now. */
+  onMade?: () => void;
 }
 
 /** Make the project, an empty desk the first agent lands on. `made` keeps
@@ -70,6 +76,15 @@ export async function saveProject(p: ProjectToMake, made: { current: string | nu
     for (const s of p.standards ?? []) await api.standardUse(id, s);
     return id;
   };
+  if (p.org) {
+    if (!made.current) {
+      made.current = await makeAtOrg(name, "project");
+      p.onMade?.();
+    }
+    await arrives(made.current, name);
+    if (charter) await api.patchBoard(made.current, { charter });
+    return use(made.current);
+  }
   if (made.current) {
     await api.patchBoard(made.current, { name, charter });
     return use(made.current);
@@ -311,9 +326,16 @@ export function StartDialog({
         </label>
         )}
         {!fixedProject && !makes && controller && (
-          <a className="mono-meta" href={`${controller.api}/projects`} target="_blank" rel="noreferrer" title="An organization's projects are made on its own page">
+          <button
+            type="button"
+            className="link mono-meta"
+            onClick={() => {
+              onCancel();
+              openNewProject();
+            }}
+          >
             {projects.length ? "make a project" : "no project yet: make one"}
-          </a>
+          </button>
         )}
         {!fixedProject && !makes && project === NEW && (
           <input className="new-project-name" value={newProject} onChange={(e) => setNewProject(e.target.value)} placeholder="the new project's name" aria-label="new project name" autoFocus />

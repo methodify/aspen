@@ -81,3 +81,4 @@
 @media (max-width: 760px) {
   .org-pairs > div, .org-events dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+.org-people > p.org-quiet:last-child { margin-bottom: 14px; }

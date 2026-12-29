@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Refusal } from "./grove";
 import { asksFor, auditQuery, checkSays, eventBy, eventFields, eventWord, firstValues, fleetRuns, fleetSays, freshFor, inUnit, mustAccept, refusedFor, showWord, signInAgainUrl, standingWord, TERM, termOrder, termValue, type AuditAnswer, type AuditCheck, type FleetMachinesAnswer, type NewSignIn, type OrgAnswer, type TermsAnswer, type VersionsAnswer } from "./orgAdmin";
-import { orgTabs } from "./pages/Organization";
+import { orgTabs } from "./orgPage";
 
 // The controller's own examples, held to what it says by a test there.
 const example = <T>(name: string) => JSON.parse(readFileSync(new URL(`./testdata/org-v1/${name}.json`, import.meta.url), "utf8")) as T;

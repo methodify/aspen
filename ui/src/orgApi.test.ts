@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { busyWords, FOLLOW, kindWord, LOOK, paceOf, roleHint, signInWords, span, stateWord, viaWords, type CatalogAnswer, type MachinesAnswer, type ProjectAnswer, type WorkgroupAnswer, type WorkgroupsAnswer, type WorkspaceAnswer } from "./orgApi";
+import { busyWords, FOLLOW, kindWord, LOOK, paceOf, projectWords, roleHint, signInWords, span, stateWord, viaWords, type CatalogAnswer, type MachinesAnswer, type ProjectAnswer, type ProjectsAnswer, type WorkgroupAnswer, type WorkgroupsAnswer, type WorkspaceAnswer } from "./orgApi";
 import { listed } from "./pages/orgProject";
-import { workspaceSays } from "./pages/Organization";
+import { workspaceSays } from "./orgPage";
 
 // The controller's own examples: real answers with invented names, held to
 // what it says by a test there.
@@ -67,6 +67,13 @@ describe("projects, catalogs, and workgroups", () => {
     const s = c.standards[0]!;
     const more = { ...c, standards: [s, { ...s, version: 2 }, { ...s, version: 3, withdrawn_on: "2026-12-30" }, { ...s, name: "a", withdrawn_on: "2026-12-30" }] };
     expect(listed(more).map((x) => [x.name, x.version])).toEqual([["a", null], ["easy-auth", 2]]);
+  });
+  it("lists the projects someone is on, and how", () => {
+    const { projects, may, kinds } = example<ProjectsAnswer>("projects");
+    expect(may).toContain("create");
+    expect(kinds).toEqual(["project", "library"]);
+    expect(projects.map(projectWords)).toEqual(["You're an owner · 3 people", "You're an owner · 1 person"]);
+    expect(projectWords({ ...projects[0]!, role: "reviewer", via: "group:Field team" })).toBe("You're a reviewer, through Field team · 3 people");
   });
   it("reads the workgroups", () => {
     const { workgroups, may } = example<WorkgroupsAnswer>("workgroups");

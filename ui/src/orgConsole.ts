@@ -3,16 +3,19 @@
 // up through the organization's relay. See grove.ts for the controller's
 // calls and the checks on what it sends.
 
-import { asOne, certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, session, signInUrl, standsWith, verifyIssued, type OrgTrust, type Session, type WellKnown } from "./grove";
+import { asOne, certConsole, discover, halfLife, lookAgainIn, Refusal, relayFor, send, session, signInUrl, standsWith, verifyIssued, type OrgTrust, type Session, type WellKnown } from "./grove";
 import { setProfileMesh } from "./profiles";
-import { certBody, createIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, type ConsoleIdentity, type NodeCert } from "./tunnel";
+import { certBody, createIdentity, forgetIdentity, loadConfig, loadIdentity, renewRequest, signedCall, saveConfig, saveIdentity, tunnel, type ConsoleIdentity, type NodeCert } from "./tunnel";
 
 /** The controller serving this page, once `start` found one. */
 export let controller: WellKnown | null = null;
 
+/** Set once the person has signed out here, on the way to the sign-in page. */
+let leaving = false;
+
 /** Off to the controller's sign-in page: what waits on this never ends. */
 function toSignIn(w: WellKnown): Promise<never> {
-  location.assign(signInUrl(w));
+  if (!leaving) location.assign(signInUrl(w));
   return new Promise<never>(() => {});
 }
 
@@ -29,6 +32,20 @@ export async function asPerson<T>(f: (api: string, csrf: string, person: Session
     if (standsWith(tunnel.actsFor(w.org), s) === "change") return startOver();
     return f(w.api, s.csrf, s.person);
   });
+}
+
+/** Sign out: the controller ends the session and revokes this browser's
+ *  certificate. Then this page closes its link, forgets its keys, and goes
+ *  to sign in. Other tabs see the keys go, and follow (`watchPerson`). */
+export async function signOut(): Promise<never> {
+  const w = controller!;
+  const a = await asPerson((api, csrf) => send<{ sign_in?: string }>(`${api}/api/v1/sign-out`, csrf));
+  leaving = true;
+  tunnel.stop();
+  forgetIdentity();
+  // Back to the console's start: whoever signs in next may be someone else.
+  location.replace(signInUrl({ api: w.api, sign_in: a.sign_in || w.sign_in }, location.pathname));
+  return new Promise<never>(() => {});
 }
 
 /** A certificate from the controller for this browser's console identity

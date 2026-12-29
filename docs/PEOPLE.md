@@ -215,8 +215,17 @@ connected, and shows what is yours:
   it, stop it, and delete it. The page follows it while it starts and stops. You choose whether
   other people's machines can start it: a question for an agent there, or a message, does that when
   the workspace is stopped (ASKING.md).
+- **Your projects:** every project and library you're on, with your role, also one that's archived
+  or that your machine doesn't have yet (w-492b). To make one, use **New project** or **New
+  library**, here or anywhere else in the console. The controller makes it and signs you as its
+  owner, and the machine you're connected through has it a moment later. With no machine connected,
+  only its name is saved, and you add the rest when one is.
 - **Your machines and browsers:** what each runs, until when it's signed in, and its key's
   fingerprint. You can add a machine and remove one. Removing a browser signs it out too.
+
+**Sign out** ends your session in this browser. The controller revokes the browser's certificate,
+and the console forgets its keys and goes to the sign-in page, in every open tab. Your machines stay
+signed in.
 
 The page's **Workgroups** tab lists the organization's workgroups (w-71c9). Everyone sees who is in
 each one. A workgroup's owners rename it, add and remove people, and delete it. One that follows a

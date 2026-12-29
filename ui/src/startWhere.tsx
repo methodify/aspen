@@ -103,11 +103,11 @@ export function StartWhere({
     if (nodes?.length) {
       const self = nodes.find((n) => n.self)?.node ?? nodes[0]?.node ?? "";
       setNode((cur) => cur || self);
-    } else if (offerWs) {
+    } else if (offerWs && (nodes || err)) {
       // No machine is connected, so nothing answers: the workspace is it.
       setNode((cur) => cur || WORKSPACE);
     }
-  }, [nodes, offerWs]);
+  }, [nodes, offerWs, err]);
   // Chosen and running: its node joins in a moment. Then it is a node like
   // any other.
   const wsUp = onWs && ws?.workspace?.state === "running";

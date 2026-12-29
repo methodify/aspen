@@ -44,6 +44,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `console` **Make projects and sign out in an organization's console** (w-492b): **New project** and
+  **New library** make one at the organization's controller, without leaving the console. The
+  organization page lists your projects and libraries with your role, also with no machine connected,
+  and has **Sign out**. When you start an agent while a machine is connected, the form chooses that
+  machine and not your workspace. PEOPLE.md.
 - `console` **The organization, for its administrators** (w-fc7e): in a console that an organization's
   controller serves, the organization page has tabs for people, machines, projects, workspaces,
   terms, and the audit record. An administrator publishes terms, asks for versions, sets when a
