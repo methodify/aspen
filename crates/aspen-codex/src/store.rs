@@ -408,10 +408,8 @@ fn asked(path: &Path) -> (Option<String>, usize) {
                 }
                 *n += 1;
                 if title.is_none() {
-                    let t = item_text(&p["item"]);
-                    if !t.trim_start().starts_with("[aspen bus]") {
-                        *title = Some(t.lines().next().unwrap_or("").chars().take(80).collect());
-                    }
+                    *title = aspen_core::bus::own_words(&item_text(&p["item"]))
+                        .map(|t| t.lines().next().unwrap_or("").chars().take(80).collect());
                 }
             },
             Clone::clone,

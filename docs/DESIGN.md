@@ -177,8 +177,10 @@ carrier line starts one — the held text rides along. So a message to a
 running agent always produces a turn.
 
 - Everything pending delivers together, **in send order**; the
-  operator's message goes after pending mail (chronology — the operator
-  is usually replying to it).
+  operator's message goes after pending mail, in the same write
+  (chronology — the operator is usually replying to it — and one turn for
+  both). A slash command goes alone, because a runtime reads one only at
+  the start of a message; what waits goes with the next message.
 - **No acks, no receipts, by inheritance and by scar.** The bus memorializes
   passively: `delivered_at`, `delivered_via`, and, because of
   `--replay-user-messages`, `ingested_at` — proof the model was given it.

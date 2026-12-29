@@ -6,6 +6,7 @@
 //! manager, bus, API, UI — speaks only this vocabulary.
 
 pub mod adapter;
+pub mod bus;
 pub mod event;
 pub mod harness;
 pub mod host;

@@ -42,6 +42,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued — waiting notices and your message, in one turn
+
+- `sessions` When notices wait for an agent, they now go in the same message as yours, before your
+  words (w-8fa6). Before, Aspen sent them first as a message of their own. An idle agent could take a
+  turn on them, and see your message only after that turn. A new agent did this with "The operator put
+  you on the project" and your opening message. The same goes for queued messages, starter prompts,
+  attachments, and Aspen's own work and goal messages.
+- `sessions` A slash command goes alone, and the notices wait for the next message.
+- `sessions` A session's title comes from your first words, not from a notice that came with them.
+
 ## Queued — a linked folder's settings
 
 - `console` A linked folder in a project's **Files** has **settings…**: its display name, its size

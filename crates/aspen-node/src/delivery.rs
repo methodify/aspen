@@ -57,7 +57,7 @@ pub async fn run(inner: Arc<NodeInner>, mut rx: mpsc::UnboundedReceiver<String>)
             }
             continue;
         };
-        if let Err(e) = attempt(&inner, &sess, false).await {
+        if let Err(e) = attempt(&inner, &sess).await {
             tracing::warn!(recipient, error = %e, "bus delivery attempt failed; rows remain pending");
         }
     }
@@ -65,18 +65,19 @@ pub async fn run(inner: Arc<NodeInner>, mut rx: mpsc::UnboundedReceiver<String>)
 
 /// Write what is pending, and count what still waits, so that the console
 /// can say so.
-async fn attempt(
-    inner: &Arc<NodeInner>,
-    sess: &Arc<ManagedSession>,
-    force: bool,
-) -> anyhow::Result<()> {
-    let done = write(inner, sess, force).await;
+async fn attempt(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) -> anyhow::Result<()> {
+    let done = write(inner, sess).await;
+    count(inner, sess);
+    done
+}
+
+/// Count what still waits for this agent, for the console.
+fn count(inner: &Arc<NodeInner>, sess: &ManagedSession) {
     let n = notes(inner, &sess.name).len();
     let had = std::mem::replace(&mut sess.summary.lock().unwrap().notes, n);
     if had != n {
         crate::federation::broadcast_roster(inner);
     }
-    done
 }
 
 /// The quiet notes that wait for an agent, oldest first: what goes with
@@ -140,15 +141,11 @@ fn gist(body: &str) -> String {
     out
 }
 
-/// Ambient rows alone wait (`force` writes them: an operator message is
-/// about to go, and they go first).
-async fn write(
-    inner: &Arc<NodeInner>,
-    sess: &Arc<ManagedSession>,
-    force: bool,
-) -> anyhow::Result<()> {
+/// Ambient rows alone wait. An operator message takes them along
+/// ([`riding`]).
+async fn write(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) -> anyhow::Result<()> {
     let pending = inner.store.pending_for(&sess.name)?;
-    let quiet = |p: &[StoredMessage]| !force && p.iter().all(|m| m.urgency == "ambient");
+    let quiet = |p: &[StoredMessage]| p.iter().all(|m| m.urgency == "ambient");
     if quiet(&pending) {
         return Ok(());
     }
@@ -164,35 +161,29 @@ async fn write(
         return Ok(());
     }
     let notes = crate::machine_notes::take(inner, &sess.name, None);
-    if pending.is_empty() && notes.is_empty() {
-        return Ok(());
-    }
     put(inner, sess, pending, labels, notes).await
 }
 
-/// Write these messages, and the machine notices taken for this agent, as
-/// one text.
-async fn put(
-    inner: &Arc<NodeInner>,
-    sess: &Arc<ManagedSession>,
-    pending: Vec<StoredMessage>,
+/// These messages, after the machine notices taken for this agent, as one
+/// text; the event log gets the write.
+fn envelope(
+    inner: &NodeInner,
+    agent: &str,
+    pending: &[StoredMessage],
     mut labels: Vec<Option<String>>,
-    notes: Vec<crate::machine_notes::MachineNote>,
-) -> anyhow::Result<()> {
-    let busy = sess.turn_state() == TurnState::Busy;
-    let via = if busy { "mid-turn" } else { "wake" };
+    notes: &[crate::machine_notes::MachineNote],
+    busy: bool,
+) -> String {
     // The notices first: they are about where the agent works.
     let here = inner.node_name();
     let mut all: Vec<StoredMessage> = notes
         .iter()
-        .map(|n| crate::machine_notes::message(&here, &sess.name, n))
+        .map(|n| crate::machine_notes::message(&here, agent, n))
         .collect();
     labels.splice(0..0, all.iter().map(|_| None));
     all.extend(pending.iter().cloned());
-    let text = compose_labeled(&all, &labels);
-    sess.mark_busy();
     let _ = inner.store.record_event(
-        &sess.name,
+        agent,
         "ask",
         serde_json::json!({
             "from": "bus",
@@ -201,6 +192,29 @@ async fn put(
             "mid_turn": busy,
         }),
     );
+    compose_labeled(&all, &labels)
+}
+
+fn via(busy: bool) -> &'static str {
+    if busy {
+        "mid-turn"
+    } else {
+        "wake"
+    }
+}
+
+/// Write these messages, and the machine notices taken for this agent, as
+/// one text.
+async fn put(
+    inner: &Arc<NodeInner>,
+    sess: &Arc<ManagedSession>,
+    pending: Vec<StoredMessage>,
+    labels: Vec<Option<String>>,
+    notes: Vec<crate::machine_notes::MachineNote>,
+) -> anyhow::Result<()> {
+    let busy = sess.turn_state() == TurnState::Busy;
+    let text = envelope(inner, &sess.name, &pending, labels, &notes, busy);
+    sess.mark_busy();
     // A wedged child must not stall delivery for every other agent.
     let ingest_uuid = tokio::time::timeout(
         std::time::Duration::from_secs(30),
@@ -225,7 +239,9 @@ async fn put(
         }
     }
     let ids: Vec<i64> = pending.iter().map(|m| m.id).collect();
-    inner.store.mark_delivered(&ids, via, Some(&ingest_uuid))?;
+    inner
+        .store
+        .mark_delivered(&ids, via(busy), Some(&ingest_uuid))?;
     measure(inner, &pending);
     let _ = inner
         .store
@@ -233,25 +249,110 @@ async fn put(
     Ok(())
 }
 
-/// Before an operator message: anything pending for the session (rows that
-/// waited while it was down) goes first, in send order — chronology, so
-/// the operator's reply to a message lands after the message.
-pub async fn flush_notices(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>) {
-    let Ok(pending) = inner.store.pending_for(&sess.name) else {
+/// What waited for an agent and goes first in the write of an operator
+/// message. Until [`Riding::written`], nothing counts as delivered: if the
+/// message doesn't go, everything waits as before.
+pub struct Riding {
+    inner: Arc<NodeInner>,
+    sess: Arc<ManagedSession>,
+    pending: Vec<StoredMessage>,
+    notes: Vec<crate::machine_notes::MachineNote>,
+    text: String,
+}
+
+/// Take what waits for the session, in send order, to go in front of the
+/// operator's `words`: the operator's reply to a message then comes after
+/// that message, and the agent reads it all in one turn.
+///
+/// A runtime reads a command only at the start of a message. So a command
+/// goes alone, and what waits goes with the next message.
+pub fn riding(inner: &Arc<NodeInner>, sess: &Arc<ManagedSession>, words: &str) -> Option<Riding> {
+    let pending = inner.store.pending_for(&sess.name).unwrap_or_default();
+    if pending.is_empty() && crate::machine_notes::unseen(inner, &sess.name).is_empty() {
+        return None;
+    }
+    let commands = inner
+        .adapters
+        .get(&sess.harness)
+        .is_some_and(|a| a.capabilities().slash_commands);
+    if (commands && is_command(words))
+        || crate::signin::hold(inner, sess.harness.as_str()).is_some()
+    {
+        return None;
+    }
+    let (pending, labels) = prepare(inner, &sess.name, pending);
+    let notes = crate::machine_notes::take(inner, &sess.name, None);
+    if pending.is_empty() && notes.is_empty() {
+        count(inner, sess);
+        return None;
+    }
+    let busy = sess.turn_state() == TurnState::Busy;
+    let text = envelope(inner, &sess.name, &pending, labels, &notes, busy);
+    Some(Riding {
+        inner: inner.clone(),
+        sess: sess.clone(),
+        pending,
+        notes,
+        text,
+    })
+}
+
+/// `/compact`, `/plugin:skill and more`; not a path, `/home/ana`.
+fn is_command(words: &str) -> bool {
+    words
+        .trim_start()
+        .strip_prefix('/')
+        .and_then(|r| r.split_whitespace().next().filter(|w| r.starts_with(w)))
+        .is_some_and(|w| !w.contains('/'))
+}
+
+fn before(notices: &str, words: &str) -> String {
+    format!("{notices}\n{words}")
+}
+
+fn before_blocks(notices: &str, content: &mut serde_json::Value) {
+    let Some(blocks) = content.as_array_mut() else {
         return;
     };
-    if pending.is_empty() && crate::machine_notes::unseen(inner, &sess.name).is_empty() {
-        return;
-    }
-    if let Err(e) = attempt(inner, sess, true).await {
-        tracing::warn!(agent = %sess.name, error = %e, "pending mail before an operator message: attempt failed");
+    match blocks.first_mut() {
+        Some(b) if b["type"] == "text" => {
+            b["text"] = before(notices, b["text"].as_str().unwrap_or("")).into();
+        }
+        _ => blocks.insert(0, serde_json::json!({ "type": "text", "text": notices })),
     }
 }
 
-/// The end-of-message line: a bus segment runs from its header to this,
-/// so a transcript line the harness merged from several writes splits
-/// back into the operator's words and each message (node.rs, the console).
-pub const BUS_END: &str = "[aspen bus end]";
+impl Riding {
+    /// The whole text of the write.
+    pub fn before(&self, words: &str) -> String {
+        before(&self.text, words)
+    }
+
+    /// The same for a message made of content blocks.
+    pub fn before_blocks(&self, content: &mut serde_json::Value) {
+        before_blocks(&self.text, content);
+    }
+
+    /// The runtime has it, as the message `uuid`.
+    pub fn written(mut self, uuid: &str, busy: bool) {
+        self.notes.clear();
+        let ids: Vec<i64> = self.pending.iter().map(|m| m.id).collect();
+        if let Err(e) = self.inner.store.mark_delivered(&ids, via(busy), Some(uuid)) {
+            tracing::warn!(agent = %self.sess.name, error = %e, "messages written with the operator's, but not marked");
+        }
+        measure(&self.inner, &self.pending);
+        count(&self.inner, &self.sess);
+    }
+}
+
+impl Drop for Riding {
+    /// The message didn't go, or its caller stopped waiting for it.
+    fn drop(&mut self) {
+        crate::machine_notes::give_back(&self.inner, &self.sess.name, &self.notes);
+    }
+}
+
+pub use aspen_core::bus::END as BUS_END;
 
 /// The injection envelope: unmistakably bus traffic, never mistaken for the
 /// operator. One write carries everything pending, in send order, each
@@ -576,6 +677,53 @@ mod tests {
         assert_eq!(two.matches(BUS_END).count(), 2);
         // Send order preserved in the rendered text.
         assert!(two.find("first").unwrap() < two.find("second").unwrap());
+    }
+
+    #[test]
+    fn a_command_is_one_word_after_a_slash() {
+        for w in ["/compact", " /model opus", "/aspen:style x/y", "/a\n/b"] {
+            assert!(is_command(w), "{w}");
+        }
+        for w in ["/home/ana is full", "/ x", "/", "see /compact", ""] {
+            assert!(!is_command(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn notices_go_before_the_words_and_split_off_again() {
+        let notices = compose(&[
+            msg("ambient", "op", "joined"),
+            msg("ambient", "op", "moved"),
+        ]);
+        let image = serde_json::json!({ "type": "image", "source": {} });
+        let mut content = serde_json::json!([{ "type": "text", "text": "look" }, image]);
+        before_blocks(&notices, &mut content);
+        assert_eq!(content[1], image);
+        let line = serde_json::json!({
+            "role": "user", "uuid": "u", "images": ["pic"], "text": content[0]["text"],
+        });
+        let got: Vec<_> = crate::node::split_user_item(&line)
+            .iter()
+            .map(|i| {
+                (
+                    i["uuid"].clone(),
+                    i["bus"].clone(),
+                    i.get("images").is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            serde_json::json!(got),
+            serde_json::json!([
+                ["u#0", true, false],
+                ["u#1", true, false],
+                ["u", false, true]
+            ])
+        );
+        let mut content = serde_json::json!([image]);
+        before_blocks(&notices, &mut content);
+        assert_eq!(content[0]["text"], notices.as_str());
+        assert_eq!(content[1], image);
     }
 
     #[test]

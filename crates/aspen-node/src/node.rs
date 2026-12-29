@@ -1358,7 +1358,9 @@ fn spawn_boundary_guard(inner: Arc<NodeInner>, sess: Arc<ManagedSession>, turn_s
 /// and bus messages, in write order) splits back into its segments: bus
 /// segments run from a `[aspen bus]` header line to `[aspen bus end]`
 /// (older ones, without the end line, to the end of the text); anything
-/// else is the operator's. One segment → the item itself, unchanged.
+/// else is the operator's. One segment → the item itself, unchanged. The
+/// operator's first words keep the line's uuid and its images; the other
+/// segments get `<uuid>#<n>`.
 pub fn split_user_item(item: &serde_json::Value) -> Vec<serde_json::Value> {
     let Some(text) = item.get("text").and_then(|t| t.as_str()) else {
         return vec![item.clone()];
@@ -1372,13 +1374,14 @@ pub fn split_user_item(item: &serde_json::Value) -> Vec<serde_json::Value> {
         return vec![one];
     }
     let uuid = item.get("uuid").and_then(|u| u.as_str()).unwrap_or("");
+    let main = aspen_core::bus::main_segment(&segs);
     segs.into_iter()
         .enumerate()
         .map(|(i, (bus, t))| {
             let mut v = item.clone();
             v["text"] = serde_json::Value::String(t);
             v["bus"] = serde_json::Value::Bool(bus);
-            if i > 0 {
+            if i != main {
                 v["uuid"] = serde_json::Value::String(format!("{uuid}#{i}"));
                 v.as_object_mut().map(|o| o.remove("images"));
             }
@@ -1387,36 +1390,7 @@ pub fn split_user_item(item: &serde_json::Value) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// (is_bus, text) segments of a user line; see `split_user_item`.
-pub fn split_segments(text: &str) -> Vec<(bool, String)> {
-    const HEAD: &str = "[aspen bus]";
-    let mut out: Vec<(bool, String)> = Vec::new();
-    let mut cur = String::new();
-    let mut in_bus = false;
-    let flush = |out: &mut Vec<(bool, String)>, cur: &mut String, bus: bool| {
-        let t = cur.trim().to_owned();
-        if !t.is_empty() {
-            out.push((bus, t));
-        }
-        cur.clear();
-    };
-    for line in text.split_inclusive('\n') {
-        let l = line.trim_end_matches(['\n', '\r']);
-        if !in_bus && l.trim_start().starts_with(HEAD) {
-            flush(&mut out, &mut cur, false);
-            in_bus = true;
-            cur.push_str(line);
-        } else if in_bus && l.trim() == crate::delivery::BUS_END {
-            cur.push_str(line);
-            flush(&mut out, &mut cur, true);
-            in_bus = false;
-        } else {
-            cur.push_str(line);
-        }
-    }
-    flush(&mut out, &mut cur, in_bus);
-    out
-}
+pub use aspen_core::bus::split_segments;
 
 /// The session's transcript as the console shows it: the harness's
 /// rehydration, merged lines split into their segments, and completed
@@ -1700,7 +1674,9 @@ fn merge_record(
                 continue;
             }
             let ts = iso_of(inp.ts);
-            for (i, (bus, seg)) in split_segments(t).into_iter().enumerate() {
+            let segs = split_segments(t);
+            let main = aspen_core::bus::main_segment(&segs);
+            for (i, (bus, seg)) in segs.into_iter().enumerate() {
                 // Segment by segment: the transcript's merged lines are
                 // split already, so a delivery of several messages is
                 // there as several items, never as one.
@@ -1712,7 +1688,7 @@ fn merge_record(
                 }
                 synth.push(serde_json::json!({
                     "role": "user", "bus": bus, "text": seg, "images": [],
-                    "uuid": if i == 0 { inp.ingest_uuid.clone() } else { format!("{}#{i}", inp.ingest_uuid) },
+                    "uuid": if i == main { inp.ingest_uuid.clone() } else { format!("{}#{i}", inp.ingest_uuid) },
                     "timestamp": ts,
                     "via": if inp.acked_at.is_some() { "mid-turn" } else { "queued" },
                 }));
@@ -3107,8 +3083,8 @@ impl Node {
         });
     }
 
-    /// Operator input into a session. Pending notices ride along first — the
-    /// one lane a notice may use besides another delivery.
+    /// Operator input into a session. What waits for the agent goes first in
+    /// the same write, so it reads both in one turn.
     pub async fn send_operator_message(&self, name: &str, text: String) -> Result<String> {
         self.send_operator_message_with(name, text, Vec::new())
             .await
@@ -3141,7 +3117,11 @@ impl Node {
         // the owner confirms it (PROPOSALS-2026-12-I Part 2 §5.3).
         crate::signin::gate(&self.inner, sess.harness.as_str(), name)?;
         sess.watch.lock().unwrap().interrupted = false;
-        if !attachments.is_empty() {
+        // With attachments, the message is content blocks: images at their
+        // markers' places in the text.
+        let (blocks, plain) = if attachments.is_empty() {
+            (None, text)
+        } else {
             let sid = self
                 .agent_row(name)?
                 .session_id
@@ -3154,61 +3134,55 @@ impl Node {
                 .ok_or_else(|| anyhow!("node has no data dir for attachments"))?;
             let (content, plain) =
                 crate::artifacts::compose_with_attachments(&dir, &text, &attachments)?;
-            delivery::flush_notices(&self.inner, &sess).await;
-            {
-                let mut s = sess.summary.lock().unwrap();
-                s.last_ask = Some(snippet(&plain, 160));
-                s.last_ask_at = Some(crate::store::now_epoch());
-                s.idle_since = None;
-                s.limit = None;
-            }
-            let by = crate::caller::by(&self.inner);
-            let _ = self.inner.store.record_event(
-                name,
-                "ask",
-                serde_json::json!({ "from": "operator", "text": snippet(&plain, 200), "attachments": attachments.len(), "by": by }),
-            );
-            let mid_turn = sess.turn_state() == TurnState::Busy;
-            if !mid_turn {
-                sess.summary.lock().unwrap().started_by = Some(by.clone());
-            }
-            sess.mark_busy();
-            let uuid = sess.handle.send_user_content(content).await?;
-            sess.sent(&uuid, &plain);
-            let _ =
-                self.inner
-                    .store
-                    .record_input(name, &uuid, "operator", &plain, mid_turn, Some(&by));
-            return Ok(uuid);
-        }
-        delivery::flush_notices(&self.inner, &sess).await;
+            (Some(content), plain)
+        };
+        // What waits for the agent goes first in the same write: in a write
+        // of its own, it started a turn, and the agent acted on a notice
+        // before it saw the message (2026-12-28).
+        let riding = delivery::riding(&self.inner, &sess, &plain);
         {
             let mut s = sess.summary.lock().unwrap();
-            s.last_ask = Some(snippet(&text, 160));
+            s.last_ask = Some(snippet(&plain, 160));
             s.last_ask_at = Some(crate::store::now_epoch());
             s.idle_since = None;
             s.limit = None;
         }
         let by = crate::caller::by(&self.inner);
-        let _ = self.inner.store.record_event(
-            name,
-            "ask",
-            serde_json::json!({ "from": "operator", "text": snippet(&text, 200), "by": by }),
-        );
+        let mut ask =
+            serde_json::json!({ "from": "operator", "text": snippet(&plain, 200), "by": by });
+        if !attachments.is_empty() {
+            ask["attachments"] = attachments.len().into();
+        }
+        let _ = self.inner.store.record_event(name, "ask", ask);
         let mid_turn = sess.turn_state() == TurnState::Busy;
         if !mid_turn {
             sess.summary.lock().unwrap().started_by = Some(by.clone());
         }
         sess.mark_busy();
-        let uuid = sess.handle.send_user(text.clone()).await?;
-        sess.sent(&uuid, &text);
+        let whole = match &riding {
+            Some(r) => r.before(&plain),
+            None => plain,
+        };
+        let uuid = match blocks {
+            Some(mut content) => {
+                if let Some(r) = &riding {
+                    r.before_blocks(&mut content);
+                }
+                sess.handle.send_user_content(content).await?
+            }
+            None => sess.handle.send_user(whole.clone()).await?,
+        };
+        sess.sent(&uuid, &whole);
+        if let Some(r) = riding {
+            r.written(&uuid, mid_turn);
+        }
         // The record (PROPOSALS-2026-09-H.md §4): mid-turn input the
         // harness consumes without writing a transcript line is completed
         // from here when the transcript is read.
         let _ = self
             .inner
             .store
-            .record_input(name, &uuid, "operator", &text, mid_turn, Some(&by));
+            .record_input(name, &uuid, "operator", &whole, mid_turn, Some(&by));
         Ok(uuid)
     }
 

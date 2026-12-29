@@ -55,6 +55,14 @@ export function splitSegments(text: string): { bus: boolean; text: string }[] {
   flush(inBus);
   return out;
 }
+
+/** The id of each segment of a line, as the node gives them: your first
+ *  words stand for the line and keep its uuid (and its images); a line
+ *  that's all from the bus has its first message for that. */
+export function segmentIds(segs: { bus: boolean }[], uuid: string): string[] {
+  const main = Math.max(0, segs.findIndex((s) => !s.bus));
+  return segs.map((_, i) => (i === main ? uuid : `${uuid}#${i}`));
+}
 const INTERRUPT_MARKER = "[Request interrupted";
 
 // ---------------------------------------------------------------------------
@@ -302,6 +310,7 @@ export function seedFromHistory(history: HistoryItem[]): TranscriptState {
     }
     if (h.role === "user") {
       const segs = h.bus === true && !text.includes(BUS_END) ? [{ bus: true, text }] : splitSegments(text);
+      const ids = segmentIds(segs, typeof h.uuid === "string" ? h.uuid : "");
       for (const [si, seg] of segs.entries()) {
         if (seg.bus) {
           items.push({ kind: "bus", id: nextId++, text: seg.text });
@@ -312,11 +321,11 @@ export function seedFromHistory(history: HistoryItem[]): TranscriptState {
             kind: "user",
             id: nextId++,
             text: seg.text,
-            uuid: typeof h.uuid === "string" ? (si === 0 ? h.uuid : `${h.uuid}#${si}`) : null,
+            uuid: typeof h.uuid === "string" ? ids[si]! : null,
             localKey: null,
             pending: false,
             failed: false,
-            images: si === 0 && h.images && h.images.length ? h.images : undefined,
+            images: ids[si] === (h.uuid ?? "") && h.images && h.images.length ? h.images : undefined,
             via: typeof h.via === "string" ? h.via : null,
             at: atOf(h.timestamp),
           });
@@ -578,8 +587,9 @@ export function markLocalUserMessage(
     ? items.findIndex((it, i) => i !== idx && it.kind === "user" && it.localKey === null && it.uuid === patch.uuid)
     : -1;
   if (twin < 0) return { ...state, items };
-  items[idx] = { ...(items[idx] as UserBubbleItem), pending: false };
-  return { ...state, items: items.filter((_, i) => i !== twin) };
+  // It takes the other's place, after the notices written with it.
+  items[twin] = { ...(items[idx] as UserBubbleItem), pending: false };
+  return { ...state, items: items.filter((_, i) => i !== idx) };
 }
 
 // ---------------------------------------------------------------------------
@@ -815,11 +825,14 @@ function applyTurnEnded(state: TranscriptState, ev: TurnEndedEvent): TranscriptS
   return { items, nextId: state.nextId + 1, openBubbleId: null };
 }
 
-function pushBusBubble(state: TranscriptState, text: string): TranscriptState {
+/** `before`: the bubble of the words it was written in front of. */
+function pushBusBubble(state: TranscriptState, text: string, before = -1): TranscriptState {
   // Dedupe: the same injection may surface via both `raw` and `user_replay`.
   if (state.items.some((it) => it.kind === "bus" && it.text === text)) return state;
   const item: BusBubbleItem = { kind: "bus", id: state.nextId, text };
-  return { ...state, items: [...state.items, item], nextId: state.nextId + 1 };
+  const items = state.items.slice();
+  items.splice(before < 0 ? items.length : before, 0, item);
+  return { ...state, items, nextId: state.nextId + 1 };
 }
 
 /** A message the node wrote. One this console sent is here already: known by
@@ -829,19 +842,25 @@ function applyUserSent(state: TranscriptState, ev: UserSentEvent): TranscriptSta
   const text = typeof ev.text === "string" ? ev.text : "";
   if (!uuid || !text) return state;
   let st = state;
-  for (const [si, seg] of splitSegments(text).entries()) {
+  const segs = splitSegments(text);
+  const ids = segmentIds(segs, uuid);
+  const own = (id: string, words: string): number => {
+    const known = st.items.findIndex((it) => it.kind === "user" && it.uuid === id);
+    return known >= 0 ? known : st.items.findIndex((it) => it.kind === "user" && it.localKey !== null && it.uuid === null && !it.failed && it.text === words);
+  };
+  for (const [si, seg] of segs.entries()) {
     if (seg.bus) {
-      st = pushBusBubble(st, seg.text);
+      const next = segs.findIndex((x, i) => i > si && !x.bus);
+      st = pushBusBubble(st, seg.text, next < 0 ? -1 : own(ids[next]!, segs[next]!.text));
       continue;
     }
     if (!seg.text || isTaskNotice(seg.text)) continue;
-    const id = si === 0 ? uuid : `${uuid}#${si}`;
-    const known = st.items.findIndex((it) => it.kind === "user" && it.uuid === id);
-    const own = known >= 0 ? known : st.items.findIndex((it) => it.kind === "user" && it.localKey !== null && it.uuid === null && !it.failed && it.text === seg.text);
-    if (own >= 0) {
+    const id = ids[si]!;
+    const at = own(id, seg.text);
+    if (at >= 0) {
       const items = st.items.slice();
-      const bubble = items[own] as UserBubbleItem;
-      items[own] = { ...bubble, uuid: id, pending: bubble.pending && ev.taken !== true };
+      const bubble = items[at] as UserBubbleItem;
+      items[at] = { ...bubble, uuid: id, pending: bubble.pending && ev.taken !== true };
       st = { ...st, items };
       continue;
     }
@@ -886,6 +905,7 @@ function applyUserReplay(state: TranscriptState, ev: UserReplayEvent): Transcrip
   //    from another console, or merged — shows as a user bubble.
   let st = state;
   const segs = splitSegments(text);
+  const ids = segmentIds(segs, uuid);
   for (const [si, seg] of segs.entries()) {
     if (seg.bus) {
       st = pushBusBubble(st, seg.text);
@@ -906,7 +926,7 @@ function applyUserReplay(state: TranscriptState, ev: UserReplayEvent): Transcrip
       st = { ...st, items };
       continue;
     }
-    const segUuid = uuid ? (si === 0 ? uuid : `${uuid}#${si}`) : null;
+    const segUuid = uuid ? ids[si]! : null;
     if (st.items.some((it) => it.kind === "user" && ((segUuid && it.uuid === segUuid) || it.text === seg.text))) continue;
     st = {
       ...st,

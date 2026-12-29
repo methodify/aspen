@@ -252,6 +252,7 @@ fn scan_transcript(path: &Path) -> Scanned {
                 .custom
                 .as_ref()
                 .or(s.ai.as_ref())
+                .or(s.first_words.as_ref())
                 .or(s.first_user.as_ref());
             (title.cloned(), s.entrypoint.clone(), s.user_count)
         })
@@ -262,6 +263,9 @@ fn scan_transcript(path: &Path) -> Scanned {
 struct Scan {
     custom: Option<String>,
     ai: Option<String>,
+    /// The first thing the operator wrote, without the bus messages that
+    /// came in the same line.
+    first_words: Option<String>,
     first_user: Option<String>,
     entrypoint: Option<String>,
     user_count: usize,
@@ -283,8 +287,13 @@ impl Scan {
                 }
                 if is_real_user_line(&v) {
                     self.user_count += 1;
-                    if self.first_user.is_none() {
-                        self.first_user = extract_text(&v).map(|t| t.chars().take(80).collect());
+                    if self.first_words.is_none() {
+                        let text = extract_text(&v).unwrap_or_default();
+                        let cut = |t: String| t.chars().take(80).collect::<String>();
+                        self.first_words = aspen_core::bus::own_words(&text).map(cut);
+                        if self.first_user.is_none() {
+                            self.first_user = Some(cut(text));
+                        }
                     }
                 }
             }

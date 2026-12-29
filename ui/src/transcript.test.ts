@@ -340,6 +340,39 @@ describe("bus traffic", () => {
   });
 });
 
+describe("notices and your message in one write", () => {
+  const note = "[aspen bus] ambient from @operator\njoined\n[aspen bus end]";
+  const whole = `${note}\n\nread the README`;
+  const shape = (s: TranscriptState) => s.items.map((it) => (it.kind === "user" ? `user ${it.uuid} ${it.text}` : it.kind));
+
+  it("shows the notice, then your bubble, whichever answer comes first", () => {
+    let s = addLocalUserMessage(emptyTranscript(), "read the README", "k");
+    const sentFirst = markLocalUserMessage(applyEvent(s, { kind: "user_sent", uuid: "u", text: whole }), "k", { uuid: "u" });
+    const answerFirst = applyEvent(markLocalUserMessage(s, "k", { uuid: "u" }), { kind: "user_sent", uuid: "u", text: whole });
+    for (s of [sentFirst, answerFirst]) {
+      expect(shape(s)).toEqual(["bus", "user u read the README"]);
+      s = applyEvent(s, { kind: "user_replay", uuid: "u", text: whole });
+      expect(shape(s)).toEqual(["bus", "user u read the README"]);
+      expect(s.items[1]).toMatchObject({ pending: false });
+    }
+  });
+
+  it("keeps the bubble with the pictures when the node rewrote its markers", () => {
+    const img = { media_type: "image/png", data: "x" };
+    let s = addLocalUserMessage(emptyTranscript(), "see [attachment 1: a.png]", "k", [img]);
+    s = applyEvent(s, { kind: "user_sent", uuid: "u", text: `${note}\n\nsee [attachment 1: a.png \u2014 saved]` });
+    s = markLocalUserMessage(s, "k", { uuid: "u" });
+    expect(shape(s)).toEqual(["bus", "user u see [attachment 1: a.png]"]);
+    expect(s.items[1]).toMatchObject({ images: [img] });
+  });
+
+  it("reads the same from the history, pictures with your words", () => {
+    const s = seedFromHistory([{ role: "user", bus: true, text: whole, uuid: "u", images: [{ media_type: "image/png", data: "x" }] }]);
+    expect(shape(s)).toEqual(["bus", "user u read the README"]);
+    expect(s.items[1]).toMatchObject({ images: [{ data: "x" }] });
+  });
+});
+
 describe("splitSegments (PROPOSALS-2026-09-H.md §5)", () => {
   it("a merged line splits into the operator's words and each message", () => {
     const merged = "OP: do the thing\n\n[aspen bus] normal from @fresh1@repo1\nhello again\n[aspen bus end]\n\n[aspen bus] gating from @arch · #proj\nline one\nline two\n[aspen bus end]\nand then this";
