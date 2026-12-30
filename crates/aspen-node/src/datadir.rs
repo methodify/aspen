@@ -1,18 +1,20 @@
 //! Whether the node can write to its data folder (docs/SERVICING.md §8b,
 //! w-e560). Two things say so: a small file written and synced every
-//! minute, and SQLite's own error log, which has every failed write to a
-//! database, also one whose caller dropped the error.
+//! minute, and `bus.db`'s own last result, read each time the store lets go
+//! of it ([`Conn`]), so an error counts also when its caller drops it.
+//! SQLite's error log wouldn't do: a commit that fails isn't in it.
 //!
 //! What they find is kept in memory and rides the host sample
 //! ([`crate::hoststats`]) that every peer already gets: a disk that takes no
 //! writes can still be told of.
 
-use std::cell::Cell;
 use std::io::Write;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -73,56 +75,74 @@ impl Trouble {
 
 /// An error, and when it was seen.
 #[derive(Clone, Debug, PartialEq)]
-struct Failure {
+pub(crate) struct Failure {
     at: f64,
     why: Why,
     said: String,
 }
 
-/// The last failed write that SQLite logged in this process.
-static LOGGED: Mutex<Option<Failure>> = Mutex::new(None);
-
-thread_local! {
-    /// This thread works on a database outside the data folder.
-    static ELSEWHERE: Cell<bool> = const { Cell::new(false) };
+/// The store's connection. It keeps the last failed write.
+pub(crate) struct Conn {
+    conn: Mutex<Connection>,
+    failed: Mutex<Option<Failure>>,
 }
 
-/// Run `f`, whose databases aren't the node's own: their errors say nothing
-/// about the data folder.
-pub(crate) fn elsewhere<T>(f: impl FnOnce() -> T) -> T {
-    struct Back(bool);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            ELSEWHERE.with(|e| e.set(self.0));
+/// The connection, while it's locked.
+pub(crate) struct Held<'a> {
+    conn: MutexGuard<'a, Connection>,
+    failed: &'a Mutex<Option<Failure>>,
+}
+
+impl Conn {
+    pub fn new(conn: Connection) -> Self {
+        Conn {
+            conn: Mutex::new(conn),
+            failed: Mutex::new(None),
         }
     }
-    let _back = Back(ELSEWHERE.with(|e| e.replace(true)));
-    f()
-}
 
-/// Listen to SQLite's error log. Call it once, first thing in `main`,
-/// before any other thread runs.
-pub fn listen() {
-    // SAFETY: nothing else has started, so no other SQLite call is running.
-    // `logged` calls no SQLite, and its state is behind a lock.
-    if let Err(e) = unsafe { rusqlite::trace::config_log(Some(logged)) } {
-        eprintln!("SQLite's error log isn't available: {e}");
+    pub fn lock(&self) -> Result<Held<'_>, &'static str> {
+        let conn = self.conn.lock().map_err(|_| "a query panicked before")?;
+        Ok(Held {
+            conn,
+            failed: &self.failed,
+        })
+    }
+
+    /// The last failed write since this was asked.
+    pub fn take_failed(&self) -> Option<Failure> {
+        self.failed.lock().ok()?.take()
     }
 }
 
-fn logged(code: std::os::raw::c_int, said: &str) {
-    let Some(why) = why_of_sqlite(code) else {
-        return;
-    };
-    if ELSEWHERE.with(Cell::get) {
-        return;
+impl Deref for Held<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.conn
     }
-    if let Ok(mut l) = LOGGED.lock() {
-        *l = Some(Failure {
-            at: now_epoch(),
-            why,
-            said: format!("SQLite: {said}"),
-        });
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the connection is open and locked by this thread, and the
+        // call only reads its last result.
+        let code = unsafe { rusqlite::ffi::sqlite3_extended_errcode(self.conn.handle()) };
+        let Some(why) = why_of_sqlite(code) else {
+            return;
+        };
+        if let Ok(mut f) = self.failed.lock() {
+            *f = Some(Failure {
+                at: now_epoch(),
+                why,
+                said: format!("bus.db: {}", rusqlite::ffi::code_to_str(code)),
+            });
+        }
     }
 }
 
@@ -210,9 +230,8 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
                     })
                 }
             };
-            let logged = LOGGED.lock().ok().and_then(|mut l| l.take());
             // The database's error is the one that lost something.
-            if let Some(f) = logged.or(tried) {
+            if let Some(f) = inner.store.take_failed().or(tried) {
                 last = Some(f);
             }
             let was = inner.host.trouble();
@@ -309,7 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn only_errors_of_the_disk_count_and_only_the_nodes_own() {
+    fn only_errors_of_the_disk_count() {
         use rusqlite::ffi;
         assert_eq!(why_of_sqlite(ffi::SQLITE_IOERR_WRITE), Some(Why::Failed));
         assert_eq!(why_of_sqlite(ffi::SQLITE_FULL), Some(Why::Full));
@@ -321,12 +340,22 @@ mod tests {
         ] {
             assert_eq!(why_of_sqlite(code), None, "{code}");
         }
-        // No other test writes to `LOGGED`.
-        elsewhere(|| logged(ffi::SQLITE_FULL, "a copy"));
-        assert_eq!(*LOGGED.lock().unwrap(), None);
-        logged(ffi::SQLITE_FULL, "ours");
-        let f = LOGGED.lock().unwrap().take().unwrap();
-        assert_eq!(f.said, "SQLite: ours");
+    }
+
+    /// A commit that the disk refuses is kept, though its caller drops the
+    /// error, and a statement that is wrong isn't.
+    #[test]
+    fn a_dropped_error_of_the_database_counts() {
+        let t = tempfile::tempdir().unwrap();
+        let c = Conn::new(Connection::open(t.path().join("x.db")).unwrap());
+        let run = |sql: &str| drop(c.lock().unwrap().execute_batch(sql));
+        run("PRAGMA journal_mode=WAL; CREATE TABLE a(x); PRAGMA max_page_count=3;");
+        run("INSERT INTO nothing VALUES(1);");
+        assert_eq!(c.take_failed(), None);
+        run("INSERT INTO a VALUES(randomblob(100000));");
+        assert_eq!(c.take_failed().unwrap().why, Why::Full);
+        run("INSERT INTO a VALUES(1);");
+        assert_eq!(c.take_failed(), None);
     }
 
     #[test]

@@ -785,8 +785,6 @@ fn main() -> Result<()> {
             .build()?
             .block_on(aspen_core::host::serve());
     }
-    // While this is the only thread.
-    aspen_node::datadir::listen();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

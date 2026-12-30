@@ -24,7 +24,7 @@ diffy = "0.4"
 anyhow = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
-rusqlite = { version = "0.44", features = ["bundled", "hooks", "trace"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 serde = { workspace = true }
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"

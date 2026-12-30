@@ -1082,7 +1082,7 @@ thread_local! {
 pub struct BusStore {
     /// The topics written since the change feed last looked (feed.rs).
     pub dirty: Arc<crate::feed::Dirty>,
-    conn: Arc<Mutex<Connection>>,
+    conn: Arc<crate::datadir::Conn>,
     /// Hybrid logical clock (SYNC.md §3): the last `updated_at` this node
     /// issued or merged, so "last writer wins" on mesh-wide rows means
     /// causally last, not whose wall clock runs fast.
@@ -1350,7 +1350,7 @@ impl BusStore {
         let dirty = Self::tell_writes(&mut conn)?;
         Ok(Self {
             dirty,
-            conn: Arc::new(Mutex::new(conn)),
+            conn: Arc::new(crate::datadir::Conn::new(conn)),
             clock: Arc::new(Mutex::new(seed)),
             desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),
         })
@@ -1615,11 +1615,6 @@ impl BusStore {
     /// Write a copy of the database as of now to a new file, for a backup.
     /// Phones' sign-ups for notices stay out of it: they're made again.
     pub fn copy_to(&self, to: &Path, without: &[String]) -> Result<()> {
-        // The copy may go to another disk.
-        crate::datadir::elsewhere(|| self.copy_out(to, without))
-    }
-
-    fn copy_out(&self, to: &Path, without: &[String]) -> Result<()> {
         // Our own connection stays free while the copy is written.
         let from = self.conn.lock().unwrap().path().map(str::to_owned);
         match from.filter(|p| !p.is_empty()) {
@@ -1719,7 +1714,7 @@ impl BusStore {
         let dirty = Self::tell_writes(&mut conn)?;
         Ok(Self {
             dirty,
-            conn: Arc::new(Mutex::new(conn)),
+            conn: Arc::new(crate::datadir::Conn::new(conn)),
             clock: Arc::new(Mutex::new(0.0)),
             desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),
         })
@@ -2244,6 +2239,11 @@ impl BusStore {
             )
             .optional()?
             .is_some())
+    }
+
+    /// The last write that the disk refused, since this was asked.
+    pub(crate) fn take_failed(&self) -> Option<crate::datadir::Failure> {
+        self.conn.take_failed()
     }
 
     /// Whether the store answers a query (`/healthz`).

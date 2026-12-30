@@ -257,8 +257,8 @@ host { at, cpu, cores, load?[1m,5m,15m], mem_used, mem_total,
 ### When a node can't save (w-e560)
 
 Every minute, a node writes 4 KB to its data folder, syncs it to the disk, and deletes it. It does the
-same in `ASPEN_DB_DIR` if you set that. It also listens to SQLite's error log, which has every failed
-write to its databases, also those whose caller drops the error. If either reports that the disk is
+same in `ASPEN_DB_DIR` if you set that. It also reads `bus.db`'s own result after each use, so it knows of
+a failed write when the code that made it drops the error. If either reports that the disk is
 full, the folder is read-only, or the disk gives errors, or if a write takes more than about a minute:
 
 - The reading has `trouble {since, why, said}`. It's kept in memory only, so it doesn't need the disk.

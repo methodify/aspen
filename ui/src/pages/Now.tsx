@@ -441,6 +441,15 @@ export default function Now() {
           </div>
           <UpdateCard />
           <TrustCard list={trustOps} onDone={() => void needsPoll.refresh()} />
+          {badDisks.map((d) => (
+            <div key={`disk:${d.node}`} className="need-card need-cue" style={{ flexWrap: "wrap" }}>
+              <span className="chip mono" style={{ color: "var(--sig-error)" }}>disk</span>
+              <div style={{ flex: 1, minWidth: 0 }} title={d.error}>
+                {d.said} <span className="mono-meta">for {relTime(d.since)}</span>
+              </div>
+              <Link className="btn sm" to="/mesh?view=machines">open Machines</Link>
+            </div>
+          ))}
           {orgSignIns.map((o) =>
             o.stopped ? (
               <div key={`org:${o.node}:${o.mesh}`} className="need-card">
@@ -485,15 +494,6 @@ export default function Now() {
           ))}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
-          ))}
-          {badDisks.map((d) => (
-            <div key={`disk:${d.node}`} className="need-card need-cue" style={{ flexWrap: "wrap" }}>
-              <span className="chip mono" style={{ color: "var(--sig-error)" }}>disk</span>
-              <div style={{ flex: 1, minWidth: 0 }} title={d.error}>
-                {d.said} <span className="mono-meta">since {relTime(d.since)} ago</span>
-              </div>
-              <Link className="btn sm" to="/mesh?view=machines">open Machines</Link>
-            </div>
           ))}
           {badUpdates.map((r) => (
             <RuntimeUpdateCard key={`runtime:${r.node}:${r.harness}`} run={r} onDone={() => void needsPoll.refresh()} />

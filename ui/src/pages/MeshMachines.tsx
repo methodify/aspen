@@ -125,7 +125,7 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
       {n.self && <span className="chip">this node</span>}
       {n.link_up === false && <span className="chip chip-error" title="No link to this node now">no link</span>}
       {last?.trouble && (
-        <span className="chip chip-error" title={`${last.trouble.said}\nsince ${relTime(last.trouble.since)} ago`}>
+        <span className="chip chip-error" title={`${last.trouble.said}\nfor ${relTime(last.trouble.since)}`}>
           can't save
         </span>
       )}
