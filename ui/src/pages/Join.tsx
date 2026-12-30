@@ -19,6 +19,8 @@ import "./join.css";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const pathOf = (p: { id: string; library: boolean }) => `/${p.library ? "library" : "project"}/${encodeURIComponent(p.id)}`;
+/** How many of these have the name, so that a repeated one says which it is. */
+const times = (l: { name: string }[], name: string) => l.filter((x) => x.name === name).length;
 const over = (r: JoinRun | null | undefined) => !r || r.state === "done" || r.state === "ended";
 
 export default function Join() {
@@ -171,7 +173,7 @@ function Checked({ check, gone, busy, look, ask, orgName, started }: { check: Jo
           ))}
         </div>
       )}
-      {check.projects.map((p) => <Brings key={p.id} p={p} orgName={orgName} />)}
+      {check.projects.map((p) => <Brings key={p.id} p={p} orgName={orgName} org={ask.org} />)}
       <div className="org-check-part">
         <p className="org-sub">Who sees it</p>
         <ul className="join-says">
@@ -196,11 +198,14 @@ function Checked({ check, gone, busy, look, ask, orgName, started }: { check: Jo
   );
 }
 
-function Brings({ p, orgName }: { p: JoinCheck; orgName: string }) {
+function Brings({ p, orgName, org }: { p: JoinCheck; orgName: string; org: string }) {
+  const boards = useBoards();
+  const taken = boards.some((b) => !b.deleted && b.mesh === org && b.name === p.name);
   return (
     <div className="org-check-part">
       <div className="org-name"><b>{p.name}</b>{p.library && <span className="chip">Library</span>}</div>
       {p.blocked.map((b) => <p key={b} className="org-must">{b}</p>)}
+      {taken && <p className="org-must">{orgName} has a project with this name already, and both would keep it. To tell them apart, rename yours before you go on.</p>}
       <p>{bringsWords(p)}.</p>
       {p.agents.length > 0 && <p>{p.agents.length === 1 ? "Its agent moves" : "Its agents move"}: {andList(p.agents.map((a) => `@${a.agent.split("@")[0]}${a.node ? ` on ${a.node}` : ""}`))}.</p>}
       {p.away > 0 && <p>{p.away === 1 ? "One file isn't" : `${p.away} files aren't`} here yet. The join waits for {p.away === 1 ? "it" : "them"}.</p>}
@@ -298,7 +303,7 @@ function Joined({ data, refresh, locked }: { data: JoinsAnswer; refresh: () => v
         <div className="org-person" key={j.id}>
           <div className="org-what">
             <div className="org-name"><Link to={pathOf({ id: j.id, library: j.library })} title="The original"><b>{j.name}</b></Link></div>
-            <p>Joined {j.join.org} on {dateValue(j.join.at)}, from {j.join.node}.</p>
+            <p>Joined {j.join.org} on {dateValue(j.join.at)}, from {j.join.node}.{times(rows, j.name) > 1 && <> The original is <code>{j.id}</code>, and the project there is <code>{j.join.to}</code>.</>}</p>
           </div>
           <div className="org-acts">
             <button type="button" className="btn sm" disabled={locked} onClick={() => setUndo({ id: j.id, name: j.name, org: j.join.org })}>Undo…</button>
@@ -352,6 +357,7 @@ function Choices({ id, at }: { id: string; at: number }) {
   const [list, setList] = useState<JoinChoice[]>([]);
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => void api.joinLeft(id).then((r) => setList(r.choices), () => {}), [id]);
   useEffect(() => {
     load();
@@ -360,12 +366,14 @@ function Choices({ id, at }: { id: string; at: number }) {
   }, [load]);
   const choose = async (c: JoinChoice, take: boolean) => {
     setErr(null);
+    setBusy(true);
     try {
       setList((await api.chooseJoin(id, c.key, take)).choices);
     } catch (e) {
       setErr(errText(e));
       load();
     }
+    setBusy(false);
     window.dispatchEvent(new Event("aspen:boards"));
   };
   if (!list.length) return null;
@@ -383,8 +391,8 @@ function Choices({ id, at }: { id: string; at: number }) {
             {c.text && <pre className="join-text">{c.text}</pre>}
           </div>
           <div className="org-acts">
-            <button type="button" className="btn sm" onClick={() => void choose(c, false)}>Keep what's here</button>
-            <button type="button" className="btn sm" onClick={() => void choose(c, true)}>Take the original's</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void choose(c, false)}>Keep what's here</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void choose(c, true)}>Take the original's</button>
           </div>
         </div>
       ))}

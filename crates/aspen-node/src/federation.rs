@@ -6233,14 +6233,16 @@ fn gate_board(
     if !gate.fresh(latest) {
         return None;
     }
-    if gate.trusted() {
-        return serde_json::from_value(inc.clone()).ok();
-    }
     let id = inc.get("id").and_then(|i| i.as_str())?;
+    let held = crate::boards::find(inner, id);
+    let mut v = inc.clone();
+    gate_joins(inner, gate, held.as_ref(), &mut v);
+    if gate.trusted() {
+        return serde_json::from_value(v).ok();
+    }
     // A project with no role list allows only the owner, so a new one from
     // anyone else is refused.
-    let cur = serde_json::to_value(crate::boards::find(inner, id)?).ok()?;
-    let mut v = inc.clone();
+    let cur = serde_json::to_value(held?).ok()?;
     let o = v.as_object_mut()?;
     // Each `agents` entry the peer changed must be true to it (Proposal J
     // §4.4); one that isn't is put back to ours.
@@ -6358,6 +6360,58 @@ fn gate_board(
         }
     }
     serde_json::from_value(v).ok()
+}
+
+/// Each `joins` entry that isn't the peer's to make is put back to ours, or
+/// left out (join.rs). An organization's project never says that it joined
+/// one, whoever sends it.
+fn gate_joins(
+    inner: &Arc<NodeInner>,
+    gate: &crate::authz::MergeGate,
+    held: Option<&crate::store::Board>,
+    v: &mut Value,
+) {
+    let Some(theirs) = v.get("joins").and_then(|j| j.as_array()).cloned() else {
+        return;
+    };
+    let id = v["id"].as_str().unwrap_or("").to_owned();
+    let mesh = held
+        .map(|b| b.mesh.clone())
+        .unwrap_or_else(|| v["mesh"].as_str().map(str::to_owned))
+        .or_else(|| inner.mesh().map(|m| m.mesh_name()))
+        .unwrap_or_default();
+    let of_org = inner.mesh().is_some_and(|m| {
+        m.configs()
+            .iter()
+            .any(|c| c.mesh == mesh && c.controller.is_some())
+    });
+    let owner =
+        !of_org && (gate.trusted() || (gate.same_person() && crate::joining::own(inner, &mesh)));
+    let may_admin = gate.may(&id, crate::authz::Cap::ProjectAdmin);
+    let ours: Vec<Value> = held
+        .and_then(|b| b.joins.as_ref()?.as_array().cloned())
+        .unwrap_or_default();
+    let kept: Vec<Value> = theirs
+        .into_iter()
+        .filter_map(|e| {
+            let held = ours.iter().find(|x| x.get("id") == e.get("id"));
+            if held == Some(&e) || crate::join::entry_allowed(&e, owner, may_admin) {
+                return Some(e);
+            }
+            tracing::warn!(peer = %gate.peer, project = id, entry = ?e.get("id"), "refused what a peer said about a join, because it isn't the peer's to say");
+            held.cloned()
+        })
+        .collect();
+    if let Some(o) = v.as_object_mut() {
+        if kept.is_empty() {
+            o.remove("joins");
+            if let Some(st) = o.get_mut("stamps").and_then(|s| s.as_object_mut()) {
+                st.remove("joins");
+            }
+        } else {
+            o.insert("joins".into(), Value::Array(kept));
+        }
+    }
 }
 
 /// Whether to pull the mesh-wide library (skills, templates, harness
@@ -8065,6 +8119,59 @@ mod capability_tests {
         ];
         let st = MeshState::new(me, bare_mesh("contoso", root.root_public.clone(), peers));
         (st, iss)
+    }
+
+    /// That a project joined an organization comes from its owner's machines
+    /// only, and never for an organization's own project.
+    #[tokio::test]
+    async fn only_the_owners_machines_say_that_a_project_joined() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let n = &node.inner;
+        let project = |mesh: &str| {
+            crate::boards::put_back(n, &json!({ "id": mesh, "name": "P", "mesh": mesh })).unwrap();
+        };
+        let says = |peer: &str, mesh: &str, entry: &str| -> bool {
+            let gate = crate::authz::MergeGate::for_peer(n, peer);
+            let v = json!({ "id": mesh, "name": "P", "mesh": mesh, "updated_at": 1.0,
+                "stamps": { "joins": 1.0 },
+                "joins": [{ "id": entry, "state": "joined", "edited": 1.0 }] });
+            gate_board(n, &gate, &v).is_some_and(|b| b.joins.is_some())
+        };
+        project("own");
+        assert!(says("desk", "own", "out"), "a mesh with one owner");
+        // `tab` and this node are Ana's in Contoso. Nobody there owns the
+        // mesh. `home` is Ana's own.
+        let (st, _) = in_contoso("node");
+        st.extra
+            .write()
+            .unwrap()
+            .push(bare_mesh("home", vec![1; 32], vec![]));
+        st.config.write().unwrap().controller = serde_json::from_value(
+            json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
+        )
+        .unwrap();
+        *n.mesh.write().unwrap() = Some(Arc::new(st));
+        project("contoso");
+        project("home");
+        assert!(!says("tab", "contoso", "out"));
+        assert!(!says("tab", "contoso", "late/x"), "Ana has no role there");
+        assert!(
+            !says("tab", "home", "out"),
+            "this node doesn't own that mesh"
+        );
+        let gate = crate::authz::MergeGate::for_peer(n, "tab");
+        assert!(gate.same_person() && !gate.trusted());
+
+        for (entry, owner, admin, may) in [
+            ("out", false, true, false),
+            ("out", true, false, true),
+            ("late/x", false, true, true),
+            ("late/x", false, false, false),
+        ] {
+            let e = json!({ "id": entry });
+            assert_eq!(crate::join::entry_allowed(&e, owner, admin), may, "{entry}");
+        }
     }
 
     /// An organization's project home offers no sign-in, and a member of an

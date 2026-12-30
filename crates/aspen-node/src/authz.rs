@@ -1323,6 +1323,11 @@ impl MergeGate {
             })
     }
 
+    /// The peer is a machine of this node's own person.
+    pub fn same_person(&self) -> bool {
+        self.caller.owner && !self.service
+    }
+
     /// The peer's certificate names this person.
     pub fn is_person(&self, id: &str) -> bool {
         self.caller.person.as_ref().is_some_and(|p| p.id == id)
@@ -1363,6 +1368,8 @@ pub fn board_field_cap(field: &str) -> Option<Cap> {
         "answers" => None,
         // Too: see [`crate::code::entry_allowed`].
         "code" => None,
+        // Too: see [`crate::join::entry_allowed`].
+        "joins" => None,
         _ => Some(ProjectAdmin),
     }
 }

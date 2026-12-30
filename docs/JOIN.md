@@ -48,7 +48,8 @@ its conversation, its folder, and its name, and gets a notice with the new ids o
 
 **Changes that come late.** A machine that was off can hold changes that the copy lacks. When it's
 back, its changes go to the copy, once. If the same thing changed in the copy since, the copy keeps
-its own, and the project shows a line where you choose.
+its own, and the project shows a line where you choose. The machine writes nothing until it holds the
+same as the organization's project home, so while the home is off, late changes wait.
 
 **Undo.** On the original, select **Undo the join**. The original comes back from the archive with its
 agents, and the organization archives the copy. What was made in the copy stays there. Before you
@@ -60,7 +61,8 @@ confirm, the console says how much that is.
 `undone`, with the organization, the new id, the person, the node, and the time. It syncs like the
 other sets. A machine acts on it only when all of this holds: the entry's writer is the person who
 owns the mesh, this machine is in the organization, and the organization's signed role list says that
-this person may administer the new project.
+this person may administer the new project. A machine takes the entry only from the owner's machines,
+and never for a project of an organization (`federation::gate_joins`).
 
 **The hold.** With an entry that isn't `undone`, `join::writable` refuses changes to the original:
 its record, files, work items, and patterns. What other machines sync is still merged.
@@ -68,6 +70,12 @@ its record, files, work items, and patterns. What other machines sync is still m
 **The baseline.** `.aspen/join.json`, a file of the original, keeps what the copy was made from: a
 stamp or a revision for each part. Something is late when it differs from that. A late change that
 was carried over, or chosen, is a mark in the copy's own `joins` set, so that no machine does it again.
+Before a machine writes a late change, it asks the copy's home whether both hold the same
+(`joinrun::current`). Against an old copy, a change would look like one that nobody else touched.
+
+**What becomes visible.** `joins.json` in the node's data folder names each repository that a join
+makes visible to the organization, before it becomes visible. An undo hides those again. One that
+another joined project uses stays, and is that project's to hide.
 
 **The ids.** A copied item's id is `w-` and 12 characters calculated from the new project and the old
 id. Every machine arrives at the same one.
@@ -80,7 +88,8 @@ everyone the role that reads. Such a project has no team, and no machine writes 
 undone join is one.
 
 **The run.** `join-run.json` in the node's data folder. Each project goes through `hold`, `make`,
-`known`, `copy`, `list` (a library), `home`, and `record`. Each step can be done again.
+`known`, `copy`, `list` (a library), `home`, and `record`. Each step can be done again. When the run
+is over, the node withdraws the permit, so joining again after an undo needs a new approval.
 
 ## 5. The API
 

@@ -93,6 +93,18 @@ pub fn out(b: &Board) -> Option<Out> {
     entry(b).filter(|o| matches!(o.state.as_str(), "joining" | "joined"))
 }
 
+/// Whether a peer may make this change to a `joins` entry (merging,
+/// federation.rs). That a project joined archives it and moves agents, so
+/// only a machine of its mesh's owner says it, and `owner` is whether the
+/// peer is one. That a late change is settled needs what any other change to
+/// the project needs.
+pub fn entry_allowed(new: &Value, owner: bool, may_admin: bool) -> bool {
+    match new["id"].as_str() {
+        Some(OUT) => owner,
+        _ => owner || may_admin,
+    }
+}
+
 /// The entry, whatever its state.
 pub fn entry(b: &Board) -> Option<Out> {
     b.joins
@@ -427,12 +439,25 @@ impl Baseline {
         })
     }
 
-    /// What was added at the end of an item's text since. A note is that.
+    /// What was added at the end of an item's text since, as lines of its
+    /// own. A note is that. More words on the last line aren't: a person
+    /// decides about those.
     fn added<'a>(&self, w: &'a WorkItem) -> Option<&'a str> {
         let (n, sha) = self.bodies.get(&w.id)?;
         let (was, end) = (w.body.get(..*n)?, w.body.get(*n..)?);
-        (hex(was, 64) == *sha && !end.trim().is_empty()).then_some(end)
+        let own = was.is_empty() || was.ends_with('\n') || end.starts_with(['\n', '\r']);
+        (own && hex(was, 64) == *sha && !end.trim().is_empty()).then_some(end.trim())
     }
+}
+
+/// Whether `text` has `part` in it as whole lines. A note that says "done"
+/// isn't in a text that says "half done".
+fn has_lines(text: &str, part: &str) -> bool {
+    text.match_indices(part).any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + part.len()..]);
+        (before.is_empty() || before.ends_with('\n'))
+            && (after.is_empty() || after.starts_with(['\n', '\r']))
+    })
 }
 
 /// Something that changed in the original after it was copied, and in the
@@ -495,6 +520,8 @@ pub(crate) struct Look<'a> {
     pub take: &'a BTreeSet<String>,
     /// The stamp for what isn't as either side wrote it.
     pub now: f64,
+    /// When the project joined: nobody worked in the copy before that.
+    pub at: f64,
 }
 
 impl Look<'_> {
@@ -526,8 +553,10 @@ pub(crate) fn late(orig: &Records, copy: &Records, look: &Look) -> Result<Late> 
 
     for f in FIELDS {
         let (t, c) = (field_stamp(&a, f), mark(field_stamp(&b, f)));
-        // Nobody wrote it there, so its stamp says nothing.
-        let c = (!b[f].is_null()).then_some(c.as_str());
+        // With nothing there, the stamp tells whether somebody cleared it
+        // since the join, or nobody ever wrote it.
+        let cleared = b["stamps"][f].as_f64().is_some_and(|t| t > look.at);
+        let c = (!b[f].is_null() || cleared).then_some(c.as_str());
         let (now, key) = look.at(&format!("field/{f}"), &mark(t), c);
         let val = to.to_field(&a, f);
         if val.is_null() {
@@ -739,8 +768,9 @@ fn items(orig: &Records, copy: &Records, look: &Look, out: &mut Late) -> Result<
                 Now::Both if *f == "body" && look.base.added(w).is_some() => {
                     let end = look.base.added(w).unwrap_or_default();
                     // Two machines can carry the same note.
-                    if !c.body.contains(end.trim()) {
-                        v["body"] = json!(format!("{}{end}", c.body));
+                    if !has_lines(&c.body, end) {
+                        let gap = if c.body.is_empty() { "" } else { "\n\n" };
+                        v["body"] = json!(format!("{}{gap}{end}", c.body.trim_end()));
                         stamps.insert("body".into(), look.now);
                         wrote = true;
                     }
@@ -893,6 +923,7 @@ mod tests {
                 settled: &set(settled),
                 take: &set(take),
                 now: 900.0,
+                at: 500.0,
             },
         )
         .unwrap()
@@ -1086,6 +1117,51 @@ mod tests {
         let l = again(&o, &c, &b, &[], &[]);
         put(&mut c, &l);
         assert_eq!(get(&mut c, "w-1").body, want);
+    }
+
+    #[test]
+    fn a_note_is_there_only_as_whole_lines() {
+        assert!(has_lines("a\n\ndone\n\nb", "done"));
+        assert!(has_lines("done", "done"));
+        assert!(!has_lines("half done", "done"));
+        assert!(!has_lines("done with it\nundone", "done"));
+
+        let (mut o, mut c, b) = start();
+        edit(get(&mut o, "w-1"), "body", "first\n\ndone", 100.5);
+        edit(get(&mut c, "w-1"), "body", "first\n\nhalf done", 600.0);
+        let l = again(&o, &c, &b, &[], &[]);
+        put(&mut c, &l);
+        assert_eq!(get(&mut c, "w-1").body, "first\n\nhalf done\n\ndone");
+
+        // More words on the last line aren't a note.
+        let (mut o, mut c, b) = start();
+        edit(get(&mut o, "w-1"), "body", "first of all", 100.5);
+        edit(get(&mut c, "w-1"), "body", "first\n\nmine", 600.0);
+        let l = again(&o, &c, &b, &[], &[]);
+        assert!(l.nothing());
+        assert_eq!(l.choices[0].what, "item_text");
+    }
+
+    #[test]
+    fn a_text_that_somebody_cleared_stays_cleared() {
+        let late = |cleared_at: f64| {
+            let (mut o, mut c, b) = start();
+            let was = o.board.as_mut().unwrap();
+            was.charter = Some(json!("late"));
+            was.stamps.as_mut().unwrap()["charter"] = json!(101.0);
+            let copy = c.board.as_mut().unwrap();
+            copy.charter = None;
+            copy.stamps.as_mut().unwrap()["charter"] = json!(cleared_at);
+            again(&o, &c, &b, &[], &[])
+        };
+        // In the copy since the join, which was at 500: a person decides.
+        let l = late(600.0);
+        assert!(l.fields.is_empty());
+        assert_eq!(l.choices[0].what, "brief");
+        // From when the copy was made: nobody wrote it.
+        let l = late(400.0);
+        assert!(l.choices.is_empty());
+        assert_eq!(l.fields[0].0, "charter");
     }
 
     #[test]

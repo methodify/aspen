@@ -5,7 +5,7 @@
 //! The entry that says a project joined comes from another machine, and
 //! permits nothing. Before a node acts on it, it checks for itself
 //! ([`stands`]): this machine is in that organization, the organization's
-//! signed role list names its own person as the project's owner, and that
+//! signed role list lets its own person administer the copy, and that
 //! person wrote the entry in a mesh of their own.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +31,8 @@ const LATE: &str = "late/";
 struct Moved {
     /// The copy.
     to: String,
-    /// The join it was done for: a later one moves again.
+    /// The join it was done for: a later one moves again. 0: it's being
+    /// done, and `shown` says what may be visible already.
     at: f64,
     agents: Vec<String>,
     /// Repositories that the organization sees since: (path, mesh).
@@ -95,18 +96,25 @@ pub(crate) fn ids_in(inner: &NodeInner, mesh: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether what the entry says holds for this machine. The error says what
-/// is missing, which may still come.
-fn stands(inner: &Arc<NodeInner>, was: &Board, o: &Out) -> Result<Board> {
-    let mesh = inner.mesh().context("this machine is in no mesh")?;
-    let old = was.mesh.clone().unwrap_or_else(|| mesh.mesh_name());
+/// This machine's person wrote the entry, about a project of a mesh of their
+/// own.
+fn wrote(inner: &NodeInner, was: &Board, o: &Out) -> Result<()> {
+    let old = crate::boards::mesh_of(inner, was);
     if old == o.mesh || !own(inner, &old) {
         anyhow::bail!("the project isn't in a mesh of this person's own");
     }
     let by = o.edited_by.as_ref().map_or("", |b| b.person.as_str());
     if !ids_in(inner, &old).iter().any(|p| p == by) {
-        anyhow::bail!("somebody else wrote that it joined");
+        anyhow::bail!("somebody else wrote the entry about the join");
     }
+    Ok(())
+}
+
+/// Whether what the entry says holds for this machine. The error says what
+/// is missing, which may still come.
+fn stands(inner: &Arc<NodeInner>, was: &Board, o: &Out) -> Result<Board> {
+    let mesh = inner.mesh().context("this machine is in no mesh")?;
+    wrote(inner, was, o)?;
     if !mesh.mesh_names().contains(&o.mesh) {
         anyhow::bail!("this machine isn't in {}", o.org);
     }
@@ -119,7 +127,7 @@ fn stands(inner: &Arc<NodeInner>, was: &Board, o: &Out) -> Result<Board> {
         .context("no role list for the copy yet")?;
     let admin = crate::authz::Cap::ProjectAdmin.name();
     if me != o.person || !list.allows(&me, admin, crate::mesh::now_secs()) {
-        anyhow::bail!("this person doesn't own the copy");
+        anyhow::bail!("this person doesn't administer the copy");
     }
     crate::boards::find(inner, &o.to)
         .filter(|b| !b.deleted && b.mesh.as_deref() == Some(o.mesh.as_str()))
@@ -214,10 +222,34 @@ pub async fn tend(inner: &Arc<NodeInner>) {
     if changed.as_ref().is_some_and(|s| s.is_empty()) {
         return;
     }
-    let i = inner.clone();
-    let left = tokio::task::spawn_blocking(move || pass(&i, changed.as_ref()))
-        .await
-        .unwrap_or_default();
+    let look = |only: Option<BTreeSet<String>>, sure: BTreeSet<String>| {
+        let i = inner.clone();
+        async move {
+            tokio::task::spawn_blocking(move || pass(&i, only.as_ref(), &sure))
+                .await
+                .unwrap_or_default()
+        }
+    };
+    let mut left = look(changed, BTreeSet::new()).await;
+    // Something late is to be written. What the copy holds decides how, so
+    // first make sure that this machine has all of it.
+    let mut sure = BTreeSet::new();
+    for (was, copy, from) in std::mem::take(&mut left.unsure) {
+        match crate::joinrun::current(inner, &copy, &from).await {
+            Ok(()) => {
+                sure.insert(was);
+            }
+            Err(e) => {
+                tracing::debug!(project = %was, reason = %format!("{e:#}"), "late changes wait");
+                left.again.insert(was);
+            }
+        }
+    }
+    if !sure.is_empty() {
+        let more = look(Some(sure.clone()), sure).await;
+        left.again.extend(more.again);
+        left.wants.extend(more.wants);
+    }
     for (project, sha, node) in left.wants.into_iter().take(50) {
         if let Err(e) = projfiles::fetch_blob(inner, &project, &sha, Some(&node)).await {
             tracing::debug!(project, sha, error = %e, "a joined project's file isn't here yet");
@@ -234,9 +266,18 @@ struct Left {
     /// Projects to look at again on the next tick.
     again: BTreeSet<String>,
     wants: Vec<(String, String, String)>,
+    /// Originals with something to write into the copy, before it's known
+    /// that this machine has all of the copy: the original, the copy, and
+    /// the machine that ran the join.
+    unsure: Vec<(String, String, String)>,
 }
 
-fn pass(inner: &Arc<NodeInner>, changed: Option<&BTreeSet<String>>) -> Left {
+/// `sure`: the originals whose copy is known to be complete here.
+fn pass(
+    inner: &Arc<NodeInner>,
+    changed: Option<&BTreeSet<String>>,
+    sure: &BTreeSet<String>,
+) -> Left {
     let mut left = Left::default();
     let mut moved = load(inner);
     for b in inner.store.boards(false).unwrap_or_default() {
@@ -245,8 +286,11 @@ fn pass(inner: &Arc<NodeInner>, changed: Option<&BTreeSet<String>>) -> Left {
             continue;
         }
         let r = match o.state.as_str() {
-            "joined" => joined(inner, &b, &o, &mut moved, &mut left),
-            "undone" => undone(inner, &b, &mut moved),
+            "joined" => {
+                let sure = sure.contains(&b.id);
+                joined(inner, &b, &o, &mut moved, sure, &mut left)
+            }
+            "undone" => undone(inner, &b, &o, &mut moved),
             _ => Ok(()),
         };
         if let Err(e) = r {
@@ -262,15 +306,14 @@ fn joined(
     was: &Board,
     o: &Out,
     moved: &mut BTreeMap<String, Moved>,
+    sure: bool,
     left: &mut Left,
 ) -> Result<()> {
     let copy = stands(inner, was, o)?;
     if moved.get(&was.id).is_none_or(|m| m.at != o.at) {
-        let m = move_agents(inner, was, &copy, o)?;
-        moved.insert(was.id.clone(), m);
-        save(inner, moved)?;
+        move_agents(inner, was, &copy, o, moved)?;
     }
-    carry(inner, was, &copy, left)
+    carry(inner, was, &copy, o, sure, left)
 }
 
 /// This machine's agents on the original, by their names here.
@@ -305,16 +348,27 @@ fn entry_of(inner: &NodeInner, agent: &str, person: &str) -> Value {
     crate::store::agent_entry(&addr, person, person, inner.store.hlc_now())
 }
 
-fn move_agents(inner: &Arc<NodeInner>, was: &Board, copy: &Board, o: &Out) -> Result<Moved> {
+/// What `moved` says is written before a repository becomes visible, so an
+/// undo knows of it also when this stops in the middle.
+fn move_agents(
+    inner: &Arc<NodeInner>,
+    was: &Board,
+    copy: &Board,
+    o: &Out,
+    moved: &mut BTreeMap<String, Moved>,
+) -> Result<()> {
     let agents = own_agents(inner, was);
     let mut m = Moved {
         to: copy.id.clone(),
-        at: o.at,
-        ..Default::default()
+        at: 0.0,
+        agents: vec![],
+        // From an earlier try, or from a join whose undo this machine never
+        // saw: those are visible because of a join too.
+        shown: moved
+            .get(&was.id)
+            .map(|m| m.shown.clone())
+            .unwrap_or_default(),
     };
-    if agents.is_empty() {
-        return Ok(m);
-    }
     // Before anyone there can see the agents: a repository with none of its
     // meshes set is nobody's.
     let repos: BTreeMap<String, std::path::PathBuf> = inner
@@ -323,15 +377,27 @@ fn move_agents(inner: &Arc<NodeInner>, was: &Board, copy: &Board, o: &Out) -> Re
         .into_iter()
         .map(|a| (a.name, a.repo))
         .collect();
-    for a in &agents {
-        let Some(repo) = repos.get(a) else { continue };
+    let mut show = BTreeMap::new();
+    for repo in agents.iter().filter_map(|a| repos.get(a)) {
         let mut on = inner.store.exposed_meshes(repo)?;
         if !on.contains(&o.mesh) {
             on.push(o.mesh.clone());
-            inner.store.set_exposure(repo, &on)?;
-            m.shown
-                .push((repo.to_string_lossy().into_owned(), o.mesh.clone()));
+            show.insert(repo, on);
+            let it = (repo.to_string_lossy().into_owned(), o.mesh.clone());
+            if !m.shown.contains(&it) {
+                m.shown.push(it);
+            }
         }
+    }
+    moved.insert(was.id.clone(), m.clone());
+    save(inner, moved)?;
+    for (repo, on) in show {
+        inner.store.set_exposure(repo, &on)?;
+    }
+    if agents.is_empty() {
+        m.at = o.at;
+        moved.insert(was.id.clone(), m);
+        return save(inner, moved);
     }
     // The person's own desk comes along, if the copy has none yet.
     let desk = crate::boards::desk_key(inner, None);
@@ -355,8 +421,9 @@ fn move_agents(inner: &Arc<NodeInner>, was: &Board, copy: &Board, o: &Out) -> Re
     }
     crate::federation::broadcast_roster(inner);
     tracing::info!(project = %was.id, to = %copy.id, agents = agents.len(), "moved this machine's agents to the organization's copy");
-    m.agents = agents;
-    Ok(m)
+    (m.at, m.agents) = (o.at, agents);
+    moved.insert(was.id.clone(), m);
+    save(inner, moved)
 }
 
 fn tell(inner: &Arc<NodeInner>, agent: &str, project: &str, body: &str) {
@@ -414,14 +481,23 @@ fn news(inner: &NodeInner, agent: &str, was: &Board, copy: &Board, org: &str) ->
 /// again. The copy keeps its list: the controller archived it before anyone
 /// wrote that the join was undone, so it has no team, and a machine that
 /// changed it now would be alone with the change.
-fn undone(inner: &Arc<NodeInner>, was: &Board, moved: &mut BTreeMap<String, Moved>) -> Result<()> {
+fn undone(
+    inner: &Arc<NodeInner>,
+    was: &Board,
+    o: &Out,
+    moved: &mut BTreeMap<String, Moved>,
+) -> Result<()> {
     let Some(m) = moved.get(&was.id).cloned() else {
         return Ok(());
     };
+    wrote(inner, was, o)?;
     // Only what the join showed. Another project of the organization can
     // have an agent in the same repository since.
     let used = shown_for_others(inner, &m);
-    for (path, mesh) in m.shown.iter().filter(|s| !used.contains(*s)) {
+    if hand_over(&m, &used, moved) {
+        save(inner, moved)?;
+    }
+    for (path, mesh) in m.shown.iter().filter(|s| !used.contains_key(*s)) {
         let p = std::path::Path::new(path);
         let mut on = inner.store.exposed_meshes(p)?;
         on.retain(|x| x != mesh);
@@ -446,9 +522,28 @@ fn undone(inner: &Arc<NodeInner>, was: &Board, moved: &mut BTreeMap<String, Move
     Ok(())
 }
 
-/// Which of the repositories a join showed are still in use there by an
-/// agent on another project of that mesh.
-fn shown_for_others(inner: &Arc<NodeInner>, m: &Moved) -> BTreeSet<(String, String)> {
+/// A repository that stays visible because another project uses it. When that
+/// one joined too, its own undo ends what this join began.
+fn hand_over(m: &Moved, used: &Used, moved: &mut BTreeMap<String, Moved>) -> bool {
+    let mut any = false;
+    for s in &m.shown {
+        let Some(by) = used.get(s) else { continue };
+        for x in moved.values_mut().filter(|x| by.contains(&x.to)) {
+            if !x.shown.contains(s) {
+                x.shown.push(s.clone());
+                any = true;
+            }
+        }
+    }
+    any
+}
+
+/// (path, mesh), and the projects of that mesh with an agent there.
+type Used = BTreeMap<(String, String), BTreeSet<String>>;
+
+/// Which repositories are in use by an agent on a project other than the
+/// join's own copy.
+fn shown_for_others(inner: &Arc<NodeInner>, m: &Moved) -> Used {
     let repos: BTreeMap<String, String> = inner
         .store
         .agents()
@@ -456,14 +551,16 @@ fn shown_for_others(inner: &Arc<NodeInner>, m: &Moved) -> BTreeSet<(String, Stri
         .into_iter()
         .map(|a| (a.name, a.repo.to_string_lossy().into_owned()))
         .collect();
-    let mut out = BTreeSet::new();
+    let mut out = Used::new();
     for b in inner.store.boards(false).unwrap_or_default() {
         let Some(mesh) = b.mesh.clone().filter(|_| b.id != m.to) else {
             continue;
         };
         for a in crate::topology::board_panes(inner, &b) {
             if let Some(r) = repos.get(&a) {
-                out.insert((r.clone(), mesh.clone()));
+                out.entry((r.clone(), mesh.clone()))
+                    .or_default()
+                    .insert(b.id.clone());
             }
         }
     }
@@ -579,7 +676,14 @@ pub(crate) fn baseline(inner: &NodeInner, was: &str) -> Result<Option<Baseline>>
     )?)?))
 }
 
-fn carry(inner: &Arc<NodeInner>, was: &Board, copy: &Board, left: &mut Left) -> Result<()> {
+fn carry(
+    inner: &Arc<NodeInner>,
+    was: &Board,
+    copy: &Board,
+    o: &Out,
+    sure: bool,
+    left: &mut Left,
+) -> Result<()> {
     let Some(base) = baseline(inner, &was.id)? else {
         if let Some(e) = inner.store.file_entry(&was.id, join::KEPT)? {
             left.wants.push((was.id.clone(), e.sha, e.node));
@@ -587,17 +691,22 @@ fn carry(inner: &Arc<NodeInner>, was: &Board, copy: &Board, left: &mut Left) -> 
         left.again.insert(was.id.clone());
         return Ok(());
     };
-    put(inner, was, copy, &base, &BTreeSet::new(), left).map(|_| ())
+    put(inner, was, copy, o, &base, &BTreeSet::new(), sure, left).map(|_| ())
 }
 
 /// Write what's late into the copy, and what a person takes. Returns what's
-/// left to choose.
+/// left to choose. Unless it's `sure` that this machine has all of the copy,
+/// this writes nothing and says so in `left`: against an old copy, a change
+/// would look like one that nobody else touched.
+#[allow(clippy::too_many_arguments)]
 fn put(
     inner: &Arc<NodeInner>,
     was: &Board,
     copy: &Board,
+    o: &Out,
     base: &Baseline,
     take: &BTreeSet<String>,
+    sure: bool,
     left: &mut Left,
 ) -> Result<Vec<Choice>> {
     if base.to.id != copy.id || base.to.was != was.id {
@@ -617,8 +726,17 @@ fn put(
             settled: &settled,
             take,
             now: inner.store.hlc_now(),
+            at: o.at,
         },
     )?;
+    if l.nothing() && l.done.is_empty() {
+        return Ok(l.choices);
+    }
+    if !sure {
+        left.unsure
+            .push((was.id.clone(), copy.id.clone(), o.node.clone()));
+        return Ok(l.choices);
+    }
     // Contents first, so the copy names nothing that nobody there has. What
     // waits for one isn't settled.
     let mut waits = false;
@@ -703,7 +821,7 @@ fn put(
 }
 
 /// The original of a project that joined, if this machine holds it.
-fn original(inner: &Arc<NodeInner>, copy: &str) -> Result<(Board, Board)> {
+fn original(inner: &Arc<NodeInner>, copy: &str) -> Result<(Board, Board, Out)> {
     inner
         .store
         .boards(false)?
@@ -711,14 +829,14 @@ fn original(inner: &Arc<NodeInner>, copy: &str) -> Result<(Board, Board)> {
         .find_map(|b| {
             let o = join::out(&b).filter(|o| o.state == "joined" && o.to == copy)?;
             let c = stands(inner, &b, &o).ok()?;
-            Some((b, c))
+            Some((b, c, o))
         })
         .context("the project didn't come from your own mesh, or this machine doesn't hold it")
 }
 
 /// What a person has to choose in the project `copy`.
 pub fn choices(inner: &Arc<NodeInner>, copy: &str) -> Result<Vec<Choice>> {
-    let Ok((was, copy)) = original(inner, copy) else {
+    let Ok((was, copy, o)) = original(inner, copy) else {
         return Ok(vec![]);
     };
     let Some(base) = baseline(inner, &was.id)? else {
@@ -735,17 +853,51 @@ pub fn choices(inner: &Arc<NodeInner>, copy: &str) -> Result<Vec<Choice>> {
             settled: &settled(&copy),
             take: &BTreeSet::new(),
             now: 0.0,
+            at: o.at,
         },
     )?
     .choices)
 }
 
-/// A person takes the original's version, or keeps the copy's.
-pub fn choose(inner: &Arc<NodeInner>, copy: &str, key: &str, take: bool) -> Result<()> {
+/// A person takes the original's version, or keeps the copy's. Returns what's
+/// left to choose.
+pub async fn choose(
+    inner: &Arc<NodeInner>,
+    copy: &str,
+    key: &str,
+    take: bool,
+) -> Result<Vec<Choice>> {
+    if take {
+        let (_, c, o) = original(inner, copy)?;
+        let mut tries = 0;
+        while let Err(e) = crate::joinrun::current(inner, &c.id, &o.node).await {
+            tries += 1;
+            if tries == 4 {
+                anyhow::bail!(
+                    "nothing changed, because {} may not have all of \u{201c}{}\u{201d}: {e:#}. Try \
+                     again in a minute",
+                    inner.node_name(),
+                    c.name
+                );
+            }
+            // Somebody works in it right now: let the two meet.
+            crate::federation::broadcast_roster(inner);
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
+    }
+    let (i, copy, key) = (inner.clone(), copy.to_owned(), key.to_owned());
+    tokio::task::spawn_blocking(move || {
+        settle(&i, &copy, &key, take)?;
+        choices(&i, &copy)
+    })
+    .await?
+}
+
+fn settle(inner: &Arc<NodeInner>, copy: &str, key: &str, take: bool) -> Result<()> {
     if !choices(inner, copy)?.iter().any(|c| c.key == key) {
         anyhow::bail!("that was settled already, or it changed again. Look again");
     }
-    let (was, c) = original(inner, copy)?;
+    let (was, c, o) = original(inner, copy)?;
     if !take {
         let marks = mark(inner, &[key.to_owned()]);
         crate::boards::put_back(inner, &json!({ "id": c.id, "joins": marks }))?;
@@ -758,12 +910,102 @@ pub fn choose(inner: &Arc<NodeInner>, copy: &str, key: &str, take: bool) -> Resu
         inner,
         &was,
         &c,
+        &o,
         &base,
         &BTreeSet::from([key.to_owned()]),
+        true,
         &mut left,
     )?;
     if rest.iter().any(|c| c.key == key) || !left.wants.is_empty() {
         anyhow::bail!("the file's content isn't on this machine yet. Try again in a minute");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(s: &str) -> (String, String) {
+        (s.to_owned(), "acme".to_owned())
+    }
+
+    #[tokio::test]
+    async fn what_a_join_shows_is_written_down_first_and_an_undo_ends_it() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+        let inner = &node.inner;
+        let repo = t.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let path = repo.to_string_lossy().into_owned();
+        inner
+            .store
+            .register_agent("a@web", &repo, "web", "s1", None, None, Default::default())
+            .unwrap();
+        let addr = format!("a@web@{}", inner.node_name());
+        for (id, mesh) in [("p", None), ("c", Some("acme"))] {
+            let mut b = json!({ "id": id, "name": "P", "mesh": mesh });
+            if id == "p" {
+                b["agents"] = json!([crate::store::agent_entry(&addr, "owner", "owner", 1.0)]);
+            }
+            crate::boards::put_back(inner, &b).unwrap();
+        }
+        let get = |id: &str| crate::boards::find(inner, id).unwrap();
+        let o = Out {
+            id: join::OUT.into(),
+            state: "joined".into(),
+            mesh: "acme".into(),
+            to: "c".into(),
+            person: "p-ana".into(),
+            at: 7.0,
+            ..Default::default()
+        };
+        // An earlier try stopped after the repository became visible.
+        inner
+            .store
+            .set_exposure(&repo, &["acme".to_owned()])
+            .unwrap();
+        let half = Moved {
+            to: "c".into(),
+            shown: vec![n(&path)],
+            ..Default::default()
+        };
+        let mut moved = BTreeMap::from([("p".to_owned(), half)]);
+        move_agents(inner, &get("p"), &get("c"), &o, &mut moved).unwrap();
+        assert_eq!(moved["p"].shown, [n(&path)], "it's still the join's");
+        assert_eq!((moved["p"].at, moved["p"].agents.len()), (7.0, 1));
+        assert_eq!(load(inner), moved);
+
+        // Somebody else's word doesn't undo it.
+        let mut e = o.clone();
+        e.state = "undone".into();
+        e.edited_by = Some(crate::caller::By {
+            person: "p-bo".into(),
+            ..crate::caller::by(inner)
+        });
+        assert!(undone(inner, &get("p"), &e, &mut moved).is_err());
+        assert_eq!(inner.store.exposed_meshes(&repo).unwrap(), ["acme"]);
+        e.edited_by.as_mut().unwrap().person = "owner".into();
+        undone(inner, &get("p"), &e, &mut moved).unwrap();
+        assert!(inner.store.exposed_meshes(&repo).unwrap().is_empty());
+        assert!(load(inner).is_empty());
+    }
+
+    #[test]
+    fn a_repository_that_two_joins_use_is_the_other_ones_after_an_undo() {
+        let m = Moved {
+            to: "c1".into(),
+            shown: vec![n("/r"), n("/s")],
+            ..Default::default()
+        };
+        let other = Moved {
+            to: "c2".into(),
+            ..Default::default()
+        };
+        let mut moved = BTreeMap::from([("p1".to_owned(), m.clone()), ("p2".to_owned(), other)]);
+        let used = Used::from([(n("/r"), BTreeSet::from(["c2".to_owned()]))]);
+        assert!(hand_over(&m, &used, &mut moved));
+        assert_eq!(moved["p2"].shown, [n("/r")]);
+        assert!(!hand_over(&m, &used, &mut moved), "once");
+    }
 }

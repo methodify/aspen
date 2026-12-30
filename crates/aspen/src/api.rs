@@ -11665,15 +11665,11 @@ async fn post_board_join(
     Path(id): Path<String>,
     Json(b): Json<Value>,
 ) -> impl IntoResponse {
-    let inner = s.node.inner.clone();
+    let key = b["key"].as_str().unwrap_or("");
     joined(
-        tokio::task::spawn_blocking(move || {
-            let key = b["key"].as_str().unwrap_or("");
-            aspen_node::joining::choose(&inner, &id, key, b["take"] == true)?;
-            Ok(json!({ "choices": aspen_node::joining::choices(&inner, &id)? }))
-        })
-        .await
-        .unwrap_or_else(|e| Err(e.into())),
+        aspen_node::joining::choose(&s.node.inner, &id, key, b["take"] == true)
+            .await
+            .map(|c| json!({ "choices": c })),
     )
 }
 

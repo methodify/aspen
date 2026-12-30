@@ -28,6 +28,8 @@ use crate::store::{now_epoch, Board, ProjectDigest};
 const FILE: &str = "join-run.json";
 /// The most projects in one selection: the controller takes as many.
 pub const MOST: usize = 100;
+/// How long a permit lasts at the controller.
+const PERMIT: f64 = 7.0 * 86400.0;
 /// How long a step waits for another machine before the run stops there.
 const PATIENCE: f64 = 600.0;
 const HOME_TIMEOUT: Duration = Duration::from_secs(30);
@@ -90,6 +92,9 @@ pub struct Run {
     pub permit: String,
     #[serde(default)]
     pub approve_uri: String,
+    /// Whether the permit was ended, once the run was over.
+    #[serde(default)]
+    withdrawn: bool,
     #[serde(default)]
     pub why: String,
     #[serde(default)]
@@ -630,6 +635,10 @@ pub async fn start(inner: &Arc<NodeInner>, body: &Value) -> Result<Run> {
             blocked(b, None).join(" ")
         );
     }
+    // This run's file replaces the last one's, and its permit with it.
+    if let Some(r) = load(inner) {
+        end_permit(inner, &r).await;
+    }
     let projects: Vec<Value> = picked
         .iter()
         .map(|b| json!({ "id": b.id, "name": b.name, "library": library::is_library(b) }))
@@ -735,13 +744,6 @@ pub async fn act(inner: &Arc<NodeInner>, body: &Value) -> Result<Run> {
                     return Err(e);
                 }
             }
-            if let Ok(o) = org(inner, &run.org) {
-                // What was made stays. A permit that isn't withdrawn ends
-                // by itself.
-                if let Err(e) = ask(inner, &o, "withdraw", json!({ "permit": run.permit })).await {
-                    tracing::warn!(error = %e, "couldn't withdraw the permit for the joins");
-                }
-            }
             change(inner, &run.id, |r| {
                 for i in r.items.iter_mut() {
                     if matches!(i.state.as_str(), "waiting" | "joining" | "failed") {
@@ -754,6 +756,30 @@ pub async fn act(inner: &Arc<NodeInner>, body: &Value) -> Result<Run> {
     };
     wake().notify_one();
     r.context("the run is gone")
+}
+
+/// End the permit of a run that's over, so nothing more is made under it:
+/// after an undo, joining again needs a new approval. What was made stays.
+/// False: the controller can't be reached now.
+async fn end_permit(inner: &Arc<NodeInner>, run: &Run) -> bool {
+    if run.withdrawn || run.permit.is_empty() || now_epoch() - run.at > PERMIT {
+        return true;
+    }
+    let Ok(o) = org(inner, &run.org) else {
+        // This machine left the organization.
+        return true;
+    };
+    match ask(inner, &o, "withdraw", json!({ "permit": run.permit })).await {
+        Ok(_) => {}
+        Err(e) if grove::refusal(&e).is_none_or(|r| r.status == 429 || r.status >= 500) => {
+            tracing::debug!(error = %e, "the permit for the joins isn't withdrawn yet");
+            return false;
+        }
+        // It was denied, or it expired: there's nothing to end.
+        Err(e) => tracing::debug!(error = %e, "the permit for the joins had ended"),
+    }
+    let _ = change(inner, &run.id, |r| r.withdrawn = true);
+    true
 }
 
 /// End the join of one that isn't finished: the original goes on as before.
@@ -885,27 +911,25 @@ async fn turn(inner: &Arc<NodeInner>) -> Option<Duration> {
     let soon = look(inner).await;
     // The person can have closed the page: say what it waits for, once, and
     // that it's done.
-    if soon.is_none() {
-        if let Some(r) = load(inner).filter(|r| !r.told) {
-            let joined = r.items.iter().filter(|i| i.state == "joined").count();
-            let of = r.items.len();
-            let say = match r.state.as_str() {
-                "missing" => Some((
-                    format!("Joining {} waits for your answer", r.org_name),
-                    "The backup of your mesh doesn't hold everything. Go on without it, or stop."
-                        .to_owned(),
-                )),
-                "done" => Some((
-                    format!("Your projects joined {}", r.org_name),
-                    format!("{joined} of {of} joined."),
-                )),
-                _ => None,
-            };
-            if let Some((title, body)) = say {
-                let _ = change(inner, &r.id, |r| r.told = true);
-                let link = Some("/join");
-                crate::notify::raise(inner, "", "join_waits", &title, Some(&body), link);
-            }
+    if let Some(r) = load(inner).filter(|r| !r.told) {
+        let joined = r.items.iter().filter(|i| i.state == "joined").count();
+        let of = r.items.len();
+        let say = match r.state.as_str() {
+            "missing" => Some((
+                format!("Joining {} waits for your answer", r.org_name),
+                "The backup of your mesh doesn't hold everything. Go on without it, or stop."
+                    .to_owned(),
+            )),
+            "done" => Some((
+                format!("Your projects joined {}", r.org_name),
+                format!("{joined} of {of} joined."),
+            )),
+            _ => None,
+        };
+        if let Some((title, body)) = say {
+            let _ = change(inner, &r.id, |r| r.told = true);
+            let link = Some("/join");
+            crate::notify::raise(inner, "", "join_waits", &title, Some(&body), link);
         }
     }
     soon
@@ -913,7 +937,11 @@ async fn turn(inner: &Arc<NodeInner>) -> Option<Duration> {
 
 async fn look(inner: &Arc<NodeInner>) -> Option<Duration> {
     let _one = one_step().lock().await;
-    let run = load(inner).filter(|r| !r.over())?;
+    let run = load(inner)?;
+    if run.over() {
+        let ended = end_permit(inner, &run).await;
+        return (!ended).then_some(Duration::from_secs(60));
+    }
     let soon = Some(Duration::from_secs(3));
     match run.state.as_str() {
         "approval" => match approved(inner, &run).await {
@@ -923,7 +951,7 @@ async fn look(inner: &Arc<NodeInner>) -> Option<Duration> {
                     r.state = "ended".into();
                     r.why = format!("{e:#}");
                 });
-                None
+                Some(Duration::ZERO)
             }
         },
         "backup" => match backed_up(inner, &run) {
@@ -943,7 +971,7 @@ async fn look(inner: &Arc<NodeInner>) -> Option<Duration> {
                 .position(|i| matches!(i.state.as_str(), "waiting" | "joining"))
             else {
                 let _ = change(inner, &run.id, |r| r.state = "done".into());
-                return None;
+                return Some(Duration::ZERO);
             };
             let item = run.items[n].clone();
             let went = step(inner, &run, &item).await;
@@ -1376,6 +1404,32 @@ async fn has_there(
     }
     mesh.api_call(node, "join_has", "", body, HOME_TIMEOUT)
         .await
+}
+
+/// Make sure that this machine has all of the organization's project `id`:
+/// its homes hold the same. A project with no home is compared with `from`,
+/// the machine that made it. The error says why that isn't known.
+pub(crate) async fn current(inner: &Arc<NodeInner>, id: &str, from: &str) -> Result<()> {
+    let mut with: Vec<String> = inner
+        .mesh()
+        .and_then(|m| m.role_list(id))
+        .map(|l| l.service.iter().map(|s| s.name.clone()).collect())
+        .unwrap_or_default();
+    if with.is_empty() {
+        if from == inner.node_name() {
+            return Ok(());
+        }
+        with.push(from.to_owned());
+    }
+    for h in with {
+        let v = has_there(inner, &h, id, Some(inner))
+            .await
+            .with_context(|| h.clone())?;
+        if v["same"] != true {
+            bail!("{h} holds something else");
+        }
+    }
+    Ok(())
 }
 
 /// What this node holds of a project, for a machine that holds it too:
