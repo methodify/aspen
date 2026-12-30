@@ -42,6 +42,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- `node` When you change what a side copy may use, or stop the answering, that agent's open copies for
+  the project close at once (w-1dea). Before, they kept their place among the 3 that answer other
+  people for up to 15 minutes, and a new question could be refused.
+
 ## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 
 - `node` `console` **A side copy reads the project** (w-fe06): a copy that answers another person's

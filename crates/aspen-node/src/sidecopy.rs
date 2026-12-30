@@ -436,6 +436,16 @@ pub async fn close(purpose: &str, owner: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Close the copies of a feature whose owner `old` picks. One that is
+/// answering holds its lock and is left alone: whoever asked it calls this
+/// again after the answer.
+pub async fn end(purpose: &str, old: impl Fn(&str) -> bool) {
+    sides().lock().await.retain(|_, side| {
+        side.try_lock()
+            .map_or(true, |s| s.purpose != purpose || !old(&s.owner))
+    });
+}
+
 /// What the frames before a `result` said.
 #[derive(Default)]
 struct Seen {
@@ -786,8 +796,45 @@ fn last_usage(transcript: &Path) -> (Option<u64>, Option<String>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// An open copy that says nothing.
+    pub(crate) async fn opened(purpose: &'static str, owner: &str, id: &str) {
+        let me = std::env::current_exe().unwrap();
+        let mut cmd = crate::gitstate::quiet_command(me.to_str().unwrap());
+        cmd.arg("--list")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = tokio::process::Command::from(cmd)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap()).lines();
+        let side = Side {
+            agent: "x@r".into(),
+            purpose,
+            owner: owner.to_owned(),
+            outside: false,
+            child,
+            out,
+            err: Default::default(),
+            used: Instant::now(),
+            asked: 1,
+            total: None,
+            servers: None,
+            pass: None,
+        };
+        let side = Arc::new(Mutex::new(side));
+        sides().lock().await.insert(id.to_owned(), side);
+    }
+
+    /// Hold an open copy as an answer does. None when it's closed.
+    pub(crate) async fn answering(id: &str) -> Option<tokio::sync::OwnedMutexGuard<Side>> {
+        let side = sides().lock().await.get(id).cloned()?;
+        Some(side.lock_owned().await)
+    }
 
     fn src(model: Option<&str>) -> Source {
         Source {

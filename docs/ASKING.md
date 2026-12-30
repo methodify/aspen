@@ -100,8 +100,8 @@ isn't. A stopped **workspace** in an organization starts for the question:
 This needs a controller whose relay knows the note. An earlier one can start the
 workspace too, but doesn't say so: the asker is told to ask again in a few
 minutes. A workspace stays on while a copy that answers another person is open,
-which ends 15 minutes after the last question. A copy ends when its workspace
-stops.
+which ends 15 minutes after the last question, or when you select **stop
+answering**. A copy ends when its workspace stops.
 
 ## What the copy gets
 
@@ -147,9 +147,11 @@ The machine's record names both people.
 **Your other MCP servers** are picked in the same dialog. They're separate from
 the ones that a copy may use for your own agents ([CONSULT.md](CONSULT.md)). A
 copy uses such a server with your sign-in, and Aspen can't check what it returns
-against the asker's role. Pick tools that only read. When you change the list, a
-copy that's open is closed to more questions, and the next question opens a new
-one.
+against the asker's role. Pick tools that only read.
+
+When you change either choice, the agent's open copies for that project close at
+once. One that's answering finishes its answer first. The next question opens a
+new copy.
 
 Neither choice raises the asker's role. The project's owner sets roles, and each
 member decides what their machine shares.

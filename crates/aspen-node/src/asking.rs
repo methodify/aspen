@@ -201,7 +201,7 @@ pub(crate) fn folder_holds(inner: &NodeInner, repo: &Path) -> Option<&'static st
 /// `tools`: the person's other MCP servers a copy may use for this project.
 /// `aspen`: whether it gets Aspen's own reading tools. One left out stays
 /// as it was.
-pub fn allow(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<Value> {
+pub async fn allow(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<Value> {
     let b = project(inner, s(body, "project"))?;
     let c = crate::caller::current().unwrap_or_else(|| crate::caller::local(inner));
     let row = inner
@@ -265,6 +265,7 @@ pub fn allow(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<Value>
         tools: tools.clone(),
         aspen,
     })?;
+    close_old(inner, agent, &b.id).await;
     let same = held.is_some_and(|e| s(e, "text") == text && s(e, "person") == person);
     if !same {
         let at = held
@@ -288,8 +289,9 @@ pub fn allow(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<Value>
 }
 
 /// Take the permission back. The agent stops answering at once.
-pub fn stop(inner: &Arc<NodeInner>, agent: &str, project_id: &str) -> Result<Value> {
+pub async fn stop(inner: &Arc<NodeInner>, agent: &str, project_id: &str) -> Result<Value> {
     inner.store.drop_answer_permit(agent, project_id)?;
+    close_old(inner, agent, project_id).await;
     let addr = format!("{agent}@{}", inner.node_name());
     let mut name = project_id.to_owned();
     if let Ok(b) = project(inner, project_id) {
@@ -546,6 +548,25 @@ fn marked(a: &Asker, q: &str) -> String {
     )
 }
 
+/// What a copy of `agent` may use for the project now, as its owner string
+/// has it. Null when the agent doesn't answer for it.
+fn uses(inner: &NodeInner, agent: &str, project: &str) -> Value {
+    let p = inner.store.answer_permit(agent, project);
+    json!(p.map(|p| (p.tools, p.aspen)))
+}
+
+/// Close the agent's copies for the project that were opened with something
+/// else to use than now. They take no more questions, and would keep their
+/// place among the few that a node runs.
+async fn close_old(inner: &NodeInner, agent: &str, project: &str) {
+    let now = uses(inner, agent, project);
+    sidecopy::end(PURPOSE, |owner| {
+        let o: Value = serde_json::from_str(owner).unwrap_or_default();
+        o[3] == agent && o[4] == project && o[5] != now
+    })
+    .await;
+}
+
 /// The op `project_ask`: `{project, agent, by, question, id?, large_ok?,
 /// close?}`, from another person's node.
 pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
@@ -557,11 +578,7 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     // The copy belongs to this person, on this machine, for this agent and
     // project, and to what its person let it use when it began: after a
     // change, only a new copy goes on.
-    let uses = inner
-        .store
-        .answer_permit(&agent, &b.id)
-        .map(|p| (p.tools, p.aspen));
-    let owner = json!([a.id, a.node, a.by, agent, b.id, uses]).to_string();
+    let owner = json!([a.id, a.node, a.by, agent, b.id, uses(inner, &agent, &b.id)]).to_string();
     if yes("close") {
         sidecopy::close(PURPOSE, &owner, &id).await?;
         return Ok(json!({ "id": id, "closed": true }));
@@ -655,6 +672,8 @@ pub async fn serve(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let mut rec = note(None);
     rec.copy = id.clone();
     let got = sidecopy::ask(PURPOSE, &owner, &id, &text, &mut rec.tools).await;
+    // What it may use can have changed while it answered.
+    close_old(inner, &agent, &b.id).await;
     let ans = match got {
         Ok((_, ans)) => ans,
         Err(e) => {
@@ -1181,7 +1200,7 @@ pub(crate) mod tests {
         has(&ask(n, "pc", none.clone()).await, "hasn't allowed it");
 
         let grant = json!({ "project": "app", "allowance": 1000, "text": "Ask  about\n x" });
-        allow(n, "a@r", &grant).unwrap();
+        allow(n, "a@r", &grant).await.unwrap();
         let b = project(n, "app").unwrap();
         assert_eq!(live(&b).len(), 1);
         assert_eq!(live(&b)[0]["text"], "Ask about x");
@@ -1228,7 +1247,7 @@ pub(crate) mod tests {
         has(&ask(n, "pc", json!({ "id": "c-1" })).await, "0 are left");
 
         // Taking it back works at once, and takes the entry with it.
-        stop(n, "a@r", "app").unwrap();
+        stop(n, "a@r", "app").await.unwrap();
         has(&ask(n, "pc", none).await, "It lists no agent");
 
         // Its person sees who was refused; the history has no text.
@@ -1242,6 +1261,56 @@ pub(crate) mod tests {
             && a.role == "observer"
             && a.refused.as_deref().unwrap().contains("doesn't allow")));
         assert!(!log.iter().any(|a| a.person_name == "DI"));
+    }
+
+    #[tokio::test]
+    async fn a_change_closes_the_copies_from_before() {
+        use crate::sidecopy::tests::{answering, opened};
+        let t = tempfile::tempdir().unwrap();
+        let node = rig_as(t.path(), "owner");
+        let n = &node.inner;
+        // Copies are kept for the whole process, so these names are its own.
+        let (me, permit) = ("old@copies", |aspen, allowance| Permit {
+            agent: "old@copies".into(),
+            project: "app".into(),
+            allowance,
+            tools: vec!["docs".into()],
+            aspen,
+        });
+        n.store.set_answer_permit(&permit(true, 10)).unwrap();
+        let owner = |agent: &str, project: &str| {
+            json!(["bo", "pc", "q@z@pc", agent, project, uses(n, me, "app")]).to_string()
+        };
+        opened(PURPOSE, &owner(me, "app"), "t-idle").await;
+        opened(PURPOSE, &owner(me, "app"), "t-busy").await;
+        opened(PURPOSE, &owner(me, "sec"), "t-project").await;
+        opened(PURPOSE, &owner("new@copies", "app"), "t-agent").await;
+        opened("consult", &owner(me, "app"), "t-own").await;
+
+        // Only the day's tokens changed.
+        n.store.set_answer_permit(&permit(true, 20)).unwrap();
+        close_old(n, me, "app").await;
+        assert!(answering("t-idle").await.is_some());
+
+        let busy = answering("t-busy").await.unwrap();
+        n.store.set_answer_permit(&permit(false, 20)).unwrap();
+        close_old(n, me, "app").await;
+        assert!(answering("t-idle").await.is_none());
+        // It finishes its answer, and is closed after it.
+        drop(busy);
+        assert!(answering("t-busy").await.is_some());
+        close_old(n, me, "app").await;
+        assert!(answering("t-busy").await.is_none());
+
+        // Stopping closes them too.
+        opened(PURPOSE, &owner(me, "app"), "t-idle").await;
+        stop(n, me, "app").await.unwrap();
+        assert!(answering("t-idle").await.is_none());
+        for id in ["t-project", "t-agent", "t-own"] {
+            assert!(answering(id).await.is_some(), "{id}");
+        }
+        crate::sidecopy::end(PURPOSE, |o| o.contains("@copies")).await;
+        crate::sidecopy::end("consult", |o| o.contains("@copies")).await;
     }
 
     #[tokio::test]
@@ -1261,7 +1330,7 @@ pub(crate) mod tests {
         let t = tempfile::tempdir().unwrap();
         let n = rig(t.path()).inner;
         let grant = json!({ "project": "app", "allowance": 5 });
-        allow(&n, "a@r", &grant).unwrap();
+        allow(&n, "a@r", &grant).await.unwrap();
         n.store.rename_agent("a@r", "b", Some("mac")).unwrap();
         assert!(n.store.answer_permits(None).unwrap().is_empty());
         tidy(&n);

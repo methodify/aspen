@@ -11425,7 +11425,7 @@ async fn put_agent_answers(
     if let Some((bare, node)) = remote_parts(&s, &name) {
         return proxy_agent(&s, &node, "answers_set", &bare, b).await;
     }
-    answered(aspen_node::asking::allow(&s.node.inner, &name, &b))
+    answered(aspen_node::asking::allow(&s.node.inner, &name, &b).await)
 }
 
 #[derive(Deserialize)]
@@ -11443,7 +11443,7 @@ async fn delete_agent_answers(
         let body = json!({ "project": q.project });
         return proxy_agent(&s, &node, "answers_stop", &bare, body).await;
     }
-    answered(aspen_node::asking::stop(&s.node.inner, &name, &q.project))
+    answered(aspen_node::asking::stop(&s.node.inner, &name, &q.project).await)
 }
 
 /// GET /api/boards/{id}/answers: who answers for the project.

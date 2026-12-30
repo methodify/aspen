@@ -4356,9 +4356,9 @@ async fn serve_api_req(
             crate::asking::status(&node.inner, body["project"].as_str().unwrap_or(""))
         }
         "answers_get" => crate::asking::of_agent(&node.inner, agent).await,
-        "answers_set" => crate::asking::allow(&node.inner, agent, &body),
+        "answers_set" => crate::asking::allow(&node.inner, agent, &body).await,
         "answers_stop" => {
-            crate::asking::stop(&node.inner, agent, body["project"].as_str().unwrap_or(""))
+            crate::asking::stop(&node.inner, agent, body["project"].as_str().unwrap_or("")).await
         }
         "librarian_start" => crate::librarian::serve_start(&node, &body).await,
         "repo_look" => crate::sources::serve(&node.inner, agent, body).await,

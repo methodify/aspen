@@ -297,7 +297,7 @@ mod tests {
     }
 
     /// Bo asks Ana's agent, which Ana let answer.
-    fn rig(dir: &std::path::Path) -> crate::node::Node {
+    async fn rig(dir: &std::path::Path) -> crate::node::Node {
         let node = rig_as(dir, "owner");
         let n = &node.inner;
         n.store
@@ -314,7 +314,7 @@ mod tests {
             }))
             .unwrap();
         let grant = json!({ "project": "app", "allowance": 1000 });
-        crate::asking::allow(n, "a@r", &grant).unwrap();
+        crate::asking::allow(n, "a@r", &grant).await.unwrap();
         node
     }
 
@@ -362,7 +362,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_asker_reads_one_project_and_nothing_of_the_agents() {
         let t = tempfile::tempdir().unwrap();
-        let node = rig(t.path());
+        let node = rig(t.path()).await;
         let n = &node.inner;
         let (s, _p) = pass("a@r", bo());
         item(n, "app", "Paint it");
@@ -410,7 +410,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn requests_name_only_projects_the_asker_reads() {
         let t = tempfile::tempdir().unwrap();
-        let node = rig(t.path());
+        let node = rig(t.path()).await;
         let n = &node.inner;
         let (app, sec) = (
             crate::boards::find(n, "app").unwrap(),
@@ -436,7 +436,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn it_ends_with_the_copy_the_role_and_the_permission() {
         let t = tempfile::tempdir().unwrap();
-        let node = rig(t.path());
+        let node = rig(t.path()).await;
         let n = &node.inner;
         let get = |s: String| async move { run(n, &s, "project_get", json!({})).await };
         let (s, p) = pass("a@r", bo());
@@ -454,14 +454,14 @@ mod tests {
         }
 
         let grant = |aspen: bool| json!({ "project": "app", "allowance": 1000, "aspen": aspen });
-        crate::asking::allow(n, "a@r", &grant(false)).unwrap();
+        crate::asking::allow(n, "a@r", &grant(false)).await.unwrap();
         has(&get(s.clone()).await, "turned Aspen's tools off");
-        crate::asking::allow(n, "a@r", &grant(true)).unwrap();
+        crate::asking::allow(n, "a@r", &grant(true)).await.unwrap();
         has(&get(s.clone()).await, "Build the app.");
-        crate::asking::stop(n, "a@r", "app").unwrap();
+        crate::asking::stop(n, "a@r", "app").await.unwrap();
         has(&get(s.clone()).await, "refused");
 
-        crate::asking::allow(n, "a@r", &grant(true)).unwrap();
+        crate::asking::allow(n, "a@r", &grant(true)).await.unwrap();
         has(&get(s.clone()).await, "Build the app.");
         drop(p);
         has(&get(s).await, "closed");
@@ -470,7 +470,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_answer_has_its_calls() {
         let t = tempfile::tempdir().unwrap();
-        let node = rig(t.path());
+        let node = rig(t.path()).await;
         let n = &node.inner;
         let (s, p) = pass("a@r", bo());
         for _ in 0..CALLS_MAX {
