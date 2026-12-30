@@ -3,7 +3,8 @@
 // answer. The views are pages/orgAdmin.tsx, orgRules.tsx, and orgRecord.tsx.
 import { asPerson, controller } from "./orgConsole";
 import { read, Refusal, send } from "./grove";
-import type { Acts, OrgMachine, OrgWorkspace, WorkgroupAnswer } from "./orgApi";
+import { machineStatus } from "./orgApi";
+import type { Acts, Standing, OrgMachine, OrgWorkspace, WorkgroupAnswer } from "./orgApi";
 
 /** An answer whose acts can need a sign-in from the last minutes. */
 export interface NewActs extends Acts {
@@ -42,7 +43,7 @@ export interface OrgPerson {
   workspace: string | null;
 }
 
-export interface FleetMachine extends Acts {
+export interface FleetMachine extends Acts, Standing {
   name: string;
   kind: string;
   added: string;
@@ -258,13 +259,20 @@ export function fleetRuns(m: FleetMachine): string {
   return [m.runs.aspen ? `Aspen ${m.runs.aspen}` : "", ...has, typeof m.runs.agents === "number" ? many(m.runs.agents, "agent running", "agents running") : ""].filter(Boolean).join(" · ");
 }
 
+/** "3 running", of the machines whose state is known: browsers aren't
+ *  counted. */
+export function runningCount(l: Standing[]): string {
+  const known = l.filter((m) => m.kind !== "console").map(machineStatus).filter((s) => s !== null);
+  return known.length ? `${known.filter((s) => s.tone === "on").length} running` : "";
+}
+
 /** What an administrator has to know about a machine, a line each. */
 export function fleetSays(m: FleetMachine): string[] {
   const out: string[] = [];
   if (m.behind.length) out.push(`Behind: ${m.behind.map((b) => `${b.what} ${b.has ?? "unknown"}, and you ask for ${b.wants}`).join("; ")}.${m.standing ? ` ${cap(standingWord(m.standing))}.` : ""}`);
   else if (m.standing === "failed" || m.standing === "not_seen") out.push(`${cap(standingWord(m.standing))}.`);
   if (m.kind === "node" && m.accepted === false) out.push("Its person hasn't accepted the terms.");
-  if (m.kind !== "console" && (m.quiet_days ?? 0) >= 30) out.push(`Not seen for ${many(m.quiet_days!, "day", "days")}.`);
+  if (m.kind !== "console" && m.connected !== true && (m.quiet_days ?? 0) >= 30) out.push(`Not seen for ${many(m.quiet_days!, "day", "days")}.`);
   if (m.runs?.older_running) out.push("An agent there still runs an older version.");
   return out;
 }

@@ -22,6 +22,9 @@
         "name": "Ana"
       },
       "quiet_days": 0,
+      "connected": false,
+      "last_seen": null,
+      "state": null,
       "renewed": "2026-12-29T23:15:00Z",
       "runs": {
         "agents": null,

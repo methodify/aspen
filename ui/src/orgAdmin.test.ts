@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Refusal } from "./grove";
-import { asksFor, auditQuery, checkSays, eventBy, eventFields, eventWord, firstValues, fleetRuns, fleetSays, freshFor, inUnit, mustAccept, refusedFor, showWord, signInAgainUrl, standingWord, TERM, termOrder, termValue, type AuditAnswer, type AuditCheck, type FleetMachinesAnswer, type NewSignIn, type OrgAnswer, type TermsAnswer, type VersionsAnswer } from "./orgAdmin";
+import { asksFor, auditQuery, checkSays, eventBy, eventFields, eventWord, firstValues, fleetRuns, fleetSays, freshFor, inUnit, mustAccept, refusedFor, runningCount, showWord, signInAgainUrl, standingWord, TERM, termOrder, termValue, type AuditAnswer, type AuditCheck, type FleetMachinesAnswer, type NewSignIn, type OrgAnswer, type TermsAnswer, type VersionsAnswer } from "./orgAdmin";
+import { machineStatus, type Standing } from "./orgApi";
 import { orgTabs } from "./orgPage";
 
 // The controller's own examples, held to what it says by a test there.
@@ -33,8 +34,32 @@ describe("an administrator's views", () => {
     expect(fleetRuns(m)).toBe("Aspen 0.89.0 · Claude Code 2.1.358");
     expect(fleetSays(m)).toEqual(["Behind: Aspen 0.89.0, and you ask for 0.90.0. Waiting for its person.", "Its person hasn't accepted the terms."]);
     expect(fleetSays({ ...m, behind: [], accepted: null, standing: null, quiet_days: 31 })).toEqual(["Not seen for 31 days."]);
+    // It has a connection, whatever its last report says.
+    expect(fleetSays({ ...m, behind: [], accepted: null, standing: null, quiet_days: 31, connected: true })).toEqual([]);
     expect(fleetRuns({ ...m, runs: null })).toBe("It sent no report.");
     for (const s of a.shows) expect(showWord(s)).not.toBe(s);
+  });
+  it("says how a machine stands now", () => {
+    const at = "2026-12-29T20:00:00Z";
+    const says = (m: Partial<Standing>) => { const s = machineStatus({ kind: "node", last_seen: at, ...m }); return s && [s.word, s.tone, s.seen]; };
+    expect(says({ connected: true })).toEqual(["Running", "on", null]);
+    expect(says({ connected: false })).toEqual(["Not connected", "off", at]);
+    expect(says({ kind: "console", connected: true })).toEqual(["Connected", "on", null]);
+    // An earlier controller, and one that isn't sure.
+    expect(says({})).toBeNull();
+    expect(says({ connected: null })).toBeNull();
+    const ws = (state: string, connected: boolean | null) => says({ kind: "workspace", state, connected });
+    expect(ws("running", true)).toEqual(["Running", "on", null]);
+    expect(ws("running", false)).toEqual(["Running, but not connected", "wrong", at]);
+    expect(ws("running", null)).toBeNull();
+    expect(ws("starting", false)).toEqual(["Starting", "moving", null]);
+    expect(ws("stopping", true)).toEqual(["Stopping", "moving", null]);
+    expect(ws("stopped", false)).toEqual(["Stopped", "off", at]);
+    // The controller's own examples have what this needs.
+    for (const f of ["machines", "org-machines", "org-person"])
+      for (const m of example<{ machines: Standing[] }>(f).machines) expect([f, m.kind, "connected" in m, "last_seen" in m, "state" in m]).toEqual([f, m.kind, true, true, true]);
+    expect(runningCount([{ kind: "node", connected: true }, { kind: "workspace", state: "stopped" }, { kind: "console", connected: true }, { kind: "node" }])).toBe("1 running");
+    expect(runningCount([{ kind: "node" }, { kind: "console", connected: true }])).toBe("");
   });
   it("has words for every term and value, and knows what people must accept", () => {
     const a = example<TermsAnswer>("org-terms");

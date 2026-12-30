@@ -22,6 +22,7 @@ import { loadConfig, loadIdentity } from "../tunnel";
 import { orgAdmin, type OrgAnswer } from "../orgAdmin";
 import { NewSignInProvider } from "../orgNew";
 import { Machines, People, Projects, Workspaces } from "./orgAdmin";
+import { StatusDot, StatusWords } from "./orgStatus";
 import { Audit, Keys } from "./orgRecord";
 import { Terms, Versions } from "./orgRules";
 import { Workgroups } from "./orgWorkgroups";
@@ -163,8 +164,10 @@ function MachinesCard({ workspace }: { workspace: string }) {
           <div className="set-row org-row" key={`${m.name} ${m.fingerprint}`}>
             <div className="org-what">
               <div className="org-name">
+                <StatusDot m={m} />
                 <b>{m.name}</b>
                 <span className="chip">{m.kind === "console" && m.name === me ? "This browser" : kindWord(m.kind)}</span>
+                <StatusWords m={m} />
               </div>
               {signIn && <p className={m.sign_in.state === "needs_sign_in" ? "org-must" : undefined}>{signIn}</p>}
               {runs && <p title={m.runs ? `Reported ${stamp(m.runs.reported)}` : undefined}>{runs}</p>}

@@ -53,6 +53,9 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `console` The description of the organization's entry no longer promises pages that Aspen Grove 0.4.9
   removed. Where the console has no view of the organization, it says that it opens the controller's
   home page.
+- `console` In an organization, the list of machines and browsers shows how each one stands: running,
+  starting, stopped, or not connected and when it was last seen (w-16f3). It needs the release of
+  Aspen Grove after 0.4.9. PEOPLE.md.
 
 ## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 

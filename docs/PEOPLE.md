@@ -256,12 +256,18 @@ nobody else is offered them:
 | Tab | What you see and do |
 |---|---|
 | **People** | Everyone who has signed in, their machines, and their projects. The directory decides who can use Aspen |
-| **Machines** | Every machine, whose it is, what it runs, and whether it's behind. Remove one, or export the list |
+| **Machines** | Every machine, whose it is, whether it runs now, what it runs, and whether it's behind. Remove one, or export the list |
 | **Projects** | Every project and who is on it, and nothing of what's in it. Archive and restore. Add an owner when no owner can use Aspen |
 | **Workspaces** | Everyone's workspace, when one stops by itself, and the image it starts from. Stop and delete, but not start |
 | **Terms** | What you ask of people's machines: the terms they accept, and the versions they run (MESHES.md) |
 | **Audit** | Who did what, with filters and an export, a check of the record, the controller's keys, and signing everything again |
 
+- **How a machine stands.** The mark by its name comes from the controller, not from the machine's
+  report. A person's machine is **Running** while the controller has a connection from it. Without
+  one it's **Not connected**: it's off, or it can't reach the controller. A workspace shows the
+  state its person sees, and **Running, but not connected** when something is wrong. The **You** tab
+  has the same marks. A controller after Aspen Grove 0.4.9 is needed; with an earlier one there are
+  none.
 - **A new sign-in.** A change that reaches everyone needs a sign-in from the last 15 minutes: the
   terms, the versions, the workspaces' times and image, signing everything again, and giving a
   project an owner. The button says **Sign in again to change this** when yours is older, and brings

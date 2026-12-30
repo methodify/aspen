@@ -2,11 +2,12 @@
 // administrator (w-fc7e). An administrator sees who is on a project, and
 // nothing of what's in it: the controller holds no project's content.
 import { useCallback, useState } from "react";
-import { cap, fleetKind, fleetRuns, fleetSays, inUnit, many, orgAdmin, showWord, units, type FleetMachine, type OrgAnswer, type ResourcesAnswer, type Setting } from "../orgAdmin";
+import { cap, fleetKind, fleetRuns, fleetSays, inUnit, many, orgAdmin, runningCount, showWord, units, type FleetMachine, type OrgAnswer, type ResourcesAnswer, type Setting } from "../orgAdmin";
 import { busyWords, LOOK, signInWords, span, stateWord, useOrgAnswer } from "../orgApi";
 import { ChangeError, FileLink, Find, has, Moved, OpenChange, useAct, When } from "../orgNew";
 import { Confirm, LineForm } from "../orgParts";
 import { loadIdentity } from "../tunnel";
+import { StatusDot, StatusWords } from "./orgStatus";
 
 const often = () => LOOK;
 const Wait = ({ error }: { error: string | null }) => (error ? <div className="error-bar" role="alert">{error}</div> : <p className="org-quiet">Asking the organization…</p>);
@@ -70,9 +71,11 @@ function MachineWords({ m, whose }: { m: FleetMachine; whose?: boolean }) {
   return (
     <div className="org-what">
       <div className="org-name">
+        <StatusDot m={m} />
         <b>{m.name}</b>
         <span className="chip">{fleetKind(m.kind)}</span>
         {whose && <span className="org-quiet" title={m.person?.email}>{m.person ? m.person.name : "belongs to the organization"}</span>}
+        <StatusWords m={m} />
       </div>
       {fleetRuns(m) && <p>{fleetRuns(m)}{m.runs && <span className="org-quiet"> · reported <When at={m.runs.reported} /></span>}</p>}
       {fleetSays(m).map((l) => <p key={l} className="org-must">{l}</p>)}
@@ -100,7 +103,7 @@ export function Machines({ show, onShow }: { show: string; onShow: (s: string) =
           <select aria-label="which machines" value={data.show === show ? show : data.show} onChange={(e) => onShow(e.target.value)}>
             {data.shows.map((s) => <option key={s} value={s}>{showWord(s)}</option>)}
           </select>
-          <span className="org-quiet">{data.machines.length} of {data.of}</span>
+          <span className="org-quiet">{data.machines.length} of {data.of}{runningCount(data.machines) && ` · ${runningCount(data.machines)}`}</span>
           <Find value={find} onChange={setFind} of={data.machines.length} what="find a machine or a person" />
         </div>
       )}

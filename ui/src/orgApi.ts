@@ -38,7 +38,19 @@ export interface WorkspaceAnswer extends Acts {
   workspace: OrgWorkspace | null;
 }
 
-export interface OrgMachine extends Acts {
+/** What the controller knows of how a machine stands now. An earlier
+ *  controller sends none of the last three. */
+export interface Standing {
+  /** `node`, `console`, `workspace`, or `service`. */
+  kind: string;
+  /** Its relay has a connection from it. Null when it doesn't know. */
+  connected?: boolean | null;
+  last_seen?: string | null;
+  /** A workspace's, as `OrgWorkspace.state`. */
+  state?: string | null;
+}
+
+export interface OrgMachine extends Acts, Standing {
   name: string;
   /** `node`, `console`, or `workspace`. */
   kind: string;
@@ -278,4 +290,17 @@ export function signInWords(s: OrgMachine["sign_in"], day: (d: string) => string
   if (s.state === "session") return "Works while you're signed in there";
   if (s.state === "workspace") return "Works while you can use Aspen here";
   return "";
+}
+
+/** How a machine stands now, in words: null when the controller doesn't
+ *  say. A node that has a connection runs. One without may run too, so that
+ *  isn't called stopped; a workspace is the controller's own, and is. */
+export function machineStatus(m: Standing): { word: string; why: string; tone: "on" | "moving" | "off" | "wrong"; seen: string | null } | null {
+  const seen = m.last_seen ?? null;
+  if (m.state === "starting" || m.state === "stopping") return { word: stateWord(m.state), why: "The controller is on it.", tone: "moving", seen: null };
+  if (m.state && m.state !== "running") return { word: stateWord(m.state), why: "The controller stopped it. Its files are kept.", tone: "off", seen };
+  if (typeof m.connected !== "boolean") return null;
+  if (m.connected) return { word: m.kind === "console" ? "Connected" : "Running", why: "It has a connection to the controller now.", tone: "on", seen: null };
+  if (m.state === "running") return { word: "Running, but not connected", why: "The controller started it and has no connection from it.", tone: "wrong", seen };
+  return { word: "Not connected", why: m.kind === "console" ? "The console isn't open there, or it can't reach the controller." : "It's off, or it can't reach the controller.", tone: "off", seen };
 }
