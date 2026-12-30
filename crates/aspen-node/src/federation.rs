@@ -8764,6 +8764,150 @@ mod capability_tests {
         }
     }
 
+    /// Whom work is for on an organization's project is the same person on
+    /// each of its machines, whichever mesh is first on them (w-8022).
+    #[tokio::test]
+    async fn an_assignee_is_the_same_person_on_every_machine() {
+        use crate::attention::assigned_work;
+        for (primary, kind) in [
+            ("home", "service"),
+            ("home", "node"),
+            ("contoso", "service"),
+            ("contoso", "node"),
+        ] {
+            let why = format!("{primary} first, with a {kind}");
+            let t = tempfile::tempdir().unwrap();
+            let (ana, theirs) = ana_builds(t.path(), primary, kind);
+            let (a, b) = (&ana.inner, &theirs.inner);
+            let y = |n: &Arc<NodeInner>| crate::boards::find(n, "y").unwrap();
+            let item = |title: &str, to: &str| crate::work::NewItem {
+                title: title.into(),
+                assignee: Some(to.into()),
+                ..Default::default()
+            };
+            let needs = |n: &Arc<NodeInner>| {
+                let mut l: Vec<String> = assigned_work(n)
+                    .iter()
+                    .map(|w| w["title"].as_str().unwrap().to_owned())
+                    .collect();
+                l.sort();
+                l
+            };
+            let bos = |l: &[&str]| -> Vec<String> {
+                let l = l.iter().filter(|_| kind == "node");
+                l.map(|x| (*x).to_owned()).collect()
+            };
+            let gate = crate::authz::MergeGate::for_peer(b, &a.node_name());
+            let give = |w: &crate::work::WorkItem| {
+                assert_eq!(merge_work(b, &gate, w), Some(true), "{why}: {}", w.title);
+            };
+
+            // Ana and her agent name Bo and Ana, in each way there is.
+            for (title, by, to, id) in [
+                ("bo1", "operator", "person:p2", "person:p2"),
+                ("bo2", "main@web", "@person:bo", "person:p2"),
+                ("ana1", "main@web", "operator", "person:p1"),
+                ("ana2", "operator", "@operator", "person:p1"),
+                ("ana3", "main@web", "person:Ana", "person:p1"),
+            ] {
+                let w = crate::work::add(a, &y(a), by, item(title, to)).unwrap();
+                assert_eq!(w.assignee.as_deref(), Some(id), "{why}: {title}");
+                let kept = a.store.work_item(&w.id).unwrap().unwrap();
+                assert_eq!(kept.edited_by.as_ref().unwrap().person, "p1", "{why}");
+                give(&kept);
+            }
+            let e = crate::work::add(a, &y(a), "main@web", item("x", "person:cy")).unwrap_err();
+            assert!(e.to_string().contains("person:p2 (Bo)"), "{why}: {e}");
+            assert_eq!(needs(a), ["ana1", "ana2", "ana3"], "{why}");
+            assert_eq!(needs(b), bos(&["bo1", "bo2"]), "{why}");
+            // The page that lists all work says the same.
+            let turns = |n: &Arc<NodeInner>| {
+                let v = crate::work_overview::open(n);
+                let l = v["items"].as_array().unwrap().iter();
+                let mut l: Vec<String> = l
+                    .filter(|w| w["turn"] == "you")
+                    .map(|w| w["title"].as_str().unwrap().to_owned())
+                    .collect();
+                l.sort();
+                l
+            };
+            assert_eq!(turns(a), needs(a), "{why}");
+            assert_eq!(turns(b), needs(b), "{why}");
+            // A goal waits for a person, blocked or not.
+            let mut l = crate::work_overview::look(a, &y(a)).left;
+            l.retain(|x| x.turn != crate::work_overview::Turn::You);
+            assert!(l.is_empty(), "{why}: {l:?}");
+
+            // A request that is accepted for someone.
+            let r = crate::work::request(a, &y(a), "x@far", None, "asked", "").unwrap();
+            let to = Some("operator".to_owned());
+            let w = crate::work::accept(a, &y(a), "main@web", &r.id, None, None, to).unwrap();
+            assert_eq!(w.assignee.as_deref(), Some("person:p1"), "{why}");
+            crate::work::close(a, &y(a), "main@web", &w.id, "done").unwrap();
+
+            // Bo gives one to Ana, who hears of it by the id she reads with.
+            let mut w = crate::work::add(a, &y(a), "main@web", item("from bo", "")).unwrap();
+            w.assignee = Some("person:p1".into());
+            crate::work::touch(&mut w, &["assignee"], a.store.hlc_now());
+            assert!(crate::work::merge_incoming(a, &w));
+            assert!(needs(a).contains(&"from bo".to_owned()), "{why}");
+            let v = crate::attention::Viewer::current(a);
+            let heard = a.store.notices_since(-1, 50).unwrap();
+            let heard: Vec<_> = heard
+                .iter()
+                .filter(|n| n.body.as_deref().is_some_and(|b| b.contains("from bo")))
+                .collect();
+            assert_eq!(heard.len(), 1, "{why}");
+            assert!(
+                v.sees_notice(heard[0].person.as_deref(), true),
+                "{why}: {heard:?}"
+            );
+
+            // An older node wrote `operator`: it means who wrote it last,
+            // and stays theirs when another person changes the item.
+            let mut old = crate::work::add(a, &y(a), "main@web", item("old", "")).unwrap();
+            old.assignee = Some("operator".into());
+            old.edited_by = Some(crate::caller::By {
+                node: a.node_name(),
+                ..crate::caller::by(a)
+            });
+            crate::work::touch(&mut old, &["assignee"], a.store.hlc_now());
+            a.store.put_work(&old).unwrap();
+            give(&old);
+            assert!(needs(a).contains(&"old".to_owned()), "{why}");
+            assert_eq!(needs(b), bos(&["bo1", "bo2"]), "{why}");
+            let patch = crate::work::Patch {
+                priority: Some(1),
+                ..Default::default()
+            };
+            let w = crate::work::update(b, &y(b), "x@y", &old.id, patch).unwrap();
+            assert_eq!(w.assignee.as_deref(), Some("person:p1"), "{why}");
+
+            // In Ana's own mesh, she is `operator`, as before.
+            if primary == "home" {
+                let own = json!({ "id": "own", "name": "Own", "mesh": "home" });
+                crate::boards::patch_and_notify(a, &own).unwrap();
+                let own = crate::boards::find(a, "own").unwrap();
+                let w = crate::work::add(a, &own, "main@web", item("own", "operator")).unwrap();
+                assert_eq!(w.assignee.as_deref(), Some("operator"));
+                assert!(needs(a).contains(&"own".to_owned()));
+            }
+
+            // The console offers the project's people, and only its.
+            let offered = crate::attention::project_people(a);
+            let y1 = offered.iter().find(|p| p["id"] == "y").unwrap();
+            let ids = y1["people"].as_array().unwrap().iter().map(|p| &p["id"]);
+            assert_eq!(ids.collect::<Vec<_>>(), ["p1", "p2"], "{why}");
+            assert!(!offered.iter().any(|p| p["id"] == "own"), "{why}");
+
+            // Ana can't take a new version of a pattern here, and Bo can.
+            for n in [a, b] {
+                let who = crate::attention::administrator(n, &y(n));
+                assert_eq!(who.as_deref(), Some("person:p2"), "{why}");
+            }
+        }
+    }
+
     /// A builder can't change an organization's Brief, on their own machine
     /// either: nobody else would take it. Their desk is theirs, and so is
     /// the Brief of a project in their own mesh.

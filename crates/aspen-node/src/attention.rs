@@ -14,6 +14,7 @@
 //!
 //! With one person every viewer is the owner, so everything is as before.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -41,6 +42,31 @@ impl Viewer {
     /// The caller of the request being served, else this node's owner.
     pub fn current(inner: &NodeInner) -> Viewer {
         Viewer::of(&crate::caller::current().unwrap_or_else(|| crate::caller::local(inner)))
+    }
+
+    /// [`Viewer::current`], as mesh `mesh` knows them: a person has another
+    /// id in each mesh, and may own one and not the next.
+    pub fn current_in(inner: &NodeInner, mesh: &str) -> Viewer {
+        let here = Viewer::current(inner);
+        if inner.mesh().is_none_or(|m| m.mesh_name() == mesh) {
+            return here;
+        }
+        let there = match crate::caller::current().filter(|c| !c.local && !c.owner) {
+            Some(c) => crate::holders::peer_in(inner, &c.peer_name(), mesh),
+            None => Some(crate::holders::me(inner, mesh)),
+        };
+        match there {
+            // A mesh before people names nobody.
+            Some(h) if h.person.is_none() && !h.service => Viewer {
+                person: None,
+                ..here
+            },
+            Some(h) => Viewer {
+                person: h.person,
+                mesh_owner: h.mesh_owner,
+            },
+            None => Viewer::default(),
+        }
     }
 
     pub fn to_json(&self) -> Value {
@@ -172,28 +198,188 @@ pub fn resolve_person(inner: &NodeInner, handle: &str) -> Result<String, String>
     })
 }
 
-/// A work item's assignee as stored (§5.6): `person:<handle>` or
-/// `person:<id>` becomes `person:<id>`, the mesh's owner `operator`;
-/// anything else is kept, without a leading `@`.
-pub fn assignee(inner: &NodeInner, a: &str) -> Result<String, String> {
+/// A work item's assignee as stored (§5.6), so that it names the same
+/// person on every machine of project `b`: `person:<handle>`,
+/// `person:<id>`, or a member's name becomes `person:<id>`, and the owner
+/// of the project's mesh `operator`. In a mesh with no owner, `operator`
+/// is the caller, or the person whose agent asks. Anything else is kept,
+/// without a leading `@`.
+pub fn assignee(inner: &NodeInner, b: &crate::store::Board, a: &str) -> Result<String, String> {
     let a = a.trim().trim_start_matches('@');
+    let mesh = crate::boards::mesh_of(inner, b);
+    if a == "operator" && ownerless(inner, &mesh) {
+        return Viewer::current_in(inner, &mesh)
+            .person
+            .map(|p| format!("person:{p}"))
+            .ok_or_else(|| {
+                format!("{mesh} has no operator; assign to a person, as person:<name>")
+            });
+    }
     let Some(h) = a.strip_prefix("person:") else {
         return Ok(a.to_owned());
     };
-    let dir = inner
-        .mesh()
-        .and_then(|m| m.config.read().unwrap().directory())
-        .ok_or_else(|| "this mesh has one person; assign to operator".to_owned())?;
-    let p = dir
-        .people
-        .iter()
-        .find(|p| p.handle.eq_ignore_ascii_case(h) || p.id == h)
-        .ok_or_else(|| format!("no person @person:{h}; `aspen people list` lists them"))?;
+    let people = people_of(inner, &b.id, &mesh);
+    if people.is_empty() {
+        return Err("this mesh has one person; assign to operator".to_owned());
+    }
+    let one = |is_it: &dyn Fn(&Someone) -> bool| {
+        let mut l = people.iter().filter(|p| is_it(p));
+        l.next().filter(|_| l.next().is_none())
+    };
+    let handle = |p: &Someone| {
+        p.handle
+            .as_deref()
+            .is_some_and(|x| x.eq_ignore_ascii_case(h))
+    };
+    // An id first: nobody can take another's by their name.
+    let p = one(&|p| p.id == h)
+        .or_else(|| one(&handle))
+        .or_else(|| one(&|p| p.name.to_lowercase() == h.to_lowercase()))
+        .ok_or_else(|| {
+            let known: Vec<String> = people
+                .iter()
+                .map(|p| format!("person:{} ({})", p.id, p.name))
+                .collect();
+            format!(
+                "no one person is @person:{h} on \u{201c}{}\u{201d}. It has {}",
+                b.name,
+                known.join(", ")
+            )
+        })?;
     Ok(if p.owner {
         "operator".to_owned()
     } else {
         format!("person:{}", p.id)
     })
+}
+
+/// Whether mesh `mesh` has no owner, as an organization's: `operator` is
+/// nobody there, so a work item names a person.
+pub(crate) fn ownerless(inner: &NodeInner, mesh: &str) -> bool {
+    inner
+        .mesh()
+        .and_then(|m| m.cert_for(mesh))
+        .and_then(|c| c.body())
+        .is_some_and(|b| b.owner.is_none())
+}
+
+/// Someone an item on a project can be for.
+struct Someone {
+    id: String,
+    name: String,
+    handle: Option<String>,
+    owner: bool,
+}
+
+/// The people of a project's mesh that this node knows: those in the
+/// mesh's directory, and those on the project's role list.
+fn people_of(inner: &NodeInner, project: &str, mesh: &str) -> Vec<Someone> {
+    let Some(c) = inner
+        .mesh()
+        .and_then(|m| m.configs().into_iter().find(|c| c.mesh == mesh))
+    else {
+        return Vec::new();
+    };
+    let mut out: Vec<Someone> = c
+        .directory()
+        .into_iter()
+        .flat_map(|d| d.people)
+        .map(|p| Someone {
+            id: p.id,
+            name: p.name,
+            handle: Some(p.handle),
+            owner: p.owner,
+        })
+        .collect();
+    for m in c.role_list(project).into_iter().flat_map(|l| l.members) {
+        if !out.iter().any(|p| p.id == m.person) {
+            out.push(Someone {
+                id: m.person,
+                name: m.name,
+                handle: None,
+                owner: false,
+            });
+        }
+    }
+    out
+}
+
+/// The people work can be for on each project the caller may read whose
+/// people aren't the first mesh's directory, for the console to offer and
+/// to name. `operator`: whom that is there: `you`, `owner` for the owner of
+/// the project's mesh, or null when it has none.
+pub fn project_people(inner: &NodeInner) -> Vec<Value> {
+    let read = crate::authz::Cap::ProjectRead;
+    let first = inner.mesh().map(|m| m.mesh_name());
+    crate::boards::project_meshes(inner)
+        .into_iter()
+        .filter(|(_, mesh)| first.as_ref().is_some_and(|f| f != mesh) || ownerless(inner, mesh))
+        .filter(|(id, _)| crate::library::may(inner, id, read).is_ok())
+        .map(|(id, mesh)| {
+            let l = people_of(inner, &id, &mesh);
+            let l: Vec<Value> = l
+                .iter()
+                .map(|p| json!({ "id": p.id, "name": p.name }))
+                .collect();
+            let operator = match () {
+                _ if ownerless(inner, &mesh) => None,
+                _ if Viewer::current_in(inner, &mesh).mesh_owner => Some("you"),
+                _ => Some("owner"),
+            };
+            json!({ "id": id, "people": l, "operator": operator })
+        })
+        .collect()
+}
+
+/// Whom an item is for, as every machine of its project should read it.
+/// `operator` in a mesh with no owner, which older nodes write,
+/// means the person who wrote the item last.
+pub(crate) fn meant(inner: &NodeInner, mesh: &str, w: &crate::work::WorkItem) -> Option<String> {
+    let a = w.assignee.clone()?;
+    if a != "operator" || !ownerless(inner, mesh) {
+        return Some(a);
+    }
+    let named = w.edited_by.as_ref().and_then(|by| {
+        let known = people_of(inner, &w.project, mesh);
+        if known.iter().any(|p| p.id == by.person) {
+            return Some(by.person.clone());
+        }
+        if by.node == inner.node_name() {
+            crate::holders::me(inner, mesh).person
+        } else {
+            crate::holders::peer_in(inner, &by.node, mesh).and_then(|h| h.person)
+        }
+    });
+    Some(named.map_or(a, |id| format!("person:{id}")))
+}
+
+/// Whom an agent asks for what takes an administrator of the project: its
+/// own person when they are one, else the mesh's owner, else, in a mesh
+/// with no owner, the first on the role list who is.
+pub(crate) fn administrator(inner: &NodeInner, b: &crate::store::Board) -> Option<String> {
+    let mesh = crate::boards::mesh_of(inner, b);
+    let v = Viewer::current_in(inner, &mesh);
+    let cap = crate::authz::Cap::ProjectAdmin;
+    if let Some(p) = v.person.as_ref().filter(|_| !v.mesh_owner) {
+        if crate::library::may(inner, &b.id, cap).is_ok() {
+            return Some(format!("person:{p}"));
+        }
+    }
+    if !ownerless(inner, &mesh) {
+        return Some("operator".to_owned());
+    }
+    let c = inner
+        .mesh()?
+        .configs()
+        .into_iter()
+        .find(|c| c.mesh == mesh)?;
+    let l = c.role_list(&b.id)?;
+    let now = crate::store::now_epoch() as u64;
+    let m = l
+        .members
+        .iter()
+        .find(|m| l.allows(&m.person, cap.name(), now))?;
+    Some(format!("person:{}", m.person))
 }
 
 /// A mail row's sender as `v` should read it: `operator` on a node the
@@ -227,6 +413,14 @@ pub fn sender_display(inner: &NodeInner, sender: &str) -> String {
             .unwrap_or_else(|| crate::caller::owner_name(inner));
     }
     person_name(inner, sender).unwrap_or_else(|| format!("@{sender}"))
+}
+
+/// The name of a `person:<id>` that an item on `project` is for.
+pub(crate) fn name_on(inner: &NodeInner, project: &str, key: &str) -> Option<String> {
+    let id = key.strip_prefix("person:")?;
+    let mesh = crate::boards::project_mesh(inner, project)?;
+    let l = people_of(inner, project, &mesh);
+    l.into_iter().find(|p| p.id == id).map(|p| p.name)
 }
 
 /// A person's name for a `person:<id>` key, from the directory.
@@ -295,17 +489,28 @@ pub fn needs_here(node: &crate::node::Node, v: &Viewer) -> Value {
     })
 }
 
-/// Work items assigned to `v` that aren't done, from every project they
-/// may read.
-pub fn assigned_work(inner: &Arc<NodeInner>, v: &Viewer) -> Vec<Value> {
-    let keys = v.assignees();
+/// Work items assigned to the caller that aren't done, from every project
+/// they may read. Each is asked in its project's mesh.
+pub fn assigned_work(inner: &Arc<NodeInner>) -> Vec<Value> {
+    let meshes = crate::boards::project_meshes(inner);
+    let mut yours: HashMap<&str, Vec<String>> = HashMap::new();
+    for m in meshes.values() {
+        yours
+            .entry(m)
+            .or_insert_with(|| Viewer::current_in(inner, m).assignees());
+    }
     inner
         .store
         .work_items(None)
         .unwrap_or_default()
         .into_iter()
         .filter(|w| !w.deleted && w.status != "done")
-        .filter(|w| w.assignee.as_ref().is_some_and(|a| keys.contains(a)))
+        .filter_map(|mut w| {
+            let mesh = meshes.get(&w.project)?;
+            w.assignee = meant(inner, mesh, &w);
+            let you = yours.get(mesh.as_str())?;
+            you.contains(w.assignee.as_ref()?).then_some(w)
+        })
         .map(|w| with_project_name(inner, json!(w), &w.project))
         .collect()
 }

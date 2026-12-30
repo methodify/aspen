@@ -3,7 +3,7 @@
 // and you use this view. Requests from other projects sit apart until a
 // member or you accepts or declines them (PROPOSALS-2026-12-I §I3).
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { personKey, usePeople, whoLabel } from "../people";
+import { assignable, usePeople, whoLabel } from "../people";
 import { Link, useSearchParams } from "react-router-dom";
 import "./work.css";
 import { api, type Board, type ProjectDecision, type WorkItem, type WorkLinks, type WorkKind, type WorkRequestInfo, type WorkStatus } from "../api";
@@ -305,7 +305,7 @@ export function WorkView({
           <option value="">anyone</option>
           <option value="-">nobody yet</option>
           {assignees.map((a) => (
-            <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
+            <option key={a} value={a}>{whoLabel(bare(a), people, board.id)}</option>
           ))}
         </select>
         <Segmented<View>
@@ -386,7 +386,7 @@ export function WorkView({
         <WorkTimeline
           items={shown}
           all={all}
-          laneLabel={(k) => (k === NOBODY ? "nobody yet" : whoLabel(bare(k), people))}
+          laneLabel={(k) => (k === NOBODY ? "nobody yet" : whoLabel(bare(k), people, board.id))}
           onOpen={(id) => {
             setView(nested ? "tree" : "list");
             jump(id);
@@ -614,7 +614,7 @@ export function WorkRow({
             </span>
           )}
           {quiet && !open ? null : readOnly || done ? (
-            <span className="mono-meta">{w.assignee ? whoLabel(bare(w.assignee), people) : "nobody"}</span>
+            <span className="mono-meta">{w.assignee ? whoLabel(bare(w.assignee), people, w.project) : "nobody"}</span>
           ) : (
             <select
               className="work-assignee"
@@ -625,15 +625,15 @@ export function WorkRow({
             >
               <option value="">nobody</option>
               {(() => {
-                const offered = [...new Set([...assignees, "operator", ...people.map(personKey)])];
+                const offered = [...new Set([...assignees, ...assignable(people, w.project)])];
                 const cur = w.assignee ? agentKey(w.assignee) : "";
                 return [
                   ...offered.map((a) => (
-                    <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
+                    <option key={a} value={a}>{whoLabel(bare(a), people, w.project)}</option>
                   )),
                   // Who it is for now, though no longer on the project.
                   cur && !offered.includes(cur) ? (
-                    <option key={cur} value={cur}>{whoLabel(bare(cur), people)} (not on the project)</option>
+                    <option key={cur} value={cur}>{whoLabel(bare(cur), people, w.project)} (not on the project)</option>
                   ) : null,
                 ];
               })()}
@@ -1085,8 +1085,8 @@ export function AddItem({ board, pick, parent, assignees, all, onClose, onAdded 
             <span className="label">For</span>
             <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
               <option value="">anyone on the team</option>
-              {[...new Set([...assignees, "operator", ...people.map(personKey)])].map((a) => (
-                <option key={a} value={a}>{whoLabel(bare(a), people)}</option>
+              {[...new Set([...assignees, ...assignable(people, board.id)])].map((a) => (
+                <option key={a} value={a}>{whoLabel(bare(a), people, board.id)}</option>
               ))}
             </select>
           </label>

@@ -474,7 +474,10 @@ pub(crate) fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
         crate::join::writable(&b)?;
     }
     let mut stamped = item.clone();
-    stamped.edited_by = Some(crate::caller::by(inner));
+    stamped.edited_by = Some(match crate::boards::project_mesh(inner, &item.project) {
+        Some(mesh) => crate::caller::by_in(inner, &mesh),
+        None => crate::caller::by(inner),
+    });
     inner.store.put_work(&stamped)?;
     // Something may have become ready for an idle member (§G4).
     if item.status != "in_progress" {
@@ -532,6 +535,16 @@ pub(crate) fn assigned(
         .collect())
 }
 
+/// Whether `to` is who writes, `by`: the caller, when that's a person.
+fn is_writer(inner: &NodeInner, b: &Board, by: &str, to: &str) -> bool {
+    if by != "operator" {
+        return to == by;
+    }
+    let mesh = crate::boards::mesh_of(inner, b);
+    let you = crate::attention::Viewer::current_in(inner, &mesh);
+    to == by || you.assignees().iter().any(|y| y == to)
+}
+
 /// Tell a local agent about an item, as an ambient notice.
 pub(crate) fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &str) {
     // A person: a notice for them; the item is in their Needs you (§5.6).
@@ -542,12 +555,22 @@ pub(crate) fn tell(inner: &Arc<NodeInner>, agent: &str, body: String, project: &
             &crate::attention::sender_display(inner, "operator"),
             1,
         );
-        if let Some(name) = crate::attention::person_name(inner, agent) {
+        if let Some(name) = crate::attention::name_on(inner, project, agent) {
             text = text.replace(&format!("@{agent}"), &name);
         }
+        // This node's person reads their notices by their id in its first
+        // mesh, which is another one than in the project's.
+        let mesh = crate::boards::project_mesh(inner, project);
+        let theirs = mesh.and_then(|m| crate::holders::me(inner, &m).person);
+        let me = if theirs.as_deref() == agent.strip_prefix("person:") {
+            let p = inner.mesh().and_then(|m| m.my_person());
+            p.map(|p| format!("person:{}", p.id))
+        } else {
+            Some(agent.to_owned())
+        };
         crate::notify::raise_for(
             inner,
-            Some(agent),
+            me.as_deref(),
             "work",
             "work",
             "Work for you",
@@ -650,7 +673,7 @@ fn add_with(
         status: "open".into(),
         reason: None,
         assignee: match n.assignee.filter(|a| !a.trim().is_empty()) {
-            Some(a) => Some(crate::attention::assignee(inner, &a).map_err(|e| anyhow!(e))?),
+            Some(a) => Some(crate::attention::assignee(inner, b, &a).map_err(|e| anyhow!(e))?),
             None => None,
         },
         claimed_on: None,
@@ -672,7 +695,11 @@ fn add_with(
     stamp_all(&mut item, at);
     save(inner, &item)?;
     news(inner, None, &item);
-    if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
+    if let Some(a) = item
+        .assignee
+        .as_deref()
+        .filter(|a| !is_writer(inner, b, by, a))
+    {
         tell(
             inner,
             a,
@@ -726,7 +753,7 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
             item.id
         );
     }
-    let before = item.clone();
+    let mut before = item.clone();
     let t = inner.store.hlc_now();
     let mut changed: Vec<&str> = Vec::new();
     if let Some(v) = p
@@ -786,7 +813,7 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
         let v = if v.is_empty() {
             v
         } else {
-            crate::attention::assignee(inner, &v).map_err(|e| anyhow!(e))?
+            crate::attention::assignee(inner, b, &v).map_err(|e| anyhow!(e))?
         };
         item.assignee = (!v.is_empty()).then_some(v);
         item.claimed_on = None;
@@ -834,11 +861,24 @@ pub fn update(inner: &Arc<NodeInner>, b: &Board, by: &str, id: &str, p: Patch) -
     if changed.is_empty() {
         bail!("nothing to change");
     }
+    // Who `operator` meant goes by the last change, which is now this one.
+    if !changed.contains(&"assignee") {
+        let named = crate::attention::meant(inner, &crate::boards::mesh_of(inner, b), &before);
+        if named != item.assignee {
+            before.assignee = named.clone();
+            item.assignee = named;
+            changed.push("assignee");
+        }
+    }
     touch(&mut item, &changed, t);
     save(inner, &item)?;
     news(inner, Some(&before), &item);
     if item.assignee != before.assignee {
-        if let Some(a) = item.assignee.as_deref().filter(|a| *a != by) {
+        if let Some(a) = item
+            .assignee
+            .as_deref()
+            .filter(|a| !is_writer(inner, b, by, a))
+        {
             tell(
                 inner,
                 a,
@@ -1043,7 +1083,7 @@ pub fn accept(
         .map(|a| a.trim().trim_start_matches('@').to_owned())
         .filter(|a| !a.is_empty())
     {
-        item.assignee = Some(a);
+        item.assignee = Some(crate::attention::assignee(inner, b, &a).map_err(|e| anyhow!(e))?);
         changed.push("assignee");
     }
     touch(&mut item, &changed, t);
@@ -1342,7 +1382,10 @@ pub fn import_beads(
             serde_json::from_str(line).map_err(|e| anyhow!("line {}: not JSON ({e})", n + 1))?;
         let mut item = from_beads(&v, b, by, inner.store.hlc_now())
             .ok_or_else(|| anyhow!("line {}: no id or title", n + 1))?;
-        item.edited_by = Some(crate::caller::by(inner));
+        item.edited_by = Some(crate::caller::by_in(
+            inner,
+            &crate::boards::mesh_of(inner, b),
+        ));
         match inner.store.work_item(&item.id)? {
             Some(cur) if cur.project != b.id => {
                 bail!("{} already belongs to another project", item.id)

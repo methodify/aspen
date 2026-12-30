@@ -267,11 +267,16 @@ fn projects(inner: &Arc<NodeInner>) -> Vec<Board> {
 fn by_project(inner: &NodeInner, boards: &[Board]) -> BTreeMap<String, Vec<WorkItem>> {
     let mut m: BTreeMap<String, Vec<WorkItem>> =
         boards.iter().map(|b| (b.id.clone(), vec![])).collect();
-    for w in inner.store.work_items(None).unwrap_or_default() {
+    let meshes: HashMap<&str, String> = boards
+        .iter()
+        .map(|b| (b.id.as_str(), crate::boards::mesh_of(inner, b)))
+        .collect();
+    for mut w in inner.store.work_items(None).unwrap_or_default() {
         if w.deleted {
             continue;
         }
         if let Some(l) = m.get_mut(&w.project) {
+            w.assignee = crate::attention::meant(inner, &meshes[w.project.as_str()], &w);
             l.push(w);
         }
     }
@@ -453,7 +458,10 @@ pub(crate) fn look_at(
     items.sort_by(|a, b| a.at.total_cmp(&b.at).then(a.id.cmp(&b.id)));
     let state = |a: &str| states.get(key(a)).copied().unwrap_or(Doing::Unknown);
     let frees = frees(&all);
-    let you = ["operator".to_owned()];
+    let people = items.iter().filter_map(|w| w.assignee.clone());
+    let you: Vec<String> = people
+        .filter(|a| a == "operator" || a.starts_with("person:"))
+        .collect();
     let turned = turns(b, team, &items, &all, &state, &you, true, now);
     let reach = reach(b, team, &items, &turned, &all, &state);
     let left = turned
@@ -554,7 +562,6 @@ fn reach(
 pub fn open(inner: &Arc<NodeInner>) -> Value {
     let now = crate::store::now_epoch();
     let viewer = Viewer::current(inner);
-    let you = viewer.assignees();
     let boards = projects(inner);
     let held = by_project(inner, &boards);
     let all: HashMap<&str, &WorkItem> = held
@@ -569,6 +576,7 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
     let mut shapes = Vec::new();
     for b in &boards {
         let mine = &held[&b.id];
+        let you = Viewer::current_in(inner, &crate::boards::mesh_of(inner, b)).assignees();
         let writes = crate::library::may(inner, &b.id, Cap::WorkWrite).is_ok();
         let team = crate::topology::board_panes(inner, b);
         for (w, t, why) in turns(b, &team, mine, &all, &state, &you, writes, now) {

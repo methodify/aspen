@@ -372,7 +372,7 @@ function In({ w, skip }: { w: WorkItem; skip?: boolean }) {
 /** The line under a title: why the item is where it is, and the last word on it. */
 function Why({ w, items, turn }: { w: OpenWork; items: OpenWork[]; turn: boolean }) {
   const people = usePeople();
-  const who = w.assignee ? whoLabel(bare(w.assignee), people) : "nobody";
+  const who = w.assignee ? whoLabel(bare(w.assignee), people, w.project) : "nobody";
   // Only where the note is the reason, or the answer to it.
   const note = w.note && ["said", "assigned", "idle", "stopped", "works", "between", "unblocked", "due", "deferred"].includes(w.why) ? w.note : null;
   return (
@@ -467,7 +467,7 @@ function Finished({ shown, nameOf, seen, now, older, days, onMore, filtered, ...
                         <In w={w} />
                         {w.reason && <span className="wp-note">{w.reason.replace(/`/g, "")}</span>}
                         <span className="wp-why">
-                          {w.assignee ? whoLabel(bare(w.assignee), people) : "nobody"} · {relTime(w.closed_at)} ago
+                          {w.assignee ? whoLabel(bare(w.assignee), people, w.project) : "nobody"} · {relTime(w.closed_at)} ago
                         </span>
                       </>
                     }
