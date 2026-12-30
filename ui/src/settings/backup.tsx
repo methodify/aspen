@@ -7,6 +7,7 @@ import { Modal } from "../channels";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
 import { fmtBytes } from "../pages/sessionExtras";
+import { NeedsHome } from "../needsHome";
 import { PathPicker } from "../pathPicker";
 import { keyText, newKey, publicHalf } from "../recoveryKey";
 import { Act, Block, Card, errText, Pick, Row, Switch, useSearching, Which } from "./kit";
@@ -191,6 +192,7 @@ function PartRow({ p, children }: { p: Part; children?: ReactNode }) {
             {p.known && ` ${p.known.good ? `Its last backup is from ${dayTime(p.known.good)}.` : "It has no backup."}`}
           </p>
         )}
+        {why && p.whose === "service" && <NeedsHome what="An administrator sets up these backups" />}
         {line && <p className={line.bad ? "bk-bad" : undefined}>{line.text}</p>}
         {s?.dir && s.same_disk && s.there && <p className="bk-bad">The folder is on the same disk as Aspen, so it doesn't help if that disk fails.</p>}
         {s?.dir && s.there === false && !s.last?.error && <p className="bk-bad">{s.place_error ?? `The folder isn't there now: ${s.dir}`}</p>}

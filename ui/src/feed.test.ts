@@ -8,7 +8,7 @@ let doc: { hidden: boolean; on: Set<() => void>; addEventListener: (n: string, g
 
 beforeEach(async () => {
   vi.useFakeTimers();
-  vi.stubGlobal("window", Object.assign(globalThis, { addEventListener: () => {} }));
+  vi.stubGlobal("window", Object.assign(globalThis, { addEventListener: () => {}, removeEventListener: () => {} }));
   doc = {
     hidden: false,
     on: new Set(),

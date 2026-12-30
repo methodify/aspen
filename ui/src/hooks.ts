@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { every, type Topic } from "./feed";
+import { every, NODE_MOVED, type Topic } from "./feed";
 
 /** Run `fn` immediately and then every `ms` milliseconds. */
 export function useInterval(fn: () => void, ms: number): void {
@@ -66,7 +66,12 @@ export function usePoll<T>(fetcher: () => Promise<T>, ms: number, topics?: reado
     const tick = () => void (out.current ?? refresh());
     tick();
     const t = window.setInterval(tick, ms);
-    return () => window.clearInterval(t);
+    const moved = () => void refresh();
+    window.addEventListener(NODE_MOVED, moved);
+    return () => {
+      window.clearInterval(t);
+      window.removeEventListener(NODE_MOVED, moved);
+    };
   }, [refresh, ms, names, hidden]);
 
   return { data, error, refresh };

@@ -117,6 +117,10 @@ export function feedMoved() {
   ended();
 }
 
+/** On the window when the console went to another node and the page stayed:
+ *  every view asks that node at once. */
+export const NODE_MOVED = "aspen:node-moved";
+
 /** Back on screen, or online again: a feed that slept is opened anew, and
  *  one that waits to try again does so now. */
 function back() {
@@ -186,6 +190,7 @@ export function every(run: () => unknown, ms: number, topics: readonly Topic[], 
   const shown = () => plan();
   views.add(heardOf);
   document.addEventListener("visibilitychange", shown);
+  window.addEventListener(NODE_MOVED, go);
   go();
   start();
   return () => {
@@ -193,5 +198,6 @@ export function every(run: () => unknown, ms: number, topics: readonly Topic[], 
     window.clearTimeout(timer);
     views.delete(heardOf);
     document.removeEventListener("visibilitychange", shown);
+    window.removeEventListener(NODE_MOVED, go);
   };
 }

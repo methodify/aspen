@@ -340,7 +340,7 @@ export function saveConfig(c: TunnelConfig): void {
   localStorage.setItem(scoped(CFG_KEY), JSON.stringify(c));
 }
 /** Save a choice of relay and node. The tab that holds the link reads it
- *  when the choosing tab starts its tunnel (`Tunnel.moved`). */
+ *  when the choosing tab starts its tunnel (`Tunnel.choiceMoved`). */
 export function chooseNode(relay: string, node: string): void {
   const { auto } = loadConfig();
   saveConfig({ enabled: true, relay, node, ...(auto ? { auto } : {}), chosen: true });
@@ -391,6 +391,27 @@ interface HttpResult {
   body_b64?: string;
   /** Set when the node answered without the relay. */
   direct?: boolean;
+}
+
+/** Another node that the console asks something over the relay socket it
+ *  has, beside the link to its own (ownMachine.ts). One at a time. */
+interface Side {
+  node: string;
+  nonce: string;
+  cert: NodeCert | null;
+  /** When it proved its certificate, else 0. */
+  up: number;
+  done: (ok: boolean) => void;
+  pending: Map<string, (r: HttpResult | null) => void>;
+}
+
+/** How one tab is, for whoever may move the link (ownMachine.ts). */
+export interface Still {
+  still: boolean;
+  /** The project that's open there. */
+  project: string | null;
+  /** An administrator's view that only an organization's machine answers. */
+  needsHome: boolean;
 }
 
 type Sub = { onEvent: (ev: unknown) => void; onEnd: () => void };
@@ -473,6 +494,21 @@ export class Tunnel {
   private pick: { tried: string[]; fallback: Fallback | null; settled: boolean; timer: number } | null = null;
   /** Its node left the relay: the timer that ends the wait for it, or 0. */
   private away = 0;
+  private side: Side | null = null;
+  /** Changes on their way to the node from every tab, and when the last one
+   *  was answered. */
+  writes = 0;
+  wroteAt = 0;
+  /** How this tab is (set by ownMachine.ts). */
+  tab: (() => Still) | null = null;
+  private asked: { id: string; got: Still[] } | null = null;
+  /** The person's own machine that the console offers to go to. */
+  offer: { node: string; workspace: boolean } | null = null;
+  /** Where the console last went without starting over, and when. */
+  moved: { node: string; at: number; byItself: boolean } | null = null;
+  /** What the tab with the link does when another tab asks it to go to a
+   *  node (set by ownMachine.ts). */
+  onSwitch: ((node: string) => void) | null = null;
   private frags = new Map<string, { n: number; pieces: (string | null)[]; at: number }>();
   /** Put a fragmented frame back together; null until every piece is in. */
   private reassemble(data: string): string | null {
@@ -600,7 +636,7 @@ export class Tunnel {
           if (!e.token || e.expires < now / 1000 + 600) {
             try {
               const path = node === this.config.node ? "/api/console/token" : `/api/mesh/${encodeURIComponent(node)}/console-token`;
-              const t = await this.http("POST", path, "{}", { "content-type": "application/json" });
+              const t = await this.ask("POST", path, "{}", { "content-type": "application/json" });
               if (t.status === 200 && t.body) {
                 const v = JSON.parse(t.body) as { token: string; expires: number };
                 e.token = v.token;
@@ -675,11 +711,11 @@ export class Tunnel {
   }
   /** Tell the other tabs how the link is, and which node it goes to. */
   private postState() {
-    this.post({ t: "state", state: this.state, error: this.error, present: this.present, relay: this.config.relay, node: this.config.node });
+    this.post({ t: "state", state: this.state, error: this.error, present: this.present, relay: this.config.relay, node: this.config.node, offer: this.offer, moved: this.moved });
   }
   /** Take the relay and node in storage when another tab chose others
    *  since this one last looked. True when it did. */
-  private moved(): boolean {
+  private choiceMoved(): boolean {
     if (!this.persist || loadIdentity()?.node !== this.id?.node) return false;
     const c = loadConfig();
     if (!c.enabled || !c.relay || !(c.node || c.auto) || place(c) === this.stored) return false;
@@ -789,11 +825,152 @@ export class Tunnel {
     return this.ready;
   }
 
+  /** Whether this tab holds the link. */
+  get leads(): boolean {
+    return this.role === "leader";
+  }
+  get up(): boolean {
+    return this.state === "up";
+  }
+  /** The person an organization's console acts for, or null. */
+  get orgPerson(): string | null {
+    return this.id?.org ? (certBody(this.id.cert)?.person?.id ?? null) : null;
+  }
+  /** Whether the link goes to a machine of the organization's. */
+  get atHome(): boolean {
+    return certBody(this.nodeCert())?.kind === "service";
+  }
+
+  /** How every tab is: this one, and those that answer soon. One that the
+   *  browser suspended doesn't, and loses nothing. */
+  async tabs(wait = 300): Promise<Still[]> {
+    const got = this.tab ? [this.tab()] : [];
+    if (!this.bc) return got;
+    const id = crypto.randomUUID();
+    this.asked = { id, got };
+    this.post({ t: "still?", id });
+    await new Promise((ok) => window.setTimeout(ok, wait));
+    return got;
+  }
+
+  setOffer(o: { node: string; workspace: boolean } | null) {
+    if (o?.node === this.offer?.node && o?.workspace === this.offer?.workspace) return;
+    this.offer = o;
+    this.emit();
+    if (this.role === "leader") this.postState();
+  }
+
+  /** Go to `node`, from any tab. */
+  switchTo(node: string) {
+    if (this.role === "follower") this.post({ t: "switch", node });
+    else this.onSwitch?.(node);
+  }
+
+  /** Say hello to another node on the relay. True once it has proved a
+   *  certificate that this console trusts. */
+  async meet(node: string, wait = 6000): Promise<NodeCert | null> {
+    if (this.role !== "leader" || !this.up || !this.ws || !this.id?.cert || node === this.config.node) return null;
+    this.leaveSide();
+    const nonce = b64e(crypto.getRandomValues(new Uint8Array(32)));
+    let timer = 0;
+    const ok = await new Promise<boolean>((done) => {
+      this.side = { node, nonce, cert: null, up: 0, done, pending: new Map() };
+      timer = window.setTimeout(() => done(false), wait);
+      this.ws!.send(JSON.stringify({ t: "route", to: node, data: JSON.stringify({ hello: this.id!.cert, nonce, proto: 1, certs: [] }) }));
+    });
+    window.clearTimeout(timer);
+    if (this.side?.nonce !== nonce) return null;
+    if (ok) return this.side.cert;
+    this.leaveSide();
+    return null;
+  }
+
+  private leaveSide() {
+    const s = this.side;
+    this.side = null;
+    s?.done(false);
+    for (const [, f] of s?.pending ?? []) f(null);
+  }
+
+  /** Ask the node this console met. Null when it doesn't answer. */
+  askSide(path: string, wait = 8000): Promise<HttpResult | null> {
+    const s = this.side;
+    if (!s?.up) return Promise.resolve(null);
+    return new Promise((ok) => {
+      const id = crypto.randomUUID();
+      const end = (r: HttpResult | null) => {
+        window.clearTimeout(timer);
+        s.pending.delete(id);
+        ok(r);
+      };
+      const timer = window.setTimeout(() => end(null), wait);
+      s.pending.set(id, end);
+      this.toSide(s, { t: "api_req", id, op: "http", agent: "", body: { method: "GET", path, body: null, headers: {} } });
+    });
+  }
+
+  private toSide(s: Side, payload: unknown) {
+    if (!this.ws || !this.id || !s.cert) return;
+    for (const piece of fragmentFrame(seal(this.id, s.cert, JSON.stringify(payload)))) this.ws.send(JSON.stringify({ t: "route", to: s.node, data: piece }));
+  }
+
+  private fromSide(s: Side, data: string) {
+    const id = this.id;
+    if (!id?.cert) return;
+    if (!s.cert) {
+      const h = JSON.parse(data) as { hello?: NodeCert; nonce?: string; certs?: NodeCert[] };
+      if (!h.hello || !h.nonce) return;
+      const cert = [h.hello, ...(h.certs ?? [])].find((c) => c.mesh === id.cert!.mesh && c.node === s.node && trusts(id, c));
+      if (!cert) return s.done(false);
+      s.cert = cert;
+      this.toSide(s, { t: "auth", nonce: h.nonce });
+      return;
+    }
+    const p = JSON.parse(open(id, s.cert, data)) as Record<string, unknown>;
+    if (!s.up) {
+      const ok = p["t"] === "auth" && p["nonce"] === s.nonce;
+      if (ok) s.up = Date.now();
+      s.done(ok);
+    } else if (p["t"] === "api_res") s.pending.get(String(p["id"]))?.(p["ok"] === true ? (p["body"] as HttpResult) : null);
+  }
+
+  /** Move the link to the node this console met, over the same socket. The
+   *  page stays as it is (main.tsx). `chosen`: someone named it, so a later
+   *  pick takes it whoever's it is. False when there's no such node. */
+  takeSide(o: { chosen: boolean; byItself: boolean }): boolean {
+    const s = this.side;
+    if (!s?.up || !s.cert || !this.up || !this.id || this.role !== "leader") return false;
+    // The node it leaves would go on sending what this console follows.
+    for (const id of this.subs.keys()) this.sendSealed({ t: "unsub", id });
+    this.side = null;
+    for (const [, f] of s.pending) f(null);
+    const { chosen: _, ...c } = this.config;
+    this.config = { ...c, node: s.node, ...(o.chosen ? { chosen: true } : {}) };
+    this.id.known = { ...(this.id.known ?? {}), [s.node]: s.cert };
+    if (this.persist) {
+      saveIdentity(this.id);
+      saveConfig(this.config);
+      this.stored = place(this.config);
+    }
+    this.moved = { node: s.node, at: Date.now(), byItself: o.byItself };
+    this.offer = null;
+    this.stopProbing();
+    this.set("linking");
+    this.dropLink();
+    this.target = s.cert;
+    this.myNonce = s.nonce;
+    this.nodeRx = this.nodeTx = Date.now();
+    this.set("up");
+    this.readyResolve?.();
+    this.startProbing();
+    return true;
+  }
+
   private becomeLeader() {
     this.role = "leader";
     // Whatever a previous leader told us is stale now.
     this.present = [];
-    this.moved();
+    this.choiceMoved();
     this.connect();
   }
 
@@ -807,7 +984,7 @@ export class Tunnel {
         case "who":
           // A tab that starts may have attached to another node: every tab
           // of this console goes there, since they share one link.
-          if (this.moved()) this.reattach();
+          if (this.choiceMoved()) this.reattach();
           else this.postState();
           return;
         case "req": {
@@ -819,6 +996,12 @@ export class Tunnel {
             .catch((e: unknown) => this.post({ t: "res", id, to: from, ok: false, error: e instanceof Error ? e.message : String(e) }));
           return;
         }
+        case "still":
+          if (this.asked && m["id"] === this.asked.id) this.asked.got.push(m["is"] as Still);
+          return;
+        case "switch":
+          this.onSwitch?.(String(m["node"]));
+          return;
         case "sub": {
           const id = String(m["id"]);
           const from = String(m["from"]);
@@ -860,6 +1043,8 @@ export class Tunnel {
         this.present = Array.isArray(m["present"]) ? (m["present"] as string[]) : this.present;
         // The link is the leader's, so its node is the one to name.
         if (typeof m["relay"] === "string" && typeof m["node"] === "string") this.config = { ...this.config, relay: m["relay"], node: m["node"] };
+        this.offer = (m["offer"] as Tunnel["offer"] | undefined) ?? null;
+        this.moved = (m["moved"] as Tunnel["moved"] | undefined) ?? null;
         if (st !== "up") this.unready();
         this.state = st;
         if (st === "up") this.linked = this.config.node;
@@ -868,6 +1053,9 @@ export class Tunnel {
         if (st === "up") this.readyResolve?.();
         return;
       }
+      case "still?":
+        if (this.tab) this.post({ t: "still", id: m["id"], is: this.tab() });
+        return;
       case "res": {
         if (m["to"] !== this.tabId) return;
         const w = this.followerPending.get(String(m["id"]));
@@ -1073,19 +1261,33 @@ export class Tunnel {
           return;
         }
         if (t === "undeliverable") {
+          const to = String(f["to"]);
+          if (this.side?.node === to) return this.leaveSide();
+          // One it has left since says nothing about the link it has.
+          if (to !== this.config.node) return;
           this.set("registered", `relay cannot reach ${String(f["to"])}`);
           return;
         }
         if (t === "route") {
           const from = String(f["from"] ?? "");
           let data = String(f["data"] ?? "");
-          if (from !== this.config.node) return;
+          const side = from !== this.config.node && this.side?.node === from ? this.side : null;
+          if (from !== this.config.node && !side) return;
           // A piece of a bigger frame (RELAY.md §12): a transcript sealed
           // and base64'd is more than a relay passes in one message.
           if (data.startsWith('{"frag":')) {
             const whole = this.reassemble(data);
             if (whole === null) return;
             data = whole;
+          }
+          if (side) {
+            try {
+              this.fromSide(side, data);
+            } catch {
+              // It isn't this console's node: only the question fails.
+              this.leaveSide();
+            }
+            return;
           }
           if (phase === "hello") {
             const h = JSON.parse(data) as { hello: NodeCert; nonce: string; certs?: NodeCert[] };
@@ -1311,6 +1513,7 @@ export class Tunnel {
   }
 
   private dropLink() {
+    this.leaveSide();
     this.target = null;
     for (const [, p] of this.pending) p.reject(new Error("link dropped"));
     this.pending.clear();
@@ -1427,6 +1630,23 @@ export class Tunnel {
 
   /** One request through the node's own router. */
   async http(method: string, path: string, body?: string, headers?: Record<string, string>): Promise<HttpResult> {
+    // The tab with the link sends every tab's changes, so it counts them.
+    if (this.role !== "leader" || method === "GET" || method === "HEAD") return this.ask(method, path, body, headers);
+    this.writes++;
+    try {
+      return await this.ask(method, path, body, headers);
+    } finally {
+      this.writes--;
+      this.wroteAt = Date.now();
+    }
+  }
+
+  /** Whether an answer from the node is on its way. */
+  get waiting(): boolean {
+    return this.pending.size > 0;
+  }
+
+  private async ask(method: string, path: string, body?: string, headers?: Record<string, string>): Promise<HttpResult> {
     // A direct path answers without the relay; anything else waits for it.
     const viaDirect = this.role === "leader" && !!this.direct.get(this.nodeOfPath(path))?.token;
     if (!viaDirect) await this.waitUp();

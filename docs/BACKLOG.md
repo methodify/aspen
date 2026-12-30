@@ -42,6 +42,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: the console moves to your own machine
+
+- **From the organization's machine to yours** (w-5371). When your workspace starts or your laptop
+  comes on, the console goes there by itself, with the page and what you wrote left as they are. It
+  offers to when you're in the middle of something. RELAY.md §11 has the rules. Checked with two
+  nodes and two tabs in headless Chrome, where one node stood in for the organization's. Not run
+  yet: with a controller, a project home, and a workspace.
+
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for

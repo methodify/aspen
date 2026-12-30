@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { Link } from "react-router-dom";
 import { api, type RequiredPattern } from "../api";
 import { usePoll } from "../hooks";
+import { NeedsHome } from "../needsHome";
 import { titleOf, useOnLibraries } from "../libraries";
 import { byStand, standing, standWord } from "../required";
 
@@ -23,6 +24,7 @@ export function RequiredList({ only }: { only?: { library: string; name: string 
       {l.map((r) => (
         <Row key={`${r.library} ${r.name}`} r={r} node={data.node} title={!only} />
       ))}
+      <NeedsHome what="An administrator sees the numbers and names for every project" />
       <p className="np-hint">Nothing stops a project that doesn't use one. This shows what each project uses and answered, not whether its code follows the pattern.</p>
     </section>
   );

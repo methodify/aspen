@@ -980,6 +980,9 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .wcol-counts .presence-dot { width: 7px; height: 7px; }
 .wcol-ver { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
 .wcol-ver .btn { height: auto; min-height: 0; padding: 0; background: transparent; font: 400 11.5px/1.3 var(--font-mono); color: var(--text-dim); max-width: 100%; white-space: normal; text-align: left; justify-content: flex-start; }
+.move-pill { flex-basis: 100%; color: var(--text-mid); }
+.wcol-ver .move-pill .btn { display: inline; color: var(--accent-text); }
+.needs-home { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 var(--sp-3); color: var(--text-mid); }
 .wcol-ver .btn:hover { color: var(--text-hi); text-decoration: underline; }
 .wcol-ver .btn:not(.ghost) { color: var(--accent-text); }
 
