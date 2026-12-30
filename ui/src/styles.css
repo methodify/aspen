@@ -1025,6 +1025,8 @@ a.wcol-sec:hover { color: var(--text-hi); }
   .head-filter { min-width: 0; flex: 1; }
   .modal { min-width: 0; width: 100vw; max-width: 100vw; border-radius: var(--r-sheet) var(--r-sheet) 0 0; align-self: flex-end; max-height: 88vh; }
 }
+.update-dialog { max-width: 480px; }
+.update-dialog p { margin: 0 0 12px; line-height: 1.5; }
 .modal-ask { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; padding: 8px 10px; border-radius: var(--r-md); background: var(--sig-notice-dim); color: var(--text-hi); font-size: 13px; }
 .modal-ask .spacer { flex: 1; }
 

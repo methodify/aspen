@@ -63,11 +63,17 @@ export function unsaved(): boolean {
 /** `.talk` is there while someone speaks into the message box. */
 const BUSY = "[role=dialog], [role=alertdialog], .modal, .talk";
 
+/** Whether a dialog is open, or someone speaks into the message box. */
+export const inDialog = (): boolean => !!document.querySelector(BUSY);
+
+/** Notice what is written, for [`unsaved`] (main.tsx). */
+export const watchWriting = () => document.addEventListener("input", typed, true);
+
 let admin = false;
 
 function tab(): Still {
   const route = routeNow();
-  return { still: !document.querySelector(BUSY) && !unsaved(), project: projectOf(route), needsHome: admin && homeView(route) };
+  return { still: !inDialog() && !unsaved(), project: projectOf(route), needsHome: admin && homeView(route) };
 }
 
 /** Whether a move would lose what someone is writing: on a page that starts
@@ -276,7 +282,6 @@ export const isAdmin = (): Promise<boolean> =>
 
 /** Follow the relay for an organization's console (main.tsx). */
 export function start(): void {
-  document.addEventListener("input", typed, true);
   tunnel.tab = tab;
   const m = new Mover(tunnel, async () => (await orgApi.machines()).machines);
   tunnel.onSwitch = (node) => void m.pick(node);

@@ -15,6 +15,7 @@ import * as ownMachine from "./ownMachine";
 // A notification tapped while another mesh is active: switch first
 // (docs/PROPOSALS-2026-09-F.md §2.5).
 followMeshLink();
+ownMachine.watchWriting();
 window.addEventListener("hashchange", followMeshLink);
 
 // Attached through a relay (docs/RELAY.md §11)? Bring the tunnel up

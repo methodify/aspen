@@ -7,6 +7,7 @@ import { registerSW } from "virtual:pwa-register";
 type Listener = () => void;
 const listeners = new Set<Listener>();
 let needRefresh = false;
+let putOff = false;
 let installPrompt: (Event & { prompt: () => Promise<void> }) | null = null;
 
 function emit() {
@@ -16,6 +17,14 @@ function emit() {
 export const pwa = {
   get needRefresh() {
     return needRefresh;
+  },
+  /** Someone closed the dialog about this version (updateDialog.tsx). */
+  get putOff() {
+    return putOff;
+  },
+  later() {
+    putOff = true;
+    emit();
   },
   get canInstall() {
     return installPrompt !== null;
@@ -68,6 +77,7 @@ export const pwa = {
     registerSW({
       onNeedRefresh() {
         needRefresh = true;
+        putOff = false;
         emit();
       },
       // An installed app (a phone's home screen) rarely navigates, so the

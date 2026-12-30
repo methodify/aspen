@@ -27,6 +27,7 @@ import Files from "./pages/Files";
 import Changes from "./pages/Changes";
 import Attach from "./pages/Attach";
 import { wouldLose } from "./ownMachine";
+import { UpdateDialog } from "./updateDialog";
 import { noNodeWord, tunnel } from "./tunnel";
 import Mesh from "./pages/Mesh";
 import History from "./pages/History";
@@ -959,6 +960,7 @@ export default function App() {
         <MeasurePages />
         <GlobalHotkeys />
         <Palette />
+        <UpdateDialog />
         <Feedback />
         <NewSessionHost />
         <NewProjectHost />
