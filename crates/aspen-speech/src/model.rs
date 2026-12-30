@@ -106,6 +106,11 @@ impl Model {
         })
     }
 
+    /// Some token, to try out a reading that begins with words.
+    pub fn a_word(&self) -> Result<u32> {
+        self.tokenizer.id("\u{2581}the")
+    }
+
     pub fn precision(&self) -> &'static str {
         if self.dtype == DType::F16 {
             "f16"

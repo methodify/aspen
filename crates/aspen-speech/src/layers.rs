@@ -1,7 +1,8 @@
 //! What the encoder and the decoder share.
 
 use anyhow::{anyhow, bail, Result};
-use burn::tensor::{activation, DType, Device, Tensor, TensorData};
+use burn::tensor::{activation, f16, DType, Device, Tensor, TensorData};
+use rayon::prelude::*;
 use safetensors::{tensor::Dtype, SafeTensors};
 
 /// The model file's tensors, on a device.
@@ -30,7 +31,8 @@ impl<'a> Weights<'a> {
                 .data()
                 .as_chunks::<2>()
                 .0
-                .iter()
+                .par_iter()
+                .with_min_len(1 << 16)
                 .map(|b| f32::from_bits(u32::from(u16::from_le_bytes(*b)) << 16))
                 .collect(),
             Dtype::F32 => t
@@ -46,7 +48,17 @@ impl<'a> Weights<'a> {
     }
 
     pub fn put<const D: usize>(&self, v: Vec<f32>, shape: [usize; D]) -> Tensor<D> {
-        let data = TensorData::new(v, shape).convert_dtype(self.dtype);
+        let data = if self.dtype == DType::F16 {
+            // Half of the time to load, on one core.
+            let v: Vec<f16> = v
+                .par_iter()
+                .with_min_len(1 << 16)
+                .map(|x| f16::from_f32(*x))
+                .collect();
+            TensorData::new(v, shape)
+        } else {
+            TensorData::new(v, shape)
+        };
         Tensor::from_data(data, (&self.device, self.dtype))
     }
 

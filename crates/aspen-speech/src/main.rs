@@ -38,24 +38,44 @@ fn main() -> Result<()> {
         }
         std::process::exit(0);
     });
+    // Its error output is the node's `speech.log`: how long each part took.
+    let since = std::time::Instant::now();
+    let took = |what: &str| eprintln!("{:5.1} s {what}", since.elapsed().as_secs_f64());
     let gpu = if cpu { None } else { aspen_speech::gpu() };
+    took(gpu.as_deref().unwrap_or("no GPU: the CPU reads"));
     let at = if gpu.is_some() {
         Where::Gpu
     } else {
         Where::Cpu
     };
     let model = Model::load(folder, at)?;
-    // The first reading on a GPU builds its programs: do it before someone
-    // waits for text.
-    let hum: Vec<f32> = (0..RATE).map(|i| (i as f32 * 0.05).sin() * 0.01).collect();
-    model.run(&hum, &[], Some("en"), Mode::Clean)?;
+    took("the model is loaded");
+    // The first readings on a GPU build its programs, some for each new
+    // length: do it before someone waits for text, or while nobody does.
+    let hum: Vec<f32> = (0..16 * RATE)
+        .map(|i| (i as f32 * 0.05).sin() * 0.01)
+        .collect();
+    model.run(&hum[..RATE], &[], Some("en"), Mode::Clean)?;
+    took("the first reading is done");
     tell(&Tell::Ready { gpu });
+    let mut first = asks.try_recv().ok();
+    for (seconds, said) in [(2, 1), (4, 6), (8, 20), (16, 40)] {
+        if first.is_some() || at == Where::Cpu {
+            break;
+        }
+        let said = vec![model.a_word()?; said];
+        model.run(&hum[..seconds * RATE], &said, Some("en"), Mode::Clean)?;
+        first = asks.try_recv().ok();
+    }
+    took("ready for any length");
 
     let mut talks: HashMap<String, Speech> = HashMap::new();
     let mut ended: Vec<String> = Vec::new();
     loop {
         // Everything that came while the model read, and then read again.
-        let mut next = if talks.is_empty() {
+        let mut next = if first.is_some() {
+            first.take()
+        } else if talks.is_empty() {
             asks.recv().ok()
         } else {
             asks.recv_timeout(std::time::Duration::from_millis(50)).ok()
