@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use crate::authz::{Cap, MergeGate};
 use crate::caller::By;
 use crate::catalog::{self, Asked, Catalogs, Says};
+use crate::collections::Copy;
 use crate::node::NodeInner;
 use crate::projfiles;
 use crate::store::Board;
@@ -892,11 +893,19 @@ pub fn overview(inner: &Arc<NodeInner>, project: &str) -> Result<Value> {
                 }
                 let newer =
                     newest_for_use(inner, &u.library, &u.name).filter(|n| n.version > u.version);
+                let now = crate::store::now_epoch();
                 v["newer"] = json!(newer.as_ref().map(
                     |n| json!({ "version": n.version, "note": n.note, "at": n.at, "by": n.by })
                 ));
-                v["to_review"] =
-                    json!(newer.is_some_and(|n| to_review(u, &n, crate::store::now_epoch())));
+                v["to_review"] = json!(newer.as_ref().is_some_and(|n| to_review(u, n, now)));
+                // Without the library here, a collection's catalog says it.
+                if newer.is_none() {
+                    let n = c.in_collection(&mesh, &u.library, &u.name);
+                    if let Some(n) = n.filter(|n| *n > u.version) {
+                        v["newer"] = json!({ "version": n });
+                        v["to_review"] = json!(undecided(u, n, now));
+                    }
+                }
                 Some(v)
             }
             _ => None,
@@ -1397,7 +1406,25 @@ pub fn choose(
     name: &str,
     version: Option<u32>,
 ) -> Result<Use> {
-    choose_because(inner, project, lib, name, version, "")
+    choose_because(inner, project, lib, name, version, "", None)
+}
+
+/// [`choose`], for someone whose machine doesn't hold the library: with the
+/// copy from the organization's collection (collections.rs).
+pub fn choose_with(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    version: Option<u32>,
+    copy: Option<Copy>,
+) -> Result<Use> {
+    choose_because(inner, project, lib, name, version, "", copy)
+}
+
+/// Whether the library is here, and whoever asks may read all of it.
+pub fn readable(inner: &NodeInner, lib: &str) -> bool {
+    library(inner, lib).is_ok() && crate::authz::may_read_project(inner, lib)
 }
 
 /// [`choose`], with why, when it answers a new version.
@@ -1408,36 +1435,49 @@ fn choose_because(
     name: &str,
     version: Option<u32>,
     note: &str,
+    copy: Option<Copy>,
 ) -> Result<Use> {
     let b = board(inner, project)?;
     if is_library(&b) {
         bail!("a library doesn't use standards; it holds them");
     }
     may(inner, project, Cap::ProjectAdmin)?;
-    let l = library(inner, lib)?;
-    if !crate::authz::may_read_project(inner, lib) {
-        bail!("no project {lib:?} here");
-    }
+    let (lib_name, mesh) = match &copy {
+        Some(c) => (c.library_name.clone(), c.org.clone()),
+        None => {
+            let l = library(inner, lib)?;
+            if !crate::authz::may_read_project(inner, lib) {
+                bail!("no project {lib:?} here");
+            }
+            let mesh = crate::boards::mesh_of(inner, &l);
+            (l.name, mesh)
+        }
+    };
     // Libraries stay in their mesh, and so do their copies.
-    if crate::boards::mesh_of(inner, &l) != crate::boards::mesh_of(inner, &b) {
+    if mesh != crate::boards::mesh_of(inner, &b) {
         bail!(
-            "\u{201c}{}\u{201d} belongs to another mesh than \u{201c}{}\u{201d}",
-            l.name,
+            "\u{201c}{lib_name}\u{201d} belongs to another mesh than \u{201c}{}\u{201d}",
             b.name
         );
     }
     let v = match version {
+        _ if copy.is_some() => copy.as_ref().map(|c| c.version.clone()),
         None => newest_for_use(inner, lib, name).or_else(|| newest(inner, lib, name)),
         Some(n) => match inner.store.standard_row(lib, &version_id(name, n))? {
             Some(Row::Version(v)) => Some(v),
             _ => None,
         },
     }
-    .ok_or_else(|| anyhow!("\u{201c}{}\u{201d} has no such version of {name:?}", l.name))?;
+    .ok_or_else(|| {
+        anyhow!(
+            "\u{201c}{}\u{201d} has no such version of {name:?}",
+            lib_name
+        )
+    })?;
     if let Some(w) = &v.withdrawn {
         bail!("version {} of {name} was withdrawn. {}", v.version, w.note);
     }
-    let (c, mesh) = (Catalogs::load(inner), catalog::mesh_of(inner, lib));
+    let c = Catalogs::load(inner);
     let says = c.says(&mesh, lib, name, v.version, &v.hash);
     if let Some(why) = says.and_then(|s| c.why(&mesh, s, name, v.version)) {
         bail!("{why}");
@@ -1458,7 +1498,10 @@ fn choose_because(
         _ => None,
     });
     // Its own copy of every byte.
-    let copy = load(inner, lib, &v.files)?;
+    let copy = match copy {
+        Some(c) => c.files,
+        None => load(inner, lib, &v.files)?,
+    };
     let mut files = keep(inner, project, &copy)?;
     for f in &mut files {
         f.from = v
@@ -1472,7 +1515,7 @@ fn choose_because(
     let u = Use {
         project: project.to_owned(),
         library: lib.to_owned(),
-        library_name: l.name.clone(),
+        library_name: lib_name,
         name: name.to_owned(),
         version: v.version,
         hash: v.hash,
@@ -1854,28 +1897,49 @@ pub fn review(
     note: &str,
     until: Option<f64>,
 ) -> Result<Use> {
+    review_with(inner, project, lib, name, (word, note, until), None)
+}
+
+/// The version that waits for the project's answer: from the library here,
+/// or, on a machine without it, by the item that the project home made or
+/// by a collection's catalog.
+pub fn waiting(inner: &NodeInner, project: &str, lib: &str, name: &str) -> Option<u32> {
+    let newer = newest_for_use(inner, lib, name).map(|n| n.version);
+    newer
+        .or_else(|| crate::standards::asked(inner, project, lib, name))
+        .or_else(|| {
+            let mesh = catalog::mesh_of(inner, project);
+            Catalogs::load(inner).in_collection(&mesh, lib, name)
+        })
+}
+
+/// [`review`], with the copy to take when the library isn't here
+/// (collections.rs).
+pub fn review_with(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    (word, note, until): (&str, &str, Option<f64>),
+    copy: Option<Copy>,
+) -> Result<Use> {
     if !WORDS.contains(&word) {
         bail!("say one of {}", WORDS.join(", "));
     }
     let mut u = used(inner, project, lib, name)?;
     let newer = newest_for_use(inner, lib, name).map(|n| n.version);
-    // A node without the library knows of the version by its item, which
-    // the organization's project home made.
-    let Some(n) = newer
-        .or_else(|| crate::standards::asked(inner, project, lib, name))
-        .filter(|n| *n > u.version)
-    else {
+    let Some(n) = waiting(inner, project, lib, name).filter(|n| *n > u.version) else {
         bail!("there is no newer version of {name} to review");
     };
     if word == "taken" {
-        if newer.is_none() {
+        if newer.is_none() && copy.is_none() {
             bail!(
                 "{} doesn't have the library \u{201c}{}\u{201d}, so it can't take version {n} of {name}. Someone who can read the library can take it",
                 inner.node_name(),
                 u.library_name
             );
         }
-        return choose_because(inner, project, lib, name, Some(n), note);
+        return choose_because(inner, project, lib, name, Some(n), note, copy);
     }
     may(inner, project, Cap::WorkWrite)?;
     let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));

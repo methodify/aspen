@@ -61,7 +61,8 @@ later version is out.";
 const STANDARDS_GET_DESC: &str = "Read one of your project's standards: the approach, the reason \
 for it, and what to change. Its files are written under .aspen/standards/ in your repo, which Git \
 leaves out; copy the ones you need into place with your own tools. With `changes` true, you get \
-the difference between the version you use and the newest one instead.";
+the difference between the version you use and the newest one instead. It also reads one that \
+standards_list says your organization publishes and the project doesn't use yet.";
 const STANDARDS_REVIEW_DESC: &str = "Answer about a new version of a standard your project uses, \
 which closes its work item. `later`: the project stays on its version; with `until`, the question \
 comes back on that date. `differs`: the project goes another way. `taken`: you ask the person who \
@@ -653,6 +654,7 @@ impl aspen_core::ToolProvider for BusTools {
                     "properties": {
                         "project": project_arg(),
                         "name": { "type": "string" },
+                        "library": { "type": "string", "description": "The library's name, when two have a standard of that name." },
                         "changes": { "type": "boolean", "description": "What a newer version changes, instead of the text." }
                     },
                     "required": ["name"]

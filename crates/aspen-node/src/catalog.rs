@@ -159,6 +159,72 @@ impl Catalogs {
         Some(c.says(name, version, hash))
     }
 
+    /// The organization's collections, as organization, library, and name:
+    /// the libraries whose catalog says that everyone reads them.
+    pub fn collections(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let mut l: Vec<_> = self
+            .held
+            .iter()
+            .filter(|(_, c)| c.everyone)
+            .map(|((org, lib), c)| (org.as_str(), lib.as_str(), c.name.as_str()))
+            .collect();
+        l.sort_by_key(|(org, lib, name)| (name.to_lowercase(), *org, *lib));
+        l.into_iter()
+    }
+
+    /// The name of library `lib` in `mesh`, when it's a collection.
+    pub fn collection(&self, mesh: &str, lib: &str) -> Option<&str> {
+        let c = self.held.get(&(mesh.to_owned(), lib.to_owned()))?;
+        c.everyone.then_some(c.name.as_str())
+    }
+
+    /// How many versions the catalog lists and hasn't withdrawn.
+    pub fn standing(&self, mesh: &str, lib: &str) -> usize {
+        self.held
+            .get(&(mesh.to_owned(), lib.to_owned()))
+            .map_or(0, |c| {
+                let l = c.standards.iter().flat_map(|e| &e.versions);
+                l.filter(|v| !v.withdrawn).count()
+            })
+    }
+
+    /// The newest listed version of a pattern that isn't withdrawn.
+    pub fn newest(&self, mesh: &str, lib: &str, name: &str) -> Option<u32> {
+        let c = self.held.get(&(mesh.to_owned(), lib.to_owned()))?;
+        let l = c.standards.iter().filter(|e| e.name == name);
+        l.flat_map(|e| &e.versions)
+            .filter(|v| !v.withdrawn)
+            .map(|v| v.version)
+            .max()
+    }
+
+    /// [`newest`](Self::newest), when the library is a collection.
+    pub fn in_collection(&self, mesh: &str, lib: &str, name: &str) -> Option<u32> {
+        self.collection(mesh, lib)
+            .and_then(|_| self.newest(mesh, lib, name))
+    }
+
+    /// What everyone may start from in `mesh`: each collection's id and name,
+    /// with the names of its patterns.
+    pub fn offered(&self, mesh: &str) -> Vec<(&str, &str, Vec<&str>)> {
+        self.collections()
+            .filter(|(org, ..)| *org == mesh)
+            .map(|(_, lib, name)| {
+                let l = self.held[&(mesh.to_owned(), lib.to_owned())]
+                    .standards
+                    .iter()
+                    .filter(|e| e.versions.iter().any(|v| !v.withdrawn));
+                (lib, name, l.map(|e| e.name.as_str()).collect::<Vec<_>>())
+            })
+            .filter(|(.., l)| !l.is_empty())
+            .collect()
+    }
+
+    /// The organization's name.
+    pub fn org_name<'a>(&'a self, mesh: &'a str) -> &'a str {
+        self.names.get(mesh).map_or(mesh, String::as_str)
+    }
+
     /// Whether this node holds a catalog of library `lib` in `mesh`.
     pub fn holds(&self, mesh: &str, lib: &str) -> bool {
         self.held.contains_key(&(mesh.to_owned(), lib.to_owned()))
@@ -188,7 +254,7 @@ impl Catalogs {
 
     /// Why an agent doesn't get a version, for a person or an agent to read.
     pub fn why(&self, mesh: &str, says: Says, name: &str, version: u32) -> Option<String> {
-        let org = self.names.get(mesh).map_or(mesh, String::as_str);
+        let org = self.org_name(mesh);
         Some(match says {
             Says::Listed => return None,
             Says::Withdrawn => format!("{org} withdrew version {version} of {name}."),
@@ -751,6 +817,7 @@ mod tests {
                     withdrawn: false,
                 }],
             }],
+            ..Default::default()
         })
         .unwrap()
     }

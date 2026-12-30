@@ -2,30 +2,37 @@
 // (docs/LIBRARIES.md).
 import { useEffect, useState } from "react";
 import { api, type StandardVersion } from "./api";
-import { missingFriends, titleOf, usableOf, useLibraries, type PickedStandard } from "./libraries";
+import { missingFriends, titleOf, usableOf, useCollections, useLibraries, type PickedStandard } from "./libraries";
 import { errText } from "./libraryDialogs";
 
 /** `used`: the patterns a project has already, when it isn't a new one. */
 export function PatternPick({ mesh, first, value, test, used, onChange }: { mesh?: string; first?: string; value: PickedStandard[]; test?: boolean; used?: PickedStandard[]; onChange: (v: PickedStandard[]) => void }) {
   const { libraries } = useLibraries();
-  const usable = libraries.filter((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh)).sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.name.localeCompare(b.name));
+  const collections = useCollections(libraries);
+  const usable = [
+    ...libraries.filter((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh)),
+    ...collections.filter((c) => c.patterns.length > 0 && (!mesh || c.org === mesh)),
+  ].sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.name.localeCompare(b.name));
   const [open, setOpen] = useState<string | null>(first ?? null);
-  const [held, setHeld] = useState<Record<string, StandardVersion[]>>({});
+  const [read, setHeld] = useState<Record<string, StandardVersion[]>>({});
   const [err, setErr] = useState<string | null>(null);
+  // A collection comes with its patterns.
+  const held: Record<string, StandardVersion[]> = { ...Object.fromEntries(collections.map((c) => [c.id, c.patterns])), ...read };
+  const wants = open && !held[open] && libraries.some((l) => l.id === open) ? open : null;
   useEffect(() => {
-    if (!open || held[open]) return;
+    if (!wants) return;
     let live = true;
     api
-      .library(open)
+      .library(wants)
       .then((v) => {
         const latest = v.standards.flatMap((s) => usableOf(s.versions) ?? []).sort((a, b) => titleOf(a.title, a.name).localeCompare(titleOf(b.title, b.name)));
-        if (live) setHeld((h) => ({ ...h, [open]: latest }));
+        if (live) setHeld((h) => ({ ...h, [wants]: latest }));
       })
       .catch((e) => live && setErr(errText(e)));
     return () => {
       live = false;
     };
-  }, [open, held]);
+  }, [wants]);
   if (!usable.length) return null;
   const has = (lib: string, name: string) => value.some((x) => x.library === lib && x.name === name);
   const pick = (lib: string, v: StandardVersion): PickedStandard => ({ library: lib, name: v.name, version: v.version });

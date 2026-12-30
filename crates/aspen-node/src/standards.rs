@@ -22,12 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
-use aspen_wire::standard;
+use aspen_wire::standard::{self, Files};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::authz::Cap;
 use crate::catalog::{Catalogs, Says};
+use crate::collections::Copy;
 use crate::library::{self, FileRef, Row, Use, Version};
 use crate::node::NodeInner;
 use crate::store::Board;
@@ -170,12 +171,21 @@ fn changed(a: &[FileRef], b: &[FileRef]) -> Vec<Changed> {
         .collect()
 }
 
+/// Where the bytes of the newer side are.
+#[derive(Clone, Copy)]
+enum Side<'a> {
+    /// In the store, of this project.
+    Kept(&'a str),
+    /// In a copy from a collection.
+    Sent(&'a Files),
+}
+
 /// The files that aren't the same in two folders, and their difference; the
 /// last one says that some were too long to show.
 fn compare(
     inner: &NodeInner,
     (from, a): (&str, &[FileRef]),
-    (to, b): (&str, &[FileRef]),
+    (to, b): (Side, &[FileRef]),
 ) -> Result<(Vec<Changed>, String, bool)> {
     let files = changed(a, b);
     let read = |project: &str, files: &[FileRef], path: &str| -> Result<Option<Vec<u8>>> {
@@ -188,7 +198,11 @@ fn compare(
     let mut cut = false;
     for c in &files {
         let old = read(from, a, &c.path)?.unwrap_or_default();
-        let new = read(to, b, &c.path)?.unwrap_or_default();
+        let new = match to {
+            Side::Kept(p) => read(p, b, &c.path)?,
+            Side::Sent(f) => f.get(&c.path).cloned(),
+        }
+        .unwrap_or_default();
         let part = match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
             (Ok(x), Ok(y)) if !x.contains('\0') && !y.contains('\0') => {
                 let p = diffy::create_patch(x, y).to_string();
@@ -232,29 +246,53 @@ pub fn draft_changes(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<Valu
         .ok_or_else(|| anyhow!("no draft {id:?} here"))?;
     let v = library::newest(inner, lib, &d.name)
         .ok_or_else(|| anyhow!("the library has no published version of {}", d.name))?;
-    let (files, diff, cut) = compare(inner, (lib, &v.files), (lib, &d.files))?;
+    let (files, diff, cut) = compare(inner, (lib, &v.files), (Side::Kept(lib), &d.files))?;
     Ok(json!({ "from": v.version, "files": files, "diff": diff, "cut": cut }))
 }
 
 /// The difference between a project's copy of a standard and the newest
 /// version, from the library.
 pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> Result<Value> {
+    changes_with(inner, project, lib, name, None)
+}
+
+/// [`changes`], with the newest version from a collection when the library
+/// isn't here.
+pub fn changes_with(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    copy: Option<Copy>,
+) -> Result<Value> {
     let u = uses(inner, project)
         .into_iter()
         .find(|u| u.library == lib && u.name == name)
         .ok_or_else(|| anyhow!("no standard {name:?} is used here from that library"))?;
-    if !holds(inner, lib) || !crate::authz::may_read_project(inner, lib) {
+    if copy.is_none() && (!holds(inner, lib) || !crate::authz::may_read_project(inner, lib)) {
         bail!(
             "the library \u{201c}{}\u{201d} isn't on this node, or you can't read it",
             u.library_name
         );
     }
-    let n =
-        newer(inner, &u).ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
-    let (files, diff, cut) = compare(inner, (project, &u.files), (lib, &n.files))?;
+    let n = match &copy {
+        Some(c) => Some(c.version.clone()).filter(|n| n.version > u.version),
+        None => newer(inner, &u),
+    };
+    let n = n.ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
+    let to = match &copy {
+        Some(c) => Side::Sent(&c.files),
+        None => Side::Kept(lib),
+    };
+    let (files, diff, cut) = compare(inner, (project, &u.files), (to, &n.files))?;
+    let notes = match &copy {
+        Some(_) if n.note.is_empty() => vec![],
+        Some(_) => vec![(n.version, n.note.clone())],
+        None => notes(inner, &u, &n),
+    };
     Ok(json!({
         "name": u.name, "title": n.title, "library": lib, "library_name": u.library_name,
-        "from": u.version, "to": n.version, "notes": notes(inner, &u, &n),
+        "from": u.version, "to": n.version, "notes": notes,
         "files": files, "diff": diff, "cut": cut,
     }))
 }
@@ -656,18 +694,31 @@ pub fn tool(
         return Ok(list(inner, b));
     }
     let which = s("name").ok_or_else(|| anyhow!("missing 'name'"))?;
-    let u = uses(inner, &b.id)
-        .into_iter()
-        .find(|u| u.name == which)
-        .ok_or_else(|| {
-            anyhow!(
-                "\u{201c}{}\u{201d} doesn't use a standard called {which:?}; standards_list lists them",
-                b.name
-            )
-        })?;
+    let lib = s("library");
+    let u = uses(inner, &b.id).into_iter().find(|u| {
+        u.name == which && lib.is_none_or(|l| l == u.library || same_name(l, &u.library_name))
+    });
+    let Some(u) = u else {
+        // Not one of the project's: a collection's, which everyone reads.
+        if name == "standards_get" {
+            if let Some(text) = unused(inner, b, lib, which)? {
+                return Ok(text);
+            }
+        }
+        bail!(
+            "\u{201c}{}\u{201d} doesn't use a standard called {which:?}; standards_list lists them",
+            b.name
+        );
+    };
     match name {
         "standards_get" if args.get("changes").and_then(|v| v.as_bool()) == Some(true) => {
-            let v = changes(inner, &b.id, &u.library, &u.name)?;
+            let copy = if crate::collections::only_so(inner, &u.library) {
+                let copy = crate::collections::fetch(inner, &u.library, &u.name, None);
+                Some(crate::pins::block(copy)??)
+            } else {
+                None
+            };
+            let v = changes_with(inner, &b.id, &u.library, &u.name, copy)?;
             let mut out = format!(
                 "{} from version {} to {}, in \u{201c}{}\u{201d}.\n",
                 u.name, v["from"], v["to"], u.library_name
@@ -694,8 +745,9 @@ pub fn tool(
 
 fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
     let l = uses(inner, &b.id);
+    let more = offered(inner, b, &l);
     if l.is_empty() {
-        return format!("\u{201c}{}\u{201d} uses no standards.", b.name);
+        return format!("\u{201c}{}\u{201d} uses no standards.{more}", b.name);
     }
     let mut out = format!("\u{201c}{}\u{201d} uses {} standard(s):", b.name, l.len());
     for u in &l {
@@ -716,7 +768,91 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
             }
         }
     }
+    out.push_str(&more);
     out
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The text of a collection's pattern that the project doesn't use: an agent
+/// reads it as its person does, to say whether it fits. None when no
+/// collection of the project's organization has it.
+fn unused(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    lib: Option<&str>,
+    name: &str,
+) -> Result<Option<String>> {
+    let mesh = crate::boards::mesh_of(inner, b);
+    let c = Catalogs::load(inner);
+    let l: Vec<(&str, &str)> = c
+        .offered(&mesh)
+        .into_iter()
+        .filter(|(_, _, names)| names.contains(&name))
+        .map(|(id, n, _)| (id, n))
+        .filter(|(id, n)| lib.is_none_or(|l| l == *id || same_name(l, n)))
+        .collect();
+    let (id, lib) = match l[..] {
+        [] => return Ok(None),
+        [one] => one,
+        _ => bail!(
+            "more than one library has {name:?}: {}. Give its name as `library`",
+            l.iter()
+                .map(|(_, n)| format!("\u{201c}{n}\u{201d}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let got = crate::pins::block(crate::collections::fetch(inner, id, name, None))??;
+    let v = &got.version;
+    let mut out = format!(
+        "\u{201c}{}\u{201d} doesn't use this standard. You can read it to see whether it fits; don't build on it unless a person asks for that. A person who administers the project can add it in the console.\n\n{name} version {}, from the library \u{201c}{lib}\u{201d}.\n",
+        b.name, v.version
+    );
+    let mut others = v
+        .files
+        .iter()
+        .filter(|f| f.path != standard::MAIN)
+        .peekable();
+    if others.peek().is_some() {
+        out.push_str("\nIts other files, which come with it when the project uses it:\n");
+        for f in others {
+            out.push_str(&format!("- {} ({} bytes)\n", f.path, f.size));
+        }
+    }
+    let text = got.files.get(standard::MAIN);
+    let text = text.ok_or_else(|| anyhow!("{name} has no text"))?;
+    out.push('\n');
+    out.push_str(&String::from_utf8_lossy(text));
+    Ok(Some(out))
+}
+
+/// The patterns of the organization's collections that the project doesn't
+/// use, for an agent to suggest.
+fn offered(inner: &NodeInner, b: &Board, used: &[Use]) -> String {
+    let c = Catalogs::load(inner);
+    let mesh = crate::boards::mesh_of(inner, b);
+    let l: Vec<String> = c
+        .offered(&mesh)
+        .into_iter()
+        .filter_map(|(id, lib, names)| {
+            let names: Vec<&str> = names
+                .into_iter()
+                .filter(|n| !used.iter().any(|u| u.name == *n && u.library == id))
+                .collect();
+            (!names.is_empty()).then(|| format!("\n- \u{201c}{lib}\u{201d}: {}", names.join(", ")))
+        })
+        .collect();
+    if l.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n{} also publishes these for everyone. The project doesn't use them. To see whether one fits, read it with standards_get. A person who administers the project can add it in the console:{}",
+        c.org_name(&mesh),
+        l.concat()
+    )
 }
 
 fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use, write: bool) -> Result<String> {

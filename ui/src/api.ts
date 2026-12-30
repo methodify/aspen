@@ -1124,6 +1124,18 @@ export interface LibraryInfo {
   used_by: number;
   questions: number;
 }
+/** A library that everyone in an organization reads: its published
+ *  patterns, and nothing else of it. */
+export interface Collection {
+  id: string;
+  org: string;
+  org_name: string;
+  name: string;
+  /** Each pattern's newest version. */
+  patterns: StandardVersion[];
+  /** Why the patterns aren't here now. */
+  away?: string | null;
+}
 export interface StandardFile {
   path: string;
   sha: string;
@@ -1239,7 +1251,7 @@ export interface ProjectUse {
   description: string;
   /** Why agents don't get it, when an organization's catalog stops it. */
   blocked?: string;
-  newer?: { version: number; note?: string; at: number; by: EditedBy } | null;
+  newer?: { version: number; note?: string; at?: number; by?: EditedBy } | null;
   /** The project hasn't decided about the newer version. */
   to_review?: boolean;
   reviewed?: { version: number; word: "taken" | "later" | "differs"; note?: string; until?: number | null } | null;
@@ -3455,6 +3467,9 @@ export const api = {
   workDecline: (id: string, wid: string, reason: string) =>
     post<{ ok: boolean; item: WorkItem }>(`/api/boards/${enc(id)}/work/${enc(wid)}/decline`, { reason }),
   libraries: () => request<{ libraries: LibraryInfo[] }>("/api/libraries"),
+  collections: () => request<{ collections: Collection[] }>("/api/collections"),
+  collectionPattern: (id: string, name: string, version: number) =>
+    request<StandardVersion & { text?: string | null }>(`/api/collections/${enc(id)}/pattern?name=${enc(name)}&version=${version}`),
   required: () => request<{ node: string; required: RequiredPattern[] }>("/api/required"),
   /** Why a project doesn't use a required pattern; null takes it back. */
   requiredAnswer: (id: string, body: { library: string; name: string }, note: string | null) =>

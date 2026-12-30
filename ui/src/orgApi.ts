@@ -143,6 +143,8 @@ export interface ProjectsAnswer {
 }
 
 export interface CatalogAnswer extends Acts {
+  /** The acts that need a new sign-in. */
+  new_sign_in?: string[];
   serial: number;
   standards: { name: string; version: number; added_by: string; added_on: string; withdrawn_on: string | null }[];
   required: { name: string; set_by: string; since: string; workgroup: OrgGroupRef | null; may: string[] }[];

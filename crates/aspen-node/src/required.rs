@@ -162,6 +162,7 @@ pub fn of_project(inner: &Arc<NodeInner>, b: &Board, rows: &[Row]) -> Vec<Value>
     let Some(o) = orgs(inner).into_iter().find(|o| o.id == org) else {
         return vec![];
     };
+    let c = Catalogs::load(inner);
     o.entries
         .iter()
         .filter(|e| e.covers(&b.id))
@@ -173,11 +174,16 @@ pub fn of_project(inner: &Arc<NodeInner>, b: &Board, rows: &[Row]) -> Vec<Value>
                 .as_ref()
                 .and_then(|_| library::newest_for_use(inner, &e.collection, &e.name));
             let (u, a) = theirs(rows, e);
+            // Everyone knows a collection's name and versions.
+            let known = lib.map(|l| l.name);
+            let known = known.or_else(|| c.collection(&org, &e.collection).map(str::to_owned));
+            let version = v.as_ref().map(|v| v.version);
+            let version = version.or_else(|| c.in_collection(&org, &e.collection, &e.name));
             json!({
-                "org_name": o.name, "library": e.collection, "library_name": lib.map(|l| l.name),
+                "org_name": o.name, "library": e.collection, "library_name": known,
                 "name": e.name, "since": e.since,
                 "title": v.as_ref().map(|v| &v.title), "description": v.as_ref().map(|v| &v.description),
-                "version": v.as_ref().map(|v| v.version),
+                "version": version,
                 "using": u.is_some(),
                 "answer": a.map(|a| json!({ "note": a.note, "at": a.edited, "by": a.edited_by })),
             })
@@ -275,10 +281,11 @@ pub fn overview(inner: &Arc<NodeInner>) -> Vec<Value> {
             let away = away
                 .filter(|id| !boards.iter().any(|b| b.id == **id))
                 .count();
-            let lib = library::board(inner, &e.collection).ok();
+            let lib = library::board(inner, &e.collection).ok().map(|l| l.name);
+            let lib = lib.or_else(|| c.collection(&o.id, &e.collection).map(str::to_owned));
             let v = library::newest_for_use(inner, &e.collection, &e.name);
             out.push(json!({
-                "org": o.id, "org_name": o.name, "library": e.collection, "library_name": lib.map(|l| l.name),
+                "org": o.id, "org_name": o.name, "library": e.collection, "library_name": lib,
                 "name": e.name, "title": v.map(|v| v.title), "all": e.all, "since": e.since,
                 "count": n, "away": away, "projects": named,
             }));

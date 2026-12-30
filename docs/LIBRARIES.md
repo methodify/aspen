@@ -325,7 +325,44 @@ isn't checked.
 The document is `aspen_wire::catalog::Catalog`, signed with the context `aspen-catalog-v1\0` by an
 issuer key whose statement lists the use `catalog`.
 
+## Collections of an organization
+
+An administrator can mark a library as a **collection of the organization**. Then everyone in the
+organization reads the patterns it published. A library without the mark is read by the people on
+it, and by nobody else.
+
+**What everyone reads** is the versions that the catalog lists and hasn't withdrawn, with their
+files. Drafts, notes, sources, the projects that use a pattern, the library's work, and its files
+stay with the people on it. So do the name of whoever published a version, and where a file was
+copied from.
+
+- **In the console,** collections are on the **Library** page beside your own libraries. You can
+  read a pattern there, start a project from it, or add it to a project from the project's Brief.
+- **An agent** hears from `standards_list` which patterns the collections offer that its project
+  doesn't use, and reads one with `standards_get`. The answer says that the project doesn't use it,
+  and names its other files without writing them. Adding it to the project stays with a person.
+- **A project that uses one** has its own copy, which every member's machine syncs with the
+  project. When a newer version is listed, the project can compare and take it, also on a machine
+  that doesn't hold the library.
+- **To make or stop a collection,** an administrator opens the organization's page, selects
+  **Projects**, and opens the library. It takes a sign-in from the last 15 minutes. Every machine
+  in the organization then learns the library's name.
+- **When a library stops being a collection,** only the people on it read its patterns from then
+  on. Projects that use one keep their copy.
+
+The mark is two fields of the catalog, `everyone` and `name`. An earlier node ignores them, and
+shows its person nothing more than before.
+
+**How a text arrives:** a machine that doesn't hold the library asks a machine of the
+organization's that does, with the operations `collections` and `collection_read`. That machine
+answers a person of the organization, by the certificate, and only for what its own catalog lists.
+The machine that asked checks each file and the version's hash against the catalog it holds, and
+refuses anything else. While no machine of the organization's can be reached, the console says so,
+and a project's own copies keep working.
+
 ## Patterns an organization requires
+
+Only a collection's patterns can be required, because everyone has to be able to read them.
 
 An organization's controller can require a pattern of every project, or of the projects a workgroup
 is on. It signs one list for the organization, and each node gets it the way it gets the catalogs.
@@ -374,6 +411,8 @@ every holder fetches them, also with no agent there.
 |---|---|
 | `GET /api/libraries` | The libraries you can read, with counts |
 | `POST /api/libraries` `{ name, about?, mesh? }` | Makes one |
+| `GET /api/collections` | `{ collections: [{ id, org, org_name, name, patterns, away? }] }`: each pattern by its newest version. `away` says why patterns are missing |
+| `GET /api/collections/{id}/pattern?name=&version=` | One pattern of a collection, with its text |
 | `GET /api/boards/{id}/standards` | A library's standards, drafts, uses, sources with their repositories, notes, and the address of your librarian, or the standards a project uses |
 | `GET /api/boards/{id}/standards/one` | One, with its text: `?name=&version=`, `?draft=`, or on a project `?library=&name=` |
 | `GET /api/boards/{id}/standards/file` | One of its files: the same, with `&path=` |

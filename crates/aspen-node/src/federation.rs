@@ -430,6 +430,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_code"
         | "project_code_read"
         | "project_code_read_for"
+        | "collections"
+        | "collection_read"
         | "code_look"
         | "code_allow"
         | "code_stop"
@@ -4350,6 +4352,7 @@ async fn serve_api_req(
         | "code_allow"
         | "code_stop"
         | "code_reads" => crate::code::serve(&node.inner, op, &body).await,
+        "collections" | "collection_read" => crate::collections::serve(&node.inner, op, &body),
         "project_goal" => {
             let b = crate::boards::find(&node.inner, body["project"].as_str().unwrap_or(""));
             Ok(b.map_or(serde_json::Value::Null, |b| {
@@ -8168,6 +8171,7 @@ mod capability_tests {
                         })
                         .collect(),
                 }],
+                ..Default::default()
             };
             crate::catalog::take_in(n, "contoso", &[iss.sign_catalog(&c).unwrap()]);
         };

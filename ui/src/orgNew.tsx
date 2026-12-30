@@ -48,6 +48,12 @@ export function OpenChange({ act, needs, only, children, ...rest }: { act: strin
   return <button type="button" {...rest} className={rest.className ?? "btn sm"}>{children}</button>;
 }
 
+/** Whether `act` has to wait for a new sign-in. */
+export function useStale(act: string, needs: string[] | undefined): boolean {
+  const { fresh } = useContext(Ctx);
+  return !!needs?.includes(act) && !fresh;
+}
+
 /** What went wrong with a change. When the sign-in got too old while a form
  *  was open, a new one goes in another tab, so that nothing typed is lost. */
 export function ChangeError({ error }: { error: unknown }) {

@@ -62,6 +62,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - **To make an organization's project or library** from a console on your own machine, the link goes
   to the organization's console. Its controller no longer has a page for it.
 
+## Queued: collections of an organization
+
+- **Everyone reads what an organization publishes (w-c6b9).** An administrator marks a library as a collection, and then everyone in the organization reads the patterns it published: on the **Library** page, in the list a project starts from, and in a project's Brief. Drafts, notes, sources, and the library's work stay with the people on it. Only a collection's patterns can be required of projects. It needs a Grove version that signs the mark. LIBRARIES.md.
+- **A newer version, also where the library isn't.** On a machine that doesn't hold the library, a project's Brief says that a newer version of a collection's pattern is listed, shows what it changes, and can take it. LIBRARIES.md.
+
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for

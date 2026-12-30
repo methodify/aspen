@@ -23,6 +23,7 @@ pub mod caller;
 pub mod catalog;
 pub mod changes;
 pub mod code;
+pub mod collections;
 pub mod consult;
 pub mod copytools;
 pub mod delivery;

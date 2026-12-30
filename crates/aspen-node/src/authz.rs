@@ -523,6 +523,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     // Libraries (library.rs). A list shows what the caller may read; each
     // write checks again what it needs.
     ("GET", "/libraries", MR),
+    ("GET", "/collections", MR),
+    ("GET", "/collections/{id}/pattern", MR),
     // What an organization requires, and how its projects stand: each part
     // by the caller (required.rs).
     ("GET", "/required", MR),
@@ -645,6 +647,9 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "set_mode" => AX,
         // Lists: each shows only the projects the caller may read.
         "boards" | "project_files" | "project_work" => MR,
+        // Published to everyone in the organization. The handler checks who
+        // asks, and what the catalog says (collections.rs).
+        "collections" | "collection_read" => MR,
         "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" | "project_code" => PR,
         // A project's home (Proposal J §4.6): on the project, then the
         // handler's own check (whose agent, whose transcript).
