@@ -8,7 +8,7 @@ import { api, type Agent, type BusMessage, type NodeInfo } from "./api";
 import { useMedia, usePoll } from "./hooks";
 import { Icon, type IconName } from "./icons";
 import { BoardMeter, Meter, presenceOf } from "./components";
-import { ORG_HINT, ORG_PATH, openOrg, useOrgLinks, type OrgLink } from "./orgLinks";
+import { ORG_PATH, openOrg, orgHint, useOrgLinks, type OrgLink } from "./orgLinks";
 import { boardStatus, describeStatus, railProjects, useBoards } from "./boardStatus";
 import Now from "./pages/Now";
 import Conversations from "./pages/Conversations";
@@ -135,7 +135,7 @@ function MoreSheet({ open, onClose, asked, orgs }: { open: boolean; onClose: () 
       {orgs.length > 0 && (
         <MenuGroup label={orgs.length === 1 ? "Organization" : "Organizations"}>
           {orgs.map((o) => (
-            <MenuRow key={o.mesh} label={o.name} hint={ORG_HINT} onClick={() => { onClose(); openOrg(o, nav); }} />
+            <MenuRow key={o.mesh} label={o.name} hint={orgHint(o)} onClick={() => { onClose(); openOrg(o, nav); }} />
           ))}
         </MenuGroup>
       )}
@@ -283,13 +283,13 @@ function Rail({ collapsed, onExpand, phone }: { collapsed: boolean; onExpand: ()
       )}
       {NAV.filter((n) => !n.low).map(item)}
       <span className="irail-gap" />
-      {/* The controller's pages aren't the console's: a plain link leaves. */}
+      {/* The controller's home page isn't the console's: a plain link leaves. */}
       {orgs.map((o) => o.views ? (
-        <NavLink key={o.mesh} to={ORG_PATH} className={({ isActive }) => `ri${isActive ? " on" : ""}`} title={`${o.name}: ${ORG_HINT}`} aria-label={o.name}>
+        <NavLink key={o.mesh} to={ORG_PATH} className={({ isActive }) => `ri${isActive ? " on" : ""}`} title={`${o.name}: ${orgHint(o)}`} aria-label={o.name}>
           <Icon name="org" size={19} />
         </NavLink>
       ) : (
-        <a key={o.mesh} className="ri" href={o.url} {...(o.here ? {} : { target: "_blank", rel: "noreferrer" })} title={`${o.name}: ${ORG_HINT}${o.here ? "" : " (opens a new tab)"}`} aria-label={`${o.name}'s pages`}>
+        <a key={o.mesh} className="ri" href={o.url} {...(o.here ? {} : { target: "_blank", rel: "noreferrer" })} title={`${o.name}: ${orgHint(o)}${o.here ? "" : " (opens a new tab)"}`} aria-label={`${o.name}'s home page`}>
           <Icon name="org" size={19} />
         </a>
       ))}

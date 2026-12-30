@@ -23,7 +23,7 @@ import { pwa } from "./pwa";
 import { useSessionCommands } from "./sessionCommands";
 import { presenceOf, useTheme } from "./components";
 import type { Presence } from "./components";
-import { ORG_HINT, openOrg, useOrgLinks } from "./orgLinks";
+import { openOrg, orgHint, useOrgLinks } from "./orgLinks";
 import { CATALOG, found, labelOf, SECTIONS, sectionOf, settingPath } from "./settings/catalog";
 import "./palette.css";
 
@@ -497,7 +497,7 @@ export default function Palette() {
       }
     }
 
-    // An organization's own pages, at its controller.
+    // An organization: its page here, or its controller's home page.
     for (const o of orgs) {
       const s = Math.max(score(t, o.name), score(t, `organization ${o.name}`));
       if (s < 0) continue;
@@ -510,7 +510,7 @@ export default function Palette() {
           node: (
             <>
               <span>{o.name}</span>
-              <span className="pal-sub">{ORG_HINT}</span>
+              <span className="pal-sub">{orgHint(o)}</span>
             </>
           ),
           run: () => openOrg(o, goto),

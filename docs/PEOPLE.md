@@ -276,7 +276,7 @@ nobody else is offered them:
 The foot of the page names the version of the controller.
 
 A controller offers the page with `console_api: 1` in `/.well-known/aspen-grove`. With an earlier
-controller, or in a console that something else serves, you get a link to the organization's pages.
+controller, or in a console that something else serves, you get a link to the controller's home page.
 
 ## Not built yet
 

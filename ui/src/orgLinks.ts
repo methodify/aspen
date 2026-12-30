@@ -1,6 +1,6 @@
 // The way to an organization, from the rail, More, and the palette: the
 // console's own view of it when its controller serves this console and
-// answers for the view (w-19a5), else the controller's pages (w-2f66).
+// answers for the view (w-19a5), else the controller's home page (w-2f66).
 import { useMemo } from "react";
 import { api, type MeshMembership } from "./api";
 import { usePoll } from "./hooks";
@@ -39,7 +39,9 @@ export function useOrgLinks(): OrgLink[] {
   return useMemo(() => orgLinks(servedBy(), mesh?.meshes ?? []), [mesh]);
 }
 
-export const ORG_HINT = "your machines, your workspace, and the organization's pages";
+/** What the entry leads to. */
+export const orgHint = (o: Pick<OrgLink, "views">) =>
+  o.views ? "your machines, your workspace, and the organization" : "the organization's home page, at its controller";
 
 export function openOrg(o: OrgLink, go: (path: string) => void) {
   if (o.views) go(ORG_PATH);

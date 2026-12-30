@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { OrgController } from "./api";
-import { orgLinks } from "./orgLinks";
+import { orgHint, orgLinks } from "./orgLinks";
 
 const ctl = (name: string, url: string) => ({ name, url }) as OrgController;
 
 describe("orgLinks", () => {
+  it("says where each entry leads", () => {
+    expect(orgHint({ views: true })).toContain("your workspace");
+    expect(orgHint({ views: false })).toContain("home page");
+  });
+
   it("offers nothing without an organization", () => {
     expect(orgLinks([], [{ mesh: "home", controller: null }])).toEqual([]);
   });
