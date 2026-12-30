@@ -9,6 +9,20 @@
       "name": "Billing",
       "owners": [
         "Ana"
+      ],
+      "collection": null,
+      "library": false
+    },
+    {
+      "archived": false,
+      "collection": false,
+      "created": "2026-12-30",
+      "id": "68e06397",
+      "library": true,
+      "members": 1,
+      "name": "Patterns",
+      "owners": [
+        "Ana"
       ]
     }
   ]

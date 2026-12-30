@@ -19,7 +19,7 @@
         }
       },
       "kind": "terms.published",
-      "seq": 20
+      "seq": 22
     }
   ],
   "export": "/audit/export",
@@ -29,6 +29,7 @@
     "device.removed",
     "fleet.published",
     "fleet.withdrawn",
+    "library.collection",
     "member.added",
     "notice.issued",
     "person.signed_in",

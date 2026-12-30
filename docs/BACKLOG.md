@@ -42,6 +42,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- `console` An organization's audit record says in words that a library became a collection, or stopped
+  being one (w-c6b9). v0.94.0 shows the event's bare name.
+
 ## Shipped — 2026-12-30: speak into the message box, a console that goes to your machine, and an organization's collections (v0.94.0)
 
 - **Speak into the message box** (w-e454). Hold a key (**Right Ctrl**, or **Right Option** on a Mac)

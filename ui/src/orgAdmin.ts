@@ -99,11 +99,12 @@ export interface OrgProjectRow {
   owners: string[];
   archived: boolean;
   library?: boolean;
-  collection?: boolean;
+  /** Null on a project that isn't a library. */
+  collection?: boolean | null;
 }
 
 export interface OrgProjectAnswer extends NewActs {
-  project: { id: string; name: string; archived: boolean; archived_on: string | null; library: boolean; /** Everyone in the organization reads its published patterns. */ collection?: boolean };
+  project: { id: string; name: string; archived: boolean; archived_on: string | null; library: boolean; /** Everyone in the organization reads its published patterns. */ collection?: boolean | null };
   members: { person: string; name: string; email: string; role: string; active: boolean; via: { id: string; name: string } | null }[];
   signed: { serial: number };
 }
@@ -335,6 +336,8 @@ const EVENT: Record<string, string> = {
   "member.added": "added a person to a project",
   "member.removed": "removed a person from a project",
   "member.role_changed": "changed a person's role",
+  "library.collection": "made a library a collection",
+  "library.not_collection": "stopped a library being a collection",
   "notice.issued": "signed a list of removed machines",
   "person.deactivated": "can't use Aspen any more",
   "person.reactivated": "can use Aspen again",

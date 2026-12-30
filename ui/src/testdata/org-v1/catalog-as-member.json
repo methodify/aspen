@@ -3,7 +3,8 @@
   "project": {
     "archived": false,
     "id": "eb0ffc66",
-    "name": "Patterns"
+    "name": "Patterns",
+    "collection": true
   },
   "required": [
     {
@@ -14,7 +15,7 @@
       "workgroup": null
     }
   ],
-  "serial": 1,
+  "serial": 2,
   "standards": [
     {
       "added_by": "Ana",
@@ -26,5 +27,8 @@
     }
   ],
   "why_not": {},
-  "workgroups": []
+  "workgroups": [],
+  "new_sign_in": [
+    "require"
+  ]
 }

@@ -1,0 +1,33 @@
+{
+  "may": [],
+  "new_sign_in": [
+    "require"
+  ],
+  "project": {
+    "archived": false,
+    "collection": false,
+    "id": "eb600bc9",
+    "name": "Patterns"
+  },
+  "required": [],
+  "serial": 1,
+  "standards": [
+    {
+      "added_by": "Ana",
+      "added_on": "2026-12-30",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "easy-auth",
+      "version": 1,
+      "withdrawn_on": null
+    }
+  ],
+  "why_not": {
+    "require": "Patterns isn't a collection of the organization, so its standards can't be required. An organization administrator makes a library a collection, under Projects."
+  },
+  "workgroups": [
+    {
+      "id": "7073a886",
+      "name": "Field team"
+    }
+  ]
+}

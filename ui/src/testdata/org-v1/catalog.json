@@ -5,7 +5,8 @@
   "project": {
     "archived": false,
     "id": "eb0ffc66",
-    "name": "Patterns"
+    "name": "Patterns",
+    "collection": true
   },
   "required": [
     {
@@ -18,7 +19,7 @@
       "workgroup": null
     }
   ],
-  "serial": 1,
+  "serial": 2,
   "standards": [
     {
       "added_by": "Ana",
@@ -35,5 +36,8 @@
       "id": "a126a4e9",
       "name": "Field team"
     }
+  ],
+  "new_sign_in": [
+    "require"
   ]
 }

@@ -14,7 +14,8 @@
       "members": 3,
       "name": "Billing",
       "role": "owner",
-      "via": null
+      "via": null,
+      "collection": null
     },
     {
       "archived": false,
@@ -23,7 +24,8 @@
       "members": 1,
       "name": "Patterns",
       "role": "owner",
-      "via": null
+      "via": null,
+      "collection": false
     }
   ]
 }

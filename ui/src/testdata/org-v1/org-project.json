@@ -13,14 +13,16 @@
     }
   ],
   "new_sign_in": [
-    "give_owner"
+    "give_owner",
+    "collection"
   ],
   "project": {
     "archived": false,
     "archived_on": null,
     "id": "799dff80",
     "library": false,
-    "name": "Billing"
+    "name": "Billing",
+    "collection": null
   },
   "signed": {
     "serial": 3

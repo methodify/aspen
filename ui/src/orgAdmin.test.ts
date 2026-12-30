@@ -84,12 +84,12 @@ describe("an administrator's views", () => {
     expect(`${eventBy(e, names)} ${eventWord(e.kind)}`).toBe("Admin published the terms");
     expect(eventFields(e, names)).toEqual([["accept by", "2027-01-28"], ["note", "After the December fix"], ["required", "yes"], ["serial", "1"], ["terms", "report versions, updates managed"]]);
     expect(eventBy({ ...e, actor: null }, names)).toBe("The controller");
-    for (const k of a.kinds) expect(eventWord(k), k).not.toBe(k);
+    for (const k of [...a.kinds, "library.not_collection"]) expect(eventWord(k), k).not.toBe(k);
     expect(auditQuery({ kind: "cert.issued", person: "", project: "", from: "2026-12-01", to: "" }, 40)).toBe("?kind=cert.issued&from=2026-12-01&before=40");
     expect(auditQuery({ kind: "", person: "", project: "", from: "", to: "" })).toBe("");
   });
   it("says what the check found", () => {
-    expect(checkSays(example<AuditCheck>("org-audit-check"))).toContain("All 29 events");
+    expect(checkSays(example<AuditCheck>("org-audit-check"))).toContain("All 32 events");
     expect(checkSays({ holds: false, problem: "event 4 names another" })).toBe("The record doesn't verify: event 4 names another");
     expect(checkSays({ holds: true, problem: null, events: 30, checkpoints: 1, covered: 20, unverified: 0, outside: true })).toBe("All 30 events link to the one before. 1 signed checkpoint covers the first 20. They match the copy kept outside the database.");
   });

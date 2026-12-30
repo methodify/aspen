@@ -73,5 +73,15 @@
     "error": "not_allowed",
     "message": "Only an owner of the workgroup changes it.",
     "status": 403
+  },
+  "collection_required": {
+    "error": "collection_required",
+    "message": "Patterns stays a collection while the organization requires a standard of it: easy-auth. Stop requiring it first.",
+    "status": 409
+  },
+  "not_collection": {
+    "error": "not_collection",
+    "message": "Patterns isn't a collection of the organization, so its standards can't be required. An organization administrator makes a library a collection, under Projects.",
+    "status": 409
   }
 }

@@ -38,5 +38,10 @@
     "error": "sign_in_again",
     "message": "This change reaches everyone in the organization, so the controller asks for a sign-in from the last 15 minutes. To sign in again, open http://grove.test/sign-in?fresh=1.",
     "status": 403
+  },
+  "not_library": {
+    "error": "not_library",
+    "message": "Billing isn't a library, so it can't be a collection.",
+    "status": 409
   }
 }

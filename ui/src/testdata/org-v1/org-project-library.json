@@ -1,0 +1,34 @@
+{
+  "may": [
+    "archive",
+    "collection"
+  ],
+  "members": [
+    {
+      "active": true,
+      "email": "ana@contoso.test",
+      "name": "Ana",
+      "person": "a149884eb9e4c88733bec9f6ed43bc73",
+      "role": "owner",
+      "via": null
+    }
+  ],
+  "new_sign_in": [
+    "give_owner",
+    "collection"
+  ],
+  "project": {
+    "archived": false,
+    "archived_on": null,
+    "collection": true,
+    "id": "68e06397",
+    "library": true,
+    "name": "Patterns"
+  },
+  "signed": {
+    "serial": 1
+  },
+  "why_not": {
+    "give_owner": "Patterns has an owner who can change its members: Ana. An administrator adds an owner only to a project that has none."
+  }
+}

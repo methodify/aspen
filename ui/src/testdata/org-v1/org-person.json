@@ -62,7 +62,7 @@
     "id": "a149884eb9e4c88733bec9f6ed43bc73",
     "machines": 1,
     "name": "Ana",
-    "projects": 1,
+    "projects": 2,
     "since": "2026-12-29",
     "workspace": null
   },
@@ -72,6 +72,14 @@
       "id": "799dff80",
       "library": false,
       "name": "Billing",
+      "role": "owner",
+      "via": null
+    },
+    {
+      "archived": false,
+      "id": "68e06397",
+      "library": true,
+      "name": "Patterns",
       "role": "owner",
       "via": null
     }
