@@ -482,7 +482,10 @@ fn pinned(inner: &Arc<NodeInner>, b: &Board, id: &str, sub: &str) -> Result<(Val
         .copied()
         .collect::<Vec<_>>()
         .join("/");
-    let at = crate::pins::join(s(&pin, "repo"), &rel);
+    // The shared folder's path is resolved, so the pin's is too: a link, or a
+    // short name on Windows, is the same folder.
+    let repo = crate::node::normalize_repo(Path::new(s(&pin, "repo")));
+    let at = crate::pins::join(&repo.to_string_lossy(), &rel);
     parts(b)
         .into_iter()
         .filter(|p| places(b, s(p, "id")).iter().any(|e| s(e, "node") == me))
@@ -1257,14 +1260,27 @@ mod tests {
         // A pin is read only in what is shared here, with the same files
         // left out.
         let pin = |id: &str, repo: &Path, path: &str| json!({ "id": id, "node": "mac", "repo": repo, "repo_name": "x", "path": path, "kind": "dir", "by": "operator", "at": 1.0 });
+        // The same folder by another name.
+        #[cfg(unix)]
+        let link = {
+            let link = t.path().join("link");
+            std::os::unix::fs::symlink(&dir, &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
+        let link = dir.clone();
         let mut theirs = pin("p4", &dir, "Billing");
         theirs["node"] = json!("pc");
         n.store
             .upsert_board_from_console(&json!({ "id": "app", "pins": [
                 pin("p1", &dir, "Billing"), pin("p2", &t.path().join("r"), ""), pin("p3", &dir, "web.config"), theirs,
+                pin("p5", &link, "Billing"), pin("p6", &link, "web.config"),
             ] }))
             .unwrap();
         let read_pin = |id: &str, sub: &str| json!({ "pin": id, "sub": sub, "what": "read" });
+        on_behalf("pc", "ana", read_pin("p5", "Post.cs"))
+            .await
+            .unwrap();
         let v = on_behalf("pc", "ana", read_pin("p1", "Post.cs"))
             .await
             .unwrap();
@@ -1275,6 +1291,7 @@ mod tests {
             ("p2", ""),
             ("p3", ""),
             ("p4", ""),
+            ("p6", ""),
             ("p9", ""),
         ] {
             assert!(
