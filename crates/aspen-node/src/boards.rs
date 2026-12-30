@@ -85,6 +85,8 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     if let Some(o) = patch.as_object_mut() {
         let asked = o.remove("mesh").and_then(|m| m.as_str().map(str::to_owned));
         o.remove("creator");
+        // Only the join writes it (join.rs).
+        o.remove("joins");
         if !held {
             if let Some(mesh) = inner.mesh() {
                 let names = mesh.mesh_names();
@@ -123,6 +125,12 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
             if let Some(v) = o.remove(*f) {
                 desk.insert((*f).to_owned(), v);
             }
+        }
+    }
+    // A desk is its person's own, also while the project joins.
+    if let (Some(b), Some(o)) = (&before, patch.as_object()) {
+        if o.keys().any(|k| !matches!(k.as_str(), "id" | "edited_by")) {
+            crate::join::writable(b)?;
         }
     }
     if !desk.is_empty() {
@@ -578,6 +586,11 @@ pub fn may_join_as(inner: &Arc<NodeInner>, id: &str, c: &crate::caller::Caller) 
 /// Tombstone the project and tell its members it is gone.
 pub fn delete_and_notify(inner: &Arc<NodeInner>, id: &str) -> Result<()> {
     let before = find(inner, id).filter(|x| !x.deleted);
+    if let Some(b) = find(inner, id) {
+        if crate::join::out(&b).is_some_and(|o| o.state == "joining") {
+            crate::join::writable(&b)?;
+        }
+    }
     inner.store.delete_board(id)?;
     if let (Some(b), Some(after)) = (before, find(inner, id)) {
         notify(inner, Some(&b), &after);
@@ -680,6 +693,13 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
             Err(e) => tracing::warn!(agent, err = %e, "project notice not queued"),
         }
     };
+    // A join moves the team, and each machine tells its own agents
+    // (joining.rs).
+    if crate::join::entry(after).is_some_and(|o| o.state != "joining")
+        && before.is_some_and(|b| b.joins != after.joins || st_old != st_new)
+    {
+        return;
+    }
     // Status: told once, to whoever was or is a member.
     if st_old != st_new && !after.deleted {
         let line = match st_new {

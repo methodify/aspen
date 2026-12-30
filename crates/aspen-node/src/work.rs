@@ -62,7 +62,7 @@ impl RequestInfo {
 
 /// The fields an item merges one by one. The claim (`assignee`,
 /// `claimed_on`, `claimed_at`) moves as one group under `assignee`.
-const FIELDS: &[&str] = &[
+pub(crate) const FIELDS: &[&str] = &[
     "title",
     "body",
     "kind",
@@ -235,7 +235,7 @@ impl WorkItem {
     }
 }
 
-fn stamp(item: &Value, f: &str) -> f64 {
+pub(crate) fn stamp(item: &Value, f: &str) -> f64 {
     item.get("stamps")
         .and_then(|s| s.get(f))
         .and_then(|t| t.as_f64())
@@ -245,7 +245,7 @@ fn stamp(item: &Value, f: &str) -> f64 {
 }
 
 /// The fields a field name stands for in the JSON (the claim is a group).
-fn parts(f: &str) -> &'static [&'static str] {
+pub(crate) fn parts(f: &str) -> &'static [&'static str] {
     match f {
         "assignee" => &["assignee", "claimed_on", "claimed_at"],
         "title" => &["title"],
@@ -383,6 +383,12 @@ pub fn find(inner: &Arc<NodeInner>, project: &str, id: &str) -> Result<WorkItem>
         return Ok(w.clone());
     }
     let want = format!("w-{id}");
+    // The id it had before the project joined an organization: people and
+    // agents still say it, and old text has it.
+    let had = |w: &WorkItem| crate::join::was_id(w).is_some_and(|i| i == id || i == want);
+    if let Some(w) = all.iter().find(|w| had(w)) {
+        return Ok(w.clone());
+    }
     all.into_iter()
         .find(|w| w.id == want)
         .ok_or_else(|| anyhow!("no item {id} in this project"))
@@ -464,6 +470,9 @@ pub fn next_for(
 // ----------------------------------------------------------------- writes
 
 pub(crate) fn save(inner: &Arc<NodeInner>, item: &WorkItem) -> Result<()> {
+    if let Some(b) = crate::boards::find(inner, &item.project) {
+        crate::join::writable(&b)?;
+    }
     let mut stamped = item.clone();
     stamped.edited_by = Some(crate::caller::by(inner));
     inner.store.put_work(&stamped)?;
@@ -507,16 +516,18 @@ pub(crate) fn reassign(
     Ok(out)
 }
 
-/// The unfinished items assigned to an agent, in every project here.
+/// The unfinished items assigned to an agent, in every project here. Not
+/// in one that joined an organization: its copy there has them.
 pub(crate) fn assigned(
     inner: &Arc<NodeInner>,
     is_it: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<WorkItem>> {
+    let away = crate::join::away(inner);
     Ok(inner
         .store
         .work_items(None)?
         .into_iter()
-        .filter(|w| !w.deleted && w.status != "done")
+        .filter(|w| !w.deleted && w.status != "done" && !away.contains(&w.project))
         .filter(|w| w.assignee.as_deref().is_some_and(is_it))
         .collect())
 }
@@ -1319,6 +1330,7 @@ pub fn import_beads(
     by: &str,
     jsonl: &str,
 ) -> Result<(usize, usize)> {
+    crate::join::writable(b)?;
     let mut added = 0;
     let mut updated = 0;
     for (n, line) in jsonl.lines().enumerate() {

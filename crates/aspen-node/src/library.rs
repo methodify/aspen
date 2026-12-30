@@ -621,6 +621,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     match inner.store.put_standard_row(&next) {
         Ok(()) => {
             crate::standards::tell(inner, cur.as_ref(), &next);
+            crate::joining::poke(&project);
             projfiles::wake();
             Some(true)
         }
@@ -1077,6 +1078,9 @@ fn cut(s: &str) -> String {
 fn put(inner: &Arc<NodeInner>, r: Row) -> Result<Row> {
     if !r.sound() {
         bail!("that isn't a standard's record");
+    }
+    if let Some(b) = crate::boards::find(inner, r.project()) {
+        crate::join::writable(&b)?;
     }
     let before = inner.store.standard_row(r.project(), &r.id())?;
     inner.store.put_standard_row(&r)?;

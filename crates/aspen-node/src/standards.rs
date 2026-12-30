@@ -345,7 +345,7 @@ pub struct About {
 }
 
 /// The version an item is about, if it's one of these.
-pub fn about(w: &WorkItem) -> Option<About> {
+pub(crate) fn about(w: &WorkItem) -> Option<About> {
     serde_json::from_value(w.metadata.get("standard")?.clone()).ok()
 }
 
@@ -472,7 +472,10 @@ pub fn tend(inner: &Arc<NodeInner>) {
         .person
         .is_some();
     for u in all {
-        let Some(b) = boards.iter().find(|b| b.id == u.project) else {
+        let Some(b) = boards
+            .iter()
+            .find(|b| b.id == u.project && crate::join::out(b).is_none())
+        else {
             continue;
         };
         if crate::projects::status(b) == "archived"

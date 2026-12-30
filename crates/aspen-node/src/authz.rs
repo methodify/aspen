@@ -522,6 +522,15 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/boards/{id}/files/restore", FW),
     // Libraries (library.rs). A list shows what the caller may read; each
     // write checks again what it needs.
+    // Joining projects to an organization (joinrun.rs): this machine's
+    // owner's, and the controller asks the person too.
+    ("GET", "/joins", NR),
+    ("POST", "/joins", NW),
+    ("POST", "/joins/check", NW),
+    ("POST", "/joins/act", NW),
+    ("GET", "/boards/{id}/join", NR),
+    ("POST", "/boards/{id}/join", NW),
+    ("DELETE", "/boards/{id}/join", NW),
     ("GET", "/libraries", MR),
     ("GET", "/collections", MR),
     ("GET", "/collections/{id}/pattern", MR),
@@ -650,7 +659,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         // Published to everyone in the organization. The handler checks who
         // asks, and what the catalog says (collections.rs).
         "collections" | "collection_read" => MR,
-        "project_links" | "project_blob" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" | "project_code" => PR,
+        "project_links" | "project_blob" | "join_has" | "project_activity" | "project_pull" | "desk_pull" | "project_answers" | "project_goal" | "project_code" => PR,
         // A project's home (Proposal J §4.6): on the project, then the
         // handler's own check (whose agent, whose transcript).
         "project_replica_offsets"

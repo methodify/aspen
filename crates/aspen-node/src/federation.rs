@@ -289,7 +289,7 @@ pub struct PeerHealth {
 /// group. The list routes; it grants nothing.
 pub const GROUPS: &[&str] = &[
     "sessions", "agents", "mail", "repos", "projects", "blobs", "search", "plugins", "host",
-    "trust", "runtimes",
+    "trust", "runtimes", "join",
 ];
 
 /// A peer's answer to a call its version doesn't have: from the dispatcher
@@ -440,6 +440,9 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "memory_conflicts"
         | "memory_resolve" => "projects",
         "project_blob" => "blobs",
+        // Joining a project to an organization (joinrun.rs). A node that
+        // lists the group knows a join's entry too.
+        "join_has" => "join",
         "search" => "search",
         "templates"
         | "skills"
@@ -961,6 +964,17 @@ impl MeshState {
             Some(list) => list.iter().any(|g| g == group),
             None => true,
         }
+    }
+
+    /// Whether `peer` listed `group` itself. Unlike [`Self::serves`], a peer
+    /// that sent no list doesn't count.
+    pub fn lists(&self, peer: &str, group: &str) -> bool {
+        self.health
+            .lock()
+            .unwrap()
+            .get(peer)
+            .and_then(|h| h.serves.as_ref())
+            .is_some_and(|l| l.iter().any(|g| g == group))
     }
 
     /// Whether `peer` said that it doesn't know `op`: its version is older.
@@ -3993,6 +4007,7 @@ fn exposure_precheck(
             | "project_transcripts"
             | "project_transcript"
             | "project_blob"
+            | "join_has"
             | "project_activity"
             | "project_answers"
             | "project_goal"
@@ -4772,6 +4787,7 @@ async fn serve_api_req(
         // any peer with any role could fetch any blob; a request without
         // one is now served only to the mesh owner's nodes (an older one
         // of theirs, during an update).
+        "join_has" => crate::joinrun::has(&node.inner, &body),
         "project_blob" => {
             let sha = body
                 .get("sha")
@@ -6170,6 +6186,7 @@ fn merge_board(inner: &Arc<NodeInner>, gate: &crate::authz::MergeGate, v: &Value
     let b = gate_board(inner, gate, v)?;
     let changed = crate::boards::upsert_and_notify(inner, &b).unwrap_or(false);
     if changed {
+        crate::joining::poke(&b.id);
         if let Some(after) = crate::boards::find(inner, &b.id) {
             note_via(
                 inner,
@@ -6418,6 +6435,7 @@ fn merge_file(
     }
     let changed = crate::projfiles::merge_incoming(inner, e);
     if changed {
+        crate::joining::poke(&e.project);
         let made_on = e.edited_by.as_ref().map(|b| b.node.as_str());
         note_via(
             inner,
@@ -6498,6 +6516,7 @@ fn merge_work(
     }
     let changed = crate::work::merge_incoming(inner, w);
     if changed {
+        crate::joining::poke(&w.project);
         if let Ok(Some(after)) = inner.store.work_item(&w.id) {
             let made_on = after.edited_by.as_ref().map(|b| b.node.as_str());
             note_via(

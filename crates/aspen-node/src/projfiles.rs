@@ -35,7 +35,7 @@ pub const MAX_PROJECT_BYTES: u64 = 64 * 1024 * 1024;
 /// Versions of a path kept for restore.
 const HISTORY: usize = 10;
 /// Revisions an entry remembers descending from.
-const ANCESTORS: usize = 32;
+pub(crate) const ANCESTORS: usize = 32;
 /// One piece of a blob over the mesh.
 pub const PIECE: u64 = 1024 * 1024;
 const TICK_SECS: u64 = 3;
@@ -1061,6 +1061,7 @@ pub fn write(
 ) -> Result<FileEntry> {
     let path = clean_path(path)?;
     let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    crate::join::writable(&b)?;
     if status(&b) == "archived" {
         bail!("the project is archived (read-only)");
     }
@@ -1095,6 +1096,9 @@ pub fn write(
 /// Delete a path (a tombstone, so the delete travels).
 pub fn delete(inner: &Arc<NodeInner>, project: &str, path: &str, by: &str) -> Result<()> {
     let path = clean_path(path)?;
+    if let Some(b) = board(inner, project) {
+        crate::join::writable(&b)?;
+    }
     let cur = inner
         .store
         .file_entry(project, &path)?
@@ -1140,6 +1144,30 @@ pub(crate) fn put_back(
     e.edited_by = Some(by.clone());
     inner.store.put_file_entry(&e)?;
     changed(inner, &[e]);
+    Ok(())
+}
+
+/// Keep a file of Aspen's own in a project, whatever state it's in.
+pub(crate) fn keep(inner: &Arc<NodeInner>, project: &str, path: &str, bytes: &[u8]) -> Result<()> {
+    let sha = store_blob(inner, bytes)?;
+    inner.store.add_project_blob(project, &sha)?;
+    let cur = inner.store.file_entry(project, path)?;
+    if cur.as_ref().is_some_and(|c| !c.deleted && c.sha == sha) {
+        return Ok(());
+    }
+    let size = bytes.len() as u64;
+    let e = next_entry(
+        inner,
+        project,
+        path,
+        cur.as_ref(),
+        sha,
+        size,
+        "operator",
+        false,
+    );
+    inner.store.put_file_entry(&e)?;
+    wake();
     Ok(())
 }
 
@@ -1633,7 +1661,7 @@ fn sync_dir(
     let mut left_out = 0usize;
     let mut seen = HashSet::new();
     let mut changed = false;
-    let writable = status(b) != "archived";
+    let writable = status(b) != "archived" && crate::join::out(b).is_none();
     // What changed in the folder since this node last looked.
     for (rel, full, md) in &files {
         seen.insert(rel.clone());
