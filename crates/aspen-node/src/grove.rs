@@ -507,6 +507,13 @@ pub struct NotTaken {
     pub error: String,
 }
 
+/// A machine's call about a join (docs/JOIN.md in aspen-grove): `permit`,
+/// `state`, `project`, `withdraw`, `undo`, or `machines`.
+pub fn join(api: &str, id: &NodeIdentity, org: &str, what: &str, fields: Value) -> Result<Value> {
+    let fields = fields.as_object().cloned().unwrap_or_default();
+    ask(api, &format!("/join/{what}"), id, org, fields)
+}
+
 /// `POST <api>/roles`: the role lists of the projects this machine's
 /// person is on (or was removed from in the last 7 days). The proof is the
 /// same as renewal's.

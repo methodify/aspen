@@ -253,6 +253,16 @@ pub fn board_panes(inner: &Arc<NodeInner>, b: &crate::store::Board) -> Vec<Strin
     if b.query.is_some() || b.status.as_ref().and_then(|s| s.as_str()) == Some("archived") {
         return Vec::new();
     }
+    // One that joined an organization has its team in the copy there. The
+    // record keeps who it was, for an undo.
+    if crate::join::out(b).is_some_and(|o| o.state == "joined") {
+        return Vec::new();
+    }
+    // Nor is one that its organization archived: the copy of an undone join,
+    // for one, whose agents are on the original again.
+    if crate::holders::org_archived(inner, &b.id) {
+        return Vec::new();
+    }
     let self_node = inner.mesh().map(|m| m.identity.node.clone());
     let local: BTreeSet<String> = inner
         .store

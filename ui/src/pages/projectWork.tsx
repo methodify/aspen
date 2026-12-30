@@ -690,6 +690,7 @@ export function WorkRow({
             {w.via ? `, via ${w.via}` : ""}
             {w.claimed_at && w.status === "in_progress" ? ` · taken ${relTime(w.claimed_at)} ago${w.claimed_on ? ` on ${w.claimed_on}` : ""}` : ""}
             {w.claimed_at && done && closedAt > w.claimed_at ? ` · took ${span(closedAt - w.claimed_at)}` : ""}
+            {typeof w.metadata?.["was"] === "string" ? ` · was ${w.metadata["was"]}` : ""}
             {putOff ? ` · put off until ${dateValue(w.defer_until)}` : ""}
             {w.metadata?.request ? ` · requested by ${senderText(w.metadata.request)}${w.metadata.request.decided_by ? `, ${w.metadata.request.state} by ${bare(w.metadata.request.decided_by)}` : ""}` : ""}
           </div>

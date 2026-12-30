@@ -324,6 +324,15 @@ pub fn start(inner: &Arc<NodeInner>, why: Option<String>) -> Result<Value> {
     Ok(json!({ "run": name }))
 }
 
+/// How the last backup went.
+pub(crate) fn last(inner: &NodeInner) -> Option<Last> {
+    State::load(data_dir(inner).ok()?).last
+}
+
+pub(crate) fn running(inner: &NodeInner) -> bool {
+    inner.backup.running.lock().unwrap().is_some()
+}
+
 /// What this node's backups are like now. It reads the backup folder, which
 /// may be slow: not on an async thread.
 pub fn status(inner: &Arc<NodeInner>) -> Result<Value> {

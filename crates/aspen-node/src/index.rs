@@ -721,7 +721,12 @@ fn index_projects(inner: &Arc<NodeInner>, ix: &Index) -> Result<()> {
         let docs = items
             .iter()
             .map(|w| Doc {
-                body: format!("{}\n{}", w.title, w.body),
+                // With the id it had before its project joined an
+                // organization: that's what people remember.
+                body: match crate::join::was_id(w) {
+                    Some(was) => format!("{}\n{}\nwas {was}", w.title, w.body),
+                    None => format!("{}\n{}", w.title, w.body),
+                },
                 title: format!("{} {}", w.id, w.title),
                 kind: "work",
                 project: b.id.clone(),

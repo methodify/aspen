@@ -408,6 +408,15 @@ pub async fn serve(
         .route("/work", get(get_work))
         .route("/work/finished", get(get_work_finished))
         .route("/libraries", get(get_libraries).post(post_library))
+        .route("/joins", get(get_joins).post(post_joins))
+        .route("/joins/check", post(post_joins_check))
+        .route("/joins/act", post(post_joins_act))
+        .route(
+            "/boards/{id}/join",
+            get(get_board_join)
+                .post(post_board_join)
+                .delete(delete_board_join),
+        )
         .route("/collections", get(get_collections))
         .route("/collections/{id}/pattern", get(get_collection_pattern))
         .route("/required", get(get_required))
@@ -4208,6 +4217,9 @@ async fn get_boards(State(s): S) -> impl IntoResponse {
                     if let Some(y) = aspen_node::boards::yours(&s.node.inner, b) {
                         v["yours"] = y;
                     }
+                    if aspen_node::holders::org_archived(&s.node.inner, &b.id) {
+                        v["status"] = json!("archived");
+                    }
                     v
                 })
                 .collect();
@@ -5979,6 +5991,7 @@ async fn put_board(
         "agents",
         "answers",
         "code",
+        "joins",
         "creator",
     ] {
         o.remove(k);
@@ -11592,6 +11605,82 @@ async fn delete_project_answer(
 }
 
 // ---------------------------------------- a project's code (docs/CODE.md)
+
+fn joined<T: serde::Serialize>(r: anyhow::Result<T>) -> axum::response::Response {
+    match r {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+/// GET /api/joins: what could join an organization, what did, and how far
+/// the run is (joinrun.rs).
+async fn get_joins(State(s): S) -> impl IntoResponse {
+    let inner = s.node.inner.clone();
+    joined(
+        tokio::task::spawn_blocking(move || aspen_node::joinrun::status(&inner))
+            .await
+            .unwrap_or_else(|e| Err(e.into())),
+    )
+}
+
+/// POST /api/joins/check `{org, projects, gone?}`: what would come along,
+/// and what's in the way.
+async fn post_joins_check(State(s): S, Json(b): Json<Value>) -> impl IntoResponse {
+    joined(aspen_node::joinrun::check(&s.node.inner, &b).await)
+}
+
+/// POST /api/joins, the same body: ask for the permit. The answer has the
+/// address where the person approves it.
+async fn post_joins(State(s): S, Json(b): Json<Value>) -> impl IntoResponse {
+    joined(aspen_node::joinrun::start(&s.node.inner, &b).await)
+}
+
+/// POST /api/joins/act `{what}`: `again`, `skip`, `stop`, or `accept` a
+/// backup that lacks something.
+async fn post_joins_act(State(s): S, Json(b): Json<Value>) -> impl IntoResponse {
+    joined(aspen_node::joinrun::act(&s.node.inner, &b).await)
+}
+
+/// GET /api/boards/{id}/join: for the original, what an undo leaves in the
+/// copy. For the copy, what a person has to choose.
+async fn get_board_join(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    let inner = s.node.inner.clone();
+    joined(
+        tokio::task::spawn_blocking(move || {
+            Ok(json!({
+                "since": aspen_node::joinrun::since(&inner, &id).ok(),
+                "choices": aspen_node::joining::choices(&inner, &id)?,
+            }))
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.into())),
+    )
+}
+
+/// POST /api/boards/{id}/join `{key, take}`: take the original's late
+/// change into the copy, or keep the copy's.
+async fn post_board_join(
+    State(s): S,
+    Path(id): Path<String>,
+    Json(b): Json<Value>,
+) -> impl IntoResponse {
+    let key = b["key"].as_str().unwrap_or("");
+    joined(
+        aspen_node::joining::choose(&s.node.inner, &id, key, b["take"] == true)
+            .await
+            .map(|c| json!({ "choices": c })),
+    )
+}
+
+/// DELETE /api/boards/{id}/join: undo the join of the original `id`.
+async fn delete_board_join(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
+    joined(
+        aspen_node::joinrun::undo(&s.node.inner, &id)
+            .await
+            .map(|()| json!({ "ok": true })),
+    )
+}
 
 /// GET /api/boards/{id}/code: its parts, where each can be read, and what
 /// the team's folders suggest.

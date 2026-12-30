@@ -35,7 +35,7 @@ pub const MAX_PROJECT_BYTES: u64 = 64 * 1024 * 1024;
 /// Versions of a path kept for restore.
 const HISTORY: usize = 10;
 /// Revisions an entry remembers descending from.
-const ANCESTORS: usize = 32;
+pub(crate) const ANCESTORS: usize = 32;
 /// One piece of a blob over the mesh.
 pub const PIECE: u64 = 1024 * 1024;
 const TICK_SECS: u64 = 3;
@@ -1061,6 +1061,7 @@ pub fn write(
 ) -> Result<FileEntry> {
     let path = clean_path(path)?;
     let b = board(inner, project).ok_or_else(|| anyhow!("no project {project:?}"))?;
+    crate::join::writable(&b)?;
     if status(&b) == "archived" {
         bail!("the project is archived (read-only)");
     }
@@ -1095,6 +1096,9 @@ pub fn write(
 /// Delete a path (a tombstone, so the delete travels).
 pub fn delete(inner: &Arc<NodeInner>, project: &str, path: &str, by: &str) -> Result<()> {
     let path = clean_path(path)?;
+    if let Some(b) = board(inner, project) {
+        crate::join::writable(&b)?;
+    }
     let cur = inner
         .store
         .file_entry(project, &path)?
@@ -1140,6 +1144,30 @@ pub(crate) fn put_back(
     e.edited_by = Some(by.clone());
     inner.store.put_file_entry(&e)?;
     changed(inner, &[e]);
+    Ok(())
+}
+
+/// Keep a file of Aspen's own in a project, whatever state it's in.
+pub(crate) fn keep(inner: &Arc<NodeInner>, project: &str, path: &str, bytes: &[u8]) -> Result<()> {
+    let sha = store_blob(inner, bytes)?;
+    inner.store.add_project_blob(project, &sha)?;
+    let cur = inner.store.file_entry(project, path)?;
+    if cur.as_ref().is_some_and(|c| !c.deleted && c.sha == sha) {
+        return Ok(());
+    }
+    let size = bytes.len() as u64;
+    let e = next_entry(
+        inner,
+        project,
+        path,
+        cur.as_ref(),
+        sha,
+        size,
+        "operator",
+        false,
+    );
+    inner.store.put_file_entry(&e)?;
+    wake();
     Ok(())
 }
 
@@ -1372,10 +1400,23 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
             let wants = tokio::task::spawn_blocking(move || missing_blobs(&i))
                 .await
                 .unwrap_or_default();
-            for (project, sha, hint) in wants.into_iter().take(8) {
-                if let Err(e) = fetch_blob(&inner, &project, &sha, Some(&hint)).await {
-                    tracing::debug!(sha, err = %e, "project blob not fetched yet");
+            let more = wants.len() > 8;
+            // Another eight each time, so files nobody online has don't keep
+            // the rest waiting.
+            let from = if more {
+                (n as usize * 8) % wants.len()
+            } else {
+                0
+            };
+            let mut came = false;
+            for (project, sha, hint) in wants.iter().cycle().skip(from).take(wants.len().min(8)) {
+                match fetch_blob(&inner, project, sha, Some(hint)).await {
+                    Ok(()) => came = true,
+                    Err(e) => tracing::debug!(sha, err = %e, "project blob not fetched yet"),
                 }
+            }
+            if more && came {
+                wake();
             }
             let i = inner.clone();
             let changed = tokio::task::spawn_blocking(move || reconcile(&i))
@@ -1401,9 +1442,14 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
 }
 
 /// Blobs the projects with a member here need and lack: (sha, the
-/// writer's node).
+/// writer's node). A project home runs no agents, and keeps the files of
+/// every project it holds: they're there when no other machine is on.
 fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
     let local: BTreeSet<String> = local_agents(inner).into_keys().collect();
+    let home = inner
+        .mesh()
+        .and_then(|m| m.my_cert())
+        .is_some_and(|c| c.kind() == "service");
     let mut out = Vec::new();
     for b in inner.store.boards(false).unwrap_or_default() {
         // A member here needs them all; a linked folder here, its own.
@@ -1411,7 +1457,8 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
             .into_iter()
             .filter(|l| ours(inner, &b.id, l))
             .collect();
-        let member = !local_members(inner, &b, &local).is_empty();
+        let member = !local_members(inner, &b, &local).is_empty()
+            || (home && crate::holders::i_hold(inner, &b.id));
         if !member && mine.is_empty() {
             continue;
         }
@@ -1633,7 +1680,7 @@ fn sync_dir(
     let mut left_out = 0usize;
     let mut seen = HashSet::new();
     let mut changed = false;
-    let writable = status(b) != "archived";
+    let writable = status(b) != "archived" && crate::join::out(b).is_none();
     // What changed in the folder since this node last looked.
     for (rel, full, md) in &files {
         seen.insert(rel.clone());

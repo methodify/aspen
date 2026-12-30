@@ -44,6 +44,15 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- **Join your projects to an organization** (w-ec14, JOIN.md). Select projects and libraries of your
+  own mesh, or all of them. They are copied to the organization one at a time, and their agents go on
+  there. The originals stay in your own mesh, archived, and each join can be undone. A machine that was
+  off brings its changes along when it's back. This needs a Grove release that knows joins.
+- `node` An organization's project home keeps the files of every project that it holds. Before, it
+  fetched a file only when somebody opened it, so a file could be missing while its author's machine
+  was off.
+- `node` `console` A project that its organization archived shows as archived, and its agents aren't its
+  team any more.
 - `node` A machine that is in your own mesh and an organization gets the organization's issuer
   statements from other members too, not only from the controller (w-2853). It also stops logging
   "ignoring an issuer statement that doesn't verify" about a healthy member.

@@ -621,6 +621,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     match inner.store.put_standard_row(&next) {
         Ok(()) => {
             crate::standards::tell(inner, cur.as_ref(), &next);
+            crate::joining::poke(&project);
             projfiles::wake();
             Some(true)
         }
@@ -742,6 +743,8 @@ pub fn list(inner: &Arc<NodeInner>) -> Vec<Value> {
             };
             json!({
                 "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh, "librarian": librarian,
+                // The original of one that joined an organization.
+                "joined": crate::join::out(&b).filter(|o| o.state == "joined").map(|o| o.org),
                 "standards": versions(&rows).len(),
                 "found": drafts("found"), "wanted": drafts("wanted"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
                 "used_by": used_by(inner, &b.id).len(),
@@ -1077,6 +1080,9 @@ fn cut(s: &str) -> String {
 fn put(inner: &Arc<NodeInner>, r: Row) -> Result<Row> {
     if !r.sound() {
         bail!("that isn't a standard's record");
+    }
+    if let Some(b) = crate::boards::find(inner, r.project()) {
+        crate::join::writable(&b)?;
     }
     let before = inner.store.standard_row(r.project(), &r.id())?;
     inner.store.put_standard_row(&r)?;

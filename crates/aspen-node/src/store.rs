@@ -418,6 +418,11 @@ pub struct Board {
     /// merged by id. An entry permits nothing by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<serde_json::Value>,
+    /// Where the project went, or where it came from, when a person joined
+    /// it to an organization (join.rs): a set merged by id. An entry permits
+    /// nothing by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joins: Option<serde_json::Value>,
     /// The project's goal (project_goal.rs), replaced whole like the charter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<serde_json::Value>,
@@ -477,6 +482,7 @@ pub const BOARD_FIELDS: &[&str] = &[
     "memory",
     "answers",
     "code",
+    "joins",
     "goal",
     "edited_by",
     "deleted",
@@ -730,7 +736,7 @@ pub fn merge_board_json(
         let present = inc.get(f).is_some();
         let (v, t) = if matches!(
             f,
-            "decisions" | "pins" | "memory" | "agents" | "answers" | "code"
+            "decisions" | "pins" | "memory" | "agents" | "answers" | "code" | "joins"
         ) && cur.is_some()
         {
             // A set: whoever sends it adds to it.
@@ -779,6 +785,11 @@ pub fn merge_board_json(
         } else {
             (cv.clone(), cs)
         };
+        // Few projects have one, and a node that doesn't know the field
+        // would never agree on the record because of its stamp.
+        if f == "joins" && v.is_null() {
+            continue;
+        }
         if !v.is_null() {
             out.insert(f.to_owned(), v);
         }
@@ -1136,6 +1147,8 @@ fn additive_columns(conn: &Connection) -> Result<()> {
         "ALTER TABLE boards ADD COLUMN answers TEXT",
         // The project's code (code.rs).
         "ALTER TABLE boards ADD COLUMN code TEXT",
+        // Where a project went (join.rs).
+        "ALTER TABLE boards ADD COLUMN joins TEXT",
         // The project's goal (project_goal.rs).
         "ALTER TABLE boards ADD COLUMN goal TEXT",
     ] {
@@ -3530,7 +3543,7 @@ impl BusStore {
     fn read_boards(&self, with_deleted: bool, only: Option<&str>) -> Result<Vec<Board>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare_cached(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code FROM boards WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code, joins FROM boards WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
         )?;
         let rows = stmt
             .query_map([only], |r| {
@@ -3602,6 +3615,9 @@ impl BusStore {
                         .and_then(|q| serde_json::from_str(&q).ok()),
                     code: r
                         .get::<_, Option<String>>(26)?
+                        .and_then(|q| serde_json::from_str(&q).ok()),
+                    joins: r
+                        .get::<_, Option<String>>(27)?
                         .and_then(|q| serde_json::from_str(&q).ok()),
                 })
             })?
@@ -4025,10 +4041,10 @@ impl BusStore {
         let j = |v: &Option<serde_json::Value>| v.as_ref().map(|q| q.to_string());
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)
+            "INSERT INTO boards(id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code, joins)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
              ON CONFLICT(id) DO UPDATE SET name=?2, layout=?3, updated_at=?4, deleted=?5, query=?6, pairs=?7,
-               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24, answers=?25, goal=?26, code=?27",
+               bench=?8, tab_order=?9, status=?10, charter=?11, notes=?12, rail=?13, stamps=?14, decisions=?15, roots=?16, links=?17, pins=?18, settings=?19, memory=?20, edited_by=?21, mesh=?22, creator=?23, agents=?24, answers=?25, goal=?26, code=?27, joins=?28",
             params![
                 b.id,
                 b.name,
@@ -4056,7 +4072,8 @@ impl BusStore {
                 j(&b.agents),
                 j(&b.answers),
                 j(&b.goal),
-                j(&b.code)
+                j(&b.code),
+                j(&b.joins)
             ],
         )?;
         Ok(())
@@ -6397,6 +6414,7 @@ mod plugin_library_tests {
             memory: None,
             answers: None,
             code: None,
+            joins: None,
             goal: None,
             edited_by: None,
             updated_at: 1.0,

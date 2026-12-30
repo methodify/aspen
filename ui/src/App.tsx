@@ -19,6 +19,7 @@ import WorkPage from "./pages/Work";
 import Organization from "./pages/Organization";
 import BoardPage, { BoardsPage } from "./pages/Board";
 import RemovedProjects from "./pages/RemovedProjects";
+import Join from "./pages/Join";
 import Plugins from "./pages/Plugins";
 import Usage from "./pages/Usage";
 import Settings from "./pages/Settings";
@@ -982,6 +983,7 @@ export default function App() {
               <Route path="/project/:id/agent/:name/changes" element={<Changes />} />
               <Route path="/boards" element={<BoardsPage />} />
               <Route path="/projects" element={<BoardsPage />} />
+              <Route path="/join" element={<Join />} />
               <Route path="/projects/removed" element={<RemovedProjects />} />
               <Route path="/project/:id" element={<BoardPage />} />
               <Route path="/work" element={<WorkPage />} />

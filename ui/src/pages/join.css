@@ -1,0 +1,18 @@
+/* Joining an organization (Join.tsx), on the organization page's cards. */
+.join-list { max-height: 420px; margin: 8px 0; overflow: auto; }
+.join-pick { display: flex; align-items: center; gap: 10px; padding: 7px 2px; font-size: 14px; cursor: pointer; overflow-wrap: anywhere; }
+.join-pick + .join-pick { border-top: 1px solid var(--line); }
+.join-pick input { flex: none; margin: 0; }
+.join-says { margin: 4px 0; padding-left: 18px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.join-says li + li { margin-top: 4px; }
+.org-people p.join-print { font-size: 15px; user-select: all; overflow-wrap: anywhere; }
+.join-page details { margin: 6px 0; font-size: 13.5px; }
+.join-page .org-foot { margin-bottom: 14px; }
+.join-choices { font-size: 13px; line-height: 1.5; }
+.join-choices > p { margin: 0; }
+.join-text { max-height: 180px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border-radius: var(--r-sm); background: var(--bg-strip); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .join-pick { min-height: 40px; }
+  .join-list { max-height: none; }
+}
+.join-page a.btn { text-decoration: none; }

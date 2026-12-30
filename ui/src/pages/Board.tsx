@@ -12,12 +12,15 @@ import { api, knownBoard, isProjectTemplate, type Agent, type Board, type BoardN
 import { FocusExit, useAppData, useShell } from "../App";
 import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
-import { BoardMeter, ErrorBar, Meter, presenceOf, relTime } from "../components";
+import { BoardMeter, ErrorBar, Meter, presenceOf, relTime, Empty } from "../components";
 import { scoped } from "../profiles";
 import { boardStatus, describeStatus, isLibrary, matchQuery, projectStatus, useBoards, type DynamicQuery } from "../boardStatus";
 import { BriefView, SearchView, type TeamMember } from "./projectViews";
 import { WorkView } from "./projectWork";
 import { ProjectFilesTab } from "./projectRepos";
+import { joinOf, wentOn } from "../joins";
+import { useJoinable } from "../joinable";
+import { JoinBanner } from "./Join";
 import { MenuGroup, MenuRow, PanelFrame, SessionMenu } from "../sessionBar";
 import { StartDialog, startFields, type StartChoice } from "../startDialog";
 import { StartWhere, type StartPlace } from "../startWhere";
@@ -702,6 +705,7 @@ export default function BoardPage() {
     }
   }
 
+  const joinable = useJoinable();
   if (err && !board) return <div className="page"><ErrorBar error={err} /><Link to="/boards">← boards</Link></div>;
   if (!board || !tree) return <div className="page dim">loading board…</div>;
   const dynamic = !!board.query;
@@ -716,6 +720,7 @@ export default function BoardPage() {
     ...(board.yours?.closed ?? []).map((agent) => ({ agent, benched: true })),
   ];
   const admin = can(board, "project.admin");
+  const mayJoin = admin && !archived && !joinOf(board) && joinable.has(board.id);
   const runs = (a: Agent) => !whoseIs(board, a.name) || can(board, "desk.control");
 
   // ---- renderers
@@ -1259,7 +1264,8 @@ export default function BoardPage() {
               disabled={pstatus !== "active"}
               onClick={() => { setProjMenu(false); update((b) => ({ ...b, rail: { ...(b.rail ?? {}), shown: b.rail?.shown === false } })); }}
             />
-            {!admin ? null : pstatus === "active" ? (
+            {mayJoin && <MenuRow label="Join an organization…" hint="Copy this project to an organization that this machine is signed in to. Its agents go on there, and the original stays here, archived." onClick={() => { setProjMenu(false); nav(`/join?project=${encodeURIComponent(board.id)}`); }} />}
+            {!admin || wentOn(board) ? null : pstatus === "active" ? (
               <>
                 <MenuRow label="Pause" hint="Hide it from the column and stop sending its agents project updates. The agents keep running and stay on the team." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "paused" })); }} />
                 <MenuRow label="Archive" hint="Close it: read-only, and no longer a team. Each agent is told on its next turn. The agents keep running." onClick={() => { setProjMenu(false); update((b) => ({ ...b, status: "archived" })); }} />
@@ -1309,8 +1315,13 @@ export default function BoardPage() {
           {refusedWhy} <button type="button" className="link" onClick={() => setRefusedWhy(null)}>dismiss</button>
         </div>
       )}
-      {archived && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team.{admin && <> To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</>}</div>}
-      {view === "brief" ? (
+      <JoinBanner board={board} />
+      {archived && !wentOn(board) && <div className="project-banner mono-meta">archived: read-only, and its agents are no longer a team.{admin && <> To work on it again, <button type="button" className="link" onClick={() => update((b) => ({ ...b, status: null }))}>resume it</button>.</>}</div>}
+      {view === "desk" && wentOn(board) ? (
+        <Empty>
+          <p>The agents of this project work on its copy in {joinOf(board)!.org}. Its Brief, work items, and files are still here to read.</p>
+        </Empty>
+      ) : view === "brief" ? (
         <div className="project-view">
           <BriefView
             board={board}
@@ -1857,6 +1868,7 @@ export function BoardsPage() {
   }
   const nodes = Array.from(new Set(agents.map((a) => a.node))).sort();
   const channels = Array.from(new Set(agents.map((a) => a.channel))).sort();
+  const joinable = useJoinable();
   const nActive = boards.filter((b) => projectStatus(b) === "active").length;
   const nPaused = boards.filter((b) => projectStatus(b) === "paused").length;
   const nArchived = boards.filter((b) => projectStatus(b) === "archived").length;
@@ -1878,6 +1890,7 @@ export function BoardsPage() {
                 Removed projects ({removedCount})
               </Link>
             )}
+            {joinable.size > 0 && <Link className="btn" to="/join" title="Bring projects of your own mesh to an organization that this machine is signed in to">Join an organization</Link>}
             <button className="btn primary" onClick={() => openNewProject()}>
               <Icon name="plus" size={15} />
               New project

@@ -83,15 +83,15 @@ pub struct Line {
 }
 
 /// A project's records, from the backup's database or from this node's.
-#[derive(Default)]
-struct Records {
-    board: Option<Board>,
-    items: Vec<WorkItem>,
-    files: Vec<FileEntry>,
-    rows: Vec<Row>,
+#[derive(Default, Clone)]
+pub(crate) struct Records {
+    pub board: Option<Board>,
+    pub items: Vec<WorkItem>,
+    pub files: Vec<FileEntry>,
+    pub rows: Vec<Row>,
 }
 
-fn records(store: &BusStore, id: &str) -> Result<Records> {
+pub(crate) fn records(store: &BusStore, id: &str) -> Result<Records> {
     Ok(Records {
         board: store.boards(true)?.into_iter().find(|b| b.id == id),
         items: store.work_items(Some(id))?,
@@ -118,7 +118,7 @@ const SETS: &[(&str, &str)] = &[
     ("pins", "pin"),
 ];
 
-fn cut(s: &str) -> String {
+pub(crate) fn cut(s: &str) -> String {
     let line = s.trim().lines().next().unwrap_or("");
     match line.char_indices().nth(120) {
         Some((i, _)) => format!("{}…", &line[..i]),
@@ -136,11 +136,11 @@ fn plain(v: &Value, drop: &[&str]) -> Value {
 }
 
 /// Whether an entry of a set counts as there.
-fn live(set: &str, e: &Value) -> bool {
+pub(crate) fn live(set: &str, e: &Value) -> bool {
     e["removed"].as_bool() != Some(true) && (set != "decisions" || e["pinned"] != json!(false))
 }
 
-fn entry_name(set: &str, e: &Value) -> String {
+pub(crate) fn entry_name(set: &str, e: &Value) -> String {
     let s = |k: &str| e[k].as_str().unwrap_or_default();
     match set {
         "agents" => format!("@{}", s("agent")),
@@ -164,7 +164,7 @@ fn row_plain(r: &Row) -> Value {
     plain(&v, &["edited", "edited_by", "read_at", "at", "by"])
 }
 
-fn row_gone(r: &Row) -> bool {
+pub(crate) fn row_gone(r: &Row) -> bool {
     match r {
         Row::Draft(d) => d.deleted,
         Row::Note(n) => n.deleted,
@@ -175,7 +175,7 @@ fn row_gone(r: &Row) -> bool {
     }
 }
 
-fn row_name(r: &Row) -> (&'static str, String) {
+pub(crate) fn row_name(r: &Row) -> (&'static str, String) {
     match r {
         Row::Version(v) => ("version", format!("{} v{}", v.name, v.version)),
         Row::Draft(d) => ("draft", d.name.clone()),

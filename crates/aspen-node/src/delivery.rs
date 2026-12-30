@@ -616,10 +616,11 @@ fn redirect(
         ),
         None => (m.sender.clone(), inner.node_name()),
     };
-    if let Some(to) = projects
-        .iter()
-        .find(|b| crate::projects::work_on(b) && crate::projects::status(b) != "archived")
-    {
+    if let Some(to) = projects.iter().find(|b| {
+        crate::projects::work_on(b)
+            && crate::projects::status(b) != "archived"
+            && crate::join::out(b).is_none()
+    }) {
         match crate::work::request_from(inner, to, &from, &node, &title, &body) {
             Ok(_) => return "request",
             Err(e) => {
