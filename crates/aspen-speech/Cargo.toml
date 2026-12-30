@@ -1,0 +1,26 @@
+[package]
+name = "aspen-speech"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Speech to text for the console's message box (docs/SPEECH.md). The model
+# runs in burn: on the CPU with `flex`, and on a GPU through wgpu.
+[dependencies]
+anyhow = { workspace = true }
+aspen-core = { path = "../aspen-core" }
+base64 = "0.22"
+burn = { version = "=0.22.1", default-features = false, features = ["std", "flex", "wgpu", "fusion"] }
+burn-flex = { version = "=0.22.1", default-features = false, features = ["std", "simd", "rayon"] }
+memmap2 = "0.9"
+rayon = "1"
+rustfft = "6"
+safetensors = "0.5"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+vulkan = ["burn/vulkan"]
+
+[dev-dependencies]
+hound = "3.5"

@@ -423,6 +423,9 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("DELETE", "/links/{id}", NW),
     ("POST", "/shutdown", NW),
     ("GET", "/settings", NR),
+    ("GET", "/speech", NR),
+    ("POST", "/speech", NW),
+    ("DELETE", "/speech", NW),
     ("GET", "/measurements", NR),
     // A console's own timings, checked against the list (measure.rs).
     ("POST", "/measure", ctl(MeshMember)),
@@ -691,6 +694,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "node_backup_work"
         | "adoptions"
         | "node_logs"
+        | "speech"
         | "answers_get"
         | "code_reads"
         // The code itself, so the node's owner only (sources.rs).
@@ -703,6 +707,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         | "agent_forget_plan" | "agent_forget"
         | "signin_check" | "node_autostart_set" | "node_settings_set" | "node_update_policy"
         | "trust_seen"
+        | "speech_say" | "speech_drop"
         | "machine_notice_post" | "machine_notice_retract"
         | "answers_set" | "answers_stop"
         | "code_look" | "code_allow" | "code_stop"

@@ -42,6 +42,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: speech to text
+
+- **Speak into the message box** (w-e454). Hold a key (**Right Ctrl**, or **Right Option** on a Mac)
+  or press the microphone, and speak. The words go into the message at the cursor; nothing is sent.
+  They appear as you speak, or when you finish: a setting, so that both can be tried.
+- A machine of yours does it, with no service in between: `cohere-transcribe-2.0-nano`, in Rust, on
+  the GPU when there is one and on the processor when there isn't. Off until you turn it on in
+  **Settings → Speech to text**, which downloads the model. SPEECH.md.
+- Each release has one more program, `aspen-speech`, for each platform.
+
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for

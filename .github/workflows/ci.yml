@@ -81,10 +81,10 @@ jobs:
         run: mkdir -p ui/dist && [ -f ui/dist/index.html ] || echo '<!doctype html>' > ui/dist/index.html
       - name: build (release profile, deps only matter)
         if: matrix.zig
-        run: cargo zigbuild --release --target ${{ matrix.target }}.2.28 -p aspen -p aspen-relay
+        run: cargo zigbuild --release --target ${{ matrix.target }}.2.28 -p aspen -p aspen-relay -p aspen-speech
       - name: build (release profile, deps only matter)
         if: ${{ !matrix.zig }}
-        run: cargo build --release --target ${{ matrix.target }} -p aspen -p aspen-relay
+        run: cargo build --release --target ${{ matrix.target }} -p aspen -p aspen-relay -p aspen-speech
 
   ui:
     name: ui

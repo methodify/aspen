@@ -1,0 +1,17 @@
+/* Speaking into the message box (talk.tsx). */
+.talk { padding: 10px 12px 2px; }
+.talk p { margin: 0; }
+/* With no draft, the words take its place. The box keeps the cursor. */
+.composer-box.talking textarea { height: 0 !important; min-height: 0; padding: 0; opacity: 0; flex: none; resize: none; }
+.talk-words { max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; color: var(--text-hi); }
+.talk-words span { color: var(--text-dim); }
+.talk-say { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--text-mid); font-size: 0.75rem; }
+.talk-say span { color: var(--text-dim); }
+.talk-say button, .talk.bad button { margin-left: auto; }
+.talk.bad { display: flex; align-items: center; gap: 8px; color: var(--text-mid); font-size: 0.8125rem; }
+.ct-mic { padding: 0 6px; }
+.ct-mic:disabled { opacity: 0.5; cursor: default; }
+/* The ring follows the voice, so you see that it hears you. */
+.ct-mic.on { color: var(--live-text); background: color-mix(in srgb, var(--live) 16%, transparent); box-shadow: 0 0 0 calc(var(--loud, 0) * 7px) color-mix(in srgb, var(--live) 28%, transparent); transition: box-shadow 90ms linear; }
+@media (pointer: coarse) { .ct-mic { min-width: 40px; height: 40px; justify-content: center; } .talk-say button { height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .ct-mic.on { transition: none; box-shadow: none; } }

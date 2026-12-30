@@ -82,6 +82,7 @@ pub mod signin;
 pub mod skilllib;
 pub mod skills;
 pub mod sources;
+pub mod speech;
 pub mod standards;
 pub mod standing;
 pub mod steer;

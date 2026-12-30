@@ -16,6 +16,7 @@ pub mod lines;
 pub mod paths;
 pub mod permission;
 pub mod process;
+pub mod speech;
 pub mod store;
 pub mod time;
 pub mod wholefile;

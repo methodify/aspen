@@ -449,7 +449,8 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "plugins_effective" => "plugins",
         "usage" | "measurements" | "node_update" | "node_update_cancel" | "node_update_check"
         | "node_update_status" | "node_update_policy" | "node_autostart" | "node_autostart_set"
-        | "node_settings" | "node_settings_set" | "node_logs" | "node_evacuate" => "host",
+        | "node_settings" | "node_settings_set" | "node_logs" | "node_evacuate" | "speech"
+        | "speech_say" | "speech_drop" => "host",
         "node_backup"
         | "node_backup_set"
         | "node_backup_now"
@@ -4062,6 +4063,9 @@ fn exposure_precheck(
                 | "adoption"
                 | "adoptions"
                 | "node_logs"
+                | "speech"
+                | "speech_say"
+                | "speech_drop"
                 | "signin_status"
                 | "signin_check"
                 | "signin_start"
@@ -5717,6 +5721,7 @@ async fn serve_api_req(
         | "node_backup_restore"
         | "node_backup_close"
         | "node_backup_keep" => crate::backup_run::serve(inner, op, &body).await,
+        "speech" | "speech_say" | "speech_drop" => crate::speech::serve(inner, op, body).await,
         "node_update_policy" => {
             let policy: crate::settings::UpdateSettings =
                 serde_json::from_value(body.get("policy").cloned().unwrap_or(Value::Null))

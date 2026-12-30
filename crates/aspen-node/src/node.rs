@@ -462,6 +462,8 @@ pub struct NodeInner {
     pub host: crate::hoststats::HostStats,
     /// The backup being made (backup_run.rs).
     pub backup: crate::backup_run::Live,
+    /// Speech to text, and who is speaking (speech.rs).
+    pub speech: crate::speech::Speech,
     /// Who is told what changes here (feed.rs).
     pub feed: crate::feed::Feed,
     /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
@@ -2122,6 +2124,7 @@ impl Node {
             console_tokens: Mutex::new(HashMap::new()),
             host: Default::default(),
             backup: Default::default(),
+            speech: Default::default(),
             feed: Default::default(),
             signin: Default::default(),
             runtimes: Default::default(),
