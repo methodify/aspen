@@ -63,7 +63,8 @@ costs. The Usage page says how many questions there were ([USAGE.md](USAGE.md)).
 - **It reads** files in the agent's repository, and the transcripts of the
   sessions in that repository. When a compaction left only a summary, it can
   search the full conversation for what was said.
-- **It can't** run commands, write, or reach the bus.
+- **It can't** run commands, write, or reach the bus. The runtime refuses those
+  tools, and the copy isn't shown them.
 - **It can use Aspen's tools that read the agent's projects:** the ones in
   [ASKING.md](ASKING.md), as the agent has them. Search leaves out transcripts
   and messages, `standards_get` writes nothing, and reading code starts no

@@ -552,9 +552,52 @@ async fn turn(c: &mut Side, text: &str, seen: &mut Seen) -> Result<Value> {
 
 // ------------------------------------------------------------ what it may use
 
-/// The settings a copy starts with: what it may not read.
+/// The runtime's own tools that a copy doesn't have. `--tools` already makes
+/// it refuse them. But a resumed conversation keeps the definitions that it
+/// began with, and the copy reads them again in every round (w-bfdb): naming
+/// them here takes them out. One that's missing here is refused all the same.
+const HIDDEN: &[&str] = &[
+    "Agent",
+    "AskUserQuestion",
+    "Bash",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Edit",
+    "EnterPlanMode",
+    "EnterWorktree",
+    "ExitPlanMode",
+    "ExitWorktree",
+    "LSP",
+    "ListAgents",
+    "ListMcpResourcesTool",
+    "Monitor",
+    "NotebookEdit",
+    "PowerShell",
+    "PushNotification",
+    "ReadMcpResourceDirTool",
+    "ReadMcpResourceTool",
+    "RemoteTrigger",
+    "ReportFindings",
+    "ScheduleWakeup",
+    "SendMessage",
+    "Skill",
+    "TaskStop",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Workflow",
+    "Write",
+];
+
+/// The settings a copy starts with: what it may not read, and the tools it
+/// isn't shown.
 fn settings() -> String {
-    let deny: Vec<String> = SECRET.iter().map(|p| format!("Read(**/{p})")).collect();
+    let deny: Vec<String> = SECRET
+        .iter()
+        .map(|p| format!("Read(**/{p})"))
+        .chain(HIDDEN.iter().map(|t| t.to_string()))
+        .collect();
     json!({ "permissions": { "deny": deny } }).to_string()
 }
 
@@ -874,10 +917,133 @@ pub(crate) mod tests {
         let deny = s["permissions"]["deny"].as_array().unwrap();
         assert!(deny.contains(&json!("Read(**/.env)")));
         assert!(deny.contains(&json!("Read(**/*.pem)")));
+        assert!(deny.contains(&json!("Write")));
+        for has in ["Read", "Grep", "Glob"] {
+            assert!(!deny.contains(&json!(has)), "{has}");
+        }
         let other = args(&src(None), None, &[], true);
         assert!(!other.iter().any(|x| x == "--model"));
         // For another person, not the transcripts of the repository either.
         assert!(!other.iter().any(|x| x.starts_with("--add-dir")));
+    }
+
+    /// Stands in for the API on this machine: keeps each request, and answers
+    /// "ok".
+    fn stand_in() -> (u16, Arc<std::sync::Mutex<Vec<Value>>>) {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (port, got) = (l.local_addr().unwrap().port(), Arc::default());
+        let keep: Arc<std::sync::Mutex<Vec<Value>>> = Arc::clone(&got);
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let keep = keep.clone();
+                std::thread::spawn(move || {
+                    let mut r = std::io::BufReader::new(c);
+                    let (mut head, mut len) = (String::new(), 0);
+                    loop {
+                        let mut line = String::new();
+                        if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                            len = n.trim().parse().unwrap_or(0);
+                        }
+                        head.push_str(&line);
+                    }
+                    let mut body = vec![0; len];
+                    let _ = r.read_exact(&mut body);
+                    let first = head.lines().next().unwrap_or("").to_owned();
+                    let mut c = r.into_inner();
+                    if !first.contains("/messages") || first.contains("count_tokens") {
+                        let _ = c.write_all(
+                            b"HTTP/1.1 404 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        );
+                        return;
+                    }
+                    let q: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let mut out = String::from(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+                    );
+                    for e in [
+                        json!({ "type": "message_start", "message": { "id": "msg_1", "type": "message", "role": "assistant", "model": q["model"], "content": [], "stop_reason": null, "stop_sequence": null, "usage": { "input_tokens": 1, "output_tokens": 1 } } }),
+                        json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }),
+                        json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "ok" } }),
+                        json!({ "type": "content_block_stop", "index": 0 }),
+                        json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn", "stop_sequence": null }, "usage": { "output_tokens": 1 } }),
+                        json!({ "type": "message_stop" }),
+                    ] {
+                        let name = e["type"].as_str().unwrap();
+                        out.push_str(&format!("event: {name}\ndata: {e}\n\n"));
+                    }
+                    keep.lock().unwrap().push(q);
+                    let _ = c.write_all(out.as_bytes());
+                });
+            }
+        });
+        (port, got)
+    }
+
+    /// Which tools the installed Claude shows a copy. It needs no sign-in.
+    /// Run it for a new version of Claude:
+    /// `cargo test -p aspen-node --lib shown_only -- --ignored --nocapture`
+    #[test]
+    #[ignore = "runs the installed Claude"]
+    fn it_is_shown_only_the_tools_it_has() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let (home, repo) = (t.path().join("home"), t.path().join("repo"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let (port, got) = stand_in();
+        let run = |a: &[String]| -> Vec<Value> {
+            got.lock().unwrap().clear();
+            let mut c = crate::gitstate::quiet_command("claude");
+            c.args(a).current_dir(&repo).env_clear();
+            for k in ["PATH", "SystemRoot", "TEMP"] {
+                if let Some(v) = std::env::var_os(k) {
+                    c.env(k, v);
+                }
+            }
+            let mut c = c
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("ANTHROPIC_BASE_URL", format!("http://127.0.0.1:{port}"))
+                .env("ANTHROPIC_API_KEY", "stand-in")
+                .env("DISABLE_AUTOUPDATER", "1")
+                .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let q = json!({ "type": "user", "message": { "role": "user", "content": "hi" } });
+            writeln!(c.stdin.take().unwrap(), "{q}").unwrap();
+            let o = c.wait_with_output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+            let all = got.lock().unwrap();
+            let asked = all.iter().find(|q| q["tools"][0].is_object()).unwrap();
+            asked["tools"].as_array().unwrap().clone()
+        };
+        let names = |l: &[Value]| -> Vec<String> {
+            l.iter()
+                .map(|t| t["name"].as_str().unwrap_or("").to_owned())
+                .collect()
+        };
+        let mut s = src(Some("claude-opus-5-6"));
+        s.session = "6f1d0c1e-6c1b-4a51-9d5e-0a4b6f0e7a11".into();
+        let first = "-p --input-format stream-json --output-format stream-json --verbose --model claude-opus-5-6 --session-id";
+        let mut a: Vec<String> = first.split(' ').map(str::to_owned).collect();
+        a.push(s.session.clone());
+        let was = run(&a);
+        assert!(names(&was).contains(&"Write".to_owned()));
+        let now = run(&args(&s, None, &[], true));
+        let size = |l: &[Value]| json!(l).to_string().len();
+        println!("the agent: {} bytes, {:?}", size(&was), names(&was));
+        println!("its copy: {} bytes, {:?}", size(&now), names(&now));
+        let more: Vec<String> = names(&now)
+            .into_iter()
+            .filter(|n| !["Read", "Grep", "Glob", "DeferredToolPlaceholder"].contains(&n.as_str()))
+            .collect();
+        assert!(more.is_empty(), "add these to HIDDEN: {more:?}");
     }
 
     #[test]

@@ -47,6 +47,9 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for
   the project close at once (w-1dea). Before, they kept their place among the 3 that answer other
   people for up to 15 minutes, and a new question could be refused.
+- `node` A side copy is no longer shown the tools it can't use, such as `Write` and `Bash` (w-bfdb).
+  Calls to them were already refused, but the copy read their definitions again in every round:
+  about 20 KB.
 - `console` The description of the organization's entry no longer promises pages that Aspen Grove 0.4.9
   removed. Where the console has no view of the organization, it says that it opens the controller's
   home page.

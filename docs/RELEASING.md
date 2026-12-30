@@ -8,6 +8,9 @@ workspace image is built and published from a maintainer's machine.
 1. Run the checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace`, `npx tsc --noEmit -p .` and `npx vitest run` in `ui`,
    `scripts/check-style`, and `scripts/check-spawns`.
+   If Claude Code was updated since the last release, also run
+   `cargo test -p aspen-node --lib shown_only -- --ignored`: it checks which tools a side copy is
+   shown, and needs no sign-in.
 2. In `BACKLOG.md`, turn the **Queued** headings into **Shipped** ones with the date and the version.
 3. Set the version in `Cargo.toml`, and commit it with `Cargo.lock`.
 
