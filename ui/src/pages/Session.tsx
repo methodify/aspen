@@ -68,6 +68,7 @@ import {
   markLocalUserMessage,
   seedFromHistory,
   toolSummary,
+  thinkingNote,
   type AssistantBubbleItem,
   type BusBubbleItem,
   type PermissionCardItem,
@@ -349,15 +350,21 @@ function LastReply({ at }: { at: number | null }) {
 const AssistantBubble = memo(function AssistantBubble({ item, source, agent, repo, onSignIn }: { item: AssistantBubbleItem; source?: boolean; agent?: string; repo?: string | null; onSignIn?: () => void }) {
   // Written in another folder (before a repo move): relative paths resolve there.
   const base = item.cwd && repo && !within(item.cwd, repo) ? item.cwd : null;
+  const thought = item.thinking.trim();
+  const note = thinkingNote(thought);
   return (
     <div className="bubble bubble-assistant" data-uuid={item.uuid ?? undefined} title={item.at ? fmtMessageStamp(item.at) : undefined}>
       <MsgTime at={item.at} />
-      {item.thinking && (
+      {note ? (
+        <div className={`thinking-note${item.text ? "" : " alone"}`} title="A progress note: the runtime saved it as thinking, not as a reply">
+          {source ? <pre className="src-body">{note}</pre> : <Md text={note} agent={agent} base={base} />}
+        </div>
+      ) : thought ? (
         <details className="thinking">
           <summary>thinking</summary>
-          <div className="thinking-body">{item.thinking}</div>
+          <div className="thinking-body">{thought}</div>
         </details>
-      )}
+      ) : null}
       {item.text ? (
         source ? (
           <pre className="src-body">{item.text}</pre>
@@ -365,7 +372,7 @@ const AssistantBubble = memo(function AssistantBubble({ item, source, agent, rep
           <Md text={item.text} agent={agent} base={base} />
         )
       ) : (
-        item.open && <span className="dim">…</span>
+        item.open && !thought && <span className="dim">…</span>
       )}
       {onSignIn && saysSignIn(item.text) && <button type="button" className="btn primary sm bubble-act" onClick={onSignIn}>Sign in</button>}
       {item.open && item.text && <span className="caret" aria-hidden="true" />}
@@ -2805,12 +2812,18 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
   function renderConsoleItem(item: TranscriptItem) {
     switch (item.kind) {
       case "assistant": {
-        if (!item.text && !item.open) return null;
+        const note = thinkingNote(item.thinking);
+        if (!item.text && !note && !item.open) return null;
         return (
-          <div key={item.id} className="cline cline-assistant">
-            {item.text ? <TuiMd text={item.text} agent={name} /> : "…"}
-            {item.open && item.text && <span className="caret" aria-hidden="true" />}
-          </div>
+          <Fragment key={item.id}>
+            {note && <div className="cline cline-thought"><TuiMd text={note} agent={name} /></div>}
+            {(item.text || !note) && (
+              <div className="cline cline-assistant">
+                {item.text ? <TuiMd text={item.text} agent={name} /> : "…"}
+                {item.open && item.text && <span className="caret" aria-hidden="true" />}
+              </div>
+            )}
+          </Fragment>
         );
       }
       case "user": {

@@ -73,11 +73,23 @@ const INTERRUPT_MARKER = "[Request interrupted";
 // ---------------------------------------------------------------------------
 // Items
 
+/** The longest thinking that shows as a progress note. */
+const NOTE_MAX = 400;
+
+/** Thinking that reads as a progress note, trimmed: a runtime writes most
+ *  of what it saves as thinking as a sentence or two for the reader. Null
+ *  when there is none, or when it is longer and stays collapsed. */
+export function thinkingNote(thinking: string): string | null {
+  const t = thinking.trim();
+  return t && t.length <= NOTE_MAX ? t : null;
+}
+
 export interface AssistantBubbleItem {
   kind: "assistant";
   id: number;
   text: string;
-  /** Collapsed/dim thinking text (from text_delta with thinking=true). */
+  /** Thinking text (from text_delta with thinking=true, or the saved
+   *  message). Short, it shows as a progress note (`thinkingNote`). */
   thinking: string;
   /** Upstream message id, once a snapshot has identified this bubble. */
   messageId: string | null;
@@ -337,12 +349,13 @@ export function seedFromHistory(history: HistoryItem[]): TranscriptState {
         }
       }
     } else {
-      if (text) {
+      const thinking = typeof h.thinking === "string" ? h.thinking : "";
+      if (text || thinking) {
         items.push({
           kind: "assistant",
           id: nextId++,
           text,
-          thinking: "",
+          thinking,
           messageId: null,
           open: false,
           uuid: typeof h.uuid === "string" ? h.uuid : null,

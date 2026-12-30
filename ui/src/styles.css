@@ -609,6 +609,10 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); }
 .md table { border-collapse: collapse; } .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; }
 .thinking { margin-bottom: var(--sp-2); }
 .thinking summary { color: var(--text-dim); font-size: 0.75rem; cursor: pointer; font-family: var(--font-mono); }
+.thinking-note { color: var(--text-dim); font-size: 0.8125rem; margin-bottom: var(--sp-2); }
+.thinking-note.alone { margin-bottom: 0; }
+.thinking-note > :first-child, .thinking-note > .md > :first-child { margin-top: 0; }
+.thinking-note > :last-child, .thinking-note > .md > :last-child { margin-bottom: 0; }
 .thinking-body { color: var(--text-dim); font-size: 0.8125rem; padding: var(--sp-2); border-left: 2px solid var(--line); white-space: pre-wrap; }
 
 /* Tool cards / chips */

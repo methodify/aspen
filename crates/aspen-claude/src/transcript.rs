@@ -366,6 +366,22 @@ pub const REHYDRATE_TOOL_CAP: usize = 16 * 1024;
 /// Per-message cap on pasted images carried by rehydration (base64 bytes).
 pub const REHYDRATE_IMAGE_CAP: usize = 3 * 1024 * 1024;
 
+/// What a line's thinking blocks say. Most are saved empty; the rest are
+/// mostly short notes on what the agent found and does next.
+fn thinking_of(v: &Value) -> Option<String> {
+    let said: Vec<&str> = v
+        .get("message")?
+        .get("content")?
+        .as_array()?
+        .iter()
+        .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some("thinking"))
+        .filter_map(|b| b.get("thinking").and_then(|t| t.as_str()))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect();
+    (!said.is_empty()).then(|| cap_text(&said.join("\n\n"), REHYDRATE_TOOL_CAP))
+}
+
 fn cap_text(s: &str, cap: usize) -> String {
     if s.len() <= cap {
         return s.to_owned();
@@ -632,6 +648,7 @@ impl History {
                     .and_then(|i| i.as_str())
                     .map(str::to_owned);
                 let text = extract_text(&v);
+                let thinking = thinking_of(&v);
                 let usage = v.get("message").and_then(|m| m.get("usage")).map(|u| {
                     let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
                     json!({
@@ -669,9 +686,10 @@ impl History {
                 let same = msg_id.is_some() && msg_id == self.last_assistant_id;
                 if same {
                     if let Some(last) = self.items.last_mut() {
-                        if let Some(t) = &text {
-                            let prev = last["text"].as_str().unwrap_or("").to_owned();
-                            last["text"] = json!(if prev.is_empty() {
+                        for (key, more) in [("text", &text), ("thinking", &thinking)] {
+                            let Some(t) = more else { continue };
+                            let prev = last[key].as_str().unwrap_or("").to_owned();
+                            last[key] = json!(if prev.is_empty() {
                                 t.clone()
                             } else {
                                 format!("{prev}\n\n{t}")
@@ -695,7 +713,7 @@ impl History {
                 Self::place(&mut self.calls, at, 0, &tools);
                 self.items.push(json!({
                     "role": "assistant", "text": text.unwrap_or_default(),
-                    "tools": tools, "uuid": uuid, "timestamp": timestamp,
+                    "thinking": thinking, "tools": tools, "uuid": uuid, "timestamp": timestamp,
                     "usage": usage, "model": model, "cwd": cwd,
                 }));
             }
@@ -939,6 +957,33 @@ mod tests {
         assert_eq!(items[1]["text"], "part one");
         assert_eq!(items[1]["tools"].as_array().unwrap().len(), 1);
         assert_eq!(items[2]["text"], "part two");
+        assert!(items[1]["thinking"].is_null());
+    }
+
+    #[test]
+    fn a_message_keeps_what_its_thinking_says() {
+        let a = |id: &str, block: Value| {
+            json!({"type":"assistant","uuid":id,"message":{"id":"m1","content":[block]}})
+                .to_string()
+        };
+        let think = |t: &str| json!({"type":"thinking","thinking":t,"signature":"s"});
+        let text = [
+            a("a1", think("")),
+            a(
+                "a2",
+                think("The scan is clean, so I'm checking the door.\n\n"),
+            ),
+            a("a3", json!({"type":"tool_use","id":"t1","name":"Read"})),
+            a("a4", think("It fits.\n")),
+        ]
+        .join("\n");
+        let items = rehydrate_text(&text, false);
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0]["thinking"],
+            "The scan is clean, so I'm checking the door.\n\nIt fits."
+        );
+        assert_eq!(items[0]["text"], "");
     }
 }
 

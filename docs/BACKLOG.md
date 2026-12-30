@@ -65,6 +65,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   (w-3e5b). Requests that were answered, items that went to someone else, and teammates who joined and
   left again are left out. Requests that still wait come as one list, and a late notice says when it
   was written. Messages from you and from agents arrive as before. BOARDS.md §12.
+- `node` `console` An agent's short progress notes show as a dim line in the chat and console views,
+  and they're still there after you reload (w-10d9). Claude Code saves these notes as thinking, so
+  they sat behind a collapsed **thinking** with blank space and a lone "…" under it, and a reload left
+  them out. Longer thinking stays collapsed, and the replies view leaves both out.
 
 ## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 

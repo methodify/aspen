@@ -1640,6 +1640,9 @@ export interface HistoryItem {
   text: string;
   /** user items only: an [aspen bus] injection */
   bus?: boolean;
+  /** assistant items only: what its thinking blocks say, when they say
+   *  anything (Claude transcripts, v0.93). */
+  thinking?: string | null;
   /** assistant items only */
   tools?: HistoryToolChip[];
   /** user items only: pasted images */

@@ -416,6 +416,7 @@
 .cline-user::before { content: "❯"; color: var(--sig-normal); }
 .cline-user .cline-note { color: var(--text-dim); }
 .cline-assistant { color: var(--text-hi); margin-top: 0.35em; }
+.cline-thought { color: var(--text-dim); margin-top: 0.35em; }
 .cline-tool { color: var(--text-dim); }
 .cline-tool::before { content: "·"; }
 .cline-bus { color: var(--sig-notice); opacity: 0.75; }

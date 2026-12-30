@@ -8,6 +8,7 @@ import {
   mergeAfter,
   reconcileSnapshot,
   seedFromHistory,
+  thinkingNote,
   type AssistantBubbleItem,
   type BusBubbleItem,
   type PermissionCardItem,
@@ -78,6 +79,26 @@ describe("text_delta", () => {
     expect(b).toHaveLength(1);
     expect(b[0]!.thinking).toBe("pondering…");
     expect(b[0]!.text).toBe("Answer.");
+  });
+});
+
+describe("thinking that reads as a note", () => {
+  const note = "The scan is clean, so I'm checking the door next.\n\n";
+
+  it("is a note when short, and stays collapsed when long", () => {
+    expect(thinkingNote(note)).toBe("The scan is clean, so I'm checking the door next.");
+    expect(thinkingNote("\n\n")).toBeNull();
+    expect(thinkingNote("x".repeat(401))).toBeNull();
+  });
+
+  it("is there after a reload, before the calls that followed it", () => {
+    const s = seedFromHistory([
+      { role: "assistant", text: "", thinking: note, tools: [{ id: "t1", name: "Read", input: {}, result: "ok", is_error: false }] },
+      { role: "assistant", text: "Done.", thinking: null },
+      { role: "assistant", text: "" },
+    ]);
+    expect(s.items.map((i) => i.kind)).toEqual(["assistant", "tool", "assistant"]);
+    expect(bubbles(s).map((b) => [b.thinking, b.text])).toEqual([[note, ""], ["", "Done."]]);
   });
 });
 
