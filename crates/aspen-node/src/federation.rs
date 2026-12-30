@@ -1088,6 +1088,32 @@ impl MeshState {
         self.mesh_of_peer(peer).unwrap_or_else(|| self.mesh_name()) == self.mesh_name()
     }
 
+    /// Whether `peer` is a machine of the person who owns `mesh`, going by
+    /// its certificate in that mesh. Any of this node's meshes can be the
+    /// primary one, and a peer of another mesh is nobody here. A version 1
+    /// certificate names nobody, and speaks for its own mesh.
+    pub fn owner_peer_in(&self, peer: &str, mesh: &str) -> bool {
+        let cert = self
+            .configs()
+            .into_iter()
+            .find(|c| c.mesh == mesh)
+            .and_then(|c| c.peers.into_iter().find(|p| p.cert.node == peer))
+            .map(|p| p.cert);
+        match cert {
+            None => {
+                self.peer_cert(peer).is_none() && self.mesh_of_peer(peer).as_deref() == Some(mesh)
+            }
+            Some(c) => match c.body() {
+                None => true,
+                Some(b) => {
+                    b.kind != "service"
+                        && b.owner.is_some()
+                        && b.person.as_ref().map(|p| &p.id) == b.owner.as_ref()
+                }
+            },
+        }
+    }
+
     /// The person a peer's certificate names (version 2 only).
     pub fn person_of(&self, peer: &str) -> Option<aspen_wire::identity::Person> {
         self.peer_cert(peer)
@@ -6371,8 +6397,10 @@ fn gate_joins(
     held: Option<&crate::store::Board>,
     v: &mut Value,
 ) {
-    let Some(theirs) = v.get("joins").and_then(|j| j.as_array()).cloned() else {
-        return;
+    // Anything but a list is as good as none.
+    let theirs = match v.get("joins") {
+        None | Some(Value::Null) => return,
+        Some(j) => j.as_array().cloned().unwrap_or_default(),
     };
     let id = v["id"].as_str().unwrap_or("").to_owned();
     let mesh = held
@@ -6380,13 +6408,13 @@ fn gate_joins(
         .unwrap_or_else(|| v["mesh"].as_str().map(str::to_owned))
         .or_else(|| inner.mesh().map(|m| m.mesh_name()))
         .unwrap_or_default();
-    let of_org = inner.mesh().is_some_and(|m| {
-        m.configs()
+    let owner = inner.mesh().is_none_or(|m| {
+        let of_org = m
+            .configs()
             .iter()
-            .any(|c| c.mesh == mesh && c.controller.is_some())
+            .any(|c| c.mesh == mesh && c.controller.is_some());
+        !of_org && m.owner_peer_in(&gate.peer, &mesh)
     });
-    let owner =
-        !of_org && (gate.trusted() || (gate.same_person() && crate::joining::own(inner, &mesh)));
     let may_admin = gate.may(&id, crate::authz::Cap::ProjectAdmin);
     let ours: Vec<Value> = held
         .and_then(|b| b.joins.as_ref()?.as_array().cloned())
@@ -8121,48 +8149,138 @@ mod capability_tests {
         (st, iss)
     }
 
-    /// That a project joined an organization comes from its owner's machines
-    /// only, and never for an organization's own project.
-    #[tokio::test]
-    async fn only_the_owners_machines_say_that_a_project_joined() {
-        let t = tempfile::tempdir().unwrap();
-        let node = crate::node::Node::open(&t.path().join("data")).unwrap();
-        let n = &node.inner;
-        let project = |mesh: &str| {
-            crate::boards::put_back(n, &json!({ "id": mesh, "name": "P", "mesh": mesh })).unwrap();
-        };
-        let says = |peer: &str, mesh: &str, entry: &str| -> bool {
-            let gate = crate::authz::MergeGate::for_peer(n, peer);
-            let v = json!({ "id": mesh, "name": "P", "mesh": mesh, "updated_at": 1.0,
-                "stamps": { "joins": 1.0 },
-                "joins": [{ "id": entry, "state": "joined", "edited": 1.0 }] });
-            gate_board(n, &gate, &v).is_some_and(|b| b.joins.is_some())
-        };
-        project("own");
-        assert!(says("desk", "own", "out"), "a mesh with one owner");
-        // `tab` and this node are Ana's in Contoso. Nobody there owns the
-        // mesh. `home` is Ana's own.
-        let (st, _) = in_contoso("node");
-        st.extra
-            .write()
-            .unwrap()
-            .push(bare_mesh("home", vec![1; 32], vec![]));
-        st.config.write().unwrap().controller = serde_json::from_value(
-            json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
-        )
-        .unwrap();
-        *n.mesh.write().unwrap() = Some(Arc::new(st));
-        project("contoso");
-        project("home");
-        assert!(!says("tab", "contoso", "out"));
-        assert!(!says("tab", "contoso", "late/x"), "Ana has no role there");
-        assert!(
-            !says("tab", "home", "out"),
-            "this node doesn't own that mesh"
-        );
-        let gate = crate::authz::MergeGate::for_peer(n, "tab");
-        assert!(gate.same_person() && !gate.trusted());
+    /// What the gate leaves of a peer's word that project `x` joined.
+    fn says_it_joined(n: &Arc<NodeInner>, peer: &str, entry: Value) -> bool {
+        let gate = crate::authz::MergeGate::for_peer(n, peer);
+        let v = json!({ "id": "x", "name": "P", "mesh": "home", "updated_at": 1.0,
+            "stamps": { "joins": 1.0 }, "joins": entry });
+        gate_board(n, &gate, &v).is_some_and(|b| b.joins.is_some())
+    }
 
+    fn joined_entry() -> Value {
+        json!([{ "id": "out", "state": "joined", "edited": 1.0 }])
+    }
+
+    /// That a project joined an organization comes from the machines of its
+    /// mesh's owner, whichever mesh is this node's primary one.
+    #[tokio::test]
+    async fn an_owners_machine_says_that_a_project_joined() {
+        use aspen_wire::identity::{MeshRoot, Person};
+        for (v2, primary, both) in [
+            (true, "contoso", false),
+            (true, "contoso", true),
+            (true, "home", false),
+            (true, "home", true),
+            (false, "contoso", false),
+            (false, "home", false),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let n = &node.inner;
+            let (st, iss) = in_contoso("node");
+            let root = MeshRoot::create("home");
+            let ana = |id: &str| Person {
+                id: id.into(),
+                name: "Ana".into(),
+            };
+            let cert = |r: &aspen_wire::identity::JoinRequest| {
+                if v2 {
+                    root.certify_v2(r, "node", ana("o1"), "o1").unwrap()
+                } else {
+                    root.certify(r).unwrap()
+                }
+            };
+            let mine = cert(&st.identity.join_request());
+            let desk = NodeIdentity::create("desk");
+            let peer = |cert| crate::mesh::PeerConfig { cert, url: None };
+            let home = bare_mesh(
+                "home",
+                root.root_public.clone(),
+                vec![peer(cert(&desk.join_request()))],
+            );
+            {
+                let mut c = st.config.write().unwrap();
+                c.controller = serde_json::from_value(
+                    json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
+                )
+                .unwrap();
+                if both {
+                    let c2 = iss
+                        .certify_v2(&desk.join_request(), "node", Some(ana("p1")), None, 3600)
+                        .unwrap();
+                    c.peers.push(peer(c2));
+                }
+            }
+            let (other, cert) = if primary == "contoso" {
+                (home, mine)
+            } else {
+                (
+                    std::mem::replace(&mut *st.config.write().unwrap(), home),
+                    st.cert.write().unwrap().replace(mine).unwrap(),
+                )
+            };
+            st.extra.write().unwrap().push(other);
+            st.extra_certs.write().unwrap().push(cert);
+            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            let why = format!("v2 {v2}, primary {primary}, both {both}");
+            let project = |mesh: &str| {
+                crate::boards::put_back(n, &json!({ "id": "x", "name": "P", "mesh": mesh }))
+                    .unwrap()
+            };
+            project("home");
+            assert!(says_it_joined(n, "desk", joined_entry()), "{why}");
+            assert!(!says_it_joined(n, "desk", json!("out")), "not a list");
+            // Ana's other machine in the organization, which isn't in `home`.
+            assert!(!says_it_joined(n, "tab", joined_entry()), "{why}");
+            // An organization's own project never joined one.
+            let t2 = crate::boards::listed_board("y", "P", "contoso", None);
+            crate::boards::upsert_and_notify(n, &t2).unwrap();
+            let gate = crate::authz::MergeGate::for_peer(n, "desk");
+            let v = json!({ "id": "y", "name": "P", "mesh": "contoso", "updated_at": 1.0, "joins": joined_entry() });
+            let b = gate_board(n, &gate, &v);
+            assert!(b.is_none_or(|b| b.joins.is_none()), "{why}");
+        }
+    }
+
+    /// A peer of somebody else's mesh doesn't, with either certificate.
+    #[tokio::test]
+    async fn a_friend_does_not_say_that_a_project_joined() {
+        use aspen_wire::identity::{MeshRoot, Person};
+        for v2 in [true, false] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let n = &node.inner;
+            let (mine, theirs) = (MeshRoot::create("home"), MeshRoot::create("friends"));
+            let p = |id: &str| Person {
+                id: id.into(),
+                name: id.into(),
+            };
+            let mut me = NodeIdentity::create("home1");
+            me.install_cert(
+                mine.certify_v2(&me.join_request(), "node", p("o1"), "o1")
+                    .unwrap(),
+            )
+            .unwrap();
+            let r = NodeIdentity::create("bo").join_request();
+            let cert = if v2 {
+                theirs.certify_v2(&r, "node", p("bo"), "bo").unwrap()
+            } else {
+                theirs.certify(&r).unwrap()
+            };
+            let st = MeshState::new(me, bare_mesh("home", mine.root_public.clone(), vec![]));
+            st.extra.write().unwrap().push(bare_mesh(
+                "friends",
+                theirs.root_public.clone(),
+                vec![crate::mesh::PeerConfig { cert, url: None }],
+            ));
+            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            crate::boards::put_back(n, &json!({ "id": "x", "name": "P", "mesh": "home" })).unwrap();
+            assert!(!says_it_joined(n, "bo", joined_entry()), "version 2: {v2}");
+        }
+    }
+
+    #[test]
+    fn a_settled_late_change_needs_what_other_changes_need() {
         for (entry, owner, admin, may) in [
             ("out", false, true, false),
             ("out", true, false, true),

@@ -71,7 +71,11 @@ its record, files, work items, and patterns. What other machines sync is still m
 stamp or a revision for each part. Something is late when it differs from that. A late change that
 was carried over, or chosen, is a mark in the copy's own `joins` set, so that no machine does it again.
 Before a machine writes a late change, it asks the copy's home whether both hold the same
-(`joinrun::current`). Against an old copy, a change would look like one that nobody else touched.
+(`joinrun::current`). Against an old copy, a change would look like one that nobody else touched. This shows that both hold
+the same, and not that the home has everything: a change on a teammate's machine that is off arrives
+later, and the later of two changes to one thing then stands. In an organization with no project home,
+the machine that ran the join is asked, and that machine itself asks nobody. When late changes wait for
+more than 10 minutes, the project's page says why, on the machine that holds them.
 
 **What becomes visible.** `joins.json` in the node's data folder names each repository that a join
 makes visible to the organization, before it becomes visible. An undo hides those again. One that

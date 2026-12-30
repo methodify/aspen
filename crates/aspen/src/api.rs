@@ -11651,6 +11651,7 @@ async fn get_board_join(State(s): S, Path(id): Path<String>) -> impl IntoRespons
             Ok(json!({
                 "since": aspen_node::joinrun::since(&inner, &id).ok(),
                 "choices": aspen_node::joining::choices(&inner, &id)?,
+                "waits": aspen_node::joining::waits(&id),
             }))
         })
         .await
