@@ -42,6 +42,13 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- **Work for a person on an organization's project** (w-8022, by aspen-mac). You can assign an item to
+  a member of the project by name, and the item is in their **Needs you** on each of their machines.
+  Before, Aspen refused a person there, and an item for `operator` could be in nobody's list.
+  MESHES.md.
+
 ## Shipped — 2026-12-30: join your projects to an organization, and layouts that survive a restart (v0.95.0)
 
 - **An organization's member can put their own agents on its project** (w-eb1b, by aspen-mac). If your
