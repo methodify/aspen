@@ -2226,12 +2226,28 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         // Every project's role list (§5.3), so each spreads to every member.
         "roles": inner.mesh().map(|m| m.signed_roles_of(&target)),
         // Issuer statements, so a document signed by an issuer key verifies
-        // on a node that hasn't seen that issuer before.
-        "issuers": if for_primary { inner.mesh().map(|m| m.config.read().unwrap().issuers.clone()).filter(|v| !v.is_empty()) } else { None },
+        // on a node that hasn't seen that issuer before: those of the mesh
+        // this roster goes to.
+        "issuers": inner.mesh().and_then(|m| {
+            m.configs().into_iter().find(|c| c.mesh == target).map(|c| c.issuers)
+        }).filter(|v| !v.is_empty()),
         // This node's certificate in that mesh: a renewal in an
         // organization joined beside the personal mesh reaches its peers too.
         "cert": inner.mesh().and_then(|m| m.cert_for(&target)),
     })
+}
+
+/// The mesh that `peer` made this roster for: that of the certificate in it,
+/// when this node is in that mesh too, else that of the link. Two machines
+/// that share two meshes can each have the other one first. This only picks
+/// whose root checks the roster's documents.
+fn roster_mesh(mesh: &MeshState, peer: &str, payload: &Value) -> String {
+    payload["cert"]["mesh"]
+        .as_str()
+        .filter(|m| mesh.mesh_names().iter().any(|n| n == m))
+        .map(str::to_owned)
+        .or_else(|| mesh.mesh_of_peer(peer))
+        .unwrap_or_else(|| mesh.mesh_name())
 }
 
 /// Take what a roster carries for Part 2: a newer revocation notice or
@@ -2241,42 +2257,30 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
 fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Value) {
     let files = inner.data_dir.as_deref().map(crate::mesh::MeshFiles::new);
     let mut changed = false;
+    // What the roster says is of the mesh it was made for: the primary one,
+    // or an organization joined beside it.
+    let link_mesh = roster_mesh(mesh, peer, payload);
+    let primary = link_mesh == mesh.mesh_name();
+    // A statement stops counting at its `not_after` (open_with checks the
+    // time); drop it from the file then, whether or not this roster had any.
+    let now = crate::mesh::now_secs();
+    if mesh.config.write().unwrap().drop_expired_issuers(now) {
+        changed = true;
+        tracing::info!("dropped an issuer statement past its not_after");
+    }
     // Issuer statements first: the notice and role lists may need them.
     let statements: Vec<aspen_wire::identity::Signed> = payload
         .get("issuers")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
-    // A statement stops counting at its `not_after` (open_with checks the
-    // time); drop it from the file then, whether or not this roster had any.
-    if mesh
-        .config
-        .write()
-        .unwrap()
-        .drop_expired_issuers(crate::mesh::now_secs())
-    {
-        changed = true;
-        tracing::info!("dropped an issuer statement past its not_after");
+    if take_issuers_in(inner, &link_mesh, &statements) > 0 {
+        tracing::info!(peer, mesh = %link_mesh, "took an issuer statement from a roster");
     }
-    for s in &statements {
-        let took = mesh.config.write().unwrap().take_issuer(s);
-        match took {
-            Ok(true) => {
-                changed = true;
-                tracing::info!(peer, "took an issuer statement from a roster");
-            }
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!(peer, error = %e, "ignoring an issuer statement that doesn't verify")
-            }
-        }
-    }
-    // The revocation notice goes to the mesh of the link it came on: a
-    // peer in an organization carries that organization's.
+    // A peer in an organization carries that organization's notice.
     if let Some(s) = payload
         .get("revocations")
         .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
     {
-        let link_mesh = mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
         match take_notice_in(inner, &link_mesh, &s) {
             Ok(true) => {
                 tracing::info!(peer, mesh = %link_mesh, "took a newer revocation notice from a roster");
@@ -2287,8 +2291,10 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
             }
         }
     }
+    // Only the primary mesh keeps a directory.
     if let Some(s) = payload
         .get("directory")
+        .filter(|_| primary)
         .and_then(|v| serde_json::from_value::<aspen_wire::identity::Signed>(v.clone()).ok())
     {
         let took = mesh.config.write().unwrap().take_directory(&s);
@@ -2310,10 +2316,9 @@ fn take_trust(inner: &Arc<NodeInner>, mesh: &MeshState, peer: &str, payload: &Va
         .unwrap_or_default();
     // Each mesh keeps its own projects' lists (Proposal J §4.1): a link's
     // lists go to its mesh's config, which refuses one of another mesh.
-    let link_mesh = mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
     let mut extra_changed = false;
     for s in &lists {
-        let took = if link_mesh == mesh.mesh_name() {
+        let took = if primary {
             mesh.config.write().unwrap().take_roles(s)
         } else {
             let mut extra = mesh.extra.write().unwrap();
@@ -8270,6 +8275,27 @@ mod capability_tests {
             issuers: Vec::new(),
             controller: None,
         }
+    }
+
+    /// Two machines share a personal mesh and an organization, and one has
+    /// them the other way around: a roster says which one it's for.
+    #[test]
+    fn a_roster_is_of_the_mesh_that_its_certificate_names() {
+        let (st, _) = in_contoso("node");
+        st.extra
+            .write()
+            .unwrap()
+            .push(bare_mesh("home", vec![1; 32], vec![]));
+        let of = |peer: &str, mesh: &str| roster_mesh(&st, peer, &json!({"cert": {"mesh": mesh}}));
+        assert_eq!(of("tab", "home"), "home");
+        assert_eq!(of("tab", "contoso"), "contoso");
+        // A mesh this node isn't in, or none named: the link's.
+        assert_eq!(of("tab", "fabrikam"), "contoso");
+        assert_eq!(roster_mesh(&st, "tab", &json!({})), "contoso");
+        let laptop = ("laptop".to_owned(), "home".to_owned());
+        st.link_mesh.lock().unwrap().extend([laptop]);
+        assert_eq!(roster_mesh(&st, "laptop", &json!({})), "home");
+        assert_eq!(roster_mesh(&st, "stranger", &json!({})), "contoso");
     }
 
     #[test]
