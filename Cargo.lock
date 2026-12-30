@@ -492,10 +492,13 @@ name = "aspen-speech"
 version = "0.93.0"
 dependencies = [
  "anyhow",
+ "aspen-core",
+ "base64 0.22.1",
  "burn",
  "burn-flex",
  "hound",
  "memmap2",
+ "rayon",
  "rustfft",
  "safetensors 0.5.3",
  "serde",

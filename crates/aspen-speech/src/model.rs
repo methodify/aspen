@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
-use burn::tensor::{DType, Device, DeviceKind, Tensor, TensorData};
+use burn::tensor::{DType, Device, DeviceKind, DeviceType, Tensor, TensorData};
 
 use crate::decoder::{Decoder, TOKENS};
 use crate::encoder::Encoder;
@@ -59,11 +59,28 @@ pub struct Model {
     at: Where,
 }
 
+/// The GPU here, by name. A graphics card that is only software, as WSL has,
+/// is slower than the CPU by itself, and isn't one.
+pub fn gpu() -> Option<String> {
+    if Device::enumerate(DeviceType::Wgpu).is_empty() {
+        return None;
+    }
+    let id = Device::wgpu(DeviceKind::DefaultDevice).identity()?;
+    id.physical.map(|_| id.name)
+}
+
 impl Model {
     /// Read the model from the folder with its files.
     pub fn load(folder: &Path, at: Where) -> Result<Self> {
         let device = match at {
-            Where::Cpu => Device::flex(),
+            Where::Cpu => {
+                // One for each core and no more: with two, it is slower.
+                let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+                let _ = rayon::ThreadPoolBuilder::new()
+                    .num_threads((cores / 2).clamp(1, 8))
+                    .build_global();
+                Device::flex()
+            }
             Where::Gpu => Device::wgpu(DeviceKind::DefaultDevice),
         };
         let whole = std::env::var_os("ASPEN_SPEECH_F32").is_some();

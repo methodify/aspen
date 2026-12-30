@@ -18,6 +18,7 @@ export const SECTIONS: Section[] = [
   { id: "appearance", title: "Appearance", about: "Saved in this browser.", group: DEVICE },
   { id: "conversations", title: "Conversations", about: "How every agent's conversation looks. Saved in this browser.", group: DEVICE },
   { id: "notices", title: "Notices", about: "What tells you that something happened. Saved in this browser.", group: DEVICE },
+  { id: "speech", title: "Speech to text", about: "Speak into the message box. Your own machine turns it into text: your voice goes nowhere else, and isn't saved.", group: DEVICE },
   { id: "connections", title: "Meshes and connections", about: "The meshes this console opens, and how it reaches them. Saved in this browser.", group: DEVICE },
   { id: "you", title: "You", about: "The same in every console you open.", group: YOU },
   { id: "machines", title: "Machines", about: "Each machine keeps its own. Pick one, or copy a setting to the others.", group: MESH },
@@ -49,6 +50,14 @@ export const CATALOG = {
   muted: { section: "notices", label: "From these machines", words: "nodes mute notifications" },
   push: { section: "notices", label: "Send to this device", words: "push to this device phone notifications closed" },
   "push-kinds": { section: "notices", label: "Which ones it sends", words: "push kinds phone" },
+
+  "speech-on": { section: "speech", label: "Turn speech into text", words: "voice dictation microphone transcribe stt talk model download" },
+  "speech-node": { section: "speech", label: "Which machine reads it", words: "voice node gpu transcribe" },
+  "speech-gpu": { section: "speech", label: "Use its graphics card", words: "voice gpu cpu processor" },
+  "speech-live": { section: "speech", label: "Show the words", words: "voice streaming live as you speak dictation" },
+  "speech-key": { section: "speech", label: "Hold this key to speak", words: "voice hotkey shortcut push to talk ctrl option" },
+  "speech-language": { section: "speech", label: "Language you speak", words: "voice dictation" },
+  "speech-verbatim": { section: "speech", label: "Keep every “um” and repeated word", words: "voice filler verbatim clean" },
 
   direct: { section: "connections", label: "Connect straight to a machine when it's near", words: "stay on the relay prefer direct path https" },
   connect: { section: "connections", label: "Meshes, connections, and this browser's identity", words: "attach relay token switch mesh certify enroll node direct" },

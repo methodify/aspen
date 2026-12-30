@@ -11,7 +11,7 @@ mod mel;
 mod model;
 mod tokenizer;
 
-pub use model::{Clock, Decoded, Mode, Model, Where, LANGUAGES, MAX_SECONDS};
+pub use model::{gpu, Clock, Decoded, Mode, Model, Where, LANGUAGES, MAX_SECONDS};
 
 /// Samples a second, in one channel: what the model hears.
 pub const RATE: usize = 16_000;

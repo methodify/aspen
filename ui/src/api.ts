@@ -2144,12 +2144,39 @@ export interface ReplicationSettings {
   accept?: boolean | null;
   keep_days?: number | null;
 }
+/** Speech to text (docs/SPEECH.md). */
+export interface SpeechSettings {
+  /** Read speech on this machine. */
+  on?: boolean | null;
+  /** Another machine reads it for the consoles here. */
+  node?: string | null;
+  /** Never use the GPU. */
+  cpu?: boolean | null;
+}
+/** The machine that reads speech, and how it is with the model. */
+export interface SpeechStatus {
+  machine: string;
+  state: "off" | "getting" | "ready" | "failed";
+  /** The model's files are there, whether it's on or not. */
+  here: boolean;
+  /** Bytes so far, and all of them. */
+  got: number | null;
+  size: number;
+  error: string | null;
+  running: boolean;
+  /** Where it reads, once it has started. */
+  on_gpu: boolean | null;
+  gpu: string | null;
+  gpu_failed: boolean;
+}
+
 export interface Settings {
   harness?: Record<string, { args: string }>;
   update?: UpdatePolicy;
   notify?: NotifySettings;
   replication?: ReplicationSettings;
   memory?: MemorySettings;
+  speech?: SpeechSettings;
   /** Whether the node measures how Aspen behaves (docs/MEASUREMENTS.md); absent: it does. */
   measure?: boolean | null;
   /** Its owner's name, as agents and other people see it. */
@@ -2905,6 +2932,7 @@ function noteServerDate(res: Response): void {
 
 /** The console-as-peer tunnel (tunnel.ts): when on, every request goes
  *  through the relay to the attached node instead of this origin. */
+import type { SayAnswer, SayBody } from "./speech/dictation";
 import { feedOpens } from "./feed";
 import { CHANGES, tunnel } from "./tunnel";
 import { sendWith, timed, type Sent } from "./measure";
@@ -3696,6 +3724,11 @@ export const api = {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(s),
     }),
+
+  /** `node`: how that machine is; else the one that reads for this console. */
+  speech: (node?: string) => request<SpeechStatus>(`/api/speech${node ? `?node=${enc(node)}` : ""}`),
+  say: (b: SayBody) => post<SayAnswer>("/api/speech", b),
+  dropSpeech: (node?: string) => request<SpeechStatus>(`/api/speech${node ? `?node=${enc(node)}` : ""}`, { method: "DELETE" }),
 
   repos: () => request<Repo[]>("/api/repos"),
   /** `node`: register on that peer (the path is one on that node). */

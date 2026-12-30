@@ -72,7 +72,7 @@ impl Mel {
                 _ => 0.0,
             }
         };
-        for (f, row) in out.chunks_exact_mut(BANDS).enumerate() {
+        for (f, row) in out.as_chunks_mut::<BANDS>().0.iter_mut().enumerate() {
             let from = (f * HOP) as isize - (WINDOW / 2) as isize;
             buf.fill(Complex::default());
             for (i, w) in self.window.iter().enumerate() {

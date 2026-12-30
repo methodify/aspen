@@ -152,7 +152,9 @@ impl Speech {
         let mut settled = self.before.clone();
         join(&mut settled, &reader.text(&self.said));
         let settled = settled.trim_start().to_owned();
-        let mut guess = reader.text(&self.last);
+        // The model ends each reading with a period, and the person goes on.
+        let guess = reader.text(&self.last);
+        let mut guess = guess.trim_end_matches(['.', '\u{3002}']).to_owned();
         if settled.is_empty() {
             guess = guess.trim_start().to_owned();
         } else if self.said.is_empty() && !guess.is_empty() && !guess.starts_with(' ') {
@@ -204,7 +206,12 @@ fn speaks(sound: &[f32]) -> bool {
 /// The middle of the quietest 300 ms, away from both ends.
 fn quietest(sound: &[f32]) -> usize {
     const WIDE: usize = 15;
-    let loud: Vec<f32> = sound.chunks_exact(MOMENT).map(loudness).collect();
+    let loud: Vec<f32> = sound
+        .as_chunks::<MOMENT>()
+        .0
+        .iter()
+        .map(|m| loudness(m))
+        .collect();
     let edge = EDGE * RATE / MOMENT;
     // Of two that are as quiet, the later one: longer pieces read better.
     let at = (edge..loud.len().saturating_sub(edge + WIDE))

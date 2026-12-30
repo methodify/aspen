@@ -120,12 +120,7 @@ impl Decoder {
 
     pub fn start(&self, states: Tensor<3>) -> Pass {
         let states = self.bridge.run(states);
-        let room = || {
-            Tensor::zeros(
-                [1, HEADS / 2, TOKENS, HEAD],
-                (&self.device, self.dtype),
-            )
-        };
+        let room = || Tensor::zeros([1, HEADS / 2, TOKENS, HEAD], (&self.device, self.dtype));
         Pass {
             heard: self
                 .layers
@@ -143,7 +138,10 @@ impl Decoder {
     pub fn next(&self, pass: &mut Pass, ids: &[u32], count: usize) -> Result<Vec<u32>> {
         let ids: Vec<i32> = ids.iter().map(|i| *i as i32).collect();
         let n = ids.len();
-        ensure!(pass.n + n + count <= TOKENS + 1, "more than {TOKENS} tokens in one pass");
+        ensure!(
+            pass.n + n + count <= TOKENS + 1,
+            "more than {TOKENS} tokens in one pass"
+        );
         let mut ids = Tensor::<1, Int>::from_data(TensorData::new(ids, [n]), &self.device);
         let mut out = Vec::with_capacity(count);
         for _ in 0..count {

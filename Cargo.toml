@@ -26,6 +26,10 @@ async-trait = "0.1"
 [profile.release]
 strip = "none"
 
+# A download of its own, and a node only reads its error output.
+[profile.release.package.aspen-speech]
+strip = "symbols"
+
 [profile.dev]
 debug = 1
 

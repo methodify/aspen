@@ -142,6 +142,7 @@ function base64Blob(data: string, type: string): Blob {
 }
 import { AWAY_SECS, CatchUpBar, computeCatchUp, markerOf, readMarker, writeMarker, type SeenMarker } from "./catchUp";
 import { MentionField } from "../mentions";
+import { TalkButton, TalkWords, useTalk } from "../speech/talk";
 
 // ---------------------------------------------------------------------------
 // Transcript reducer (thin shell over the pure module)
@@ -3096,6 +3097,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
     }
   }
 
+  const talk = useTalk({ box: composerRef, draft, setDraft, active: !subagent && !exited && (!pane || !!pane.focused) });
+
   function composerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (acOpen) {
       const n = acMatches.length;
@@ -4136,7 +4139,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
         )}
         <WaitingNotes name={name} count={agent?.summary?.notes} />
         <QueuePanel name={name} items={queue} setItems={setQueue} paused={!!agent?.summary?.limit} />
-        <div className="composer-box">
+        <div className={`composer-box${talk.phase.is !== "idle" && !draft ? " talking" : ""}`}>
         <MentionField
           agent={name}
           ref={composerRef as React.Ref<HTMLTextAreaElement | HTMLInputElement>}
@@ -4161,6 +4164,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           rows={2}
           autoFocus={(!pane || pane.focused) && !touchFirst()}
         />
+        <TalkWords talk={talk} />
         {/* Readouts of state sit where you read them and open their own
             surface (docs/CONSOLE_STYLE.md); actions stay in ⋯. */}
         <div className="composer-tools">
@@ -4169,6 +4173,7 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
             <input type="file" multiple hidden disabled={composerDisabled} onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ""; if (f.length) void addFiles(f); }} />
             <span className="sr-only">attach files</span>
           </label>
+          <TalkButton talk={talk} disabled={composerDisabled} />
           {(modelInUse || agent?.effort) && (
             <button type="button" className="ct-btn ct-readout mono" title="model and effort: open the agent's setup" onClick={() => openMenu()}>
               {modelInUse ?? "default model"}

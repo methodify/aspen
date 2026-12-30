@@ -60,6 +60,9 @@ pub struct Settings {
     /// Memory convergence, opt-in (docs/MEMORY.md).
     #[serde(default)]
     pub memory: crate::memory::MemorySettings,
+    /// Speech to text, opt-in (docs/SPEECH.md).
+    #[serde(default)]
+    pub speech: crate::speech::SpeechSettings,
     /// Count and time how this node behaves, on this node
     /// (docs/MEASUREMENTS.md). None → true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,7 +71,10 @@ pub struct Settings {
 
 /// Change some of a running node's settings, from its console or another
 /// node's. Two changes at once keep both.
-pub fn change(inner: &crate::node::NodeInner, patch: &serde_json::Value) -> Result<()> {
+pub fn change(
+    inner: &std::sync::Arc<crate::node::NodeInner>,
+    patch: &serde_json::Value,
+) -> Result<()> {
     // A machine's owner names themself; nobody else does.
     if patch.get("owner_name").is_some() && crate::caller::current().is_some_and(|c| !c.owner) {
         anyhow::bail!("only {}'s owner sets their name there", inner.node_name());
@@ -81,6 +87,9 @@ pub fn change(inner: &crate::node::NodeInner, patch: &serde_json::Value) -> Resu
     save(dir, &new)?;
     inner.measure.set_on(new.measures());
     crate::caller::forget_owner_name();
+    if patch.get("speech").is_some() {
+        crate::speech::follow(inner);
+    }
     Ok(())
 }
 
@@ -137,13 +146,14 @@ impl Settings {
     /// to. How a node starts, listens, and lets consoles in is changed on
     /// that machine, and so is a command it runs.
     pub fn check_afar(patch: &serde_json::Value) -> Result<()> {
-        const MAY: [&str; 8] = [
+        const MAY: [&str; 9] = [
             "measure",
             "memory",
             "notify",
             "owner_name",
             "plugins",
             "replication",
+            "speech",
             "topology",
             "update",
         ];

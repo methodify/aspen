@@ -6,10 +6,18 @@ use std::time::Instant;
 fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let folder = std::path::Path::new(&a[1]);
-    let at = if a[2] == "gpu" { Where::Gpu } else { Where::Cpu };
+    let at = if a[2] == "gpu" {
+        Where::Gpu
+    } else {
+        Where::Cpu
+    };
     let t = Instant::now();
     let m = Model::load(folder, at)?;
-    println!("loaded in {:.1} s, {}", t.elapsed().as_secs_f64(), m.precision());
+    println!(
+        "loaded in {:.1} s, {}",
+        t.elapsed().as_secs_f64(),
+        m.precision()
+    );
     let tests: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(folder.join("tests/samples.json"))?)?;
     let only = a.get(3).map(String::as_str).unwrap_or("");
@@ -19,9 +27,13 @@ fn main() -> anyhow::Result<()> {
         if !only.is_empty() && lang != only {
             continue;
         }
-        let mut wav = hound::WavReader::open(folder.join("tests").join(s["audio"].as_str().unwrap()))?;
+        let mut wav =
+            hound::WavReader::open(folder.join("tests").join(s["audio"].as_str().unwrap()))?;
         let pcm: Vec<f32> = match wav.spec().sample_format {
-            hound::SampleFormat::Int => wav.samples::<i16>().map(|v| v.unwrap() as f32 / 32768.0).collect(),
+            hound::SampleFormat::Int => wav
+                .samples::<i16>()
+                .map(|v| v.unwrap() as f32 / 32768.0)
+                .collect(),
             hound::SampleFormat::Float => wav.samples::<f32>().map(|v| v.unwrap()).collect(),
         };
         for (mode, key) in [(Mode::Verbatim, "verbatim"), (Mode::Clean, "clean")] {

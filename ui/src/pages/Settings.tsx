@@ -12,12 +12,14 @@ import { Appearance, Connections, Conversations, Notices } from "../settings/dev
 import { Backup } from "../settings/backup";
 import { Find, sectionHas } from "../settings/kit";
 import { AgentDefaults, Machines, Members, Organization, You } from "../settings/mesh";
+import { Speech } from "../settings/speech";
 import { Projects, Repositories } from "../settings/one";
 
 const BODY: Record<string, ComponentType> = {
   appearance: Appearance,
   conversations: Conversations,
   notices: Notices,
+  speech: Speech,
   connections: Connections,
   you: You,
   machines: Machines,

@@ -332,6 +332,10 @@ pub async fn serve(
         .route("/links/{id}", delete(delete_link))
         .route("/shutdown", post(post_shutdown))
         .route("/settings", get(get_settings).put(put_settings))
+        .route(
+            "/speech",
+            get(get_speech).post(post_speech).delete(delete_speech),
+        )
         .route("/measurements", get(get_measurements))
         .route("/measure", post(post_measure))
         .route("/mesh/measurements", get(get_mesh_measurements))
@@ -1692,6 +1696,42 @@ async fn put_settings(
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
     }
+}
+
+/// Speech to text (docs/SPEECH.md), on the machine named, or else on the one
+/// that reads speech for this one.
+async fn speech_call(
+    s: &AppState,
+    q: NodeQuery,
+    op: &str,
+    body: Value,
+) -> axum::response::Response {
+    let inner = &s.node.inner;
+    let node = q.node.or_else(|| aspen_node::speech::elsewhere(inner));
+    if let Some(node) = node.as_deref().filter(|n| !is_self_node(s, n)) {
+        return proxy(s, node, op, "", body).await;
+    }
+    match aspen_node::speech::serve(inner, op, body).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+async fn get_speech(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    speech_call(&s, q, "speech", json!({})).await
+}
+
+async fn post_speech(
+    State(s): S,
+    Query(q): Query<NodeQuery>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    speech_call(&s, q, "speech_say", body).await
+}
+
+/// The model's files go, once speech to text is off.
+async fn delete_speech(State(s): S, Query(q): Query<NodeQuery>) -> impl IntoResponse {
+    speech_call(&s, q, "speech_drop", json!({})).await
 }
 
 /// A backup call, here or on the node named.
