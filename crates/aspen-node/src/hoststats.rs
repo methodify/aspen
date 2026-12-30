@@ -73,6 +73,9 @@ pub struct HostSample {
     /// samples; empty from a node before v0.65.0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<DiskUse>,
+    /// The node can't write to its data folder (datadir.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trouble: Option<crate::datadir::Trouble>,
 }
 
 /// Disks are read every this many samples (a minute).
@@ -141,6 +144,8 @@ pub struct HostStats {
     sys: Mutex<Option<sysinfo::System>>,
     /// By node name; this node's own under its own name.
     history: Mutex<HashMap<String, VecDeque<HostSample>>>,
+    /// What is wrong with this node's data folder now.
+    trouble: Mutex<Option<crate::datadir::Trouble>>,
 }
 
 impl HostStats {
@@ -194,7 +199,24 @@ impl HostStats {
             uptime: System::uptime().unwrap_or(0),
             top: top_programs(procs, cores),
             disks: Vec::new(),
+            trouble: self.trouble(),
         })
+    }
+
+    pub fn trouble(&self) -> Option<crate::datadir::Trouble> {
+        self.trouble.lock().unwrap().clone()
+    }
+
+    pub fn set_trouble(&self, t: Option<crate::datadir::Trouble>) {
+        *self.trouble.lock().unwrap() = t;
+    }
+
+    /// Every node's newest sample.
+    pub fn newest(&self) -> Vec<(String, HostSample)> {
+        let h = self.history.lock().unwrap();
+        h.iter()
+            .filter_map(|(k, q)| Some((k.clone(), q.back()?.clone())))
+            .collect()
     }
 
     /// This process's resident memory, as of the last sample.

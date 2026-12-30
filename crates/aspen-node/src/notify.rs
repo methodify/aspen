@@ -43,7 +43,19 @@ pub fn raise_for(
         Ok(n) => n,
         Err(e) => {
             tracing::warn!(%e, "storing notice");
-            return;
+            // Devices and the other nodes still get it: the reason may be
+            // the very thing it tells of.
+            let ts = crate::store::now_epoch();
+            Notice {
+                id: (ts * 1000.0) as i64,
+                ts,
+                agent: agent.to_owned(),
+                kind: kind.to_owned(),
+                title: title.to_owned(),
+                body: body.map(str::to_owned),
+                link: link.map(str::to_owned),
+                person: person.map(str::to_owned),
+            }
         }
     };
     // Push devices and hooks belong to the node's owner: a person's notice

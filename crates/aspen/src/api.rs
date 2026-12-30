@@ -8420,6 +8420,8 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     signin.sort_by(|a, b| a["node"].as_str().cmp(&b["node"].as_str()));
+    // Nodes that can't write to their data folder.
+    let disk = aspen_node::datadir::needs(&s.node.inner, |n| viewer.owns_node(&s.node.inner, n));
     // Runtime updates that ended badly, until someone dismisses them or
     // a later one goes well (PROPOSALS-2026-12-M).
     let mut runtimes: Vec<Value> = Vec::new();
@@ -8493,7 +8495,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     // Work assigned to the viewer, and requests to their projects.
     let work = attention::assigned_work(&s.node.inner);
     let requests = attention::open_requests(&s.node.inner, &viewer);
-    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "org_fleet": org_fleet, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
+    Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "disk": disk, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "org_fleet": org_fleet, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }
 

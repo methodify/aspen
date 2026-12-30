@@ -171,6 +171,7 @@ const LEFT_OUT: &[&str] = &[
 
 fn left_out(name: &str) -> bool {
     LEFT_OUT.contains(&name)
+        || name == crate::datadir::FILE
         // The databases are copied on their own; the index is made again.
         || name.starts_with("bus.db")
         || name.starts_with(".bus.db")

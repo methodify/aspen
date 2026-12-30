@@ -24,6 +24,7 @@ owns the session:
 | `catalog` | an organization's controller refuses a pattern version that was published or withdrawn on this node, for a reason that trying again won't change (LIBRARIES.md) | the controller's reason, or the versions and what to do |
 | `join_stopped` | a project couldn't join an organization (JOIN.md) | what to do next |
 | `join_waits` | a join waits for an answer about the backup, or is done (JOIN.md) | the question, or how many joined |
+| `disk` | a node can't save to its data folder, once until it can again (SERVICING.md §8b). It goes to your devices and other nodes, also when the node can't store it | what is wrong, and what to do |
 | `backup` | a machine's backup fails, once until one works again (BACKUP.md) | why it failed |
 | `goal` | a Claude agent's goal (`/goal`) is met or cleared, as its transcript says; the node reads goals on the watchdog's 30 s tick | the goal's text; when met, how long it took, the tokens, and the check's reason |
 | `project_quiet` | the last member at work on an active project stops, a minute after (B-5). A member is at work during a turn, and while a command, subagent, or workflow of its own still runs; a monitor doesn't count. A project with one member tells only after a run of 10 minutes or more, so it does not fire after every turn | each member's state and the first line of its last reply |

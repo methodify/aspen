@@ -843,6 +843,8 @@ export interface HostSample {
   top: HostProgram[];
   /** The disks the node uses (home, data, repos); none before v0.65.0. */
   disks?: HostDisk[];
+  /** The node can't write to its data folder. `said` is the system's own error. */
+  trouble?: { since: number; why: string; said: string };
 }
 export interface HostDisk {
   mount: string;
@@ -2515,6 +2517,8 @@ export interface Needs {
   memory?: MemoryConflict[];
   /** Sign-ins that ended, end soon, or wait for you to confirm the account. */
   signin?: (SignInStatus & { node: string; self: boolean })[];
+  /** Nodes that can't write to their data folder: `said` in plain words, `error` the system's own. */
+  disk?: { node: string; since: number; said: string; error: string }[];
   /** Runtime updates that ended badly, until dismissed. `said`: the ending in words. */
   runtimes?: (RuntimeRun & { node: string; said: string })[];
   /** Organizations whose controller asks a node for a sign-in (`aspen login` again). */

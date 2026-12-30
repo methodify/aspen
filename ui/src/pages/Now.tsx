@@ -364,6 +364,7 @@ export default function Now() {
       : 0;
   const memoryConflicts = needsPoll.data?.memory?.length ?? 0;
   const signins = needsPoll.data?.signin ?? [];
+  const badDisks = needsPoll.data?.disk ?? [];
   const badUpdates = needsPoll.data?.runtimes ?? [];
   const orgSignIns = needsPoll.data?.org_sign_in ?? [];
   const orgTerms = needsPoll.data?.org_terms ?? [];
@@ -373,7 +374,7 @@ export default function Now() {
   const people = usePeople();
   const requests = needsPoll.data?.requests ?? [];
   const needsCount =
-    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + badUpdates.length + orgSignIns.length + orgTerms.length + orgFleet.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
+    prompts.length + inbox.length + adoptions.length + finished.length + waiting.length + exited.length + updateNeed + memoryConflicts + signins.length + badDisks.length + badUpdates.length + orgSignIns.length + orgTerms.length + orgFleet.length + (trustOps.length > 0 ? 1 : 0) + myWork.length + requests.length;
 
   async function sendReply(to: string, answered?: { node?: string | null; id: number }) {
     if (!replyText.trim()) return;
@@ -484,6 +485,15 @@ export default function Now() {
           ))}
           {signins.map((st) => (
             <SignInCard key={`signin:${st.node}:${st.harness}`} st={st} onDone={() => void needsPoll.refresh()} />
+          ))}
+          {badDisks.map((d) => (
+            <div key={`disk:${d.node}`} className="need-card need-cue" style={{ flexWrap: "wrap" }}>
+              <span className="chip mono" style={{ color: "var(--sig-error)" }}>disk</span>
+              <div style={{ flex: 1, minWidth: 0 }} title={d.error}>
+                {d.said} <span className="mono-meta">since {relTime(d.since)} ago</span>
+              </div>
+              <Link className="btn sm" to="/mesh?view=machines">open Machines</Link>
+            </div>
           ))}
           {badUpdates.map((r) => (
             <RuntimeUpdateCard key={`runtime:${r.node}:${r.harness}`} run={r} onDone={() => void needsPoll.refresh()} />

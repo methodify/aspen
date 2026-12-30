@@ -785,6 +785,8 @@ fn main() -> Result<()> {
             .build()?
             .block_on(aspen_core::host::serve());
     }
+    // While this is the only thread.
+    aspen_node::datadir::listen();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?
@@ -927,6 +929,8 @@ async fn cli_main() -> Result<()> {
             // The machine's CPU, load and memory, for the Mesh page's
             // Machines view; the roster sends the newest (hoststats.rs).
             aspen_node::hoststats::spawn_sampler(node.inner.clone());
+            // Whether the data folder takes writes (datadir.rs).
+            aspen_node::datadir::spawn_loop(node.inner.clone());
             // Model sign-ins, checked on a timer (PROPOSALS-2026-12-I §I2).
             aspen_node::signin::spawn_loop(node.inner.clone());
             // Turn costs recorded wrongly before v0.76, and each session's

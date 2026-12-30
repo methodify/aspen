@@ -254,6 +254,23 @@ host { at, cpu, cores, load?[1m,5m,15m], mem_used, mem_total,
   workers, with no child processes on any platform (the `sysinfo`
   crate). It adds about 300 bytes to each roster.
 
+### When a node can't save (w-e560)
+
+Every minute, a node writes 4 KB to its data folder, syncs it to the disk, and deletes it. It does the
+same in `ASPEN_DB_DIR` if you set that. It also listens to SQLite's error log, which has every failed
+write to its databases, also those whose caller drops the error. If either reports that the disk is
+full, the folder is read-only, or the disk gives errors, or if a write takes more than about a minute:
+
+- The reading has `trouble {since, why, said}`. It's kept in memory only, so it doesn't need the disk.
+- **Needs you** has a card on each of your consoles, and **Mesh → Machines** shows **can't save**.
+- You get a `disk` notice (NOTIFICATIONS.md).
+
+It ends when nothing has failed for three minutes. If the node stops answering altogether, its card
+goes away after ten minutes, and the link shows as down. A disk that is only getting full shows as
+**disk low**, as before, without a notice.
+
+### Where the readings go
+
 Each node keeps the last 15 minutes of readings, its own and every
 peer's, and serves them at `GET /api/mesh/hosts`. The console draws them
 on Mesh → Machines: CPU now and its trend, memory, swap, load, the busiest

@@ -26,6 +26,7 @@ pub mod code;
 pub mod collections;
 pub mod consult;
 pub mod copytools;
+pub mod datadir;
 pub mod delivery;
 pub mod federation;
 pub mod feed;

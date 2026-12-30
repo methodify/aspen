@@ -124,6 +124,11 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
       <span className="mach-name mono">{n.node}</span>
       {n.self && <span className="chip">this node</span>}
       {n.link_up === false && <span className="chip chip-error" title="No link to this node now">no link</span>}
+      {last?.trouble && (
+        <span className="chip chip-error" title={`${last.trouble.said}\nsince ${relTime(last.trouble.since)} ago`}>
+          can't save
+        </span>
+      )}
       {low.length > 0 && (
         <span className="chip chip-error" title={low.map((d) => `${d.mount}: ${fmtBytes(d.free)} free`).join("\n")}>
           disk low

@@ -1615,6 +1615,11 @@ impl BusStore {
     /// Write a copy of the database as of now to a new file, for a backup.
     /// Phones' sign-ups for notices stay out of it: they're made again.
     pub fn copy_to(&self, to: &Path, without: &[String]) -> Result<()> {
+        // The copy may go to another disk.
+        crate::datadir::elsewhere(|| self.copy_out(to, without))
+    }
+
+    fn copy_out(&self, to: &Path, without: &[String]) -> Result<()> {
         // Our own connection stays free while the copy is written.
         let from = self.conn.lock().unwrap().path().map(str::to_owned);
         match from.filter(|p| !p.is_empty()) {
