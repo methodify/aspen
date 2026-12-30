@@ -422,6 +422,11 @@ export function statusNoteOf(raw: unknown): string | null {
   return null;
 }
 
+/** A skill, command, or plugin came or went while the agent ran. */
+export function commandsChanged(raw: unknown): boolean {
+  return asRecord(raw)?.["subtype"] === "commands_changed";
+}
+
 /** Permission-mode echo in a `status` frame (§7.1), when present. */
 export function statusModeOf(raw: unknown): string | null {
   const r = asRecord(raw);

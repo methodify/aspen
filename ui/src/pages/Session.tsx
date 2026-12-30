@@ -117,6 +117,7 @@ import {
   normalizeModels,
   runtimeModels,
   parseQuestions,
+  commandsChanged,
   slashCommandsOf,
   slashPartialOf,
   statusModeOf,
@@ -2079,6 +2080,8 @@ export function SessionView({ name, pane, subagent }: { name: string; pane?: Pan
           if (note !== null) setStatusNote(note);
           const mode = statusModeOf(ev.raw);
           if (mode) setModeValue(mode);
+          // A skill or plugin came or went: the / menu lists them.
+          if (commandsChanged(ev.raw)) void loadRuntime();
           break;
         }
         default:

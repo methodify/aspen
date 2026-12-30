@@ -78,6 +78,19 @@ impl HandshakeInfo {
     pub fn get(&self) -> Option<Value> {
         self.0.lock().unwrap().clone()
     }
+
+    /// Take the `commands` of `from`, an answer to a reload or a
+    /// `commands_changed` frame. The handshake with them, when it changed.
+    fn with_commands(&self, from: &Value) -> Option<Value> {
+        let new = from.get("commands").filter(|c| c.is_array())?;
+        let mut h = self.0.lock().unwrap();
+        let h = h.as_mut()?;
+        if !h.is_object() || h.get("commands") == Some(new) {
+            return None;
+        }
+        h["commands"] = new.clone();
+        Some(h.clone())
+    }
 }
 
 pub struct ClaudeSession {
@@ -417,6 +430,9 @@ impl ClaudeSession {
                 }
             }
             _ => {
+                if frame.get("subtype").and_then(|t| t.as_str()) == Some("commands_changed") {
+                    self.keep_commands(&frame);
+                }
                 for ev in normalize(frame) {
                     let _ = events_tx.send(ev).await;
                 }
@@ -557,11 +573,24 @@ impl ClaudeSession {
     /// Re-read plugins/skills/commands from disk (reference §12.4). Returns
     /// the refreshed inventory the CLI reports.
     pub async fn reload_plugins(&self) -> Result<Value> {
-        self.request(
-            json!({ "subtype": "reload_plugins" }),
-            Duration::from_secs(30),
-        )
-        .await
+        let v = self
+            .request(
+                json!({ "subtype": "reload_plugins" }),
+                Duration::from_secs(30),
+            )
+            .await?;
+        self.keep_commands(&v);
+        Ok(v)
+    }
+
+    /// The commands the runtime has now. The list from the handshake is the
+    /// one it started with, and lacks a skill added since.
+    fn keep_commands(&self, from: &Value) {
+        if let Some(h) = self.handshake.with_commands(from) {
+            if let Some(c) = &self.host {
+                c.memo("claude", json!({ "handshake": h }));
+            }
+        }
     }
 
     /// Rich context breakdown (reference §9): percentage, per-category
@@ -797,5 +826,24 @@ impl SessionHandle for ClaudeSession {
     async fn shutdown(&self) -> Result<()> {
         self.shutdown_ladder().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reload_brings_the_commands_up_to_date() {
+        let h = HandshakeInfo::default();
+        let two = json!({ "commands": [{ "name": "a" }, { "name": "b" }], "plugins": [] });
+        assert!(h.with_commands(&two).is_none(), "no handshake yet");
+        *h.0.lock().unwrap() = Some(json!({ "commands": [{ "name": "a" }], "models": [1] }));
+        assert!(h.with_commands(&json!({ "plugins": [] })).is_none());
+        let now = h.with_commands(&two).expect("changed");
+        assert_eq!(now["commands"], two["commands"]);
+        assert_eq!(now["models"], json!([1]), "the rest stays");
+        assert_eq!(h.get(), Some(now));
+        assert!(h.with_commands(&two).is_none(), "the same list again");
     }
 }

@@ -376,6 +376,16 @@ impl ManagedSession {
         *self.turn_state.lock().unwrap()
     }
 
+    /// Read its plugins, skills, and commands from disk again, and tell every
+    /// open chat, whose `/` menu lists them.
+    pub async fn reload(&self) -> Result<serde_json::Value> {
+        let v = self.handle.reload().await?;
+        let _ = self.events.send(SessionEvent::Status {
+            raw: serde_json::json!({ "type": "system", "subtype": "commands_changed" }),
+        });
+        Ok(v)
+    }
+
     /// Tell every open chat of a message written into the session.
     pub fn sent(&self, uuid: &str, text: &str) {
         let _ = self.events.send(SessionEvent::UserSent {
@@ -4999,7 +5009,7 @@ impl Node {
             .inner
             .live(name)
             .ok_or_else(|| anyhow!("no running agent named @{name}"))?;
-        sess.handle.reload().await
+        sess.reload().await
     }
 
     /// The session's MCP servers; `refresh` asks the harness now
@@ -5397,7 +5407,7 @@ impl Node {
             .collect();
         let mut n = 0;
         for s in targets {
-            if s.handle.reload().await.is_ok() {
+            if s.reload().await.is_ok() {
                 n += 1;
             }
         }

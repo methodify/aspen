@@ -197,7 +197,7 @@ pub fn refresh_live(inner: &Arc<NodeInner>) {
             match write_folder(&dir, &skills) {
                 Ok(true) => {
                     if let Some(sess) = inner.live(&a.name) {
-                        if let Err(e) = sess.handle.reload().await {
+                        if let Err(e) = sess.reload().await {
                             tracing::warn!(agent = %a.name, err = %e, "skills changed; plugins not reloaded");
                         }
                     }
