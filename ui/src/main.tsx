@@ -4,11 +4,13 @@ import { BrowserRouter, HashRouter } from "react-router-dom";
 import App from "./App";
 import "./styles.css";
 import "./phone.css";
+import { feedMoved, NODE_MOVED } from "./feed";
 import { tunnel } from "./tunnel";
 import { pwa } from "./pwa";
 import { followMeshLink, onProfilesChange, switchGeneration } from "./profiles";
 import { peek } from "./peek";
 import * as orgConsole from "./orgConsole";
+import * as ownMachine from "./ownMachine";
 
 // A notification tapped while another mesh is active: switch first
 // (docs/PROPOSALS-2026-09-F.md §2.5).
@@ -43,12 +45,21 @@ function Root() {
     [gen],
   );
   // The same when the link moves to another node, from this tab or another
-  // one: what the page read from the last node is that node's.
+  // one: what the page read from the last node is that node's. A move to the
+  // person's own machine, or back, leaves a page alone that shows the same
+  // on both (ownMachine.ts): its views ask the new node by themselves.
   const [node, setNode] = useState({ name: tunnel.linked, moves: 0 });
   useEffect(() => {
+    let last = tunnel.linked;
     const look = () => {
       const name = tunnel.linked;
-      setNode((n) => (!name || name === n.name ? n : { name, moves: n.moves + (n.name ? 1 : 0) }));
+      const stays = tunnel.moved?.node === name && ownMachine.keepsPlace(ownMachine.routeNow());
+      if (stays && last && name && name !== last) {
+        feedMoved();
+        window.dispatchEvent(new Event(NODE_MOVED));
+      }
+      last = name || last;
+      setNode((n) => (!name || name === n.name ? n : { name, moves: n.moves + (n.name && !stays ? 1 : 0) }));
     };
     look();
     return tunnel.onChange(look);
@@ -94,8 +105,9 @@ function render(content: ReactNode = <Root />) {
 if (__ASPEN_HOSTED__) {
   orgConsole
     .start()
-    .then(() => {
+    .then((org) => {
       startTunnel();
+      if (org) ownMachine.start();
       render();
     })
     .catch((e: unknown) => {

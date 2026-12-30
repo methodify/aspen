@@ -10,8 +10,10 @@
   .stage-body { padding: var(--sp-3); }
 
   /* the shell: a top bar, the stage, the bottom bar (W3) */
-  .shell, .shell.col-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--statusbar-h) minmax(0, 1fr); }
+  .shell, .shell.col-collapsed { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(var(--statusbar-h), auto) minmax(0, 1fr); }
   .phone-top { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-2) 0 var(--sp-3); background: var(--bg-base); border-bottom: 1px solid var(--line); min-width: 0; }
+  .phone-top:has(.move-pill) { flex-wrap: wrap; row-gap: 0; padding-top: 6px; padding-bottom: 6px; }
+  .move-pill { font-size: 0.8rem; }
   .phone-top .mono-meta, .phone-top .mesh-switch .btn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* the rail → a bottom bar: four surfaces and More; the rest live in

@@ -6,7 +6,7 @@ import { usePoll } from "./hooks";
 import { orgProjects } from "./orgApi";
 import { controller } from "./orgConsole";
 
-/** An organization, and the page where its projects are made. */
+/** An organization, and the address of its controller. */
 export interface OrgPlace {
   mesh: string;
   name: string;
@@ -29,8 +29,8 @@ export function servedBy(): OrgPlace[] {
   return controller ? [{ mesh: controller.org, name: controller.name || controller.org, url: controller.api, views: (controller.console_api ?? 0) >= 1 }] : [];
 }
 
-/** The page, with Library chosen in its form for a library. */
-export const orgPage = (o: OrgPlace, what: "project" | "library") => `${o.url.replace(/\/+$/, "")}/projects${what === "library" ? "?new=library" : ""}`;
+/** Its console, on the organization's page. */
+export const orgPage = (o: Pick<OrgPlace, "url">) => `${o.url.replace(/\/+$/, "")}/console/#/org`;
 
 /** Whether this console can make one in the organization that serves it:
  *  null until its controller has said. An earlier controller has only its
@@ -63,12 +63,12 @@ export function OrgMakes({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "
   return (
     <>
       <p className="np-hint">
-        {orgs.length === 1 ? `${orgs[0]!.name} makes its ${what === "library" ? "libraries" : "projects"} on its own page.` : `Each organization makes its ${what === "library" ? "libraries" : "projects"} on its own page.`} A new one shows here a moment later.
+        {orgs.length === 1 ? `${orgs[0]!.name} makes its ${what === "library" ? "libraries" : "projects"} in its own console.` : `Each organization makes its ${what === "library" ? "libraries" : "projects"} in its own console.`} A new one shows here a moment later.
       </p>
       <div className="np-actions">
         {orgs.map((o) => (
-          <a key={o.mesh} className="btn primary" href={orgPage(o, what)} target="_blank" rel="noreferrer">
-            {orgs.length === 1 ? "Open the projects page" : `Open ${o.name}'s projects page`}
+          <a key={o.mesh} className="btn primary" href={orgPage(o)} target="_blank" rel="noreferrer">
+            Open {o.name}'s console
           </a>
         ))}
       </div>
@@ -85,12 +85,12 @@ export function OrgHint({ orgs, what }: { orgs: OrgPlace[]; what: "project" | "l
       {orgs.map((o, i) => (
         <span key={o.mesh}>
           {i > 0 && " or "}
-          <a href={orgPage(o, what)} target="_blank" rel="noreferrer">
+          <a href={orgPage(o)} target="_blank" rel="noreferrer">
             {o.name}
           </a>
         </span>
       ))}
-      , open its projects page.
+      , open its console.
     </span>
   );
 }

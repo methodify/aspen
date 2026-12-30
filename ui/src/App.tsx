@@ -25,6 +25,7 @@ import Settings from "./pages/Settings";
 import Files from "./pages/Files";
 import Changes from "./pages/Changes";
 import Attach from "./pages/Attach";
+import { wouldLose } from "./ownMachine";
 import { noNodeWord, tunnel } from "./tunnel";
 import Mesh from "./pages/Mesh";
 import History from "./pages/History";
@@ -528,6 +529,7 @@ function WorkingColumn({ onCollapse }: { onCollapse: () => void }) {
         <div className="wcol-ver">
           <VersionBadge node={node} />
           <TunnelPill />
+          <MovePill />
           <PwaPill />
         </div>
       </div>
@@ -547,6 +549,7 @@ function PhoneTop() {
         <Icon name="palette" size={18} />
       </button>
       <NoticesBell />
+      <MovePill />
     </header>
   );
 }
@@ -702,6 +705,36 @@ function TunnelPill() {
     </button>
   );
 }
+
+/** The console went to the person's own machine, or can go there
+ *  (ownMachine.ts). */
+function MovePill() {
+  const [, setTick] = useState(0);
+  useEffect(() => tunnel.onChange(() => setTick((n) => n + 1)), []);
+  const [said, setSaid] = useState<string | null>(null);
+  const moved = tunnel.moved;
+  useEffect(() => {
+    const left = moved ? moved.at + MOVED_FOR - Date.now() : 0;
+    if (!moved || left <= 0) return;
+    setSaid(moved.node);
+    const t = window.setTimeout(() => setSaid(null), left);
+    return () => window.clearTimeout(t);
+  }, [moved?.node, moved?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [stop, setStop] = useState(false);
+  const offer = tunnel.offer;
+  if (offer)
+    return (
+      <span className="move-pill" role="status">
+        {offer.workspace ? "Your workspace is on." : `${offer.node} is on.`}{" "}
+        <button type="button" className="btn sm" onClick={() => (wouldLose() ? setStop(true) : tunnel.switchTo(offer.node))} title={`Work through ${offer.node}, in place of the organization's machine. The page stays open.`}>
+          Switch to it
+        </button>
+        {stop && <span> First save or clear what you're writing on this page.</span>}
+      </span>
+    );
+  return said && said === tunnel.config.node ? <span className="move-pill" role="status">Now on {said}.</span> : null;
+}
+const MOVED_FOR = 60_000;
 
 /** Which mesh this console is looking at (PROPOSALS-2026-09-F.md §2.2):
  *  a label always — served by a node, that node's mesh; hosted, the

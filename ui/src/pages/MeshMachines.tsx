@@ -11,6 +11,7 @@ import { SignInDialog, SignInRows, signInLevel } from "../signIn";
 import { relTime } from "../components";
 import { usePoll } from "../hooks";
 import { MachineNoticeRows } from "../machineNoticesCard";
+import { NeedsHome } from "../needsHome";
 import { ReplicasSection } from "./Library";
 import { ServicingPanel } from "../servicing";
 import { RuntimeTable } from "./RuntimeTable";
@@ -262,6 +263,7 @@ export default function MeshMachines() {
   const nodes = [...data.nodes].sort((a, b) => (a.self === b.self ? a.node.localeCompare(b.node) : a.self ? -1 : 1));
   return (
     <div className="stage-body mach-wrap">
+      <NeedsHome what="An administrator updates the organization's machines" />
       <ServicingPanel />
       <p className="page-lede">
         What the machine under each node is doing, from a reading every {data.every_secs} seconds. The trend covers up to the last 15 minutes: CPU is the fill, memory the line.

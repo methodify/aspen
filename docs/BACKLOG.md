@@ -52,6 +52,16 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   **Settings → Speech to text**, which downloads the model. SPEECH.md.
 - Each release has one more program, `aspen-speech`, for each platform.
 
+## Queued: the console moves to your own machine
+
+- **From the organization's machine to yours** (w-5371). When your workspace starts or your laptop
+  comes on, the console goes there by itself, with the page and what you wrote left as they are. It
+  offers to when you're in the middle of something. RELAY.md §11 has the rules. Checked with two
+  nodes and two tabs in headless Chrome, where one node stood in for the organization's. Not run
+  yet: with a controller, a project home, and a workspace.
+- **To make an organization's project or library** from a console on your own machine, the link goes
+  to the organization's console. Its controller no longer has a page for it.
+
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for

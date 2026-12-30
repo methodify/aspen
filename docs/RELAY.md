@@ -563,7 +563,30 @@ is there, the console works with the controller instead of `/attach`:
    checks as `NodeCert::verify_with`).
 3. It registers with the organization's relay and picks a node: the last
    one first, then each present node in turn until one names the same
-   person. When none does, it uses the first that answered.
+   person. When none does, it uses one of the organization's machines, or
+   else the first that answered.
+
+   **On the organization's machine, it moves to the person's own when that
+   one comes on** (w-5371, `ui/src/ownMachine.ts`). The tab with the link
+   asks the controller once which machines are the person's when a new name
+   shows up on the relay. When one of them has been on for 10 seconds, the
+   tab says hello to it over the socket it has. Its certificate has to name
+   the person, and it has to have every open project as far along as the
+   organization's machine does: the record, and its work items.
+   - **It moves by itself** when every tab has been quiet for 4 seconds: no
+     change on its way, no dialog, and no unsent text outside a message box.
+     The foot says "Now on ws-ana."
+   - **It offers the move instead** when a tab isn't quiet, someone attached
+     to the organization's machine by name, an administrator has a view open
+     that needs that machine, or it moved by itself in the last 10 minutes.
+   - **The page doesn't start over.** The link changes nodes on the same
+     relay connection. Now, the projects, agents, Work, Flow, and the
+     organization's page stay as they are, with what you wrote. Other pages
+     show what one machine has, so they load again. They don't while you're
+     writing there: the console asks you to save first.
+   - **The way back** is on the views where an administrator needs a machine
+     of the organization's: required patterns, its backups, and its updates.
+     It counts as attaching by name.
 4. Past half its 24-hour life, the certificate renews at the controller,
    never through a node's `renew`. When the relay rejects the console with
    `removed` or `cert_expired`, it asks the controller once. After a
