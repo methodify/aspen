@@ -258,6 +258,11 @@ pub fn board_panes(inner: &Arc<NodeInner>, b: &crate::store::Board) -> Vec<Strin
     if crate::join::out(b).is_some_and(|o| o.state == "joined") {
         return Vec::new();
     }
+    // Nor is one that its organization archived: the copy of an undone join,
+    // for one, whose agents are on the original again.
+    if crate::holders::org_archived(inner, &b.id) {
+        return Vec::new();
+    }
     let self_node = inner.mesh().map(|m| m.identity.node.clone());
     let local: BTreeSet<String> = inner
         .store

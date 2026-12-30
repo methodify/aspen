@@ -743,6 +743,8 @@ pub fn list(inner: &Arc<NodeInner>) -> Vec<Value> {
             };
             json!({
                 "id": b.id, "name": b.name, "about": b.charter, "mesh": b.mesh, "librarian": librarian,
+                // The original of one that joined an organization.
+                "joined": crate::join::out(&b).filter(|o| o.state == "joined").map(|o| o.org),
                 "standards": versions(&rows).len(),
                 "found": drafts("found"), "wanted": drafts("wanted"), "drafts": drafts("draft"), "accepted": drafts("accepted"),
                 "used_by": used_by(inner, &b.id).len(),

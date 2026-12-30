@@ -105,6 +105,16 @@ pub fn is_home(inner: &NodeInner) -> bool {
         .is_some_and(|m| m.configs().iter().any(|c| me(inner, &c.mesh).service))
 }
 
+/// Whether its organization archived the project: the role list says so, and
+/// gives everyone the role that reads. A machine that wrote to its record
+/// would be alone with the change.
+pub fn org_archived(inner: &NodeInner, project: &str) -> bool {
+    inner
+        .mesh()
+        .and_then(|m| m.role_list(project))
+        .is_some_and(|l| l.settings.other.get("archived") == Some(&serde_json::json!(true)))
+}
+
 /// What a holder test needs about one project.
 #[derive(Debug, Clone)]
 pub struct Facts {

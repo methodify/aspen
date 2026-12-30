@@ -1114,6 +1114,8 @@ export interface LibraryInfo {
   name: string;
   about?: string | null;
   mesh?: string | null;
+  /** The organization it joined: this is the original (joins.ts). */
+  joined?: string | null;
   /** Its librarian's address, when it runs on a node of yours. */
   librarian?: string | null;
   standards: number;
@@ -1517,6 +1519,13 @@ export interface RemovedProject {
   files?: string[];
 }
 
+/** Which projects join which organization; `gone` names machines that you no longer have. */
+export interface JoinAsk {
+  org: string;
+  projects: string[];
+  gone?: string[];
+}
+
 export interface Board {
   id: string;
   name: string;
@@ -1543,6 +1552,8 @@ export interface Board {
   rail?: { shown?: boolean; order?: number } | null;
   /** Each field's hybrid-clock stamp (A-9); the node's to set. */
   stamps?: Record<string, number> | null;
+  /** Whether it joined an organization (joins.ts); the node's to set. */
+  joins?: { id: string }[] | null;
   /** The team's decisions (§5): a set merged by id. */
   decisions?: ProjectDecision[] | null;
   /** Folders served to its members, each on its node (PROPOSALS-2026-11-C). */
@@ -2944,6 +2955,7 @@ function noteServerDate(res: Response): void {
 
 /** The console-as-peer tunnel (tunnel.ts): when on, every request goes
  *  through the relay to the attached node instead of this origin. */
+import type { JoinChecks, JoinChoice, JoinRun, JoinsAnswer, JoinSince } from "./joins";
 import type { SayAnswer, SayBody } from "./speech/dictation";
 import { feedOpens } from "./feed";
 import { CHANGES, tunnel } from "./tunnel";
@@ -3862,6 +3874,14 @@ export const api = {
   mesh: () => request<MeshInfo>("/api/mesh"),
   tls: () => request<TlsStatus>("/api/tls"),
   // Repo bundles (docs/BUNDLES.md). `node` targets a peer's repo.
+  // Projects of your own mesh that join an organization (docs/JOIN.md).
+  joins: () => request<JoinsAnswer>("/api/joins"),
+  checkJoins: (b: JoinAsk) => post<JoinChecks>("/api/joins/check", b),
+  startJoins: (b: JoinAsk) => post<JoinRun>("/api/joins", b),
+  actJoins: (what: "again" | "skip" | "stop" | "accept") => post<unknown>("/api/joins/act", { what }),
+  joinLeft: (id: string) => request<{ since: JoinSince | null; choices: JoinChoice[] }>(`/api/boards/${enc(id)}/join`),
+  chooseJoin: (id: string, key: string, take: boolean) => post<{ choices: JoinChoice[] }>(`/api/boards/${enc(id)}/join`, { key, take }),
+  undoJoin: (id: string) => request<{ ok: boolean }>(`/api/boards/${enc(id)}/join`, { method: "DELETE" }),
   // Backups (docs/BACKUP.md): each machine's own part.
   meshBackup: () => request<MeshBackup>("/api/mesh/backup"),
   backUpAll: () => post<{ nodes: { node: string; up: boolean; error?: string; said?: { run: string } }[] }>("/api/mesh/backup"),

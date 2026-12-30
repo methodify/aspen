@@ -13,6 +13,10 @@ import { AskDialog, errText, HarvestDialog, lookHint, lookWord, NewLibrary, Publ
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
 import { scoped } from "../profiles";
+import { wentOn } from "../joins";
+import { useBoards } from "../boardStatus";
+import { useJoinable } from "../joinable";
+import { JoinBanner } from "./Join";
 import { MenuRow, SessionMenu } from "../sessionBar";
 import { SessionView } from "./Session";
 import { Chip, PatternView } from "./libraryPattern";
@@ -29,6 +33,7 @@ export function LibrariesPage() {
   const { libraries, loaded, error } = useLibraries();
   const [making, setMaking] = useState(false);
   const collections = useCollections(libraries);
+  const joinable = useJoinable();
   const sorted = [...libraries].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
@@ -42,6 +47,7 @@ export function LibrariesPage() {
                 Start a project
               </button>
             )}
+            {libraries.some((l) => joinable.has(l.id)) && <Link className="btn" to="/join" title="Bring libraries and projects of your own mesh to an organization that this machine is signed in to">Join an organization</Link>}
             <button type="button" className="btn primary" onClick={() => setMaking(true)}>
               New library
             </button>
@@ -96,14 +102,14 @@ export function LibraryPage() {
 /** A library you're on opens whole; an organization's collection shows what
  *  it published. */
 function LibraryOrCollection({ id }: { id: string }) {
-  const { libraries, loaded } = useLibraries();
+  const { libraries, loaded } = useLibraries(true);
   const c = useCollections(libraries).find((x) => x.id === id);
   return loaded && c ? <CollectionPage c={c} /> : <OneLibrary id={id} />;
 }
 
 function OneLibrary({ id }: { id: string }) {
   const { agents } = useAppData();
-  const { libraries, loaded } = useLibraries();
+  const { libraries, loaded } = useLibraries(true);
   const info = libraries.find((l) => l.id === id);
   const { data, error, refresh } = usePoll(
     useCallback(() => api.library(id), [id]),
@@ -137,7 +143,9 @@ function OneLibrary({ id }: { id: string }) {
   const key = params.get("pattern");
   const open = key ? patterns.find((p) => p.key === key || p.name === key) : undefined;
   const accepted = patterns.filter((p) => p.state === "accepted").length;
-  const admin = !!data?.admin;
+  const board = useBoards().find((b) => b.id === id);
+  // The original of one that joined an organization takes no changes.
+  const admin = !!data?.admin && !(board && wentOn(board));
 
   const discuss = (about: string) => {
     if (!librarian) return;
@@ -251,6 +259,7 @@ function OneLibrary({ id }: { id: string }) {
         }
       />
       <ErrorBar error={error} />
+      {board && <JoinBanner board={board} />}
       {!data ? (
         !error && <div className="stage-body mono-meta">reading the library…</div>
       ) : tab === "learns" ? (

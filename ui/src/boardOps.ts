@@ -2,6 +2,7 @@
 // spawns (PLUGINS.md §templates): put an agent on a board — into the
 // first empty pane, or by splitting the board right or down.
 
+import { wentOn } from "./joins";
 import { api, type Agent, type BenchEntry, type Board, type BoardNode, type BoardPane } from "./api";
 import { qualify, sameAgent } from "./agentAddr";
 
@@ -246,13 +247,19 @@ export function benchSwap(b: Board, paneId: string, agent: string): Board {
 
 /** The laid-out projects `agent` is a member of: on the stage or the bench. */
 export function projectsOf(boards: Board[], agent: string): Board[] {
-  return boards.filter(
+  const on = boards.filter(
     (b) =>
       !b.deleted &&
       !b.query &&
+      // It goes on in an organization, and its agents with it (joins.ts).
+      !wentOn(b) &&
       (panesOf(b.layout).some((p) => p.kind === "session" && !!p.agent && sameAgent(p.agent, agent)) ||
         (b.bench ?? []).some((e) => sameAgent(e.agent, agent))),
   );
+  // An archived one is nobody's team: the copy of a join that was undone,
+  // for one. It counts for an agent that's on nothing else.
+  const open = on.filter((b) => b.status !== "archived");
+  return open.length ? open : on;
 }
 
 /** `b` without `agent`: its panes, bench entry, tab, and pairs go. */

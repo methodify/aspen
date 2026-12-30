@@ -410,37 +410,14 @@ fn news(inner: &NodeInner, agent: &str, was: &Board, copy: &Board, org: &str) ->
     s
 }
 
-/// The join was undone: this machine's agents leave the copy. The original
-/// lists them still, so they're on it again.
+/// The join was undone. The original lists its agents still, so they're on it
+/// again. The copy keeps its list: the controller archived it before anyone
+/// wrote that the join was undone, so it has no team, and a machine that
+/// changed it now would be alone with the change.
 fn undone(inner: &Arc<NodeInner>, was: &Board, moved: &mut BTreeMap<String, Moved>) -> Result<()> {
     let Some(m) = moved.get(&was.id).cloned() else {
         return Ok(());
     };
-    if let Some(copy) = crate::boards::find(inner, &m.to).filter(|b| !b.deleted) {
-        let node = inner.node_name();
-        let off: Vec<Value> = copy
-            .agents
-            .as_ref()
-            .and_then(|a| a.as_array())
-            .into_iter()
-            .flatten()
-            .filter(|e| e["removed"] != true)
-            .filter(|e| {
-                m.agents
-                    .iter()
-                    .any(|a| e["agent"] == json!(format!("{a}@{node}")))
-            })
-            .cloned()
-            .map(|mut e| {
-                e["removed"] = json!(true);
-                e["edited"] = json!(inner.store.hlc_now());
-                e
-            })
-            .collect();
-        if !off.is_empty() {
-            crate::boards::put_back(inner, &json!({ "id": copy.id, "agents": off }))?;
-        }
-    }
     // Only what the join showed. Another project of the organization can
     // have an agent in the same repository since.
     let used = shown_for_others(inner, &m);

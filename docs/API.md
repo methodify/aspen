@@ -127,6 +127,7 @@ whoever messaged you are always allowed.
 | `POST /api/measure` | `{ items: [{name, labels[], value?}] }`, at most 500 | `{ on, kept }` | what a console timed and counted. The node keeps only names and labels on its list, and turns a called path into its route's pattern. `on: false`: stop sending |
 | `GET /api/mesh/measurements?weeks=` | — | `{ this_week, last_week, list, nodes: [{node, self, age, linked?, answered?, older?, on, weeks}] }` | the same from this node and each linked one, for Mesh → Health. `older`: the node's version doesn't measure |
 | `GET /api/mesh/report?weeks=&node=` | — | `{ name, text, machines }` | the same as Markdown to read and share, for every machine or the one named. It numbers the machines and names none; `name` is a file name |
+| `/api/joins`, `/api/boards/{id}/join` | see JOIN.md §5 | | join projects of your own mesh to an organization (docs/JOIN.md) |
 | `GET /api/backup?node=` | — | `BackupState` | a machine's backups (docs/BACKUP.md): `dir`, `key` (the recovery key's id), `nightly`, `days`, `weeks`, `last`, `running`, `history`, `others`, `restoring`, `restored`, `home` |
 | `PUT /api/backup?node=` | `{ dir?, cloud?, key?, nightly?, days?, weeks?, work? }` | `{ ok }` | changes only the fields present. `key` is the public half, base64. `dir` can be a folder, `node:<name>`, `s3://…`, or `azure://…` (BACKUP.md §11), and `cloud` is `{endpoint?, region?, id?, secret}` |
 | `GET /api/backup/work?node=` | — | `{ repos }` | repositories with work that's only on that machine. The node's owner only |

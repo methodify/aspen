@@ -1,6 +1,6 @@
 // What the Library page shows (docs/LIBRARIES.md), worked out from a
 // library's records: its patterns in one list, and what waits for you.
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { api, type Agent, type Board, type Collection, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type ProjectUse, type StandardDraft, type StandardVersion } from "./api";
 import { panesOf } from "./boardOps";
 import { projectStatus, isLibrary } from "./boardStatus";
@@ -199,13 +199,16 @@ export function originOf(from: string): { repo: string; node: string; commit: st
 }
 
 /** The libraries you can read, again when one changes here. */
-export function useLibraries(): { libraries: LibraryInfo[]; loaded: boolean; error: string | null; refresh: () => void } {
+/** The libraries in use. The original of one that joined an organization is
+ *  left out, unless you ask for it: the copy goes on in its place. */
+export function useLibraries(originals = false): { libraries: LibraryInfo[]; loaded: boolean; error: string | null; refresh: () => void } {
   const { data, error, refresh } = usePoll(
     useCallback(() => api.libraries(), []),
     30_000,
   );
   useOnLibraries(refresh);
-  return { libraries: data?.libraries ?? [], loaded: !!data, error, refresh: () => void refresh() };
+  const libraries = useMemo(() => (data?.libraries ?? []).filter((l) => originals || !l.joined), [data, originals]);
+  return { libraries, loaded: !!data, error, refresh: () => void refresh() };
 }
 
 /** The organization's collections whose library you can't open: you read

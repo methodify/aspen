@@ -4217,6 +4217,9 @@ async fn get_boards(State(s): S) -> impl IntoResponse {
                     if let Some(y) = aspen_node::boards::yours(&s.node.inner, b) {
                         v["yours"] = y;
                     }
+                    if aspen_node::holders::org_archived(&s.node.inner, &b.id) {
+                        v["status"] = json!("archived");
+                    }
                     v
                 })
                 .collect();

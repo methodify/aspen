@@ -96,6 +96,9 @@ pub struct Run {
     pub backup: String,
     #[serde(default)]
     pub missing: Vec<(String, String)>,
+    /// Whether a notice said that it waits for an answer, or that it's done.
+    #[serde(default)]
+    pub told: bool,
     /// Machines that the person says are gone.
     #[serde(default)]
     pub gone: Vec<String>,
@@ -535,7 +538,9 @@ fn joined(inner: &NodeInner) -> Vec<Value> {
         .iter()
         .filter_map(|b| {
             let o = join::out(b)?;
-            Some(json!({ "id": b.id, "name": b.name, "join": o }))
+            Some(
+                json!({ "id": b.id, "name": b.name, "library": library::is_library(b), "join": o }),
+            )
         })
         .collect()
 }
@@ -680,10 +685,12 @@ pub async fn act(inner: &Arc<NodeInner>, body: &Value) -> Result<Run> {
         .context("nothing is joining now")?;
     let failed = run.items.iter().position(|i| i.state == "failed");
     let r = match body["what"].as_str().unwrap_or("") {
-        "accept" if run.state == "missing" => {
-            change(inner, &run.id, |r| r.state = "running".into())?
-        }
+        "accept" if run.state == "missing" => change(inner, &run.id, |r| {
+            r.state = "running".into();
+            r.told = false;
+        })?,
         "again" if run.state == "missing" => change(inner, &run.id, |r| {
+            r.told = false;
             r.state = "backup".into();
             r.backup.clear();
         })?,
@@ -786,6 +793,16 @@ pub fn since(inner: &Arc<NodeInner>, source: &str) -> Result<Value> {
     }))
 }
 
+/// Ask the controller for the role lists now, and keep the newer ones.
+async fn learn_lists(inner: &Arc<NodeInner>, o: &Org) -> Result<()> {
+    let mesh = inner.mesh().context("this machine is in no mesh")?;
+    let (api, org) = (o.ctl.api.clone(), o.mesh.clone());
+    let l = tokio::task::spawn_blocking(move || grove::roles(&api, &mesh.identity, &org)).await??;
+    grove::learn_issuers(inner, &o.mesh, &l.iter().collect::<Vec<_>>()).await;
+    crate::federation::take_roles_in(inner, &o.mesh, &l);
+    Ok(())
+}
+
 /// Undo a join: the copy is archived at the controller, and the original
 /// goes on as it was. Late records stay in the original, where they are.
 pub async fn undo(inner: &Arc<NodeInner>, source: &str) -> Result<()> {
@@ -796,6 +813,11 @@ pub async fn undo(inner: &Arc<NodeInner>, source: &str) -> Result<()> {
     if !o.to.is_empty() {
         let og = org(inner, &o.mesh)?;
         ask(inner, &og, "undo", json!({ "project": o.to })).await?;
+        // The copy's list says now that it's archived. Without it, this
+        // machine learns that a little later.
+        if let Err(e) = learn_lists(inner, &og).await {
+            tracing::debug!(project = source, error = %e, "the role lists come later");
+        }
     }
     let was = o.status.clone();
     joining::say(
@@ -860,6 +882,36 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
 
 /// One look at the run. None: nothing to do until someone says something.
 async fn turn(inner: &Arc<NodeInner>) -> Option<Duration> {
+    let soon = look(inner).await;
+    // The person can have closed the page: say what it waits for, once, and
+    // that it's done.
+    if soon.is_none() {
+        if let Some(r) = load(inner).filter(|r| !r.told) {
+            let joined = r.items.iter().filter(|i| i.state == "joined").count();
+            let of = r.items.len();
+            let say = match r.state.as_str() {
+                "missing" => Some((
+                    format!("Joining {} waits for your answer", r.org_name),
+                    "The backup of your mesh doesn't hold everything. Go on without it, or stop."
+                        .to_owned(),
+                )),
+                "done" => Some((
+                    format!("Your projects joined {}", r.org_name),
+                    format!("{joined} of {of} joined."),
+                )),
+                _ => None,
+            };
+            if let Some((title, body)) = say {
+                let _ = change(inner, &r.id, |r| r.told = true);
+                let link = Some("/join");
+                crate::notify::raise(inner, "", "join_waits", &title, Some(&body), link);
+            }
+        }
+    }
+    soon
+}
+
+async fn look(inner: &Arc<NodeInner>) -> Option<Duration> {
     let _one = one_step().lock().await;
     let run = load(inner).filter(|r| !r.over())?;
     let soon = Some(Duration::from_secs(3));
@@ -1170,17 +1222,8 @@ async fn step(inner: &Arc<NodeInner>, run: &Run, i: &Item) -> Result<(Went, Item
                     .filter(|l| l.org == o.mesh)
             };
             if known(inner).is_none() {
-                let mesh = inner.mesh().context("this machine is in no mesh")?;
-                let (api, org) = (o.ctl.api.clone(), o.mesh.clone());
-                let lists =
-                    tokio::task::spawn_blocking(move || grove::roles(&api, &mesh.identity, &org))
-                        .await?;
-                match lists {
-                    Ok(l) => {
-                        grove::learn_issuers(inner, &o.mesh, &l.iter().collect::<Vec<_>>()).await;
-                        crate::federation::take_roles_in(inner, &o.mesh, &l);
-                    }
-                    Err(e) => wait!("the project's role list ({e:#})"),
+                if let Err(e) = learn_lists(inner, &o).await {
+                    wait!("the project's role list ({e:#})");
                 }
             }
             let Some(list) = known(inner) else {

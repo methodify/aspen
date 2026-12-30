@@ -1,3 +1,4 @@
+import { wentOn } from "./joins";
 import { findAgent } from "./agentAddr";
 /* A board's members and their state (BOARDS.md §10): who is on it — the
  * session panes of a laid-out board, or the fleet query of a dynamic one —
@@ -71,6 +72,8 @@ export function boardStatus(b: Board, agents: Agent[], waiting: Set<string>): Bo
   let unknown = 0;
   if (b.query) {
     members = agents.filter((a) => matchQuery(a, b.query as DynamicQuery, waiting));
+  } else if (wentOn(b)) {
+    members = []; // They're on its copy in the organization.
   } else {
     const seen = new Set<string>();
     members = [];
