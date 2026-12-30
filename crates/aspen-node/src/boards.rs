@@ -184,7 +184,13 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     // `project.admin` as before.
     // On this node's own console too, unless its person owns the mesh: a
     // change that no other node takes would only look made.
-    if let Some(c) = crate::caller::current().filter(|c| !c.local || (held && !c.mesh_owner)) {
+    // `mesh_owner` is about the primary mesh, so it says nothing of a project
+    // of another one.
+    let elsewhere = before
+        .as_ref()
+        .is_some_and(|b| mesh_of(inner, b) != primary(inner));
+    let mine = |c: &crate::caller::Caller| c.local && (!held || (c.mesh_owner && !elsewhere));
+    if let Some(c) = crate::caller::current().filter(|c| !mine(c)) {
         let about = crate::authz::About::project(&id);
         let check = |cap: crate::authz::Cap| {
             crate::authz::allowed_about(inner, crate::authz::ctl_need(cap), &c, &about)

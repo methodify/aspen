@@ -8764,6 +8764,31 @@ mod capability_tests {
         }
     }
 
+    /// A builder can't change an organization's Brief, on their own machine
+    /// either: nobody else would take it. Their desk is theirs, and so is
+    /// the Brief of a project in their own mesh.
+    #[tokio::test]
+    async fn a_builders_own_console_refuses_what_the_others_would() {
+        for primary in ["home", "contoso"] {
+            let t = tempfile::tempdir().unwrap();
+            let (ana, _theirs) = ana_builds(t.path(), primary, "service");
+            let a = &ana.inner;
+            let own = json!({ "id": "own", "name": "Own", "mesh": "home" });
+            crate::boards::patch_and_notify(a, &own).unwrap();
+            let patch = |v: Value| {
+                crate::caller::scope_sync(crate::caller::local(a), || {
+                    crate::boards::patch_and_notify(a, &v)
+                })
+            };
+            let e = patch(json!({ "id": "y", "charter": "mine" })).unwrap_err();
+            assert!(e.to_string().contains("Ana's role"), "{primary}: {e}");
+            assert_eq!(crate::boards::find(a, "y").unwrap().charter, None);
+            let empty = json!({ "kind": "empty", "id": "e9" });
+            assert!(patch(json!({ "id": "y", "layout": empty })).unwrap());
+            assert!(patch(json!({ "id": "own", "charter": "mine" })).unwrap());
+        }
+    }
+
     #[test]
     fn a_settled_late_change_needs_what_other_changes_need() {
         for (entry, owner, admin, may) in [
