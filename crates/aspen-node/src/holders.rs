@@ -74,6 +74,59 @@ pub fn peer(inner: &NodeInner, peer: &str) -> Holder {
     }
 }
 
+/// A peer in each mesh that it shares with this node. Whose machine it is,
+/// and whether it's the mesh's owner's, can differ from one to the next, so
+/// a project asks in its own mesh.
+pub struct Peer {
+    node: String,
+    by_mesh: HashMap<String, Holder>,
+    /// Who the peer is where it has no certificate: a console, which this
+    /// node serves its own projects of every mesh, and anyone while this
+    /// node is in no mesh. Another node is nobody there.
+    elsewhere: Option<Holder>,
+}
+
+impl Peer {
+    pub fn load(inner: &NodeInner, node: &str) -> Peer {
+        let mesh = inner.mesh();
+        let by_mesh = mesh
+            .iter()
+            .flat_map(|m| m.mesh_names())
+            .filter_map(|m| Some((m.clone(), peer_in(inner, node, &m)?)))
+            .collect();
+        let elsewhere = mesh.is_none_or(|m| m.is_console(node));
+        Peer {
+            node: node.to_owned(),
+            by_mesh,
+            elsewhere: elsewhere.then(|| peer(inner, node)),
+        }
+    }
+
+    pub fn in_mesh(&self, mesh: &str) -> Option<&Holder> {
+        self.by_mesh.get(mesh).or(self.elsewhere.as_ref())
+    }
+}
+
+/// A peer, by its certificate in mesh `mesh`. None when it isn't in it.
+pub fn peer_in(inner: &NodeInner, peer: &str, mesh: &str) -> Option<Holder> {
+    let st = inner.mesh()?;
+    let node = peer.to_owned();
+    let Some(cert) = st.peer_cert_in(peer, mesh) else {
+        return st.only_linked_in(peer, mesh).then(|| Holder {
+            node,
+            ..Default::default()
+        });
+    };
+    let body = cert.body();
+    let person = body.as_ref().and_then(|b| b.person.clone()).map(|p| p.id);
+    Some(Holder {
+        node,
+        mesh_owner: person.is_some() && person == body.and_then(|b| b.owner),
+        person,
+        service: cert.kind() == "service",
+    })
+}
+
 /// This node, by its certificate in mesh `mesh_name`.
 pub fn me(inner: &NodeInner, mesh_name: &str) -> Holder {
     let node = inner.node_name();
@@ -175,21 +228,49 @@ impl Projects {
     /// its work or files, or nothing) is the primary mesh's, with the
     /// list held for it.
     fn facts(&self, inner: &NodeInner, id: &str) -> Facts {
+        self.facts_in(inner, id, &self.primary)
+    }
+
+    /// [`Projects::facts`], with the mesh to take for a project this node
+    /// has no record of.
+    fn facts_in(&self, inner: &NodeInner, id: &str, mesh: &str) -> Facts {
         self.by_id.get(id).cloned().unwrap_or_else(|| Facts {
             query: false,
-            mesh: self.primary.clone(),
+            mesh: mesh.to_owned(),
             name: String::new(),
             creator: None,
             list: inner
                 .mesh()
                 .and_then(|m| m.role_list(id))
-                .filter(|l| l.org == self.primary),
+                .filter(|l| l.org == mesh),
         })
     }
 
-    /// Whether `who` holds project `id`.
-    pub fn holds(&self, inner: &NodeInner, id: &str, who: &Holder) -> bool {
-        let f = self.facts(inner, id);
+    /// The mesh of a project this node has a record of.
+    pub fn mesh_of(&self, id: &str) -> Option<&str> {
+        self.by_id.get(id).map(|f| f.mesh.as_str())
+    }
+
+    /// The desk key of a peer's person on project `id`.
+    pub fn key_of(&self, id: &str, who: &Peer) -> Option<String> {
+        who.in_mesh(self.mesh_of(id).unwrap_or(&self.primary))
+            .map(crate::boards::holder_key)
+    }
+
+    /// Whether peer `who` holds project `id`, by who it is in the project's
+    /// mesh. A list names a service by its node.
+    pub fn peer_holds(&self, inner: &NodeInner, id: &str, who: &Peer) -> bool {
+        self.peer_offers(inner, id, who, &self.primary)
+    }
+
+    /// [`Projects::peer_holds`], for a project offered on a link of
+    /// `link_mesh`: a new one, with no record here yet, is that mesh's.
+    pub fn peer_offers(&self, inner: &NodeInner, id: &str, who: &Peer, link_mesh: &str) -> bool {
+        let f = self.facts_in(inner, id, link_mesh);
+        let Some(who) = who.in_mesh(&f.mesh) else {
+            tracing::trace!(peer = %who.node, project = id, mesh = %f.mesh, "not in the project's mesh");
+            return false;
+        };
         if f.query {
             return holds_view(f.creator.as_deref(), who);
         }
@@ -229,7 +310,7 @@ pub fn i_hold(inner: &NodeInner, id: &str) -> bool {
 
 /// Whether peer `node` holds project `id`.
 pub fn peer_holds(inner: &NodeInner, node: &str, id: &str) -> bool {
-    Projects::load(inner).holds(inner, id, &peer(inner, node))
+    Projects::load(inner).peer_holds(inner, id, &Peer::load(inner, node))
 }
 
 /// The projects each agent of this node is on, by agent name.
@@ -487,6 +568,7 @@ pub fn keeps_desk(desk: &str, mine: &str, serves: bool) -> bool {
 pub fn prune_desks(inner: &NodeInner, t: &Projects) -> usize {
     let primary = inner.mesh().map(|m| m.mesh_name()).unwrap_or_default();
     let me_node = inner.node_name();
+    let own = crate::boards::desk_key(inner, None);
     let mut n = 0;
     for (project, person, _) in inner.store.desks() {
         let mesh = t
@@ -494,8 +576,11 @@ pub fn prune_desks(inner: &NodeInner, t: &Projects) -> usize {
             .get(&project)
             .map(|f| f.mesh.clone())
             .unwrap_or_else(|| primary.clone());
+        // This node keeps its own person's desk under their key in the
+        // primary mesh, whichever mesh the project is in.
         let mine = crate::boards::holder_key(&me(inner, &mesh));
         if !keeps_desk(&person, &mine, t.serves(inner, &project, &me_node))
+            && person != own
             && inner.store.delete_desk(&project, &person).is_ok()
         {
             n += 1;

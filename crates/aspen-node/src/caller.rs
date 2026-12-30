@@ -222,6 +222,34 @@ pub fn for_peer(inner: &NodeInner, peer: &str, console: bool) -> Caller {
     }
 }
 
+/// [`for_peer`] for a node, as its certificate in mesh `mesh` names it.
+/// None when it isn't in that mesh, where it is nobody.
+pub fn for_peer_in(inner: &NodeInner, peer: &str, mesh: &str) -> Option<Caller> {
+    let base = for_peer(inner, peer, false);
+    let Some(st) = inner.mesh() else {
+        return Some(base);
+    };
+    let body = st.peer_cert_in(peer, mesh).map(|c| c.body());
+    if body.is_none() && !st.only_linked_in(peer, mesh) {
+        return None;
+    }
+    let body = body.flatten();
+    let mesh_owner = st.owner_peer_in(peer, mesh);
+    let person = body.as_ref().and_then(|b| b.person.clone());
+    Some(Caller {
+        owner: mesh == st.mesh_name() && base.owner,
+        mesh_owner,
+        name: match &person {
+            _ if mesh_owner => owner_name(inner),
+            Some(p) => p.name.clone(),
+            None => format!("the owner of {peer}"),
+        },
+        person,
+        serial: body.map(|b| b.serial),
+        ..base
+    })
+}
+
 static OWNER: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
 
 /// The name was changed: read it again next time.

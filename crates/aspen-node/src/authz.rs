@@ -1017,6 +1017,11 @@ pub fn allowed_about(
             None => Ok(()),
         };
     }
+    // A peer that reads a project of a mesh other than the one its caller
+    // was worked out for: as its certificate in the project's mesh names it.
+    if reads_in_own_mesh(inner, need, caller, about) {
+        return Ok(());
+    }
     let policy = policy_for(inner, caller);
     match inner.mesh() {
         Some(m) => check_about(
@@ -1108,6 +1113,25 @@ fn local_in_other_mesh(
     c.person = Some(person);
     let ctl = controller_named(&st, &mesh);
     Some((c, st.policy_of(&mesh), ctl))
+}
+
+/// Whether a peer node may read what `about` names by who it is in the
+/// projects' own mesh. This only adds to what its caller may do, and only
+/// reads: that's what replication asks of a peer.
+fn reads_in_own_mesh(inner: &NodeInner, need: Need, caller: &Caller, about: &About) -> bool {
+    if caller.local
+        || caller.console.is_some()
+        || about.projects.is_empty()
+        || !matches!(need.rule, Project(ProjectRead))
+    {
+        return false;
+    }
+    let peer = caller.peer_name();
+    about.projects.iter().all(|p| {
+        crate::boards::project_mesh(inner, p)
+            .filter(|m| inner.mesh().and_then(|st| st.mesh_of_peer(&peer)).as_ref() != Some(m))
+            .is_some_and(|m| MergeGate::for_peer_in(inner, &peer, &m).may_read(p))
+    })
 }
 
 /// Whether this node's person is the owner of `mesh`, one of this node's
@@ -1239,8 +1263,14 @@ pub const MAX_AHEAD: f64 = 300.0;
 /// version from peer P is accepted when P's owner may make that write.
 /// The mesh's owner may make every write; a node of a mesh that hasn't
 /// upgraded merges as before.
+#[derive(Clone)]
 pub struct MergeGate {
     caller: Caller,
+    /// The mesh the peer is judged in, once a project says which
+    /// ([`MergeGate::in_mesh`]).
+    mesh: Option<String>,
+    /// The peer isn't in that mesh, so it may do nothing there.
+    nobody: bool,
     /// The peer's certificate is a `service` one: no person, and no owner.
     service: bool,
     policy: String,
@@ -1262,6 +1292,8 @@ impl MergeGate {
             .unwrap_or(0.0);
         MergeGate {
             caller,
+            mesh: None,
+            nobody: false,
             service,
             policy,
             peer: peer.to_owned(),
@@ -1271,10 +1303,51 @@ impl MergeGate {
         }
     }
 
-    /// The peer speaks for the mesh's owner, or for a mesh that hasn't
-    /// upgraded: its versions merge as before. A `service` node names no
-    /// person either, but speaks for no one.
+    /// The check on records of one mesh's projects.
+    pub fn for_peer_in(inner: &NodeInner, peer: &str, mesh: &str) -> MergeGate {
+        let mut g = MergeGate::for_peer(inner, peer);
+        if inner.mesh().is_none() {
+            return g;
+        }
+        g.mesh = Some(mesh.to_owned());
+        match crate::caller::for_peer_in(inner, peer, mesh) {
+            Some(c) => {
+                g.caller = c;
+                g.service = crate::holders::peer_in(inner, peer, mesh).is_some_and(|h| h.service);
+                g.policy = inner.mesh().map(|m| m.policy_of(mesh)).unwrap_or_default();
+            }
+            None => g.nobody = true,
+        }
+        g
+    }
+
+    /// This check, by who the peer is in `mesh`.
+    pub fn in_mesh(&self, inner: &NodeInner, mesh: &str) -> std::borrow::Cow<'_, MergeGate> {
+        if self.mesh.as_deref() == Some(mesh) || inner.mesh().is_none() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        std::borrow::Cow::Owned(MergeGate::for_peer_in(inner, &self.peer, mesh))
+    }
+
+    /// This check, by who the peer is in the mesh of `project`: the primary
+    /// one for a project this node has no record of.
+    pub fn about(&self, inner: &NodeInner, project: &str) -> std::borrow::Cow<'_, MergeGate> {
+        let mesh = crate::boards::project_mesh(inner, project)
+            .or_else(|| inner.mesh().map(|m| m.mesh_name()))
+            .unwrap_or_default();
+        self.in_mesh(inner, &mesh)
+    }
+
+    /// The peer speaks for the owner of the mesh it's judged in, or for a
+    /// mesh that hasn't upgraded: its versions merge as before. A `service`
+    /// node names no person either, but speaks for no one. With no mesh
+    /// picked yet, this is about the peer and not a project: whether to
+    /// exchange whole tables with an older node, whose rows are then each
+    /// judged in their project's mesh.
     pub fn trusted(&self) -> bool {
+        if self.mesh.is_some() {
+            return !self.nobody && self.caller.mesh_owner;
+        }
         self.caller.mesh_owner || (self.caller.person.is_none() && !self.service)
     }
 
@@ -1283,6 +1356,9 @@ impl MergeGate {
     /// judged by the writer's role when it reached the home, so a version
     /// from the home of `project` is taken (w-2630).
     pub fn may(&self, project: &str, cap: Cap) -> bool {
+        if self.nobody {
+            return false;
+        }
         self.trusted()
             || self.home_of(project)
             || check_about(
@@ -1299,22 +1375,24 @@ impl MergeGate {
     /// May the peer's owner read `project` (what a roster's project map
     /// and a pull are cut to, Proposal J §4.3)?
     pub fn may_read(&self, project: &str) -> bool {
-        self.trusted()
-            || check_about(
-                PR,
-                &self.caller,
-                &self.policy,
-                &About::project(project),
-                self,
-                self.now,
-            )
-            .is_ok()
+        !self.nobody
+            && (self.trusted()
+                || check_about(
+                    PR,
+                    &self.caller,
+                    &self.policy,
+                    &About::project(project),
+                    self,
+                    self.now,
+                )
+                .is_ok())
     }
 
     /// The peer is a `service` node that `project`'s signed list names as
     /// its home: the organization approved the machine and vouches for it.
     pub fn home_of(&self, project: &str) -> bool {
         self.service
+            && !self.nobody
             && self.roles.iter().any(|l| {
                 l.project == project
                     && l.service
@@ -2294,6 +2372,8 @@ mod tests {
                 node: peer.into(),
                 ..Default::default()
             },
+            mesh: None,
+            nobody: false,
             service,
             policy: "roles".into(),
             peer: peer.into(),
@@ -2390,6 +2470,8 @@ mod tests {
         ];
         let gate = |p: &str| MergeGate {
             caller: person(p, false, false),
+            mesh: None,
+            nobody: false,
             service: false,
             policy: "roles".into(),
             peer: "n".into(),
