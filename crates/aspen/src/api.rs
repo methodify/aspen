@@ -3232,7 +3232,7 @@ fn agent_json(s: &AppState, a: &aspen_node::store::AgentRow) -> Value {
             v["take"] = aspen_node::take::state_json(&s.node.inner, &a.name);
             v
         }),
-        "git": aspen_node::gitstate::get(&a.repo),
+        "git": aspen_node::gitstate::shown(&a.repo),
         "last_exit_code": a.last_exit_code,
         "last_exit_at": a.last_exit_at,
     })
@@ -10863,7 +10863,7 @@ fn repo_json(s: &AppState, r: &aspen_node::store::RepoRow) -> Value {
         "path": r.path.to_string_lossy(),
         "handle": r.handle,
         "meshes": if multi { Some(s.node.inner.store.exposed_meshes(&r.path).unwrap_or_default()) } else { None },
-        "git": aspen_node::gitstate::get(&r.path),
+        "git": aspen_node::gitstate::last(&r.path),
         "skip_permissions": r.skip_permissions,
         "default_harness": s.node.inner.store.repo_default_harness(&r.path),
         "last_used_at": r.last_used_at,

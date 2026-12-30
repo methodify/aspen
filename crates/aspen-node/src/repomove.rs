@@ -121,7 +121,7 @@ pub fn plan(
             "@{to} already exists; choose another name for the agent there"
         ));
     }
-    let dirty = crate::gitstate::get(&row.repo)
+    let dirty = crate::gitstate::fresh(&row.repo)
         .map(|g| g.dirty)
         .unwrap_or(0);
     if dirty > 0 {

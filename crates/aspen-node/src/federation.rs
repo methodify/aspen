@@ -5142,7 +5142,7 @@ async fn serve_api_req(
                     json!({
                         "path": r.path.to_string_lossy(),
                         "handle": r.handle,
-                        "git": crate::gitstate::get(&r.path),
+                        "git": crate::gitstate::last(&r.path),
                         "skip_permissions": r.skip_permissions,
                         "default_harness": node.inner.store.repo_default_harness(&r.path),
                         "trusted": node.trust_state(&r.path).1,

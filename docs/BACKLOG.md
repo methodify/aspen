@@ -58,6 +58,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   version. PEOPLE.md.
 - `sessions` When an organization doesn't let its machines show code, the refusal says its name. In
   v0.89.0 it says its id.
+- `node` **Git is asked only for what's shown** (w-175d): the node checks a repository's branch and
+  changes only while a console shows an agent in it, and not in a folder that isn't a repository. A
+  slow check, or a busy machine, makes the next one later: 2 minutes while the processors are at 80%
+  or more, and 5 minutes at most. A check no longer locks the repository's index, so it can't make
+  another git command fail. Before you move an agent, the warning about uncommitted changes comes
+  from a check made then.
 
 ## Shipped — 2026-12-29: people on a project, its code, and every agent in one list (v0.89.0)
 

@@ -1910,7 +1910,7 @@ impl Node {
             pin_exposure_on_first_extra(&node.inner);
             crate::federation::ensure_dialers(node.inner.clone());
         }
-        crate::gitstate::spawn_refresher(node.inner.clone(), 30);
+        crate::gitstate::spawn_refresher(node.inner.clone());
         spawn_roles_reissue(node.clone());
         // Projects from before J2 belong to the primary mesh (Proposal J
         // §4.1).
@@ -4417,7 +4417,7 @@ impl Node {
             .values()
             .map(|(_, t)| t.len() as u64)
             .sum();
-        let git = crate::gitstate::get(&row.repo);
+        let git = crate::gitstate::fresh(&row.repo);
         let live = self.inner.live(name);
         Ok(serde_json::json!({
             "agent": spec,

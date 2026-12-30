@@ -17,7 +17,7 @@ const LIST_CAP: usize = 2000;
 
 pub(crate) fn git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
     let out = crate::gitstate::quiet_command("git")
-        .arg("-C")
+        .args(["--no-optional-locks", "-C"])
         .arg(repo)
         .args(args)
         .stdin(std::process::Stdio::null())
