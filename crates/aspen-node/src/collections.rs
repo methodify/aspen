@@ -147,7 +147,14 @@ async fn ask(
         match mesh.api_call(h, op, "", body.clone(), WAIT).await {
             Ok(v) if good(&v) => return Ok(v),
             Ok(_) => why = Some(anyhow!("{h} doesn't have it")),
-            Err(e) => why = Some(anyhow!("{h}: {e:#}")),
+            Err(e) => {
+                let e = format!("{e:#}");
+                why = Some(if e.contains("timed out") {
+                    anyhow!("{h} didn't answer in time")
+                } else {
+                    anyhow!("{h}: {e}")
+                });
+            }
         }
     }
     Err(why.unwrap_or_else(|| {
