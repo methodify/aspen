@@ -140,7 +140,8 @@ and says why.
   to that owner's other nodes and to no one else's.
 - **Model sign-in:** the account a node is signed in to is for the node's person and the mesh's
   owner. SERVICING.md §8c says what everyone else sees.
-- **Work:** an item can be assigned to `person:<handle>`.
+- **Work:** an item can be assigned to `person:<handle>`. On an organization's
+  project, assign it to a member of the project, by name.
 
 ## Remove a person or a console
 

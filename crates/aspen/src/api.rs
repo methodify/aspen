@@ -8491,7 +8491,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
         }
     }
     // Work assigned to the viewer, and requests to their projects.
-    let work = attention::assigned_work(&s.node.inner, &viewer);
+    let work = attention::assigned_work(&s.node.inner);
     let requests = attention::open_requests(&s.node.inner, &viewer);
     Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "org_fleet": org_fleet, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
@@ -10651,6 +10651,7 @@ async fn get_mesh_people(State(s): S) -> impl IntoResponse {
         "upgraded": dir.is_some(),
         "root_here": root_here,
         "people": dir.map(|d| d.people).unwrap_or_default(),
+        "projects": aspen_node::attention::project_people(inner),
         "consoles": consoles,
         "notice_serial": notice.as_ref().map(|n| n.serial),
         "min_cert": notice.map(|n| n.min_cert).unwrap_or(1),

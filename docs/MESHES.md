@@ -745,6 +745,13 @@ push devices or hooks.
 means the owner. The person gets a notice, and the item is in their
 **Needs you**.
 
+An organization has no owner, so on its projects an item always names a
+person by their id there. `person:<name>` also finds a member on the
+project's role list, and `operator` becomes the person who writes, or
+whose agent does. If an older node wrote `operator`, the item is for the
+person who changed it last, and the next change writes their id. The
+console offers the project's members.
+
 The `@` picker lists the mesh's other people as `@person:<handle>`.
 
 ### Labeled messages (Part 2 T6)

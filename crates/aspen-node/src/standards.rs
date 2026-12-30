@@ -1007,13 +1007,9 @@ fn answer(
     if !crate::projects::work_on(b) || inner.store.work_item(&id)?.is_none() {
         bail!("a person who administers the project takes a new version. Ask them with bus_send");
     }
-    let c = crate::caller::local(inner);
-    let who = match &c.person {
-        Some(p) if !c.mesh_owner && library::may(inner, &b.id, Cap::ProjectAdmin).is_ok() => {
-            format!("person:{}", p.id)
-        }
-        _ => "operator".to_owned(),
-    };
+    let who = crate::attention::administrator(inner, b).ok_or_else(|| {
+        anyhow!("nobody on this project's role list administers it, so there is nobody to ask")
+    })?;
     let ask = match note.trim() {
         "" => format!("asks to take version {}.", n.version),
         t => format!("asks to take version {}. {t}", n.version),

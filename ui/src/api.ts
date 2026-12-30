@@ -7,6 +7,9 @@ export interface MeshPeople {
   upgraded: boolean;
   root_here?: boolean;
   people: { id: string; name: string; handle: string; owner: boolean }[];
+  /** The people of each project that isn't on this node's own mesh, and
+   *  who `operator` is there: nobody in an organization; absent from older nodes. */
+  projects?: { id: string; people: { id: string; name: string }[]; operator: "you" | "owner" | null }[];
   consoles: {
     name: string;
     person: string;
