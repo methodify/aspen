@@ -42,7 +42,7 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued: speech to text
+## Shipped — 2026-12-30: speak into the message box, a console that goes to your machine, and an organization's collections (v0.94.0)
 
 - **Speak into the message box** (w-e454). Hold a key (**Right Ctrl**, or **Right Option** on a Mac)
   or press the microphone, and speak. The words go into the message at the cursor; nothing is sent.
@@ -51,19 +51,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   the GPU when there is one and on the processor when there isn't. Off until you turn it on in
   **Settings → Speech to text**, which downloads the model. SPEECH.md.
 - Each release has one more program, `aspen-speech`, for each platform.
-
-## Queued: the console moves to your own machine
-
 - **From the organization's machine to yours** (w-5371). When your workspace starts or your laptop
   comes on, the console goes there by itself, with the page and what you wrote left as they are. It
-  offers to when you're in the middle of something. RELAY.md §11 has the rules. Checked with two
-  nodes and two tabs in headless Chrome, where one node stood in for the organization's. Not run
-  yet: with a controller, a project home, and a workspace.
+  offers to when you're in the middle of something. RELAY.md §11 has the rules. Checked with a
+  controller, a project home, and a workspace.
 - **To make an organization's project or library** from a console on your own machine, the link goes
   to the organization's console. Its controller no longer has a page for it.
-
-## Queued: collections of an organization
-
 - **Everyone reads what an organization publishes (w-c6b9).** An administrator marks a library as a collection, and then everyone in the organization reads the patterns it published: on the **Library** page, in the list a project starts from, and in a project's Brief. Drafts, notes, sources, and the library's work stay with the people on it. Only a collection's patterns can be required of projects. It needs a Grove version that signs the mark. LIBRARIES.md.
 - **A newer version, also where the library isn't.** On a machine that doesn't hold the library, a project's Brief says that a newer version of a collection's pattern is listed, shows what it changes, and can take it. LIBRARIES.md.
 
