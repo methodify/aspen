@@ -58,6 +58,7 @@ describe("an administrator's views", () => {
     // The controller's own examples have what this needs.
     for (const f of ["machines", "org-machines", "org-person"])
       for (const m of example<{ machines: Standing[] }>(f).machines) expect([f, m.kind, "connected" in m, "last_seen" in m, "state" in m]).toEqual([f, m.kind, true, true, true]);
+    expect(machineStatus(example<{ machines: Standing[] }>("machines").machines.find((m) => m.kind === "workspace")!)?.word).toBe("Stopped");
     expect(runningCount([{ kind: "node", connected: true }, { kind: "workspace", state: "stopped" }, { kind: "console", connected: true }, { kind: "node" }])).toBe("1 running");
     expect(runningCount([{ kind: "node" }, { kind: "console", connected: true }])).toBe("");
   });

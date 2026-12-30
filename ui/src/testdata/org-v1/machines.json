@@ -84,7 +84,7 @@
       "name": "ws-ana",
       "connected": false,
       "last_seen": null,
-      "state": null,
+      "state": "stopped",
       "renewed": null,
       "runs": null,
       "sign_in": {
