@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { betterFallback, chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, noNodeWord, Tunnel, wantsRenewal } from "./tunnel";
+import { betterFallback, chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, noNodeWord, Tunnel, wantsRenewal, isOwnFirst, ownFirst } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -217,6 +217,9 @@ describe("tabs that share a link", () => {
     l.startPick();
     expect(l.sendHello).toHaveBeenCalledTimes(1);
     expect(l.error).toContain("one has a mesh of its own first");
+    expect(isOwnFirst(l.error)).toBe(true);
+    expect(isOwnFirst(ownFirst(["a", "b"]))).toBe(true);
+    expect(isOwnFirst("no node of the organization is on its relay right now; waiting")).toBe(false);
   });
 
   it("ends a subscription it began before the link became its own", async () => {

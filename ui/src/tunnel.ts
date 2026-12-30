@@ -114,6 +114,8 @@ const REFUSES = "primary mesh only";
 /** The same in words, with where to go instead. */
 export const ownFirst = (nodes: string[]) =>
   `${nodes.join(" and ")} ${nodes.length > 1 ? "have" : "has"} a mesh of ${nodes.length > 1 ? "their" : "its"} own first, and ${nodes.length > 1 ? "answer" : "answers"} only the consoles of that mesh. Open Aspen on that machine itself.`;
+/** Whether that is what `error` says: nothing is broken then. */
+export const isOwnFirst = (error: string | null) => !!error && /answers? only the consoles of that mesh/.test(error);
 const NOT_ANSWERING = "the node is not answering requests through the relay";
 const te = new TextEncoder();
 const td = new TextDecoder();

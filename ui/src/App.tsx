@@ -28,7 +28,7 @@ import Changes from "./pages/Changes";
 import Attach from "./pages/Attach";
 import { wouldLose } from "./ownMachine";
 import { UpdateDialog } from "./updateDialog";
-import { noNodeWord, tunnel } from "./tunnel";
+import { noNodeWord, tunnel, isOwnFirst } from "./tunnel";
 import Mesh from "./pages/Mesh";
 import History from "./pages/History";
 import Preview from "./pages/Preview";
@@ -700,6 +700,12 @@ function TunnelPill() {
     );
   }
   if (!tunnel.enabled && tunnel.state === "off") return null;
+  if (isOwnFirst(tunnel.error))
+    return (
+      <button className="btn ghost sm mono" onClick={() => nav("/settings/connections")} title={tunnel.error ?? undefined}>
+        no machine for this console is on
+      </button>
+    );
   const color = tunnel.state === "up" ? "var(--live)" : tunnel.state === "down" ? "var(--sig-gate)" : "var(--sig-normal)";
   return (
     <button className="btn ghost sm mono" style={{ color: tunnel.error ? "var(--sig-gate)" : color }} onClick={() => nav("/settings/connections")} title={tunnel.error ?? `console attached through ${tunnel.config.relay}`}>
