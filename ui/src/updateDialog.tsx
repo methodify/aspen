@@ -36,9 +36,9 @@ export function UpdateDialog() {
   return (
     <Modal title="A new version of the console is ready" onClose={later}>
       <div className="update-dialog">
-        <p>This page still runs version {__ASPEN_UI_VERSION__}. Reloading it takes a moment and starts the new version. Agents keep working in the meantime.</p>
+        <p>This page runs version {__ASPEN_UI_VERSION__}. Reloading the page starts the new version. Agents keep working in the meantime.</p>
         {unsaved() && <p>This page has text that isn't saved. Reloading discards it.</p>}
-        <p className="mono-meta">The update also stays available from the reload button in the console.</p>
+        <p><b>Later</b> keeps the update available at the bottom of the sidebar, or under <b>More</b> on a phone.</p>
         <div className="signin-actions">
           <button className="btn ghost" onClick={later}>Later</button>
           <button className="btn primary" onClick={() => pwa.reload()}>Reload now</button>
