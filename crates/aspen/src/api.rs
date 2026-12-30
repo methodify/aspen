@@ -404,6 +404,8 @@ pub async fn serve(
         .route("/work", get(get_work))
         .route("/work/finished", get(get_work_finished))
         .route("/libraries", get(get_libraries).post(post_library))
+        .route("/collections", get(get_collections))
+        .route("/collections/{id}/pattern", get(get_collection_pattern))
         .route("/required", get(get_required))
         .route("/boards/{id}/standards", get(get_standards))
         .route("/boards/{id}/standards/one", get(get_standard))
@@ -4433,6 +4435,44 @@ async fn post_library(State(s): S, Json(b): Json<LibraryBody>) -> impl IntoRespo
     .await
 }
 
+/// GET /api/collections: the organization's collections, with the published
+/// patterns that everyone in it reads.
+async fn get_collections(State(s): S) -> impl IntoResponse {
+    Json(aspen_node::collections::list(&s.node.inner).await)
+}
+
+#[derive(serde::Deserialize)]
+struct PatternOf {
+    name: String,
+    #[serde(default)]
+    version: Option<u32>,
+}
+
+/// GET /api/collections/{id}/pattern?name=&version=: one, with its text.
+async fn get_collection_pattern(
+    State(s): S,
+    Path(id): Path<String>,
+    Query(q): Query<PatternOf>,
+) -> impl IntoResponse {
+    match aspen_node::collections::get(&s.node.inner, &id, &q.name, q.version).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, format!("{e:#}")).into_response(),
+    }
+}
+
+/// The copy a project takes from a collection, when whoever asks can't read
+/// the library on this node.
+async fn copy_for(
+    s: &AppState,
+    lib: &str,
+    name: &str,
+    version: Option<u32>,
+) -> Result<Option<aspen_node::collections::Copy>, String> {
+    aspen_node::collections::copy_for(&s.node.inner, lib, name, version)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 /// GET /api/boards/{id}/standards: a library's standards, drafts, and the
 /// projects that use it, or the standards a project uses.
 async fn get_standards(State(s): S, Path(id): Path<String>) -> impl IntoResponse {
@@ -4648,8 +4688,12 @@ async fn use_standard(
     Path(id): Path<String>,
     Json(b): Json<UseBody>,
 ) -> impl IntoResponse {
+    let copy = match copy_for(&s, &b.library, &b.name, b.version).await {
+        Ok(c) => c,
+        Err(e) => return err(StatusCode::BAD_REQUEST, e).into_response(),
+    };
     library_call(&s, move |n| {
-        aspen_node::library::choose(n, &id, &b.library, &b.name, b.version)
+        aspen_node::library::choose_with(n, &id, &b.library, &b.name, b.version, copy)
     })
     .await
 }
@@ -4803,12 +4847,19 @@ async fn standard_changes(
     Path(id): Path<String>,
     Query(q): Query<aspen_node::library::Which>,
 ) -> impl IntoResponse {
+    let mut copy = None;
+    if let (None, Some(lib)) = (&q.draft, &q.library) {
+        copy = match copy_for(&s, lib, &q.name, None).await {
+            Ok(c) => c,
+            Err(e) => return err(StatusCode::BAD_REQUEST, e).into_response(),
+        };
+    }
     library_call(&s, move |n| {
         if let Some(d) = &q.draft {
             return aspen_node::standards::draft_changes(n, &id, d);
         }
         let lib = q.library.as_deref().unwrap_or("");
-        aspen_node::standards::changes(n, &id, lib, &q.name)
+        aspen_node::standards::changes_with(n, &id, lib, &q.name, copy)
     })
     .await
 }
@@ -4831,8 +4882,17 @@ async fn review_standard(
     Path(id): Path<String>,
     Json(b): Json<ReviewBody>,
 ) -> impl IntoResponse {
+    let mut copy = None;
+    if b.word == "taken" {
+        let v = aspen_node::library::waiting(&s.node.inner, &id, &b.library, &b.name);
+        copy = match copy_for(&s, &b.library, &b.name, v).await {
+            Ok(c) => c,
+            Err(e) => return err(StatusCode::BAD_REQUEST, e).into_response(),
+        };
+    }
     library_call(&s, move |n| {
-        aspen_node::library::review(n, &id, &b.library, &b.name, &b.word, &b.note, b.until)
+        let word = (b.word.as_str(), b.note.as_str(), b.until);
+        aspen_node::library::review_with(n, &id, &b.library, &b.name, word, copy)
     })
     .await
 }

@@ -146,6 +146,7 @@ export function Projects() {
         <div key={p.id} className="org-group">
           <button type="button" className="org-group-head" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
             <b>{p.name}</b>
+            {p.collection && <span className="chip">collection</span>}
             {p.archived && <span className="chip off">archived</span>}
             {p.owners.length === 0 && <span className="chip waiting">no owner</span>}
             <span className="org-quiet">{many(p.members, "person", "people")}{p.owners.length > 0 && ` · owned by ${p.owners.join(", ")}`} · created {p.created}</span>
@@ -162,6 +163,7 @@ function Project({ id, onList }: { id: string; onList: () => void }) {
   const { busy, error: err, run } = useAct();
   const [email, setEmail] = useState<string | null>(null);
   const [ask, setAsk] = useState(false);
+  const [mark, setMark] = useState(false);
   if (!data) return <Wait error={error} />;
   const p = data.project;
   const change = async (f: Parameters<typeof act>[0]) => {
@@ -194,6 +196,28 @@ function Project({ id, onList }: { id: string; onList: () => void }) {
             </LineForm>
           )}
         </>
+      )}
+      {p.library && (p.collection || data.may.includes("collection") || data.why_not?.collection) && (
+        <>
+          <p className="org-quiet">
+            {p.collection
+              ? "A collection of the organization: everyone reads the patterns it published, and you can require them of projects."
+              : "Only the people on this library read its patterns. When you make it a collection, everyone in the organization reads the patterns it published, and you can require them of projects."}
+          </p>
+          {data.why_not?.collection && <p className="org-quiet">{data.why_not.collection}</p>}
+          {data.may.includes("collection") && (
+            <div className="org-foot"><OpenChange act="collection" needs={data.new_sign_in} onClick={() => setMark(true)}>{p.collection ? "Stop being a collection" : "Make it a collection"}</OpenChange></div>
+          )}
+        </>
+      )}
+      {mark && (
+        <Confirm title={p.collection ? `Stop ${p.name} being a collection?` : `Make ${p.name} a collection?`} verb={p.collection ? "Stop" : "Make it a collection"} onClose={() => setMark(false)} run={async () => { await act(() => orgAdmin.setCollection(id, !p.collection)); onList(); }}>
+          {p.collection ? (
+            <p>Only the people on the library read its patterns from then on. Projects that use one keep their copy.</p>
+          ) : (
+            <p>Every machine in the organization learns the library's name and the names of its published patterns, and everyone reads those patterns. Its drafts, notes, sources, and work stay with the people on it.</p>
+          )}
+        </Confirm>
       )}
       <div className="org-foot">
         {data.may.includes("archive") && <button className="btn ghost sm" onClick={() => setAsk(true)}>Archive the project</button>}

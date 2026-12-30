@@ -98,10 +98,12 @@ export interface OrgProjectRow {
   members: number;
   owners: string[];
   archived: boolean;
+  library?: boolean;
+  collection?: boolean;
 }
 
 export interface OrgProjectAnswer extends NewActs {
-  project: { id: string; name: string; archived: boolean; archived_on: string | null; library: boolean };
+  project: { id: string; name: string; archived: boolean; archived_on: string | null; library: boolean; /** Everyone in the organization reads its published patterns. */ collection?: boolean };
   members: { person: string; name: string; email: string; role: string; active: boolean; via: { id: string; name: string } | null }[];
   signed: { serial: number };
 }
@@ -196,6 +198,7 @@ export const orgAdmin = {
   project: (id: string) => get<OrgProjectAnswer>(`org/projects/${at(id)}`),
   giveOwner: (id: string, email: string) => act<OrgProjectAnswer>(`org/projects/${at(id)}/owner`, { email }),
   setArchived: (id: string, on: boolean) => act<OrgProjectAnswer>(`org/projects/${at(id)}/${on ? "archive" : "restore"}`),
+  setCollection: (id: string, on: boolean) => act<OrgProjectAnswer>(`org/projects/${at(id)}/collection`, { on }),
   workspaces: () => get<WorkspacesAnswer>("org/workspaces"),
   setImage: (version: number, image: string | null) => act<WorkspacesAnswer>("org/workspaces/image", { version, image }),
   stopIdle: () => act<WorkspacesAnswer>("org/workspaces/stop-idle"),

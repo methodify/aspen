@@ -21,6 +21,15 @@ pub struct Catalog {
     pub issued_at: u64,
     #[serde(default)]
     pub standards: Vec<Entry>,
+    /// The library is a collection of the organization (w-c6b9): everyone
+    /// in it reads the versions listed here, and nothing else of the
+    /// library. Without it, only the library's members read them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub everyone: bool,
+    /// With `everyone`, the library's name, for people whose machines don't
+    /// hold it. A library's name stays with its members otherwise.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -128,6 +137,7 @@ mod tests {
                 name: "easy-auth".into(),
                 versions: vec![l(2, "sha256:b", false), l(1, "sha256:a", true)],
             }],
+            ..Default::default()
         }
     }
 
@@ -151,6 +161,34 @@ mod tests {
         };
         let s = key.sign_catalog(&none).unwrap();
         assert!(Catalog::open(&s, "contoso", pk, &st, 10).is_err());
+    }
+
+    /// A node from before `everyone` reads a marked catalog as it read any,
+    /// and an unmarked one is the same bytes as before.
+    #[test]
+    fn a_marked_catalog_is_an_ordinary_one_to_an_earlier_node() {
+        let plain = serde_json::to_value(catalog()).unwrap();
+        assert!(plain.get("everyone").is_none() && plain.get("name").is_none());
+        let marked = Catalog {
+            everyone: true,
+            name: "Engineering".into(),
+            ..catalog()
+        };
+        let v = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Catalog>(v.clone()).unwrap(),
+            marked
+        );
+        #[derive(Deserialize)]
+        struct Earlier {
+            collection: String,
+            standards: Vec<Entry>,
+        }
+        let e: Earlier = serde_json::from_value(v).unwrap();
+        assert_eq!(
+            (e.collection, e.standards),
+            ("lib".into(), marked.standards)
+        );
     }
 
     #[test]

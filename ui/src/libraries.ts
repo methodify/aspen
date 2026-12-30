@@ -1,7 +1,7 @@
 // What the Library page shows (docs/LIBRARIES.md), worked out from a
 // library's records: its patterns in one list, and what waits for you.
 import { useCallback, useEffect } from "react";
-import { api, type Agent, type Board, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type ProjectUse, type StandardDraft, type StandardVersion } from "./api";
+import { api, type Agent, type Board, type Collection, type LibraryInfo, type LibraryNote, type LibraryUse, type LibraryView, type ProjectUse, type StandardDraft, type StandardVersion } from "./api";
 import { panesOf } from "./boardOps";
 import { projectStatus, isLibrary } from "./boardStatus";
 import { addressOf, findAgent } from "./agentAddr";
@@ -207,6 +207,22 @@ export function useLibraries(): { libraries: LibraryInfo[]; loaded: boolean; err
   useOnLibraries(refresh);
   return { libraries: data?.libraries ?? [], loaded: !!data, error, refresh: () => void refresh() };
 }
+
+/** The organization's collections whose library you can't open: you read
+ *  what they published. A node from before there were any has none. */
+export function useCollections(libraries: LibraryInfo[]): Collection[] {
+  const { data, refresh } = usePoll(
+    useCallback(() => api.collections(), []),
+    60_000,
+  );
+  useOnLibraries(refresh);
+  return othersCollections(data?.collections ?? [], libraries);
+}
+
+export const othersCollections = (l: Collection[], libraries: LibraryInfo[]) => l.filter((c) => !libraries.some((x) => x.id === c.id));
+
+/** Why a collection's patterns aren't shown, in a sentence. */
+export const awayWords = (c: Collection) => `${c.patterns.length ? "Some of its" : "Its"} patterns can't be read now: ${c.away?.replace(/[.\s]+$/, "")}.`;
 
 export function useOnLibraries(refresh: () => unknown) {
   useEffect(() => {

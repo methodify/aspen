@@ -8,7 +8,7 @@ import { useAppData } from "../App";
 import { Empty, ErrorBar, relTime } from "../components";
 import { Icon } from "../icons";
 import { useMedia, usePoll } from "../hooks";
-import { inFilter, openFaults, openQuestions, patternsOf, sortPatterns, testBuildPrompt, titleOf, usableOf, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter, type PatternSort } from "../libraries";
+import { inFilter, openFaults, openQuestions, patternsOf, sortPatterns, testBuildPrompt, titleOf, usableOf, useCollections, useLibraries, useOnLibraries, usersOf, type Pattern, type PatternFilter, type PatternSort } from "../libraries";
 import { AskDialog, errText, HarvestDialog, lookHint, lookWord, NewLibrary, PublishDialog } from "../libraryDialogs";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented, Tabs } from "../pageHead";
@@ -16,6 +16,7 @@ import { scoped } from "../profiles";
 import { MenuRow, SessionMenu } from "../sessionBar";
 import { SessionView } from "./Session";
 import { Chip, PatternView } from "./libraryPattern";
+import { CollectionCards, CollectionPage } from "./collections";
 import { LibraryPeople, orgHas } from "./orgProject";
 import { RequiredList } from "./requiredList";
 import "./libraries.css";
@@ -27,6 +28,7 @@ export function LibrariesPage() {
   const { waiting, agents } = useAppData();
   const { libraries, loaded, error } = useLibraries();
   const [making, setMaking] = useState(false);
+  const collections = useCollections(libraries);
   const sorted = [...libraries].sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
@@ -35,7 +37,7 @@ export function LibrariesPage() {
         meta="what you've worked out once, ready for the next project"
         actions={
           <>
-            {libraries.some((l) => l.standards > 0) && (
+            {(libraries.some((l) => l.standards > 0) || collections.some((c) => c.patterns.length > 0)) && (
               <button type="button" className="btn" onClick={() => openNewProject()}>
                 Start a project
               </button>
@@ -48,7 +50,7 @@ export function LibrariesPage() {
       />
       <div className="stage-body libs">
         <ErrorBar error={error} />
-        {loaded && !libraries.length && (
+        {loaded && !libraries.length && !collections.length && (
           <Empty>
             <p>A library holds the patterns that your projects start from: how you build, sign in, host, and ship.</p>
             <p>You make one, and pick the projects that show your best work. A librarian reads them, writes down what it finds, and asks you about the rest.</p>
@@ -72,6 +74,7 @@ export function LibrariesPage() {
             </Link>
           );
         })}
+        <CollectionCards collections={collections} />
         <RequiredList />
       </div>
       {making && <NewLibrary onClose={() => setMaking(false)} onMade={(id) => nav(`/library/${encodeURIComponent(id)}?harvest=1`)} />}
@@ -87,7 +90,15 @@ const SORT = "aspen.library.sort";
 export function LibraryPage() {
   const { id = "" } = useParams();
   // Another library is another page: nothing of this one's state goes over.
-  return <OneLibrary key={id} id={id} />;
+  return <LibraryOrCollection key={id} id={id} />;
+}
+
+/** A library you're on opens whole; an organization's collection shows what
+ *  it published. */
+function LibraryOrCollection({ id }: { id: string }) {
+  const { libraries, loaded } = useLibraries();
+  const c = useCollections(libraries).find((x) => x.id === id);
+  return loaded && c ? <CollectionPage c={c} /> : <OneLibrary id={id} />;
 }
 
 function OneLibrary({ id }: { id: string }) {

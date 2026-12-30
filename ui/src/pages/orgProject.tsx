@@ -9,6 +9,7 @@ import type { Board } from "../api";
 import { LOOK, orgGroups, orgProjects, roleHint, useOrgAnswer, viaWords, type CatalogAnswer, type OrgMember, type ProjectAnswer } from "../orgApi";
 import { controller } from "../orgConsole";
 import { orgViews } from "../orgLinks";
+import { ChangeError, NewSignInProvider, OpenChange, useAct, useStale } from "../orgNew";
 import { Confirm, LineForm, useChange } from "../orgParts";
 import { tunnel } from "../tunnel";
 
@@ -27,7 +28,7 @@ export function LibraryPeople({ id }: { id: string }) {
   return (
     <div className="org-body">
       <People id={id} otherwise={<p className="org-quiet">Your organization has no people to show for this library. You may not have a role on it.</p>} />
-      <Catalog id={id} />
+      <NewSignInProvider><Catalog id={id} /></NewSignInProvider>
     </div>
   );
 }
@@ -187,7 +188,8 @@ export function listed(c: CatalogAnswer): { name: string; version: number | null
 
 function Catalog({ id }: { id: string }) {
   const { data, error, none, act } = useOrgAnswer(useCallback(() => orgProjects.catalog(id), [id]), often);
-  const { busy, err, run } = useChange();
+  const { busy, error: err, run } = useAct();
+  const stale = useStale("require", data?.new_sign_in);
   if (none || (!data && !error)) return null;
   const rows = data ? listed(data) : [];
   const may = !!data?.may.includes("require");
@@ -198,7 +200,10 @@ function Catalog({ id }: { id: string }) {
         <span className="mono-meta">what your organization lists and requires</span>
       </div>
       <div className="brief-card-body">
-        {(err ?? error) && <div className="error-bar" role="alert">{err ?? error}</div>}
+        {error && <div className="error-bar" role="alert">{error}</div>}
+        <ChangeError error={err} />
+        {data?.why_not?.require && <p className="org-quiet">{data.why_not.require}</p>}
+        {may && stale && <OpenChange act="require" needs={data!.new_sign_in!} onClick={() => {}}>Require a pattern</OpenChange>}
         {data && !rows.length && <p className="org-quiet">It lists no pattern yet. Publishing a pattern here lists it.</p>}
         {rows.map((p) => {
           // One requirement a pattern: asking again changes whom it's of.
@@ -213,7 +218,7 @@ function Catalog({ id }: { id: string }) {
                 {req && <p>Required of {req.workgroup ? `projects that ${req.workgroup.name} is on` : "every project"}, by {req.set_by} since {req.since}</p>}
               </div>
               <div className="org-acts">
-                {may && (p.version || req) && (
+                {may && !stale && (p.version || req) && (
                   <select aria-label={`Who has to use ${p.name}`} value={of} disabled={busy} onChange={(e) => pick(e.target.value)}>
                     <option value="">not required</option>
                     <option value="all">required of every project</option>

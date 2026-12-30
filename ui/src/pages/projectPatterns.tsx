@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Board, type ProjectUse, type ProjectUses, type RequiredHere } from "../api";
 import { Modal } from "../channels";
-import { bodyOf, reviewWord, titleOf, useLibraries, useOnLibraries, type PickedStandard } from "../libraries";
+import { bodyOf, reviewWord, titleOf, useCollections, useLibraries, useOnLibraries, type PickedStandard } from "../libraries";
 import { errText } from "../libraryDialogs";
 import { PatternPick } from "../libraryPick";
 import { Ask, Body } from "./libraryPattern";
@@ -14,6 +14,7 @@ export function PatternsCard({ board, readOnly, reloadKey }: { board: Board; rea
   const [err, setErr] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const { libraries } = useLibraries();
+  const collections = useCollections(libraries);
   const load = useCallback(() => {
     api
       .projectUses(board.id)
@@ -29,7 +30,7 @@ export function PatternsCard({ board, readOnly, reloadKey }: { board: Board; rea
   const uses = data?.uses ?? [];
   const required = data?.required ?? [];
   const mesh = board.mesh ?? undefined;
-  const canAdd = !readOnly && !!data?.admin && libraries.some((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh));
+  const canAdd = !readOnly && !!data?.admin && (libraries.some((l) => l.standards > 0 && (!mesh || !l.mesh || l.mesh === mesh)) || collections.some((c) => c.patterns.length > 0 && (!mesh || c.org === mesh)));
   // A mesh without a library has nothing to say here.
   if (!uses.length && !required.length && !canAdd && !err) return null;
   return (

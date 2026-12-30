@@ -465,6 +465,8 @@ Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to
     merged by id like `decisions` (an unpin is `removed` with a later `edited`); a project save
     drops `pins`.
   - Libraries of standards: `GET`, `POST /api/libraries`, and `/api/boards/{id}/standards…` (LIBRARIES.md).
+    What an organization's collections published, for everyone in it: `GET /api/collections` and
+    `GET /api/collections/{id}/pattern?name=&version=`.
   - Work (v0.67, PROPOSALS-2026-12-G §G1): `GET /api/boards/{id}/work` — `{items: [WorkItem]}`,
     each with `ready` and, when in progress with its assignee stopped, `nobody_on_it`.
     `POST /api/boards/{id}/work {title, body?, kind?, priority?, assignee?, blocks?}` adds one;

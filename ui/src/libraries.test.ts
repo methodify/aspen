@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Board, LibraryNote, LibraryUse, LibraryView, ProjectUse, StandardDraft, StandardVersion } from "./api";
-import { askable, bodyOf, decisionsOn, firstPick, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
+import { askable, awayWords, bodyOf, decisionsOn, firstPick, harvestable, inFilter, missingFriends, openFaults, openQuestions, originOf, othersCollections, patternsOf, publishPlan, reviewWord, sortPatterns, starterFor, stateWord, testBuildPrompt, titleOf, toCheck, usableOf, usersOf } from "./libraries";
 
 const by = { person: "p", name: "Ana", node: "n" };
 const version = (name: string, v: number, extra: Partial<StandardVersion> = {}): StandardVersion => ({ name, version: v, title: "", description: "", files: [], at: v, by, ...extra });
@@ -144,5 +144,17 @@ describe("a pattern that a project uses", () => {
     expect(reviewWord(use({ reviewed: { version: 2, word: "differs" } }))).toBeNull();
     expect(reviewWord(use({ reviewed: { version: 3, word: "differs" } }))).toBe("and this project goes another way");
     expect(reviewWord(use({ reviewed: { version: 3, word: "later", until: Date.UTC(2027, 0, 5) / 1000 } }))).toBe("put off until 2027-01-05");
+  });
+});
+
+describe("an organization's collections", () => {
+  const c = (id: string, extra = {}) => ({ id, org: "contoso", org_name: "Contoso", name: id, patterns: [version("a", 1)], ...extra });
+  it("shows those whose library you can't open", () => {
+    const mine = [{ id: "one" }] as Parameters<typeof othersCollections>[1];
+    expect(othersCollections([c("one"), c("two")], mine).map((x) => x.id)).toEqual(["two"]);
+  });
+  it("says why the patterns are missing", () => {
+    expect(awayWords(c("x", { patterns: [], away: "the machine is off." }))).toBe("Its patterns can't be read now: the machine is off.");
+    expect(awayWords(c("x", { away: "not all here" }))).toBe("Some of its patterns can't be read now: not all here.");
   });
 });

@@ -42,6 +42,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued: collections of an organization
+
+- **Everyone reads what an organization publishes (w-c6b9).** An administrator marks a library as a collection, and then everyone in the organization reads the patterns it published: on the **Library** page, in the list a project starts from, and in a project's Brief. Drafts, notes, sources, and the library's work stay with the people on it. Only a collection's patterns can be required of projects. It needs a Grove version that signs the mark. LIBRARIES.md.
+- **A newer version, also where the library isn't.** On a machine that doesn't hold the library, a project's Brief says that a newer version of a collection's pattern is listed, shows what it changes, and can take it. LIBRARIES.md.
+
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
 - `node` When you change what a side copy may use, or stop the answering, that agent's open copies for

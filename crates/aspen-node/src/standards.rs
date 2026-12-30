@@ -22,12 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Result};
-use aspen_wire::standard;
+use aspen_wire::standard::{self, Files};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::authz::Cap;
 use crate::catalog::{Catalogs, Says};
+use crate::collections::Copy;
 use crate::library::{self, FileRef, Row, Use, Version};
 use crate::node::NodeInner;
 use crate::store::Board;
@@ -170,12 +171,21 @@ fn changed(a: &[FileRef], b: &[FileRef]) -> Vec<Changed> {
         .collect()
 }
 
+/// Where the bytes of the newer side are.
+#[derive(Clone, Copy)]
+enum Side<'a> {
+    /// In the store, of this project.
+    Kept(&'a str),
+    /// In a copy from a collection.
+    Sent(&'a Files),
+}
+
 /// The files that aren't the same in two folders, and their difference; the
 /// last one says that some were too long to show.
 fn compare(
     inner: &NodeInner,
     (from, a): (&str, &[FileRef]),
-    (to, b): (&str, &[FileRef]),
+    (to, b): (Side, &[FileRef]),
 ) -> Result<(Vec<Changed>, String, bool)> {
     let files = changed(a, b);
     let read = |project: &str, files: &[FileRef], path: &str| -> Result<Option<Vec<u8>>> {
@@ -188,7 +198,11 @@ fn compare(
     let mut cut = false;
     for c in &files {
         let old = read(from, a, &c.path)?.unwrap_or_default();
-        let new = read(to, b, &c.path)?.unwrap_or_default();
+        let new = match to {
+            Side::Kept(p) => read(p, b, &c.path)?,
+            Side::Sent(f) => f.get(&c.path).cloned(),
+        }
+        .unwrap_or_default();
         let part = match (std::str::from_utf8(&old), std::str::from_utf8(&new)) {
             (Ok(x), Ok(y)) if !x.contains('\0') && !y.contains('\0') => {
                 let p = diffy::create_patch(x, y).to_string();
@@ -232,29 +246,53 @@ pub fn draft_changes(inner: &Arc<NodeInner>, lib: &str, id: &str) -> Result<Valu
         .ok_or_else(|| anyhow!("no draft {id:?} here"))?;
     let v = library::newest(inner, lib, &d.name)
         .ok_or_else(|| anyhow!("the library has no published version of {}", d.name))?;
-    let (files, diff, cut) = compare(inner, (lib, &v.files), (lib, &d.files))?;
+    let (files, diff, cut) = compare(inner, (lib, &v.files), (Side::Kept(lib), &d.files))?;
     Ok(json!({ "from": v.version, "files": files, "diff": diff, "cut": cut }))
 }
 
 /// The difference between a project's copy of a standard and the newest
 /// version, from the library.
 pub fn changes(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) -> Result<Value> {
+    changes_with(inner, project, lib, name, None)
+}
+
+/// [`changes`], with the newest version from a collection when the library
+/// isn't here.
+pub fn changes_with(
+    inner: &Arc<NodeInner>,
+    project: &str,
+    lib: &str,
+    name: &str,
+    copy: Option<Copy>,
+) -> Result<Value> {
     let u = uses(inner, project)
         .into_iter()
         .find(|u| u.library == lib && u.name == name)
         .ok_or_else(|| anyhow!("no standard {name:?} is used here from that library"))?;
-    if !holds(inner, lib) || !crate::authz::may_read_project(inner, lib) {
+    if copy.is_none() && (!holds(inner, lib) || !crate::authz::may_read_project(inner, lib)) {
         bail!(
             "the library \u{201c}{}\u{201d} isn't on this node, or you can't read it",
             u.library_name
         );
     }
-    let n =
-        newer(inner, &u).ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
-    let (files, diff, cut) = compare(inner, (project, &u.files), (lib, &n.files))?;
+    let n = match &copy {
+        Some(c) => Some(c.version.clone()).filter(|n| n.version > u.version),
+        None => newer(inner, &u),
+    };
+    let n = n.ok_or_else(|| anyhow!("the project uses the newest version of {name}"))?;
+    let to = match &copy {
+        Some(c) => Side::Sent(&c.files),
+        None => Side::Kept(lib),
+    };
+    let (files, diff, cut) = compare(inner, (project, &u.files), (to, &n.files))?;
+    let notes = match &copy {
+        Some(_) if n.note.is_empty() => vec![],
+        Some(_) => vec![(n.version, n.note.clone())],
+        None => notes(inner, &u, &n),
+    };
     Ok(json!({
         "name": u.name, "title": n.title, "library": lib, "library_name": u.library_name,
-        "from": u.version, "to": n.version, "notes": notes(inner, &u, &n),
+        "from": u.version, "to": n.version, "notes": notes,
         "files": files, "diff": diff, "cut": cut,
     }))
 }
@@ -694,8 +732,9 @@ pub fn tool(
 
 fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
     let l = uses(inner, &b.id);
+    let more = offered(inner, b, &l);
     if l.is_empty() {
-        return format!("\u{201c}{}\u{201d} uses no standards.", b.name);
+        return format!("\u{201c}{}\u{201d} uses no standards.{more}", b.name);
     }
     let mut out = format!("\u{201c}{}\u{201d} uses {} standard(s):", b.name, l.len());
     for u in &l {
@@ -716,7 +755,34 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
             }
         }
     }
+    out.push_str(&more);
     out
+}
+
+/// The patterns of the organization's collections that the project doesn't
+/// use, for an agent to suggest.
+fn offered(inner: &NodeInner, b: &Board, used: &[Use]) -> String {
+    let c = Catalogs::load(inner);
+    let mesh = crate::boards::mesh_of(inner, b);
+    let l: Vec<String> = c
+        .offered(&mesh)
+        .into_iter()
+        .filter_map(|(id, lib, names)| {
+            let names: Vec<&str> = names
+                .into_iter()
+                .filter(|n| !used.iter().any(|u| u.name == *n && u.library == id))
+                .collect();
+            (!names.is_empty()).then(|| format!("\n- \u{201c}{lib}\u{201d}: {}", names.join(", ")))
+        })
+        .collect();
+    if l.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n{} also publishes these for everyone. The project doesn't use them, so you can't read them here. If one fits, tell a person who administers the project; they can add it in the console:{}",
+        c.org_name(&mesh),
+        l.concat()
+    )
 }
 
 fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use, write: bool) -> Result<String> {
