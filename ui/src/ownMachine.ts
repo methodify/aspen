@@ -104,7 +104,7 @@ export function decide(c: Case): "move" | "soon" | "offer" | "wait" {
 
 const read = (r: { status: number; body?: string }): unknown => (r.status === 200 && r.body ? (JSON.parse(r.body) as unknown) : null);
 
-type Link = Pick<Tunnel, "leads" | "up" | "orgPerson" | "atHome" | "present" | "config" | "writes" | "wroteAt" | "waiting" | "moved" | "tabs" | "meet" | "http" | "askSide" | "takeSide" | "setOffer">;
+type Link = Pick<Tunnel, "leads" | "up" | "orgPerson" | "atHome" | "present" | "config" | "writes" | "wroteAt" | "waiting" | "moved" | "tabs" | "meet" | "http" | "askSide" | "takeSide" | "setOffer" | "refuses">;
 
 export class Mover {
   /** Since when each name has been on the relay. */
@@ -143,6 +143,9 @@ export class Mover {
     if (m && m.node === node && m.projects === key && (m.holds || Date.now() - m.at < AGAIN)) return m.holds;
     this.met = null;
     if (certBody(await this.t.meet(node))?.person?.id !== this.t.orgPerson) return null;
+    // Nor one that has the person's own mesh first: it answers no console of
+    // the organization's.
+    if (!(await this.t.askSide("/api/node"))) return null;
     const holds = !projects.length || (await this.asFar(projects));
     if (holds === null) return null;
     this.met = { node, projects: key, at: Date.now(), holds };
@@ -199,7 +202,7 @@ export class Mover {
       this.own = new Map(l.filter((m) => m.kind !== "console").map((m) => [m.name, m.kind === "workspace"]));
       for (const n of here) this.asked.add(n);
     }
-    const ready = here.filter((n) => this.own.has(n) && Date.now() - this.since.get(n)! >= SETTLED);
+    const ready = here.filter((n) => this.own.has(n) && !t.refuses.has(n) && Date.now() - this.since.get(n)! >= SETTLED);
     if (!ready.length) return t.setOffer(null);
     const tabs = await t.tabs();
     if (tabs.every((x) => x.still)) this.quietSince ||= Date.now();

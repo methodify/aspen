@@ -198,6 +198,27 @@ describe("tabs that share a link", () => {
     expect(connect).toHaveBeenCalledTimes(2);
   });
 
+  it("takes another node when one answers only its own mesh's consoles", () => {
+    const { t, connect } = tab();
+    const l = t as unknown as { role: string; present: string[]; error: string | null; pending: Map<string, unknown>; onFrame(p: Record<string, unknown>): void; startPick(): void; sendHello(): void };
+    l.role = "leader";
+    l.sendHello = vi.fn();
+    t.set("up");
+    const reject = vi.fn();
+    l.pending.set("a", { resolve: () => {}, reject });
+    l.onFrame({ t: "api_res", id: "a", ok: false, error: "forbidden: the http op serves consoles of this node's primary mesh only" });
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(String(reject.mock.calls[0][0])).toContain("Open Aspen on that machine itself");
+    l.present = ["one", "home-1", "console-b"];
+    l.startPick();
+    expect(t.config.node).toBe("home-1");
+    // Nobody else is on: it says why, and doesn't try that one again.
+    l.present = ["one"];
+    l.startPick();
+    expect(l.sendHello).toHaveBeenCalledTimes(1);
+    expect(l.error).toContain("one has a mesh of its own first");
+  });
+
   it("ends a subscription it began before the link became its own", async () => {
     const { t, said } = tab();
     t.role = "follower";

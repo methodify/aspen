@@ -69,6 +69,7 @@ describe("the tab with the link", () => {
         return true;
       },
       setOffer: (o: { node: string } | null) => void (t.offer = o),
+      refuses: new Set<string>(),
     };
     return t;
   };
@@ -133,6 +134,17 @@ describe("the tab with the link", () => {
     const m = new Mover(t, machines);
     await run(m, 100);
     expect([t.took.length, t.offer]).toEqual([0, null]);
+  });
+
+  it("doesn't go to a machine that refuses the organization's console", async () => {
+    const t = link();
+    t.state = { ...quiet };
+    t.askSide = async () => (t.refuses.add("ws-ana"), null) as never;
+    t.present.push("ws-ana");
+    await run(new Mover(t, machines), 60);
+    expect(t.took).toEqual([]);
+    expect(t.offer).toBeNull();
+    expect(t.meet).toHaveBeenCalledTimes(1);
   });
 
   it("moves once when a machine comes and goes", async () => {

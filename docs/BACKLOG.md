@@ -56,6 +56,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   that Aspen can't write to its data folder, **Needs you** says so on each of your consoles, with the
   machine's name and what to do, and you get a notice. **Mesh → Machines** shows **can't save**. A
   notice that the machine can't store reaches your devices anyway. SERVICING.md.
+- `console` **An organization's console stays on a machine that answers it** (w-df3f). If your machine
+  has your own mesh first, it refuses that console, and the console could go there anyway and show
+  nothing but errors. It takes another machine now. If you open **Join an organization** there, it says
+  that joins start in Aspen on your own machine. RELAY.md §11.
 
 ## Shipped — 2026-12-30: join your projects to an organization, and layouts that survive a restart (v0.95.0)
 

@@ -566,6 +566,13 @@ is there, the console works with the controller instead of `/attach`:
    person. When none does, it uses one of the organization's machines, or
    else the first that answered.
 
+   **A machine with another mesh first is left out** (w-df3f). It answers no
+   console of the organization's: the organization certifies that console,
+   and could read the person's own projects through it. The console takes
+   the next machine, doesn't move to that one, and forgets this when the
+   machine leaves the relay. When only such machines are on, it says to
+   open Aspen on the machine itself. The Join page says the same.
+
    **On the organization's machine, it moves to the person's own when that
    one comes on** (w-5371, `ui/src/ownMachine.ts`). The tab with the link
    asks the controller once which machines are the person's when a new name

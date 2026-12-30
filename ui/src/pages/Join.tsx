@@ -12,6 +12,7 @@ import { andList, approveHref, bringsWords, choiceWords, itemState, itemWords, j
 import { Confirm } from "../orgParts";
 import { Find, has } from "../orgNew";
 import { PageHeader } from "../pageHead";
+import { tunnel } from "../tunnel";
 import { dateValue } from "../workLinks";
 import "../settings/settings.css";
 import "./organization.css";
@@ -27,6 +28,8 @@ export default function Join() {
   const [quick, setQuick] = useState(false);
   const { data, error, refresh } = usePoll(api.joins, quick ? 1500 : 15000);
   const running = !over(data?.run);
+  // An organization's console, on a machine that has nothing to bring along.
+  const away = !!tunnel.orgPerson && !data?.from && (!!data || !!error);
   useEffect(() => setQuick(running), [running]);
   // The projects' own pages follow what the run did.
   const steps = data?.run?.items.map((i) => i.state).join() ?? "";
@@ -35,8 +38,15 @@ export default function Join() {
     <div className="page org-page">
       <PageHeader title="Join an organization" meta="bring projects and libraries of your own mesh along" actions={<Link to="/projects">Projects</Link>} />
       <div className="org-body join-page">
-        <ErrorBar error={error} />
-        {data && !data.from && (
+        {away ? (
+          <Empty>
+            <p>Joins start on your own machine, because your projects are there. This console works with your organization.</p>
+            <p>On that machine, open Aspen in a browser (usually at http://127.0.0.1:7420), and select <b>Projects → Join an organization</b>.</p>
+          </Empty>
+        ) : (
+          <ErrorBar error={error} />
+        )}
+        {data && !data.from && !away && (
           <Empty>
             <p>{data.node} has no mesh of its own, so there is nothing to bring along.</p>
           </Empty>

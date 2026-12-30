@@ -107,6 +107,13 @@ const NODE_SILENT = 35_000;
 const NODE_PING = 20_000;
 const NODE_GONE = 45_000;
 const NONE_ON = "no node of the organization is on its relay right now; waiting";
+/** A machine whose first mesh is another one answers no console of this
+ *  mesh (federation.rs, the `http` op): the organization that certifies this
+ *  console could read the person's own projects through it. */
+const REFUSES = "primary mesh only";
+/** The same in words, with where to go instead. */
+export const ownFirst = (nodes: string[]) =>
+  `${nodes.join(" and ")} ${nodes.length > 1 ? "have" : "has"} a mesh of ${nodes.length > 1 ? "their" : "its"} own first, and ${nodes.length > 1 ? "answer" : "answers"} only the consoles of that mesh. Open Aspen on that machine itself.`;
 const NOT_ANSWERING = "the node is not answering requests through the relay";
 const te = new TextEncoder();
 const td = new TextDecoder();
@@ -495,6 +502,8 @@ export class Tunnel {
   /** Its node left the relay: the timer that ends the wait for it, or 0. */
   private away = 0;
   private side: Side | null = null;
+  /** Machines on the relay that answer no console of this mesh. */
+  readonly refuses = new Set<string>();
   /** Changes on their way to the node from every tab, and when the last one
    *  was answered. */
   writes = 0;
@@ -931,7 +940,10 @@ export class Tunnel {
       const ok = p["t"] === "auth" && p["nonce"] === s.nonce;
       if (ok) s.up = Date.now();
       s.done(ok);
-    } else if (p["t"] === "api_res") s.pending.get(String(p["id"]))?.(p["ok"] === true ? (p["body"] as HttpResult) : null);
+    } else if (p["t"] === "api_res") {
+      if (p["ok"] !== true && String(p["error"]).includes(REFUSES)) this.refuses.add(s.node);
+      s.pending.get(String(p["id"]))?.(p["ok"] === true ? (p["body"] as HttpResult) : null);
+    }
   }
 
   /** Move the link to the node this console met, over the same socket. The
@@ -1209,6 +1221,7 @@ export class Tunnel {
         }
         if (t === "welcome") {
           this.present = (f["peers"] as string[]) ?? [];
+          for (const n of this.refuses) if (!this.present.includes(n)) this.refuses.delete(n);
           this.set("registered");
           if (this.config.auto) {
             phase = "hello";
@@ -1236,6 +1249,8 @@ export class Tunnel {
             else if (node === this.config.node && phase === "hello" && !this.target && !this.pick) this.sendHello();
           } else {
             this.present = this.present.filter((p) => p !== node);
+            // It may come back with another mesh first.
+            this.refuses.delete(node);
             // Gone mid-handshake counts too: a link left in "auth" kept its
             // target, so the next "online" never sent a hello and the
             // console stayed "linking" (the 2026-10 quality pass).
@@ -1448,7 +1463,7 @@ export class Tunnel {
     const p = this.pick;
     if (!p) return;
     window.clearTimeout(p.timer);
-    const nodes = this.present.filter((n) => !n.startsWith("console-") && !p.tried.includes(n));
+    const nodes = this.present.filter((n) => !n.startsWith("console-") && !p.tried.includes(n) && !this.refuses.has(n));
     nodes.sort((a, b) => Number(b === this.config.node) - Number(a === this.config.node));
     const next = nodes[0];
     if (next) {
@@ -1468,7 +1483,7 @@ export class Tunnel {
       return;
     }
     this.pick = null;
-    this.set("registered", NONE_ON);
+    this.set("registered", this.refuses.size ? ownFirst([...this.refuses].sort()) : NONE_ON);
   }
   private settlePick() {
     if (!this.pick) return;
@@ -1479,6 +1494,13 @@ export class Tunnel {
       this.stored = place(this.config);
     }
     this.emit();
+  }
+
+  /** The node answers no console of this mesh: an organization's console
+   *  takes another. */
+  private turnedAway() {
+    this.refuses.add(this.config.node);
+    if (this.config.auto) this.reattach();
   }
 
   /** Leave this node for the one the config names now. */
@@ -1578,7 +1600,10 @@ export class Tunnel {
         this.emit();
       }
       if (p["ok"] === true) w.resolve(p["body"]);
-      else w.reject(new Error(String(p["error"] ?? "remote error")));
+      else if (String(p["error"]).includes(REFUSES)) {
+        w.reject(new Error(ownFirst([this.config.node])));
+        this.turnedAway();
+      } else w.reject(new Error(String(p["error"] ?? "remote error")));
       return;
     }
     if (t === "ev" || t === "sub_end") {
