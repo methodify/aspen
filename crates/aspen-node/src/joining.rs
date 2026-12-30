@@ -72,6 +72,27 @@ pub fn poke(project: &str) {
     }
 }
 
+/// Since when late changes to a copy wait, and for what.
+#[derive(Debug, Clone, Serialize)]
+pub struct Waits {
+    since: f64,
+    why: String,
+    /// The machine that holds them: this one.
+    node: String,
+}
+
+fn waiting() -> &'static Mutex<BTreeMap<String, Waits>> {
+    static W: OnceLock<Mutex<BTreeMap<String, Waits>>> = OnceLock::new();
+    W.get_or_init(Default::default)
+}
+
+/// What late changes to project `copy` wait for, once that took long enough
+/// to say.
+pub fn waits(copy: &str) -> Option<Waits> {
+    let w = waiting().lock().unwrap().get(copy).cloned()?;
+    (crate::store::now_epoch() - w.since > 600.0).then_some(w)
+}
+
 /// Look at every project that joined, for what isn't a record's change: a
 /// role list, or a mesh that this machine is in now.
 pub fn look_again() {
@@ -233,22 +254,30 @@ pub async fn tend(inner: &Arc<NodeInner>) {
     let mut left = look(changed, BTreeSet::new()).await;
     // Something late is to be written. What the copy holds decides how, so
     // first make sure that this machine has all of it.
-    let mut sure = BTreeSet::new();
     for (was, copy, from) in std::mem::take(&mut left.unsure) {
         match crate::joinrun::current(inner, &copy, &from).await {
+            // Right away: the answer is about now.
             Ok(()) => {
-                sure.insert(was);
+                waiting().lock().unwrap().remove(&copy);
+                let one = BTreeSet::from([was]);
+                let more = look(Some(one.clone()), one).await;
+                left.again.extend(more.again);
+                left.wants.extend(more.wants);
             }
             Err(e) => {
-                tracing::debug!(project = %was, reason = %format!("{e:#}"), "late changes wait");
+                let why = format!("{e:#}");
+                tracing::debug!(project = %was, reason = %why, "late changes wait");
+                let mut w = waiting().lock().unwrap();
+                w.entry(copy)
+                    .or_insert_with(|| Waits {
+                        since: crate::store::now_epoch(),
+                        why: String::new(),
+                        node: inner.node_name(),
+                    })
+                    .why = why;
                 left.again.insert(was);
             }
         }
-    }
-    if !sure.is_empty() {
-        let more = look(Some(sure.clone()), sure).await;
-        left.again.extend(more.again);
-        left.wants.extend(more.wants);
     }
     for (project, sha, node) in left.wants.into_iter().take(50) {
         if let Err(e) = projfiles::fetch_blob(inner, &project, &sha, Some(&node)).await {
@@ -730,6 +759,7 @@ fn put(
         },
     )?;
     if l.nothing() && l.done.is_empty() {
+        waiting().lock().unwrap().remove(&copy.id);
         return Ok(l.choices);
     }
     if !sure {
@@ -989,6 +1019,64 @@ mod tests {
         undone(inner, &get("p"), &e, &mut moved).unwrap();
         assert!(inner.store.exposed_meshes(&repo).unwrap().is_empty());
         assert!(load(inner).is_empty());
+    }
+
+    /// Two projects in one repository, both undone; and a machine that never
+    /// saw the undo between two joins. Afterwards nothing is visible.
+    #[tokio::test]
+    async fn after_every_undo_the_organization_sees_no_repository() {
+        for second in ["p2", "p1"] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let inner = &node.inner;
+            let repo = t.path().join("repo");
+            std::fs::create_dir_all(&repo).unwrap();
+            for (a, p) in [("a@web", "p1"), ("b@web", "p2")] {
+                inner
+                    .store
+                    .register_agent(a, &repo, "web", "s1", None, None, Default::default())
+                    .unwrap();
+                let addr = format!("{a}@{}", inner.node_name());
+                let e = crate::store::agent_entry(&addr, "owner", "owner", 1.0);
+                crate::boards::put_back(inner, &json!({ "id": p, "name": p, "agents": [e] }))
+                    .unwrap();
+            }
+            for c in ["c1", "c2"] {
+                crate::boards::put_back(inner, &json!({ "id": c, "name": c, "mesh": "acme" }))
+                    .unwrap();
+            }
+            let get = |id: &str| crate::boards::find(inner, id).unwrap();
+            let out = |to: &str, at: f64| Out {
+                mesh: "acme".into(),
+                to: to.into(),
+                person: "p-ana".into(),
+                at,
+                edited_by: Some(crate::caller::By {
+                    person: "owner".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut moved = BTreeMap::new();
+            move_agents(inner, &get("p1"), &get("c1"), &out("c1", 1.0), &mut moved).unwrap();
+            if second == "p1" {
+                // That join was undone, and this machine was off.
+                crate::boards::put_back(inner, &json!({ "id": "c1", "status": "archived" }))
+                    .unwrap();
+            }
+            let o2 = out("c2", 2.0);
+            move_agents(inner, &get(second), &get("c2"), &o2, &mut moved).unwrap();
+            let seen = || inner.store.exposed_meshes(&repo).unwrap();
+            assert_eq!(seen(), ["acme"]);
+            for (p, c, at) in [("p1", "c1", 1.0), (second, "c2", 2.0)] {
+                if p == second && c == "c1" {
+                    continue;
+                }
+                crate::boards::put_back(inner, &json!({ "id": c, "status": "archived" })).unwrap();
+                undone(inner, &get(p), &out(c, at), &mut moved).unwrap();
+            }
+            assert!(seen().is_empty(), "the second join was of {second}");
+        }
     }
 
     #[test]

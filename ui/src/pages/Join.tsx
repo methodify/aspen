@@ -8,7 +8,7 @@ import { api, type Board, type JoinAsk } from "../api";
 import { useBoards } from "../boardStatus";
 import { Empty, ErrorBar } from "../components";
 import { usePoll } from "../hooks";
-import { andList, approveHref, bringsWords, choiceWords, itemState, itemWords, joinOf, machineWords, sinceWords, wentOn, cameFrom, type JoinCheck, type JoinChecks, type JoinChoice, type JoinRun, type JoinsAnswer, type JoinSince } from "../joins";
+import { andList, approveHref, bringsWords, choiceWords, itemState, itemWords, joinOf, machineWords, sinceWords, waitsWords, wentOn, cameFrom, type JoinCheck, type JoinChecks, type JoinChoice, type JoinRun, type JoinsAnswer, type JoinSince, type JoinWaits } from "../joins";
 import { Confirm } from "../orgParts";
 import { Find, has } from "../orgNew";
 import { PageHeader } from "../pageHead";
@@ -358,7 +358,8 @@ function Choices({ id, at }: { id: string; at: number }) {
   const [open, setOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => void api.joinLeft(id).then((r) => setList(r.choices), () => {}), [id]);
+  const [waits, setWaits] = useState<JoinWaits | null>(null);
+  const load = useCallback(() => void api.joinLeft(id).then((r) => { setList(r.choices); setWaits(r.waits ?? null); }, () => {}), [id]);
   useEffect(() => {
     load();
     const t = window.setInterval(() => document.hidden || load(), 60_000);
@@ -376,9 +377,10 @@ function Choices({ id, at }: { id: string; at: number }) {
     setBusy(false);
     window.dispatchEvent(new Event("aspen:boards"));
   };
-  if (!list.length) return null;
+  if (!list.length) return waits ? <div className="project-banner mono-meta">{waitsWords(waits)}</div> : null;
   return (
     <div className="project-banner join-choices">
+      {waits && <p>{waitsWords(waits)}</p>}
       <p>
         {list.length === 1 ? "One change" : `${list.length} changes`} came late from the original of this project, which joined on {dateValue(at)}, and the same {list.length === 1 ? "thing" : "things"} changed here since.{" "}
         <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Close" : "Choose"}</button>

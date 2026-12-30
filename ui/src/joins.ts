@@ -163,6 +163,17 @@ export function sinceWords(s: JoinSince | null): string {
   return l.length ? `Since it joined, ${andList(l)} changed or came in the copy. They stay there, and don't come back with it.` : "Nothing changed in the copy since it joined.";
 }
 
+/** Changes from the original that a machine can't bring yet. */
+export interface JoinWaits {
+  since: number;
+  why: string;
+  node: string;
+}
+
+export function waitsWords(w: JoinWaits): string {
+  return `${w.node} has late changes from the original of this project. They wait until it's sure to have everything that changed here (${w.why}).`;
+}
+
 /** What a choice is about. */
 export function choiceWords(c: JoinChoice): string {
   const it = c.name ? ` \u201c${c.name}\u201d` : "";

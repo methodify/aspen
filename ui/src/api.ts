@@ -2955,7 +2955,7 @@ function noteServerDate(res: Response): void {
 
 /** The console-as-peer tunnel (tunnel.ts): when on, every request goes
  *  through the relay to the attached node instead of this origin. */
-import type { JoinChecks, JoinChoice, JoinRun, JoinsAnswer, JoinSince } from "./joins";
+import type { JoinChecks, JoinChoice, JoinRun, JoinsAnswer, JoinSince, JoinWaits } from "./joins";
 import type { SayAnswer, SayBody } from "./speech/dictation";
 import { feedOpens } from "./feed";
 import { CHANGES, tunnel } from "./tunnel";
@@ -3879,7 +3879,7 @@ export const api = {
   checkJoins: (b: JoinAsk) => post<JoinChecks>("/api/joins/check", b),
   startJoins: (b: JoinAsk) => post<JoinRun>("/api/joins", b),
   actJoins: (what: "again" | "skip" | "stop" | "accept") => post<unknown>("/api/joins/act", { what }),
-  joinLeft: (id: string) => request<{ since: JoinSince | null; choices: JoinChoice[] }>(`/api/boards/${enc(id)}/join`),
+  joinLeft: (id: string) => request<{ since: JoinSince | null; choices: JoinChoice[]; waits?: JoinWaits | null }>(`/api/boards/${enc(id)}/join`),
   chooseJoin: (id: string, key: string, take: boolean) => post<{ choices: JoinChoice[] }>(`/api/boards/${enc(id)}/join`, { key, take }),
   undoJoin: (id: string) => request<{ ok: boolean }>(`/api/boards/${enc(id)}/join`, { method: "DELETE" }),
   // Backups (docs/BACKUP.md): each machine's own part.
