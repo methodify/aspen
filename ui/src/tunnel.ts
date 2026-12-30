@@ -98,6 +98,16 @@ export function b64d(s: string): Uint8Array {
 /** How long an organization's console waits for its node to come back to the
  *  relay before it links to another. A restart takes less. */
 const AWAY_FOR = 20_000;
+/** A linked node sends a roster every 10 seconds. One that sent nothing for
+ *  this long has no link to this console any more, whatever the relay says:
+ *  it closes one after 45 seconds of silence, and can't tell the console. */
+const NODE_SILENT = 35_000;
+/** How often the node must hear from this console, and after how long
+ *  without a word it has closed the link (federation.rs, LINK_SILENCE_SECS). */
+const NODE_PING = 20_000;
+const NODE_GONE = 45_000;
+const NONE_ON = "no node of the organization is on its relay right now; waiting";
+const NOT_ANSWERING = "the node is not answering requests through the relay";
 const te = new TextEncoder();
 const td = new TextDecoder();
 function cat(...parts: Uint8Array[]): Uint8Array {
@@ -287,6 +297,11 @@ export function signedCall(id: ConsoleIdentity, org: string, to: string, route: 
   };
 }
 
+/** What to say where a machine's name goes, while there is none: a console
+ *  that nothing answers isn't connecting. */
+export const noNodeWord = (t: Pick<Tunnel, "enabled" | "state" | "error">) =>
+  !t.enabled || !t.error || t.state === "connecting" || t.state === "linking" ? "connecting…" : t.error === NONE_ON ? "no machine is on" : "not connected";
+
 /** Install `aspen:bundle:…` (preferred: carries the certifier's cert and
  *  the relay) or `aspen:cert:…` for this identity. */
 export function installBlob(id: ConsoleIdentity, blob: string): ConsoleIdentity {
@@ -401,6 +416,9 @@ export class Tunnel {
   private lastRx = 0;
   private resumeTimer = 0;
   private resumeArmed = false;
+  /** When the node was last heard, and last sent something. */
+  private nodeRx = 0;
+  private nodeTx = 0;
   private myNonce = "";
   private pingTimer = 0;
   private retryTimer = 0;
@@ -695,7 +713,7 @@ export class Tunnel {
         this.reconnect();
         return;
       }
-      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.readyState !== WebSocket.OPEN || this.checkNode()) return;
       const sent = Date.now();
       try {
         ws.send("ping");
@@ -705,7 +723,9 @@ export class Tunnel {
       }
       window.clearTimeout(this.resumeTimer);
       this.resumeTimer = window.setTimeout(() => {
-        if (!this.stopped && this.ws === ws && this.lastRx < sent) this.reconnect();
+        if (this.stopped || this.ws !== ws) return;
+        if (this.lastRx < sent) this.reconnect();
+        else this.checkNode();
       }, 4000);
     };
     document.addEventListener("visibilitychange", back);
@@ -1136,6 +1156,7 @@ export class Tunnel {
               phase = "up";
               this.orgAsked = false;
               this.set("up");
+              this.nodeRx = this.nodeTx = Date.now();
               this.readyResolve?.();
               // Direct paths (T-5): learn and probe once linked.
               this.startProbing();
@@ -1148,16 +1169,19 @@ export class Tunnel {
               this.pingTimer = window.setInterval(() => {
                 if (ws.readyState !== WebSocket.OPEN) return;
                 ws.send("ping");
-                try {
-                  this.sendSealed({ t: "ping" });
-                } catch {
-                  // not up yet, or torn down: the socket ping still goes
-                }
-              }, 20000);
+                if (!this.checkNode()) this.pingNode();
+              }, NODE_PING);
             } else {
               this.set("down", `${from} failed the nonce proof`);
             }
             return;
+          }
+          this.nodeRx = Date.now();
+          // A browser runs a hidden tab's timers about once a minute, and
+          // the node waits 45 seconds. Its own frames still arrive on time.
+          if (this.nodeRx - this.nodeTx >= NODE_PING) {
+            if (this.checkNode()) return;
+            this.pingNode();
           }
           this.onFrame(payload);
         }
@@ -1242,7 +1266,7 @@ export class Tunnel {
       return;
     }
     this.pick = null;
-    this.set("registered", "no node of the organization is on its relay right now; waiting");
+    this.set("registered", NONE_ON);
   }
   private settlePick() {
     if (!this.pick) return;
@@ -1264,6 +1288,26 @@ export class Tunnel {
     window.clearInterval(this.pingTimer);
     this.dropLink();
     this.reconnect();
+  }
+
+  private pingNode() {
+    try {
+      this.sendSealed({ t: "ping" });
+    } catch {
+      // not up yet, or torn down: the socket ping still goes
+    }
+  }
+
+  /** Link again when the node has gone silent on a link that says it's up,
+   *  or must have closed it because this console was (w-18ea): a hidden or
+   *  suspended tab. True when it does. */
+  private checkNode(silent = NODE_SILENT): boolean {
+    const now = Date.now();
+    if (this.state !== "up" || (now - this.nodeRx < silent && now - this.nodeTx < NODE_GONE)) return false;
+    window.clearInterval(this.pingTimer);
+    this.dropLink();
+    this.reconnect();
+    return true;
   }
 
   private dropLink() {
@@ -1326,6 +1370,10 @@ export class Tunnel {
       const w = this.pending.get(id);
       if (!w) return;
       this.pending.delete(id);
+      if (this.error === NOT_ANSWERING) {
+        this.error = null;
+        this.emit();
+      }
       if (p["ok"] === true) w.resolve(p["body"]);
       else w.reject(new Error(String(p["error"] ?? "remote error")));
       return;
@@ -1350,6 +1398,7 @@ export class Tunnel {
 
   private sendSealed(payload: unknown) {
     if (!this.ws || !this.id || !this.target || this.state !== "up") throw new Error("tunnel is not up");
+    this.nodeTx = Date.now();
     // A big request (a pasted screenshot) goes in pieces, as the node
     // sends big answers: a relay caps one WebSocket message (Cloudflare:
     // 1 MiB), and the node's link reassembles (RELAY.md §12).
@@ -1423,7 +1472,7 @@ export class Tunnel {
       }
     }
     // The direct path failed or there was none: the relay answers, once up.
-    if (viaDirect) await this.waitUp();
+    if (this.checkNode() || viaDirect) await this.waitUp();
     const id = crypto.randomUUID();
     const p = new Promise<unknown>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -1431,8 +1480,11 @@ export class Tunnel {
         if (this.pending.delete(id)) {
           // Say so where the operator looks: the link is up but the node
           // does not answer through it.
-          this.error = "the node is not answering requests through the relay";
-          this.emit();
+          // One that also sent nothing else since has dropped the link.
+          if (!this.checkNode(20_000)) {
+            this.error = NOT_ANSWERING;
+            this.emit();
+          }
           reject(new Error("request timed out: the node did not answer through the relay"));
         }
       }, 20000);

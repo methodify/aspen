@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { betterFallback, chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, Tunnel, wantsRenewal } from "./tunnel";
+import { betterFallback, chooseNode, loadConfig, saveConfig, certBody, fragmentFrame, noNodeWord, Tunnel, wantsRenewal } from "./tunnel";
 
 describe("fragmentFrame", () => {
   it("sends a small frame whole", () => {
@@ -152,6 +152,50 @@ describe("tabs that share a link", () => {
     t.becomeLeader();
     expect(t.config.node).toBe("two");
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't say it's connecting when nothing answers", () => {
+    const says = (state: "registered" | "linking" | "up" | "down", error: string | null, enabled = true) => noNodeWord({ enabled, state, error });
+    expect(says("registered", null)).toBe("connecting…");
+    expect(says("registered", "no node of the organization is on its relay right now; waiting")).toBe("no machine is on");
+    expect(says("registered", "relay cannot reach one")).toBe("not connected");
+    expect(says("up", "the node is not answering requests through the relay")).toBe("not connected");
+    expect(says("down", "x")).toBe("not connected");
+    expect(says("linking", "certificate renewed; connecting again")).toBe("connecting…");
+    expect(says("down", "x", false)).toBe("connecting…");
+  });
+
+  it("links again when the node went silent on a link that says it's up", () => {
+    const { t, connect } = tab();
+    const l = t as unknown as { role: string; nodeRx: number; nodeTx: number; checkNode(s?: number): boolean; error: string | null; pending: Map<string, { resolve(v: unknown): void; reject(e: Error): void }>; onFrame(p: Record<string, unknown>): void };
+    l.role = "leader";
+    t.set("up");
+    // A roster came a moment ago: a slow request alone changes nothing.
+    l.nodeRx = Date.now() - 12_000;
+    l.nodeTx = Date.now() - 12_000;
+    expect(l.checkNode(20_000)).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+    // An answer takes the complaint about none away.
+    l.error = "the node is not answering requests through the relay";
+    l.pending.set("a", { resolve: () => {}, reject: () => {} });
+    l.onFrame({ t: "api_res", id: "a", ok: true, body: {} });
+    expect(l.error).toBeNull();
+
+    const reject = vi.fn();
+    l.pending.set("b", { resolve: () => {}, reject });
+    l.nodeRx = Date.now() - 40_000;
+    expect(l.checkNode()).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(reject).toHaveBeenCalledTimes(1);
+    // Not while it's linking.
+    expect(l.checkNode()).toBe(false);
+    // A suspended tab gets the frames that waited for it, and the node has
+    // closed the link all the same.
+    t.set("up");
+    l.nodeRx = Date.now();
+    l.nodeTx = Date.now() - 50_000;
+    expect(l.checkNode()).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(2);
   });
 
   it("ends a subscription it began before the link became its own", async () => {

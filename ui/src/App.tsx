@@ -25,7 +25,7 @@ import Settings from "./pages/Settings";
 import Files from "./pages/Files";
 import Changes from "./pages/Changes";
 import Attach from "./pages/Attach";
-import { tunnel } from "./tunnel";
+import { noNodeWord, tunnel } from "./tunnel";
 import Mesh from "./pages/Mesh";
 import History from "./pages/History";
 import Preview from "./pages/Preview";
@@ -698,7 +698,7 @@ function TunnelPill() {
   const color = tunnel.state === "up" ? "var(--live)" : tunnel.state === "down" ? "var(--sig-gate)" : "var(--sig-normal)";
   return (
     <button className="btn ghost sm mono" style={{ color: tunnel.error ? "var(--sig-gate)" : color }} onClick={() => nav("/settings/connections")} title={tunnel.error ?? `console attached through ${tunnel.config.relay}`}>
-      {tunnel.directNode ? `direct → ${tunnel.directNode} · relay on standby` : `via relay → ${tunnel.config.node} · ${tunnel.state}`}{tunnel.error ? " · error" : ""}{!tunnel.directNode && tunnel.directNodes.length > 0 ? ` · direct to ${tunnel.directNodes.join(", ")}` : ""}
+      {tunnel.directNode ? `direct → ${tunnel.directNode} · relay on standby` : tunnel.config.node ? `via relay → ${tunnel.config.node} · ${tunnel.state}` : `via relay · ${tunnel.state}`}{tunnel.error ? " · error" : ""}{!tunnel.directNode && tunnel.directNodes.length > 0 ? ` · direct to ${tunnel.directNodes.join(", ")}` : ""}
     </button>
   );
 }
@@ -730,14 +730,16 @@ function MeshSwitcher({ node, stacked = false }: { node: NodeInfo | null; stacke
     window.addEventListener("click", close);
     return () => window.removeEventListener("click", close);
   }, [open]);
-  const nodeLabel = node ? `node ${node.node}` : "connecting…";
+  useEffect(() => tunnel.onChange(() => setTick((n) => n + 1)), []);
+  const none = noNodeWord(tunnel);
+  const nodeLabel = node ? `node ${node.node}` : none;
   if (!hosted) {
     const mesh = info ? (info.in_mesh && info.mesh ? info.mesh : "no mesh") : null;
     if (stacked)
       return (
         <span className="wcol-ctx" title={mesh ? `this node is in mesh ${mesh}` : undefined}>
           <span className="wcol-ctx-name">{mesh ?? "…"}</span>
-          <small>{node ? node.node : "connecting…"}</small>
+          <small>{node ? node.node : none}</small>
         </span>
       );
     return <span className="mono-meta" title={mesh ? `this node is in mesh ${mesh}` : undefined}>{mesh ? `${mesh} · ${nodeLabel}` : nodeLabel}</span>;
@@ -752,7 +754,7 @@ function MeshSwitcher({ node, stacked = false }: { node: NodeInfo | null; stacke
       {stacked ? (
         <button type="button" className="wcol-ctx" onClick={() => setOpen((o) => !o)} title={profiles.length > 1 ? "Switch mesh" : "Connect to another mesh"} aria-haspopup="menu" aria-expanded={open}>
           <span className="wcol-ctx-name">{name}{misfiled}</span>
-          <small>{node ? node.node : "connecting…"}</small>
+          <small>{node ? node.node : none}</small>
           <Icon name="down" size={14} className="wcol-ctx-chev" />
         </button>
       ) : (

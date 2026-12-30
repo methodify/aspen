@@ -56,6 +56,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 - `console` In an organization, the list of machines and browsers shows how each one stands: running,
   starting, stopped, or not connected and when it was last seen (w-16f3). It needs the release of
   Aspen Grove after 0.4.9. PEOPLE.md.
+- `console` A console attached through a relay no longer stops working after its tab was hidden for a
+  few minutes, or the computer slept (w-18ea). The browser slowed the console's keepalive, the
+  machine closed the link, and the console went on saying `up · error` until you reloaded it. Now it
+  keeps the link, and links again at once when it lost it. Where no machine answers, the head says so
+  in place of "connecting…". RELAY.md §8.
 
 ## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 

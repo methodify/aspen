@@ -301,6 +301,12 @@ times, then both at once; every round must carry traffic afterwards):
   Handshakes time out after 15s so a crossed attempt never holds a peer's
   slot.
 
+**A hidden or suspended tab (2026-12-29, w-18ea).** A browser runs a hidden tab's timers about once
+a minute, so the 20 s ping came too late, the node closed the link, and nothing told the console: a
+node drops a sealed frame that belongs to no link. The console now answers the node's own roster
+(every 10 s, and never slowed) with a ping when it last sent something 20 s ago. When it sent nothing
+for 45 s, or heard nothing from the node for 35 s, it takes the link as closed and dials again.
+
 ### 8.1 Link liveness and re-linking (2026-09-08)
 
 Every federation link, direct or relayed, now has its own silence
