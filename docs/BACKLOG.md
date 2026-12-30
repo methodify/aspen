@@ -61,6 +61,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   machine closed the link, and the console went on saying `up · error` until you reloaded it. Now it
   keeps the link, and links again at once when it lost it. Where no machine answers, the head says so
   in place of "connecting…". RELAY.md §8.
+- `node` An agent that was idle for days no longer gets every notice that Aspen wrote in the meantime
+  (w-3e5b). Requests that were answered, items that went to someone else, and teammates who joined and
+  left again are left out. Requests that still wait come as one list, and a late notice says when it
+  was written. Messages from you and from agents arrive as before. BOARDS.md §12.
 
 ## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 

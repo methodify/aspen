@@ -35,6 +35,9 @@ function DeliveryState({ m }: { m: BusMessage }) {
   if (m.ingested_at !== null) {
     return <span className="dstate ok">✓ ingested {relTime(m.ingested_at)} ago</span>;
   }
+  if (m.delivered_via === "outdated") {
+    return <span className="dstate" title="One of Aspen's own notices. What it said no longer held when the agent's next message went out, so the agent didn't get it.">out of date, not sent</span>;
+  }
   if (m.delivered_at !== null) {
     return (
       <span className="dstate">

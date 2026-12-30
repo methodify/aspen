@@ -288,6 +288,10 @@ A board is now a **project**: a place for work, its layout the **desk**.
 - **Ambient notices** (`urgency = "ambient"`): every lifecycle notice (joined, left, charter, status)
   waits for the next thing written to the agent and never wakes it. Aspen's alone: `bus_send` does
   not offer it. The `messages` table is rebuilt once to allow it.
+  - Before they go out, `settle.rs` compares them with how things stand. A work notice whose item no
+    longer needs what it says is left out (`delivered_via` is `outdated`), the requests that still
+    wait become one notice, and joined and left notices become the difference that remains. One that
+    waited more than an hour says when it was written. What a person or an agent wrote isn't touched.
 - **Sync:** field by field with hybrid-clock stamps; the console writes patches. A rename or a name
   fold stamps the fields it rewrites.
 - **The rail** lists active projects in their synced order; the Projects page (`/projects`) groups

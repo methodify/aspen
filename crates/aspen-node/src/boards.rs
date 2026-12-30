@@ -808,32 +808,8 @@ fn notify(inner: &Arc<NodeInner>, before: Option<&Board>, after: &Board) {
             };
             format!("{head}{}", briefing(inner, after, agent))
         } else {
-            let joined: Vec<&String> = mates_new
-                .iter()
-                .filter(|m| !mates_old.contains(m))
-                .cloned()
-                .collect();
-            let left: Vec<&String> = mates_old
-                .iter()
-                .filter(|m| !mates_new.contains(m))
-                .cloned()
-                .collect();
-            let mut parts = Vec::new();
-            if !joined.is_empty() {
-                parts.push(format!("{} joined", list(&joined)));
-            }
-            if !left.is_empty() {
-                parts.push(format!("{} left", list(&left)));
-            }
-            format!(
-                "[project] On the operator's project \u{201c}{name}\u{201d}: {}. With you now: {}.",
-                parts.join("; "),
-                if mates_new.is_empty() {
-                    "nobody".to_owned()
-                } else {
-                    list(&mates_new)
-                }
-            )
+            let set = |v: &[&String]| v.iter().map(|m| (*m).clone()).collect();
+            crate::settle::team_text(name, &set(&mates_old), &set(&mates_new))
         };
         say(agent, body);
     }

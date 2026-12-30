@@ -421,7 +421,7 @@ export interface AgentSetup {
 
 export type Urgency = "gating" | "normal" | "notice";
 
-export type DeliveredVia = "wake" | "boundary" | "interrupt" | "inbox" | "rode-along";
+export type DeliveredVia = "wake" | "boundary" | "interrupt" | "inbox" | "rode-along" | "outdated";
 
 export interface BusMessage {
   id: number;

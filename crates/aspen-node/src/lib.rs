@@ -75,6 +75,7 @@ pub mod runtimes;
 pub mod search;
 pub mod servicing;
 pub mod settings;
+pub mod settle;
 pub mod setup;
 pub mod sidecopy;
 pub mod signin;

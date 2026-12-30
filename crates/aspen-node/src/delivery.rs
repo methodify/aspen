@@ -82,11 +82,10 @@ fn count(inner: &Arc<NodeInner>, sess: &ManagedSession) {
 
 /// The quiet notes that wait for an agent, oldest first: what goes with
 /// the next thing written to it. Each is a line without its envelope.
-pub fn notes(inner: &NodeInner, agent: &str) -> Vec<serde_json::Value> {
-    inner
-        .store
-        .pending_for(agent)
-        .unwrap_or_default()
+pub fn notes(inner: &Arc<NodeInner>, agent: &str) -> Vec<serde_json::Value> {
+    let pending = inner.store.pending_for(agent).unwrap_or_default();
+    crate::settle::settle(inner, agent, pending)
+        .keep
         .iter()
         .filter(|m| m.urgency == "ambient")
         .map(|m| serde_json::json!({ "at": m.created_at, "text": gist(&m.body) }))
@@ -354,6 +353,10 @@ impl Drop for Riding {
 
 pub use aspen_core::bus::END as BUS_END;
 
+/// How long one of Aspen's own notices waits before it says when it was
+/// written: an hour.
+const LATE: f64 = 3600.0;
+
 /// The injection envelope: unmistakably bus traffic, never mistaken for the
 /// operator. One write carries everything pending, in send order, each
 /// message self-contained between its header line and `[aspen bus end]`.
@@ -381,6 +384,13 @@ pub fn compose_labeled(messages: &[StoredMessage], labels: &[Option<String>]) ->
         }
         if let Some(r) = &m.record_ref {
             out.push_str(&format!(" · record {r}"));
+        }
+        // One of Aspen's own that waited for the agent's next turn (a
+        // machine notice, with no row, says when it was posted).
+        if m.urgency == "ambient" && m.id != 0 && crate::store::now_epoch() - m.created_at > LATE {
+            if let Some(at) = crate::when::local_time(m.created_at as i64) {
+                out.push_str(&format!(" \u{b7} written {at}"));
+            }
         }
         out.push('\n');
         out.push_str(m.body.trim_end());
@@ -548,12 +558,14 @@ pub fn measure(inner: &Arc<NodeInner>, delivered: &[StoredMessage]) {
 /// has none): each becomes a work request to the
 /// agent's first project that takes them, or, with none, mail for this
 /// node's owner. Those rows are marked delivered, never written to the
-/// agent.
+/// agent. Aspen's own notices are compared with how things stand first
+/// (settle.rs).
 pub fn prepare(
     inner: &Arc<NodeInner>,
     agent: &str,
     pending: Vec<StoredMessage>,
 ) -> (Vec<StoredMessage>, Vec<Option<String>>) {
+    let pending = crate::settle::settle(inner, agent, pending).save(inner);
     let mut keep = Vec::new();
     let mut labels = Vec::new();
     for m in pending {
