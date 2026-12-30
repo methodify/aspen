@@ -44,6 +44,9 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `node` A machine that is in your own mesh and an organization gets the organization's issuer
+  statements from other members too, not only from the controller (w-2853). It also stops logging
+  "ignoring an issuer statement that doesn't verify" about a healthy member.
 - `node` `console` When you add or change a skill or a plugin while an agent runs, the agent's `/` menu
   shows it (w-da12). Before, the menu kept the list from the session's start, also after **reload
   plugins & skills**.
