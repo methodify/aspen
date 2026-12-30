@@ -71,10 +71,19 @@ text begins with. A word is settled when two readings in a row agree on it and o
 quietest. When you finish, everything since the last cut is read once more from its start, which
 corrects what was settled too early. `live.rs` holds all of this, and its tests need no model.
 
+Without words, the model isn't asked: it would find some in a room's noise. Speech is told from noise by
+how much its loudness goes up and down, so a quiet microphone works too.
+
 **The console** records at the browser's own rate, and brings it down to the 16,000 samples a second
 that the model hears (`ui/src/speech/resample.ts`). It sends what is new every quarter of a second,
 and each answer has the text so far. A piece that got lost is sent again. It works the same through a
 relay.
+
+## When something is wrong
+
+`speech.log` in the machine's data folder has the last start of `aspen-speech`: what it reads on, how
+long each part took, and each reading's length and time, never the words. The node's own log says when
+it stops by itself, and why.
 
 ## Measured
 

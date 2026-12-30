@@ -30,11 +30,15 @@ export async function openMic(heard: (samples: Int16Array, loud: number) => void
   const ctx = new AudioContext();
   let stream: MediaStream | null = null;
   try {
-    const running = ctx.resume();
+    void ctx.resume();
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    await Promise.all([running, ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}mic.js`)]);
+    await ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}mic.js`);
+    // Before anyone clicked in the page, some browsers start no sound until
+    // the microphone is open, and some not even then.
+    await Promise.race([ctx.resume(), new Promise((r) => window.setTimeout(r, 2000))]);
+    if (ctx.state !== "running") throw new Error("The browser starts the microphone only after you click in the page. Click in it once, then speak.");
     const from = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, "aspen-mic", { numberOfOutputs: 1 });
     const rs = new Resampler(ctx.sampleRate);

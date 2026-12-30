@@ -19,8 +19,11 @@ const EDGE: usize = 6;
 const STEP: usize = RATE / 2;
 /// 20 ms: what counts as one moment, for loudness.
 const MOMENT: usize = RATE / 50;
-/// Softer than this, no moment is speech.
-const SILENCE: f32 = 0.002;
+/// Softer than this, no moment is speech. A quiet microphone's speech can
+/// be as soft as 0.002.
+const SILENCE: f32 = 0.0004;
+/// As loud as this, it's worth reading, whatever is around it.
+const LOUD: f32 = 0.01;
 
 /// What reads the sound: the model, or a stand-in in a test.
 pub trait Reader {
@@ -41,9 +44,18 @@ pub struct How {
 
 impl Reader for Model {
     fn read(&self, samples: &[f32], said: &[u32], how: &How) -> Result<Vec<u32>> {
-        Ok(self
-            .run(samples, said, how.language.as_deref(), how.mode)?
-            .ids)
+        let d = self.run(samples, said, how.language.as_deref(), how.mode)?;
+        // Lengths and times only: never what was said.
+        eprintln!(
+            "read {:.1} s of sound: {:.0} + {:.0} + {:.0} ms, {} known tokens and {} new",
+            samples.len() as f64 / RATE as f64,
+            d.clock.mel,
+            d.clock.encode,
+            d.clock.decode,
+            said.len(),
+            d.ids.len()
+        );
+        Ok(d.ids)
     }
     fn text(&self, ids: &[u32]) -> String {
         self.tokenizer.text(ids)
@@ -101,9 +113,10 @@ impl Speech {
             return Ok(None);
         }
         // Nothing but quiet since the last reading: it would say the same.
-        let quiet = !speaks(&self.sound[self.heard..]);
+        let new = &self.sound[self.heard..];
+        let quiet = loudest(new) < SILENCE.max(loudest(&self.sound) * 0.1);
         self.heard = self.sound.len();
-        if quiet {
+        if quiet || !speaks(&self.sound) {
             return Ok(None);
         }
         let had = self.text(reader);
@@ -197,10 +210,21 @@ fn loudness(moment: &[f32]) -> f32 {
     (moment.iter().map(|s| s * s).sum::<f32>() / moment.len().max(1) as f32).sqrt()
 }
 
-/// Whether anything in it is loud enough to be speech.
+fn loudest(sound: &[f32]) -> f32 {
+    sound.chunks(MOMENT).map(loudness).fold(0.0, f32::max)
+}
+
+/// Whether someone speaks in it. Speech goes up and down; the noise of a
+/// room or a microphone stays about the same, and the model would find
+/// words in it.
 fn speaks(sound: &[f32]) -> bool {
-    let loud = sound.chunks(MOMENT).filter(|m| loudness(m) > SILENCE);
-    loud.count() >= 3
+    let mut loud: Vec<f32> = sound.chunks(MOMENT).map(loudness).collect();
+    loud.sort_by(f32::total_cmp);
+    // A click is loud for a moment only.
+    let Some(high) = loud.len().checked_sub(3).map(|i| loud[i]) else {
+        return false;
+    };
+    high > LOUD || (high > SILENCE && high > 3.0 * loud[loud.len() / 10])
 }
 
 /// The middle of the quietest 300 ms, away from both ends.
@@ -313,14 +337,28 @@ mod tests {
     fn it_reads_only_at_the_end_when_not_live_and_never_reads_silence() {
         let r = Fake(RefCell::default());
         let mut s = Speech::new(how(false));
-        s.hear(&second(5));
+        s.hear(&second(15));
         assert_eq!(s.step(&r).unwrap(), None);
-        assert_eq!(s.end(&r).unwrap(), "5");
+        assert_eq!(s.end(&r).unwrap(), "15");
         let mut s = Speech::new(how(true));
-        s.hear(&vec![0.0005; RATE * 3]);
+        s.hear(&vec![0.005; RATE * 3]);
         assert_eq!(s.step(&r).unwrap(), None);
         assert_eq!(s.end(&r).unwrap(), "");
         assert_eq!(r.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_quiet_microphone_is_heard_and_a_noisy_one_isnt_when_nobody_speaks() {
+        // As loud as the quietest recording that the model reads well.
+        let mut quiet = vec![0.0001; RATE];
+        quiet.extend(vec![0.002; RATE / 2]);
+        assert!(speaks(&quiet));
+        assert!(!speaks(&vec![0.004; RATE * 5]), "a fan");
+        assert!(speaks(&vec![0.05; RATE / 3]), "a short word, no pause");
+        let mut click = vec![0.0001; RATE];
+        click[..MOMENT].fill(0.5);
+        assert!(!speaks(&click));
+        assert!(!speaks(&[]));
     }
 
     #[test]
