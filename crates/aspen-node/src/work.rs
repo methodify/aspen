@@ -1087,6 +1087,24 @@ pub fn sent_by(inner: &Arc<NodeInner>, from: &str) -> Vec<WorkItem> {
     v
 }
 
+/// Requests that `project` sent to others, newest first, as far as this
+/// node holds them.
+pub fn sent_from(inner: &Arc<NodeInner>, project: &str) -> Vec<WorkItem> {
+    let mut v: Vec<WorkItem> = inner
+        .store
+        .work_items(None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|w| !w.deleted && w.project != project)
+        .filter(|w| {
+            w.request()
+                .is_some_and(|r| r.from_project.as_deref() == Some(project))
+        })
+        .collect();
+    v.sort_by(|a, b| b.at.total_cmp(&a.at));
+    v
+}
+
 /// Where a request stands, in words: "waiting", "accepted, in progress
 /// with @x", "declined: …", "done: …".
 pub fn request_state(w: &WorkItem) -> String {

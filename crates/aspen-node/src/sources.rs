@@ -288,9 +288,50 @@ fn repos_of(inner: &Arc<NodeInner>, b: &Board) -> Vec<Repo> {
     m.into_values().collect()
 }
 
+/// Who the tools read for.
+pub enum Reads<'a> {
+    /// An agent, or a side copy for its own person. `wake`: naming a part
+    /// that only a stopped workspace has starts that workspace.
+    Agent { me: &'a str, wake: bool },
+    /// A side copy of `me` that answers another person about `b`: the parts
+    /// `b` lists, as far as the asker may read them, and nothing else.
+    Asker {
+        me: &'a str,
+        b: &'a Board,
+        asker: &'a crate::asking::Asker,
+    },
+}
+
+/// A question starts no machine to read its code.
+fn asleep(parts: Vec<crate::code::Part>) -> impl Iterator<Item = crate::code::Part> {
+    parts.into_iter().map(|mut p| {
+        if let Ok((node, true)) = &p.at {
+            p.at = Err(format!(
+                "{node} is a workspace that's stopped, and a question to a side copy doesn't start one"
+            ));
+        }
+        p
+    })
+}
+
 /// The repositories of the agent's sources, each once, and the sources that
 /// can't be read, with why.
-fn repos(inner: &Arc<NodeInner>, me: &str, which: &str) -> Result<(Vec<Repo>, Vec<String>)> {
+fn repos(
+    inner: &Arc<NodeInner>,
+    reads: &Reads<'_>,
+    which: &str,
+) -> Result<(Vec<Repo>, Vec<String>)> {
+    let (me, wake) = match reads {
+        Reads::Agent { me, wake } => (*me, *wake),
+        Reads::Asker { b, .. } => {
+            // The one project, whatever was named.
+            let parts = crate::code::of_project(inner, b);
+            if parts.is_empty() {
+                bail!("\u{201c}{}\u{201d} lists no code", b.name);
+            }
+            return Ok((asleep(parts).map(Repo::part).collect(), vec![]));
+        }
+    };
     let all = of_agent(inner, me);
     let parts = crate::code::of_agent(inner, me);
     if all.is_empty() && parts.is_empty() {
@@ -344,7 +385,10 @@ fn repos(inner: &Arc<NodeInner>, me: &str, which: &str) -> Result<(Vec<Repo>, Ve
             }
         }
     }
-    let mut out: Vec<Repo> = parts.into_iter().map(Repo::part).collect();
+    let mut out: Vec<Repo> = match wake {
+        true => parts.into_iter().map(Repo::part).collect(),
+        false => asleep(parts).map(Repo::part).collect(),
+    };
     out.extend(m.into_values());
     Ok((out, not))
 }
@@ -384,9 +428,15 @@ fn one_repo(all: Vec<Repo>, which: &str) -> Result<Repo> {
     }
 }
 
-async fn look(inner: &Arc<NodeInner>, me: &str, r: &Repo, body: Value) -> Result<Value> {
+async fn look(inner: &Arc<NodeInner>, reads: &Reads<'_>, r: &Repo, body: Value) -> Result<Value> {
     if let Some(p) = &r.part {
-        return crate::code::ask(inner, me, p, body).await;
+        return match reads {
+            Reads::Agent { me, .. } => crate::code::ask(inner, me, p, body).await,
+            Reads::Asker { me, asker, .. } => crate::code::ask_for(inner, me, asker, p, body).await,
+        };
+    }
+    if matches!(reads, Reads::Asker { .. }) {
+        bail!("that isn't a part of the project's code");
     }
     if r.state == State::Here {
         return serve(inner, &r.agent, body).await;
@@ -927,11 +977,17 @@ pub(crate) fn copy(
     repo: &str,
     path: &str,
 ) -> Result<(Vec<u8>, String)> {
-    let r = one_repo(repos(inner, me, "")?.0, repo)?;
+    let reads = Reads::Agent { me, wake: true };
+    let r = one_repo(repos(inner, &reads, "")?.0, repo)?;
     if r.part.is_some() {
         bail!("{} is code of a project you're on, and not of a source project. Only a source project's files go in a draft", r.name);
     }
-    let v = crate::pins::block(look(inner, me, &r, json!({ "what": "file", "path": path })))??;
+    let v = crate::pins::block(look(
+        inner,
+        &reads,
+        &r,
+        json!({ "what": "file", "path": path }),
+    ))??;
     for (lib, project, _) in &r.of {
         library::source_read(inner, lib, project);
     }
@@ -961,7 +1017,7 @@ pub(crate) fn original(inner: &Arc<NodeInner>, lib: &Board, from: &str) -> Resul
     let r = one_repo(all, repo)?;
     let v = crate::pins::block(look(
         inner,
-        "",
+        &Reads::Agent { me: "", wake: true },
         &r,
         json!({ "what": "file", "path": path, "commit": commit }),
     ))??;
@@ -970,11 +1026,10 @@ pub(crate) fn original(inner: &Arc<NodeInner>, lib: &Board, from: &str) -> Resul
 
 // ---------------------------------------------------------------- the tools
 
-/// `source_repos`, `source_search`, `source_read`, and `source_log`, for
-/// agent `me`.
-pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Result<String> {
+/// `source_repos`, `source_search`, `source_read`, and `source_log`.
+pub fn tool(inner: &Arc<NodeInner>, reads: &Reads<'_>, name: &str, args: &Value) -> Result<String> {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
-    let (all, not) = repos(inner, me, s("project"))?;
+    let (all, not) = repos(inner, reads, s("project"))?;
     let read = |r: &Repo| {
         for (lib, project, _) in &r.of {
             library::source_read(inner, lib, project);
@@ -996,7 +1051,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
                         "{} is a workspace that's stopped. Reading this one by its name starts it",
                         r.node
                     )),
-                    None => look(inner, me, &r, body).await,
+                    None => look(inner, reads, &r, body).await,
                 };
                 (r, a)
             }
@@ -1059,7 +1114,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
             let r = one_repo(all, s("repo"))?;
             let n = |k: &str| args.get(k).and_then(|v| v.as_u64());
             let body = json!({ "what": "read", "path": s("path"), "from": n("from"), "lines": n("lines") });
-            let v = crate::pins::block(look(inner, me, &r, body))??;
+            let v = crate::pins::block(look(inner, reads, &r, body))??;
             read(&r);
             Ok(read_text(&r.at(), &v))
         }
@@ -1069,7 +1124,7 @@ pub fn tool(inner: &Arc<NodeInner>, me: &str, name: &str, args: &Value) -> Resul
                 "what": "log", "path": s("path"),
                 "limit": args.get("limit").and_then(|v| v.as_u64()),
             });
-            let v = crate::pins::block(look(inner, me, &r, body))??;
+            let v = crate::pins::block(look(inner, reads, &r, body))??;
             read(&r);
             Ok(log_text(&r.at(), &v))
         }
@@ -1188,7 +1243,7 @@ fn found_text(got: &[(Repo, Result<Value>)], not: &[String]) -> String {
     out.join("\n\n")
 }
 
-fn read_text(at: &str, v: &Value) -> String {
+pub(crate) fn read_text(at: &str, v: &Value) -> String {
     let path = v["path"].as_str().unwrap_or("");
     if let Some(l) = v["folder"].as_array() {
         let names: Vec<&str> = l.iter().filter_map(|x| x.as_str()).collect();

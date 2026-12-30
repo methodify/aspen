@@ -6,7 +6,8 @@
 //! this only to the agent's own person (`authz::op_need`), and an agent may
 //! ask only when the operator allowed it (`agents.consults`). The MCP tools
 //! an agent's copies may use are the operator's choice for that agent
-//! (`agents.side_tools`), and none at first.
+//! (`agents.side_tools`), and none at first. Aspen's own tools that read the
+//! agent's projects are always there (copytools.rs).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -121,12 +122,20 @@ fn with_files(repo: &Path, question: &str, files: &[String]) -> Result<String> {
     Ok(out)
 }
 
-fn first_question(agent: &str, by: &str, transcript: &str, tools: &[String], q: &str) -> String {
+fn first_question(
+    agent: &str,
+    by: &str,
+    transcript: &str,
+    aspen: bool,
+    tools: &[String],
+    q: &str,
+) -> String {
+    let own = crate::copytools::told(aspen, &format!("the projects that @{agent} is on"));
     let also = if tools.is_empty() {
-        ", and nothing else".to_owned()
+        format!(". {own} Nothing else works")
     } else {
         format!(
-            ". You can also use these MCP tools, only to look things up: {}. Nothing else works",
+            ". {own} You can also use these MCP tools, only to look things up: {}. Nothing else works",
             tools.join(", ")
         )
     };
@@ -174,6 +183,8 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
             return Ok(json!({ "large": true, "tokens": t, "model": src.model }));
         }
         let allow = inner.store.agent_side_tools(agent);
+        let aspen = crate::copytools::server(inner, agent, crate::copytools::Who::Own);
+        let has = aspen.is_some();
         let id = sidecopy::open(
             inner,
             &src,
@@ -181,16 +192,18 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
                 purpose: PURPOSE,
                 owner: &by,
                 allow: &allow,
+                aspen,
                 outside: false,
             },
         )
         .await?;
         let t = src.transcript.to_string_lossy();
-        (id, first_question(agent, &by, &t, &allow, question))
+        (id, first_question(agent, &by, &t, has, &allow, question))
     } else {
         (id, question.to_owned())
     };
-    let (agent, a) = sidecopy::ask(PURPOSE, &by, &id, &text).await?;
+    let mut used = Vec::new();
+    let (agent, a) = sidecopy::ask(PURPOSE, &by, &id, &text, &mut used).await?;
     let cut = |t: &str| t.chars().take(KEPT).collect::<String>();
     let _ = inner.store.record_event(
         &agent,
@@ -198,7 +211,7 @@ pub async fn serve(inner: &Arc<NodeInner>, agent: &str, body: &Value) -> Result<
         json!({
             "by": by, "id": id, "question": cut(question), "answer": cut(&a.text),
             "tokens_new": a.tokens_new, "tokens_cached": a.tokens_cached, "tokens_out": a.tokens_out,
-            "rounds": a.rounds, "model": a.model, "cost_usd": a.cost,
+            "rounds": a.rounds, "model": a.model, "cost_usd": a.cost, "tools": used,
         }),
     );
     Ok(json!({

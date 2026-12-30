@@ -300,7 +300,7 @@ function Reads({ project, node, part, onClose }: { project: string; node: string
         {log?.length === 0 && <p className="np-hint">No other person's agent has read it.</p>}
         {log?.map((r, i) => (
           <div key={`${r.ts} ${i}`} className="asked-one">
-            <div className="mono-meta">{r.person_name}, {r.role} · through @{r.by} · {relTime(r.ts)}</div>
+            <div className="mono-meta">{r.person_name}, {r.role} · through @{r.by}{r.copy ? `, asking a side copy of ${r.copy_person ? `${r.copy_person}'s` : "your"} @${r.copy}` : ""} · {relTime(r.ts)}</div>
             <div className="asked-text">{readSays(r)}</div>
             {r.refused && <p className="np-hint use-blocked">Refused: {r.refused}</p>}
           </div>

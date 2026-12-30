@@ -12,7 +12,8 @@
 //! the transcripts of that repository's sessions, so it can look up what a
 //! compaction left out. It has no shell, no writes, and no bus. Files that
 //! usually hold secrets are refused ([`SECRET`]). MCP tools are refused
-//! unless `Spec::allow` names them.
+//! unless `Spec::allow` names them, or they're Aspen's own that only read
+//! (`Spec::aspen`, copytools.rs).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,8 @@ pub struct Spec<'a> {
     /// The MCP tools it may use: `server` for all of a server's, or
     /// `server/tool` for one. Empty for none.
     pub allow: &'a [String],
+    /// Aspen's own server for this copy (copytools.rs).
+    pub aspen: Option<crate::copytools::Server>,
     /// It answers another person (asking.rs): it can't read the
     /// transcripts of the repository's sessions, and [`MOST_OUTSIDE`] apply.
     pub outside: bool,
@@ -99,6 +102,29 @@ pub struct Source {
     saved_cost: Option<f64>,
     extra_args: Vec<String>,
 }
+
+impl Source {
+    /// The servers a copy could be allowed to use.
+    pub fn servers(&self) -> Vec<String> {
+        offered(configured(&self.repo, &self.extra_args))
+    }
+}
+
+/// One call of an MCP tool in an answer, for the record.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Use {
+    /// `server/tool`.
+    pub tool: String,
+    /// What it was called with, in short.
+    pub about: String,
+    /// Why it returned nothing, in short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+/// How much of a call's arguments, and of a refusal, is kept, and how many
+/// calls.
+const USE_KEPT: usize = 160;
+const USES_MOST: usize = 200;
 
 /// One answer, and what it used.
 pub struct Answer {
@@ -131,6 +157,8 @@ pub struct Side {
     /// The MCP servers it was started with. The file can hold their
     /// credentials, so it goes with the copy.
     servers: Option<PathBuf>,
+    /// Its right to Aspen's own tools, which ends with it.
+    pass: Option<crate::copytools::Pass>,
 }
 
 impl Drop for Side {
@@ -236,10 +264,20 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
             inner.node_name()
         );
     }
-    let servers = if spec.allow.is_empty() {
+    let mut allow = spec.allow.to_vec();
+    let (own, pass) = match spec.aspen {
+        Some(s) => (Some(s.config), Some(s.pass)),
+        None => (None, None),
+    };
+    let servers = if allow.is_empty() && own.is_none() {
         None
     } else {
-        let found = pick(&configured(&src.repo, &src.extra_args), spec.allow)?;
+        let mut found = pick(&configured(&src.repo, &src.extra_args), spec.allow)?;
+        if let Some(c) = own {
+            found["mcpServers"][ASPEN] = c;
+            allow.retain(|a| a.split('/').next() != Some(ASPEN));
+            allow.extend(crate::copytools::TOOLS.map(|t| format!("{ASPEN}/{t}")));
+        }
         let dir = inner
             .data_dir
             .as_deref()
@@ -249,7 +287,7 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
     };
     let mut cmd = crate::gitstate::quiet_command(&bin);
     cmd.current_dir(&src.repo)
-        .args(args(src, servers.as_deref(), spec.allow, spec.outside))
+        .args(args(src, servers.as_deref(), &allow, spec.outside))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -302,6 +340,7 @@ pub async fn open(inner: &Arc<NodeInner>, src: &Source, spec: Spec<'_>) -> Resul
         asked: 0,
         total: src.saved_cost,
         servers,
+        pass,
     }));
     all.insert(id.clone(), side.clone());
     drop(all);
@@ -339,18 +378,30 @@ async fn own(purpose: &str, owner: &str, id: &str) -> Result<Arc<Mutex<Side>>> {
 }
 
 /// Ask an open copy. Returns its agent and the answer. A copy that fails to
-/// answer is closed.
-pub async fn ask(purpose: &str, owner: &str, id: &str, text: &str) -> Result<(String, Answer)> {
+/// answer is closed. `uses` gets the MCP tools it called, also then.
+pub async fn ask(
+    purpose: &str,
+    owner: &str,
+    id: &str,
+    text: &str,
+    uses: &mut Vec<Use>,
+) -> Result<(String, Answer)> {
     let side = own(purpose, owner, id).await?;
     let mut c = side.lock().await;
-    let got = match tokio::time::timeout(ANSWER, turn(&mut c, text)).await {
+    if let Some(p) = &c.pass {
+        p.next_answer();
+    }
+    let mut seen = Seen::default();
+    let got = tokio::time::timeout(ANSWER, turn(&mut c, text, &mut seen)).await;
+    *uses = std::mem::take(&mut seen.uses);
+    let got = match got {
         Ok(r) => r,
         Err(_) => Err(anyhow!(
             "no answer in {} minutes; the copy is closed",
             ANSWER.as_secs() / 60
         )),
     };
-    let (r, seen) = match got {
+    let r = match got {
         Ok(r) => r,
         Err(e) => {
             drop(c);
@@ -390,11 +441,54 @@ pub async fn close(purpose: &str, owner: &str, id: &str) -> Result<()> {
 struct Seen {
     ids: std::collections::BTreeSet<String>,
     model: Option<String>,
+    uses: Vec<Use>,
+    /// Which of `uses` each call is, by its id.
+    calls: HashMap<String, usize>,
+}
+
+/// `mcp__ide__get_code` as `ide/get_code`. None for the runtime's own.
+fn mcp_name(tool: &str) -> Option<String> {
+    let rest = tool.strip_prefix("mcp__")?;
+    Some(match rest.split_once("__") {
+        Some((s, t)) => format!("{s}/{t}"),
+        None => rest.to_owned(),
+    })
+}
+
+fn short(t: &str) -> String {
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    match t.char_indices().nth(USE_KEPT) {
+        Some((i, _)) => format!("{}…", &t[..i]),
+        None => t,
+    }
 }
 
 impl Seen {
     fn take(&mut self, v: &Value) {
         let m = &v["message"];
+        for b in m["content"].as_array().into_iter().flatten() {
+            let id = |k: &str| b[k].as_str().unwrap_or("").to_owned();
+            if b["type"] == "tool_use" && self.uses.len() < USES_MOST {
+                if let Some(tool) = mcp_name(b["name"].as_str().unwrap_or("")) {
+                    self.calls.insert(id("id"), self.uses.len());
+                    let about = match b["input"].as_object() {
+                        Some(o) if !o.is_empty() => short(&b["input"].to_string()),
+                        _ => String::new(),
+                    };
+                    self.uses.push(Use {
+                        tool,
+                        about,
+                        refused: None,
+                    });
+                }
+            } else if b["type"] == "tool_result" && b["is_error"] == true {
+                if let Some(i) = self.calls.get(&id("tool_use_id")) {
+                    let c = &b["content"];
+                    let text = c.as_str().or_else(|| c[0]["text"].as_str());
+                    self.uses[*i].refused = Some(short(text.unwrap_or("no reason given")));
+                }
+            }
+        }
         if v["type"] != "assistant" {
             return;
         }
@@ -407,7 +501,7 @@ impl Seen {
 }
 
 /// One user line in, and the `result` frame out.
-async fn turn(c: &mut Side, text: &str) -> Result<(Value, Seen)> {
+async fn turn(c: &mut Side, text: &str, seen: &mut Seen) -> Result<Value> {
     let line = json!({ "type": "user", "message": { "role": "user", "content": text } });
     let ended = |c: &Side| {
         let e = c.err.lock().unwrap().clone();
@@ -427,7 +521,6 @@ async fn turn(c: &mut Side, text: &str) -> Result<(Value, Seen)> {
         tokio::time::sleep(Duration::from_millis(200)).await;
         return Err(ended(c));
     }
-    let mut seen = Seen::default();
     while let Some(l) = c.out.next_line().await? {
         let Ok(v) = serde_json::from_str::<Value>(&l) else {
             continue;
@@ -439,7 +532,7 @@ async fn turn(c: &mut Side, text: &str) -> Result<(Value, Seen)> {
                     v["result"].as_str().unwrap_or("no reason given")
                 );
             }
-            return Ok((v, seen));
+            return Ok(v);
         }
         seen.take(&v);
     }
@@ -590,10 +683,16 @@ fn configured(repo: &Path, extra_args: &[String]) -> Map<String, Value> {
 /// and not one called `ide`: Claude keeps that name for an editor.
 pub fn usable(repo: &Path, extra_args: Option<&str>) -> Vec<String> {
     let flags = crate::settings::split_args("", extra_args).unwrap_or_default();
-    configured(repo, &flags)
-        .into_iter()
+    offered(configured(repo, &flags))
+}
+
+/// Aspen's own server has this name in a copy, as it has in an agent.
+const ASPEN: &str = "aspen";
+
+fn offered(all: Map<String, Value>) -> Vec<String> {
+    all.into_iter()
         .map(|(k, _)| k)
-        .filter(|k| k != "ide")
+        .filter(|k| k != "ide" && k != ASPEN)
         .collect()
 }
 
@@ -751,6 +850,29 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(p["mcpServers"].get("mail").is_none());
         assert!(pick(&all, &list(&["gone"])).is_err());
+    }
+
+    #[test]
+    fn the_mcp_calls_of_an_answer_are_kept_in_short() {
+        let mut s = Seen::default();
+        s.take(&json!({ "type": "assistant", "message": { "id": "m1", "model": "claude-x", "content": [
+            { "type": "text", "text": "Looking." },
+            { "type": "tool_use", "id": "t1", "name": "mcp__aspen__work_get", "input": { "id": "w-1" } },
+            { "type": "tool_use", "id": "t2", "name": "Read", "input": { "file_path": "a" } },
+            { "type": "tool_use", "id": "t3", "name": "mcp__docs__find", "input": { "q": "é".repeat(900) } },
+        ] } }));
+        s.take(&json!({ "type": "user", "message": { "content": [
+            { "type": "tool_result", "tool_use_id": "t1", "is_error": true, "content": [{ "type": "text", "text": "no such\nitem" }] },
+            { "type": "tool_result", "tool_use_id": "t2", "is_error": true, "content": "gone" },
+            { "type": "tool_result", "tool_use_id": "t3", "content": "ok" },
+        ] } }));
+        assert_eq!(s.uses.len(), 2);
+        assert_eq!(s.uses[0].tool, "aspen/work_get");
+        assert_eq!(s.uses[0].about, r#"{"id":"w-1"}"#);
+        assert_eq!(s.uses[0].refused.as_deref(), Some("no such item"));
+        assert_eq!(s.uses[1].refused, None);
+        assert_eq!(s.uses[1].about.chars().count(), USE_KEPT + 1);
+        assert_eq!(s.ids.len(), 1);
     }
 
     #[test]

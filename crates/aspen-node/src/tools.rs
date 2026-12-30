@@ -216,10 +216,150 @@ fn bus_send_schema() -> Value {
 pub struct BusTools {
     inner: Arc<NodeInner>,
     me: String,
+    /// For a side copy of `me`: nothing is written, and no machine started.
+    copy: bool,
 }
 
 pub fn build_tools(inner: Arc<NodeInner>, me: String) -> Arc<dyn aspen_core::ToolProvider> {
-    Arc::new(BusTools { inner, me })
+    Arc::new(BusTools {
+        inner,
+        me,
+        copy: false,
+    })
+}
+
+/// A tool for a side copy that answers `me`'s own person (copytools.rs says
+/// which): as the agent, without anything that writes or starts a machine.
+pub(crate) fn for_own_copy(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    name: &str,
+    args: Value,
+) -> Result<String, String> {
+    use aspen_core::ToolProvider;
+    BusTools {
+        inner: inner.clone(),
+        me: me.to_owned(),
+        copy: true,
+    }
+    .call(name, args)
+}
+
+/// A tool for a side copy that answers another person about `b`. It runs as
+/// that person (`caller::current`), and what's only the agent's own is left
+/// out: its standing, its folders, and its other projects.
+pub(crate) fn for_asker(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    b: &crate::store::Board,
+    asker: &crate::asking::Asker,
+    name: &str,
+    args: Value,
+) -> Result<String, String> {
+    use crate::measure::{refusal, TOOL_REFUSED, TOOL_TIME};
+    let started = std::time::Instant::now();
+    let r = match name {
+        "project_get" => Ok(project_text(inner, me, b, true)),
+        "project_files" => Ok(files_text(inner, b, None)),
+        "project_read" => match str_arg(&args, "path").map(str::trim) {
+            Ok(p) if p.starts_with("pin:") => {
+                crate::pins::block(crate::code::read_pin(inner, b, me, asker, p))
+                    .and_then(|r| r)
+                    .map_err(|e| format!("{e:#}"))
+            }
+            _ => file_text(inner, b, &args, None),
+        },
+        "project_search" => search_project(inner, b, &args),
+        "project_recall" => memory_tool(inner, me, b, name, &args),
+        "work_list" if args["which"] == "sent" => sent_text(inner, b),
+        "work_list" | "work_get" => work_tool(inner, me, b, name, &args),
+        "standards_list" | "standards_get" => {
+            crate::standards::tool(inner, me, b, name, &args, false).map_err(|e| format!("{e:#}"))
+        }
+        "source_repos" | "source_search" | "source_read" | "source_log" => {
+            let reads = crate::sources::Reads::Asker { me, b, asker };
+            crate::sources::tool(inner, &reads, name, &args).map_err(|e| format!("{e:#}"))
+        }
+        other => Err(format!("{other:?} doesn't work in a side copy")),
+    };
+    let m = &inner.measure;
+    m.time(&TOOL_TIME, &[name], started.elapsed());
+    if let Err(e) = &r {
+        m.count(&TOOL_REFUSED, &[name, refusal(e)]);
+    }
+    r
+}
+
+/// `project_search` for a side copy, on this node's own index.
+fn search_project(
+    inner: &Arc<NodeInner>,
+    b: &crate::store::Board,
+    args: &Value,
+) -> Result<String, String> {
+    let query = str_arg(args, "query")?;
+    let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+    if !kind.is_empty() && !crate::copytools::KINDS.contains(&kind) {
+        return Err(format!(
+            "a side copy searches {}, and not {kind:?}",
+            crate::copytools::KINDS.join(", ")
+        ));
+    }
+    let kinds: Vec<String> = crate::copytools::KINDS
+        .iter()
+        .filter(|k| kind.is_empty() || **k == kind)
+        // What the project turned off is still in the index.
+        .filter(|k| match **k {
+            "work" => crate::projects::work_on(b),
+            "memory" => crate::projects::memory_on(b),
+            _ => true,
+        })
+        .map(|k| k.to_string())
+        .collect();
+    let limit = args["limit"].as_u64().unwrap_or(15).clamp(1, 50) as usize;
+    let v = if kinds.is_empty() {
+        json!({})
+    } else {
+        crate::search::of_project(inner, b, query, &kinds, limit)?
+    };
+    Ok(search_text(&b.name, query, &v))
+}
+
+/// The requests a project sent: the ones to projects that the caller can
+/// read, and a count of the others.
+fn sent_text(inner: &Arc<NodeInner>, b: &crate::store::Board) -> Result<String, String> {
+    if !crate::projects::work_on(b) {
+        return Err(format!("\u{201c}{}\u{201d} doesn't use work items", b.name));
+    }
+    let (seen, not): (Vec<_>, Vec<_>) = crate::work::sent_from(inner, &b.id)
+        .into_iter()
+        .partition(|w| crate::authz::may_read_project(inner, &w.project));
+    let mut out = format!(
+        "{} request(s) that \u{201c}{}\u{201d} sent to other projects, newest first:\n",
+        seen.len(),
+        b.name
+    );
+    for w in &seen {
+        out.push_str(&sent_line(inner, w));
+    }
+    if !not.is_empty() {
+        out.push_str(&format!(
+            "{} request(s) went to projects that the asker can't read.\n",
+            not.len()
+        ));
+    }
+    Ok(out)
+}
+
+fn sent_line(inner: &Arc<NodeInner>, w: &crate::work::WorkItem) -> String {
+    let to = crate::boards::find(inner, &w.project)
+        .map(|b| b.name)
+        .unwrap_or_else(|| w.project.clone());
+    format!(
+        "{} to \u{201c}{to}\u{201d}: {} — {}\n",
+        w.id,
+        w.title,
+        crate::work::request_state(w)
+    )
 }
 
 impl aspen_core::ToolProvider for BusTools {
@@ -422,7 +562,8 @@ impl aspen_core::ToolProvider for BusTools {
                     "properties": {
                         "project": { "type": "string", "description": "The project you ask: its name or id." },
                         "title": { "type": "string" },
-                        "body": { "type": "string", "description": "What you need and why, and what done looks like (markdown)." }
+                        "body": { "type": "string", "description": "What you need and why, and what done looks like (markdown)." },
+                        "from": { "type": "string", "description": "Your project that asks, when you're on more than one: its name or id." }
                     },
                     "required": ["project", "title"]
                 }),
@@ -855,6 +996,9 @@ impl BusTools {
             }
             "project_search" => {
                 let b = pick_read(&self.inner, &self.me, &args)?;
+                if self.copy {
+                    return search_project(&self.inner, &b, &args);
+                }
                 let query = str_arg(&args, "query")?;
                 let limit = args
                     .get("limit")
@@ -909,12 +1053,15 @@ impl BusTools {
             }
             "standards_list" | "standards_get" | "standards_review" => {
                 let b = pick(&self.inner, &self.me, &args)?;
-                crate::standards::tool(&self.inner, &self.me, &b, name, &args)
+                crate::standards::tool(&self.inner, &self.me, &b, name, &args, !self.copy)
                     .map_err(|e| format!("{e:#}"))
             }
             "source_repos" | "source_search" | "source_read" | "source_log" => {
-                crate::sources::tool(&self.inner, &self.me, name, &args)
-                    .map_err(|e| format!("{e:#}"))
+                let reads = crate::sources::Reads::Agent {
+                    me: &self.me,
+                    wake: !self.copy,
+                };
+                crate::sources::tool(&self.inner, &reads, name, &args).map_err(|e| format!("{e:#}"))
             }
             "library_guide"
             | "library_list"
@@ -1127,15 +1274,7 @@ fn work_tool(
                     }
                     let mut out = format!("{} request(s) you sent, newest first:\n", sent.len());
                     for w in &sent {
-                        let to = crate::boards::find(inner, &w.project)
-                            .map(|b| b.name)
-                            .unwrap_or_else(|| w.project.clone());
-                        out.push_str(&format!(
-                            "{} to \u{201c}{to}\u{201d}: {} — {}\n",
-                            w.id,
-                            w.title,
-                            work::request_state(w)
-                        ));
+                        out.push_str(&sent_line(inner, w));
                     }
                     return Ok(out);
                 }
@@ -1338,7 +1477,31 @@ fn work_request_tool(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<S
             )
         })?;
     let mine = crate::projects::of_agent(inner, me);
-    let from = mine.first();
+    let from = match args.get("from").and_then(|v| v.as_str()) {
+        Some(w) if !w.trim().is_empty() => Some(crate::projects::pick(inner, me, Some(w))?),
+        _ => match mine.as_slice() {
+            [] => None,
+            [one] => Some(one.clone()),
+            // A contributor asks the project they're on.
+            many => Some(
+                many.iter()
+                    .find(|b| b.id == to.id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        let l: Vec<String> = many
+                            .iter()
+                            .map(|b| format!("\u{201c}{}\u{201d}", b.name))
+                            .collect();
+                        format!(
+                            "you're on {} projects: say which one asks, with 'from': {}",
+                            l.len(),
+                            l.join(", ")
+                        )
+                    })?,
+            ),
+        },
+    };
+    let from = from.as_ref();
     let w =
         crate::work::request(inner, &to, me, from, title, body).map_err(|e| format!("{e:#}"))?;
     // Say who hears of it, so the sender needn't send a message as well.
@@ -1456,24 +1619,39 @@ fn project_list(inner: &Arc<NodeInner>, me: &str) -> Result<String, String> {
 
 fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
     let b = pick_read(inner, me, args)?;
+    Ok(project_text(inner, me, &b, false))
+}
+
+/// A project in full, as `me` reads it, or for another person who asks a
+/// copy of `me` (`outside`).
+fn project_text(
+    inner: &Arc<NodeInner>,
+    me: &str,
+    b: &crate::store::Board,
+    outside: bool,
+) -> String {
     let mut out = vec![format!(
         "Project \u{201c}{}\u{201d} (id {}), {}.",
         b.name,
         b.id,
-        crate::projects::status(&b)
+        crate::projects::status(b)
     )];
-    match crate::projects::charter(&b) {
+    match crate::projects::charter(b) {
         Some(c) => out.push(format!("\nCharter:\n{c}")),
         None => out.push("\nNo charter.".into()),
     }
-    let role = crate::standing::shown(inner, &b, me);
-    if !role.is_empty() {
+    let role = crate::standing::shown(inner, b, me);
+    if !role.is_empty() && !outside {
         out.push(format!("\n{role}"));
     }
     out.push("\nTeam:".into());
-    for m in crate::projects::team(inner, &b) {
+    for m in crate::projects::team(inner, b) {
         let agent = m["agent"].as_str().unwrap_or("?");
-        let you = if agent == me { " (you)" } else { "" };
+        let you = if agent == me && !outside {
+            " (you)"
+        } else {
+            ""
+        };
         let role = m["role"]
             .as_str()
             .map(|r| format!(" — {r}"))
@@ -1488,7 +1666,7 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             m["node"].as_str().unwrap_or("?")
         ));
     }
-    let decisions = crate::projects::decisions(&b);
+    let decisions = crate::projects::decisions(b);
     if !decisions.is_empty() {
         out.push("\nDecisions:".into());
         for d in decisions.iter().rev().take(20) {
@@ -1502,8 +1680,8 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
     let member = crate::projects::of_agent(inner, me)
         .iter()
         .any(|m| m.id == b.id);
-    let notes = if crate::projects::memory_on(&b) {
-        crate::project_memory::notes(&b)
+    let notes = if crate::projects::memory_on(b) {
+        crate::project_memory::notes(b)
     } else {
         Vec::new()
     };
@@ -1511,14 +1689,14 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
         out.push(format!(
             "\nMemory: {} note(s){}; project_recall reads them.",
             notes.len(),
-            if member {
+            if member && !outside {
                 ", which your start instructions carry"
             } else {
                 ""
             }
         ));
     }
-    let items = if crate::projects::work_on(&b) {
+    let items = if crate::projects::work_on(b) {
         crate::work::items(inner, &b.id)
     } else {
         Vec::new()
@@ -1534,11 +1712,11 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             "\nWork: {} open, {ready} ready; work_list shows them.",
             open.len()
         ));
-        for w in mine.iter().take(5) {
+        for w in mine.iter().take(if outside { 0 } else { 5 }) {
             out.push(format!("  yours: {}", w.line()));
         }
     }
-    if let Some(f) = folder_of(inner, me, &b) {
+    if let Some(f) = folder_of(inner, me, b).filter(|_| !outside) {
         out.push(format!("\nShared files: {f}"));
     }
     let files = crate::projfiles::listing(inner, &b.id);
@@ -1548,25 +1726,32 @@ fn project_get(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String,
             files.len()
         ));
     }
-    let pins = crate::pins::live(&b);
+    let pins = crate::pins::live(b);
     if !pins.is_empty() {
         out.push("\nPinned (project_read 'pin:<id>' reads one):".into());
         for p in &pins {
             out.push(format!("- {}", crate::pins::describe(p)));
         }
     }
-    out.extend(crate::sources::for_library(inner, me, &b));
-    Ok(out.join("\n"))
+    if !outside {
+        out.extend(crate::sources::for_library(inner, me, b));
+    }
+    out.join("\n")
 }
 
 fn project_files(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
     let b = pick_read(inner, me, args)?;
+    Ok(files_text(inner, &b, folder_of(inner, me, &b)))
+}
+
+/// A project's files. `folder`: where the reader has them.
+fn files_text(inner: &Arc<NodeInner>, b: &crate::store::Board, folder: Option<String>) -> String {
     let files = crate::projfiles::listing(inner, &b.id);
-    let at = folder_of(inner, me, &b)
+    let at = folder
         .map(|f| format!(" (folder: {f})"))
         .unwrap_or_default();
     if files.is_empty() {
-        return Ok(format!("\u{201c}{}\u{201d} has no files yet{at}.", b.name));
+        return format!("\u{201c}{}\u{201d} has no files yet{at}.", b.name);
     }
     let mut out = vec![format!("Files of \u{201c}{}\u{201d}{at}:", b.name)];
     for e in files {
@@ -1582,7 +1767,7 @@ fn project_files(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<Strin
             }
         ));
     }
-    Ok(out.join("\n"))
+    out.join("\n")
 }
 
 fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String, String> {
@@ -1593,6 +1778,16 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("{e:#}"));
     }
+    file_text(inner, &b, args, folder_of(inner, me, &b))
+}
+
+/// A project's own file. `folder`: where the reader has the files.
+fn file_text(
+    inner: &Arc<NodeInner>,
+    b: &crate::store::Board,
+    args: &Value,
+    folder: Option<String>,
+) -> Result<String, String> {
     let path = crate::projfiles::clean_path(str_arg(args, "path")?).map_err(|e| e.to_string())?;
     let e = inner
         .store
@@ -1630,10 +1825,10 @@ fn project_read(inner: &Arc<NodeInner>, me: &str, args: &Value) -> Result<String
     match crate::projfiles::as_text(&bytes) {
         Some(t) => Ok(t.to_owned()),
         None => Err(format!(
-            "{path} is binary ({}); open it in the folder{}",
+            "{path} is binary ({}){}",
             size_text(bytes.len() as u64),
-            folder_of(inner, me, &b)
-                .map(|f| format!(" {f}"))
+            folder
+                .map(|f| format!("; open it in the folder {f}"))
                 .unwrap_or_default()
         )),
     }

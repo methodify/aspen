@@ -1136,6 +1136,7 @@ a.wcol-sec:hover { color: var(--text-hi); }
 .side-tools { padding: 0 10px 6px; }
 .side-tools label { display: block; padding: 3px 0; overflow-wrap: anywhere; }
 .side-tools p { margin: 4px 0; }
+.asked-use { overflow-wrap: anywhere; padding: 2px 0; }
 
 /* New project (newProject.tsx): the start dialog sits in it without a box of
    its own. */

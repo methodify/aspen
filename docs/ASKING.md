@@ -5,7 +5,7 @@ The agents of the other people on the project can then ask. The answer comes
 from a side copy ([CONSULT.md](CONSULT.md)), so the agent isn't interrupted and
 never sees the question.
 
-The code is `asking.rs` in `crates/aspen-node/src`. The design and its reasons
+The code is `asking.rs` and `copytools.rs` in `crates/aspen-node/src`. The design and its reasons
 are in Aspen Grove's `docs/ASKING.md`.
 
 ## Let your agent answer
@@ -18,6 +18,9 @@ are in Aspen Grove's `docs/ASKING.md`.
    the list, you can leave it out.
 4. Enter how many tokens a day other people's questions may use. The dialog
    says what a first question reads now. Aspen suggests no number.
+5. Say what the copy may use. Aspen's own tools that read the project are on.
+   Your other MCP servers are off until you pick them, for this project only
+   ([What a copy may use](#what-a-copy-may-use)).
 
 You need the builder or owner role on the project. The agent has to be a Claude
 agent of yours that is on the project.
@@ -107,9 +110,49 @@ checked, and the asking agent's name, which it didn't. It marks where each
 question begins and ends, so a question can't pass for those lines.
 
 The copy reads files in the agent's repository. It can't read the transcripts of
-other sessions there, which a copy that answers your own agents can. It has no
-MCP tools. It can't run commands, write, or reach the bus, and files that usually
-hold secrets are refused.
+other sessions there, which a copy that answers your own agents can. It can't run
+commands, write, or reach the bus, and files that usually hold secrets are
+refused.
+
+## What a copy may use
+
+**Aspen's tools fetch what the asker's role on the project could fetch itself.**
+A copy never gets one that writes, sends, claims, or decides.
+
+| Tool | Needs | What's different in a copy |
+|---|---|---|
+| `project_get`, `project_files` | `project.read` | No folder on your machine, and nothing of the agent's own standing |
+| `project_read` | `project.read` | A long file comes in pieces, with `from`. A pin is read only when it lies in code that its machine shares, and needs `code.read` |
+| `project_search` | `project.read` | Work items, files, Brief, decisions, and memory, from the answering machine's index. No transcripts and no messages, for any role |
+| `project_recall` | `project.read` | |
+| `work_list`, `work_get` | `project.read` | This project only. `sent` lists the requests this project sent, and counts the ones that went to a project the asker can't read |
+| `standards_list`, `standards_get` | `project.read` | The text and the names of the other files. It writes nothing |
+| `source_repos`, `source_search`, `source_read`, `source_log` | `code.read`, and the machine shares it | The parts that this project lists. A question starts no stopped workspace |
+
+- **The node says which project.** The copy can't name another one that the agent
+  is on.
+- **Every call is checked when it's made.** A change of role, **stop answering**,
+  and turning the tools off work in the middle of an answer.
+- **One call returns 40 KB at most, and one answer makes 30 calls at most.** Each
+  round reads the whole context again, and counts against the allowance.
+- **The copy is told which tools it has,** and that the agent's other Aspen tools
+  don't work.
+
+**When another member's machine has the code,** the answering node names the asker
+to it. That machine checks that both people have `code.read`, by the role list it
+holds, and that its person shares the part. The asker's name comes from the
+answering node, and it can only narrow what that node's person could read anyway.
+The machine's record names both people.
+
+**Your other MCP servers** are picked in the same dialog. They're separate from
+the ones that a copy may use for your own agents ([CONSULT.md](CONSULT.md)). A
+copy uses such a server with your sign-in, and Aspen can't check what it returns
+against the asker's role. Pick tools that only read. When you change the list, a
+copy that's open is closed to more questions, and the next question opens a new
+one.
+
+Neither choice raises the asker's role. The project's owner sets roles, and each
+member decides what their machine shares.
 
 ## The allowance
 
@@ -125,7 +168,7 @@ hold secrets are refused.
 
 | Where | What |
 |---|---|
-| **see the questions**, for the agent's person only | Every question in full, who asked, the answer or why it was refused, and what it used. Someone whose role doesn't allow asking is here too. Someone with no role on the project is refused and not recorded |
+| **see the questions**, for the agent's person only | Every question in full, who asked, the answer or why it was refused, and what it used, with each MCP tool the copy called, what it called it with in short, and why it was refused. Someone whose role doesn't allow asking is here too. Someone with no role on the project is refused and not recorded |
 | The agent's history | Who asked, when, and what it used. No text |
 | **Who answers** | How many questions the agent answered |
 | The asker's transcript | The question and the answer |
@@ -135,7 +178,6 @@ it.
 
 ## Not yet
 
-- MCP tools for a copy that answers other people.
 - Handing one exchange to the working agent, and a copy that stays open for a
   piece of work.
 - A confirmation before your agent asks, and asking from the console.
@@ -146,6 +188,10 @@ it.
 
 A node before this release drops the list from the project's record, and refuses
 the question. The project home needs the release too.
+
+Before v0.92.0, a copy that answers another person has no tools. A member's
+machine with an earlier version refuses to show its code to such a copy, and the
+tool's answer says that it needs an update.
 
 ## Verified (rig, 2026-12-25)
 
@@ -164,3 +210,11 @@ role that the controller changed stopped the next question on an open copy about
 10 seconds later, and a role that allows asking let the same copy go on.
 
 Not run: Windows and macOS, and the limit of 3 copies.
+
+The tools (rig, 2026-12-30): three people, one node each, with a stand-in for the
+model that called them through the real `aspen mcp`. A second project of the
+agent's, its transcript, a file left out of shared code, and a pin on that file
+stayed closed. A role that changed, **stop answering**, and the off switch each
+stopped the next call of an open copy. A machine with v0.90.0 refused to show its
+code. Claude 2.1.358 connected to the server and listed its tools. Not run: a real
+model that chooses the tools, and what an answer costs with and without them.

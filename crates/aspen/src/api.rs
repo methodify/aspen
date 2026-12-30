@@ -354,6 +354,8 @@ pub async fn serve(
         .route("/hooks/session", post(post_hook_session))
         .route("/bridge/tools", get(bridge_tools))
         .route("/bridge/call", post(bridge_call))
+        .route("/copy/tools", get(copy_tools))
+        .route("/copy/call", post(copy_call))
         .route("/repos/trust", post(post_repo_trust))
         .route("/repos/untrust", post(post_repo_untrust))
         .route("/federation/ws", get(ws_federation))
@@ -2122,6 +2124,12 @@ async fn auth_middleware(
         || path.ends_with("/federation/relay")
         || path.ends_with("/tls/root.crt")
         || path.ends_with("/tls/root.mobileconfig")
+        // A side copy has a secret of its own, which the handler checks. The
+        // whole path: another route's could end the same.
+        || matches!(
+            path.strip_prefix("/api").unwrap_or(path),
+            "/copy/tools" | "/copy/call"
+        )
     {
         return as_caller(&s, req, next).await;
     }
@@ -9071,6 +9079,51 @@ async fn bridge_call(State(s): S, Json(b): Json<BridgeCallBody>) -> impl IntoRes
         Ok(text) => Json(json!({ "text": text, "is_error": false })),
         Err(text) => Json(json!({ "text": text, "is_error": true })),
     }
+}
+
+/// A side copy's own tools (copytools.rs), by the secret it was started with.
+fn copy_secret(h: &axum::http::HeaderMap) -> &str {
+    h.get("x-aspen-copy")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+async fn copy_tools(State(s): S, h: axum::http::HeaderMap) -> impl IntoResponse {
+    match aspen_node::copytools::list(&s.node.inner, copy_secret(&h)) {
+        Ok(l) => {
+            let l: Vec<Value> = l
+                .into_iter()
+                .map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.input_schema }))
+                .collect();
+            Json(json!({ "tools": l })).into_response()
+        }
+        Err(e) => err(StatusCode::UNAUTHORIZED, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CopyCallBody {
+    tool: String,
+    #[serde(default)]
+    args: Value,
+}
+
+async fn copy_call(
+    State(s): S,
+    h: axum::http::HeaderMap,
+    Json(b): Json<CopyCallBody>,
+) -> impl IntoResponse {
+    let args = if b.args.is_object() {
+        b.args
+    } else {
+        json!({})
+    };
+    let r = aspen_node::copytools::call(&s.node.inner, copy_secret(&h), &b.tool, args).await;
+    let (text, is_error) = match r {
+        Ok(t) => (t, false),
+        Err(e) => (e, true),
+    };
+    Json(json!({ "text": text, "is_error": is_error }))
 }
 
 async fn post_hook_session(State(s): S, Json(b): Json<Value>) -> impl IntoResponse {

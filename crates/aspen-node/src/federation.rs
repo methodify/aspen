@@ -429,6 +429,7 @@ pub fn group_of(op: &str) -> Option<&'static str> {
         | "project_ask"
         | "project_code"
         | "project_code_read"
+        | "project_code_read_for"
         | "code_look"
         | "code_allow"
         | "code_stop"
@@ -3995,6 +3996,7 @@ fn exposure_precheck(
             | "project_ask"
             | "project_code"
             | "project_code_read"
+            | "project_code_read_for"
             | "project_links"
             | "project_link_add"
             | "project_link_update"
@@ -4337,7 +4339,12 @@ async fn serve_api_req(
         "glance" => crate::watchdog::glance(&node.inner, agent).await,
         "consult" => crate::consult::serve(&node.inner, agent, &body).await,
         "project_ask" => crate::asking::serve(&node.inner, &body).await,
-        "project_code" | "project_code_read" | "code_look" | "code_allow" | "code_stop"
+        "project_code"
+        | "project_code_read"
+        | "project_code_read_for"
+        | "code_look"
+        | "code_allow"
+        | "code_stop"
         | "code_reads" => crate::code::serve(&node.inner, op, &body).await,
         "project_goal" => {
             let b = crate::boards::find(&node.inner, body["project"].as_str().unwrap_or(""));

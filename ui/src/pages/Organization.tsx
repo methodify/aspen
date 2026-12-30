@@ -283,7 +283,6 @@ function Views() {
         meta={me && <span title={me.person.email}>Signed in as {me.person.name}{me.admin ? ", an administrator" : ""}</span>}
         actions={
           <>
-            <a className="btn sm" href={controller?.api} title="The pages your organization's controller serves">Organization's pages</a>
             {me && <button className="btn sm" onClick={() => setLeaving(true)}>Sign out</button>}
           </>
         }

@@ -27,3 +27,9 @@ export function tooLittle(allowance: number | null, first: number | null): strin
   if (!allowance || !first || allowance >= first) return null;
   return `A first question reads about ${fmtTokens(first)} tokens now, so every question would be refused.`;
 }
+
+/** What the copy called for one answer, in a line. */
+export function usesSay(tools: { refused?: string }[]): string {
+  const no = tools.filter((t) => t.refused).length;
+  return `${tools.length} tool ${tools.length === 1 ? "call" : "calls"}${no ? `, ${no} refused` : ""}`;
+}

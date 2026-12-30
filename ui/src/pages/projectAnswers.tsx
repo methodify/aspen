@@ -7,9 +7,10 @@ import { api, type Agent, type AgentAnswers, type AskedOnce, type Board, type Pr
 import { Modal } from "../channels";
 import { relTime } from "../components";
 import { errText } from "../libraryDialogs";
-import { answerTrouble, tokensOf, tooLittle } from "../answers";
+import { answerTrouble, tokensOf, tooLittle, usesSay } from "../answers";
 import { Body } from "./libraryPattern";
 import { fmtTokens } from "./sessionExtras";
+import { SideTools } from "./sideTools";
 
 const TEXT_MAX = 400;
 const bare = (a: string) => a.split("@")[0];
@@ -99,7 +100,7 @@ function AnswerRow({ project, a, many, data, readOnly, onChanged, onChange }: { 
           <div className="work-actions">
             {a.mine && <button type="button" className="btn ghost sm" onClick={() => setLog(true)}>see the questions</button>}
             {!readOnly && data.may_list && <button type="button" className="btn ghost sm" onClick={() => setText(a.text)}>edit when to ask</button>}
-            {!readOnly && a.mine && data.may_list && <button type="button" className="btn ghost sm" onClick={onChange}>{a.holds ? "change the allowance" : "allow it"}</button>}
+            {!readOnly && a.mine && data.may_list && <button type="button" className="btn ghost sm" onClick={onChange}>{a.holds ? "change what it may use" : "allow it"}</button>}
             {!readOnly && a.mine && (
               <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(api.answersStop(a.agent, project))} title="It stops answering other people at once, also in a conversation that's open.">
                 stop answering
@@ -127,20 +128,37 @@ function AllowDialog({ board, choices, held, onClose, onDone }: { board: Board; 
   const [text, setText] = useState(entry?.text ?? "");
   const [typed, setTyped] = useState(entry?.allowance ? String(entry.allowance) : "");
   const [info, setInfo] = useState<AgentAnswers | null>(null);
+  const [aspen, setAspen] = useState(true);
+  const [tools, setTools] = useState<string[]>([]);
+  // What each server's tools are, as far as the running agent says.
+  const [known, setKnown] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let on = true;
     setInfo(null);
     setErr(null);
+    setKnown({});
     api
       .agentAnswers(agent)
-      .then((r) => on && setInfo(r))
+      .then((r) => {
+        if (!on) return;
+        const now = r.permits.find((p) => p.project === board.id);
+        setAspen(now?.aspen ?? true);
+        setTools(now?.tools ?? []);
+        setInfo(r);
+      })
       .catch((e) => on && setErr(errText(e)));
+    api
+      .mcp(agent, false)
+      .then((l) => on && setKnown(Object.fromEntries(l.servers.map((s) => [s.name, s.tools]))))
+      .catch(() => {});
     return () => {
       on = false;
     };
-  }, [agent]);
+  }, [agent, board.id]);
+  // One that was picked and is gone would refuse every question.
+  const servers = info?.servers ? [...new Set([...info.servers, ...tools.map((t) => t.split("/")[0])])] : null;
   const allowance = tokensOf(typed);
   const others = (info?.projects ?? []).filter((p) => p.id !== board.id);
   const needText = held.some((a) => a.agent !== agent);
@@ -149,7 +167,7 @@ function AllowDialog({ board, choices, held, onClose, onDone }: { board: Board; 
     setBusy(true);
     setErr(null);
     api
-      .answersSet(agent, { project: board.id, allowance: allowance!, text })
+      .answersSet(agent, { project: board.id, allowance: allowance!, text, ...(servers ? { tools, aspen } : {}) })
       .then(() => {
         onDone();
         onClose();
@@ -191,6 +209,28 @@ function AllowDialog({ board, choices, held, onClose, onDone }: { board: Board; 
             Later ones mostly come from the cache, which counts a tenth.
           </span>
         </label>
+        {servers && (
+          <div className="work-field">
+            <span className="label">What the copy may use</span>
+            <label className="np-hint">
+              <input type="checkbox" checked={aspen} onChange={(e) => setAspen(e.target.checked)} /> Aspen's tools that read {board.name}: its work items, files, Brief, memory, patterns, and the code that members share with it. The copy reads only what the asker's role allows, and nothing of your other projects.
+            </label>
+            {servers.length > 0 && (
+              <>
+                <p className="np-hint use-warn">
+                  You can also let it use your own MCP servers for {board.name}. A copy uses one with your sign-in, and Aspen can't check what it returns against the asker's role.
+                </p>
+                {servers.map((s) => (
+                  <div key={s}>
+                    <span className="mono">{s}</span>
+                    {info?.servers?.includes(s) ? "" : " (not set up any more: take it out)"}
+                    <SideTools server={{ name: s, tools: known[s] ?? [] }} allow={tools} onChange={setTools} hint={`For questions about ${board.name} from other people. Pick tools that only read: nobody is asked before a copy uses one.`} />
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+        )}
         {typed.trim() !== "" && allowance === null && <div className="error-text">Enter a number of tokens, such as 300000 or 300k.</div>}
         {short && <div className="error-text">{short}</div>}
         {info?.why_not && <div className="error-text">{info.why_not}</div>}
@@ -231,6 +271,17 @@ function Questions({ agent, project, onClose }: { agent: string; project: string
               {(q.cost ?? 0) >= 0.005 ? ` · $${q.cost!.toFixed(2)}` : ""}
             </div>
             <div className="asked-text">{q.question}</div>
+            {!!q.tools?.length && (
+              <details className="np-hint">
+                <summary>{usesSay(q.tools)}</summary>
+                {q.tools.map((t, j) => (
+                  <div key={j} className="mono asked-use">
+                    {t.tool} {t.about}
+                    {t.refused && <span className="use-blocked"> · refused: {t.refused}</span>}
+                  </div>
+                ))}
+              </details>
+            )}
             {q.refused ? <p className="np-hint use-blocked">Refused: {q.refused}</p> : <div className="asked-answer"><Body text={q.answer} /></div>}
           </div>
         ))}

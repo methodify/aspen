@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectAnswer } from "./api";
-import { answerTrouble, tokensOf, tooLittle } from "./answers";
+import { answerTrouble, tokensOf, tooLittle, usesSay } from "./answers";
 
 const a: ProjectAnswer = { id: "a@r@mac", agent: "a@r@mac", node: "mac", person_name: "Ana", text: "", mine: false, up: true, holds: true, answered: 0, allowance: null, used: null };
 
@@ -24,5 +24,12 @@ describe("the allowance", () => {
     expect(tooLittle(10_000, 48_000)).toContain("48.0k");
     expect(tooLittle(48_000, 48_000)).toBeNull();
     expect(tooLittle(1, null)).toBeNull();
+  });
+});
+
+describe("the tools of an answer", () => {
+  it("counts them, and the refused ones", () => {
+    expect(usesSay([{}])).toBe("1 tool call");
+    expect(usesSay([{}, { refused: "no" }, {}])).toBe("3 tool calls, 1 refused");
   });
 });

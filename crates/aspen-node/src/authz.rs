@@ -455,6 +455,10 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     // [`tool_need`], as the agent's owner.
     ("GET", "/bridge/tools", NR),
     ("POST", "/bridge/call", NW),
+    // A side copy's: the copy's own secret says what it may read, and for
+    // whom (copytools.rs). Nothing here is done as the node's owner.
+    ("GET", "/copy/tools", MR),
+    ("POST", "/copy/call", MR),
     ("POST", "/repos/trust", TRUST),
     ("POST", "/repos/untrust", NW),
     // Sealed links: each frame is checked by the op table.
@@ -651,7 +655,7 @@ pub fn op_need(op: &str) -> Option<Need> {
         // that the agent's person sees who was refused.
         "project_ask" => PR,
         // The same for `code.read` (code.rs).
-        "project_code_read" => PR,
+        "project_code_read" | "project_code_read_for" => PR,
         // The console's own request into this node's router, where the
         // route table checks it (RELAY.md §11).
         "http" => MR,

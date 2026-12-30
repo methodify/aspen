@@ -636,6 +636,9 @@ pub fn tool(
     b: &Board,
     name: &str,
     args: &Value,
+    // A side copy writes nothing: it gets the text, and the names of the
+    // other files.
+    write: bool,
 ) -> Result<String> {
     let s = |k: &str| {
         args.get(k)
@@ -680,7 +683,7 @@ pub fn tool(
             out.push_str(v["diff"].as_str().unwrap_or(""));
             Ok(out)
         }
-        "standards_get" => get(inner, me, b, &u),
+        "standards_get" => get(inner, me, b, &u, write),
         "standards_review" => {
             let word = s("word").ok_or_else(|| anyhow!("missing 'word'"))?;
             answer(inner, me, b, &u, word, s("note").unwrap_or(""), s("until"))
@@ -716,7 +719,7 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
     out
 }
 
-fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use) -> Result<String> {
+fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use, write: bool) -> Result<String> {
     if let Some(why) = blocked(inner, b, u) {
         bail!("{why} So its text isn't given to agents. Tell a person who administers the project");
     }
@@ -730,7 +733,12 @@ fn get(inner: &Arc<NodeInner>, me: &str, b: &Board, u: &Use) -> Result<String> {
         .iter()
         .filter(|f| f.path != standard::MAIN)
         .collect();
-    if !others.is_empty() {
+    if !others.is_empty() && !write {
+        out.push_str("\nIts other files, which this copy doesn't have:\n");
+        for f in &others {
+            out.push_str(&format!("- {} ({} bytes)\n", f.path, f.size));
+        }
+    } else if !others.is_empty() {
         let repo = inner
             .store
             .agents()?
@@ -1032,7 +1040,7 @@ mod tests {
         let (node, lib) = setup(t.path());
         let n = &node.inner;
         let b = app(n);
-        let run = |name: &str, args: Value| tool(n, "a@r", &b, name, &args);
+        let run = |name: &str, args: Value| tool(n, "a@r", &b, name, &args, true);
         assert!(run("standards_list", json!({}))
             .unwrap()
             .contains("version 1"));

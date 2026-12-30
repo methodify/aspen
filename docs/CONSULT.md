@@ -64,7 +64,11 @@ costs. The Usage page says how many questions there were ([USAGE.md](USAGE.md)).
   sessions in that repository. When a compaction left only a summary, it can
   search the full conversation for what was said.
 - **It can't** run commands, write, or reach the bus.
-- **It can use MCP tools only when you pick them.** To pick them, open the
+- **It can use Aspen's tools that read the agent's projects:** the ones in
+  [ASKING.md](ASKING.md), as the agent has them. Search leaves out transcripts
+  and messages, `standards_get` writes nothing, and reading code starts no
+  stopped workspace.
+- **It can use other MCP tools only when you pick them.** To pick them, open the
   asked agent's **mcp** menu while it runs, and choose what its side copies may
   use: some of a server's tools, or all of them. This helps when an agent's
   work isn't in files, for example when it edits code through an MCP server.
@@ -82,7 +86,7 @@ through a project that the agent's person let it answer for
 
 Not every server is offered. A plugin's servers and claude.ai connectors can't
 be used, because their settings aren't in the agent's own files. Neither can a
-server named `ide`: Claude keeps that name for an editor. When a server you
+server named `ide`, a name that Claude keeps for an editor, or `aspen`. When a server you
 picked is no longer set up, the consult is refused and says so.
 
 The copy gets the settings of the servers you picked, and no others, in a file
@@ -93,7 +97,8 @@ credentials, so the file goes away with the copy.
 
 `sidecopy::source` looks an agent up and says how much context it holds.
 `sidecopy::open` takes a `Spec`: the feature's `purpose`, who may go on with the
-copy, and the MCP tools it may use. Then call `ask` and `close`. The feature
+copy, the MCP tools it may use, and Aspen's own server for it
+(`copytools::server`), if any. Then call `ask` and `close`. The feature
 decides who may open a copy, what it's told, and what's kept of the answers.
 All features share the limit of 6 copies on a node.
 

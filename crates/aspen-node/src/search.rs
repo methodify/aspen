@@ -537,6 +537,35 @@ pub async fn search_mesh(inner: &Arc<NodeInner>, p: Params, mesh: bool) -> Value
     got.merged(p.limit())
 }
 
+/// What a side copy finds in a project (copytools.rs): this node's own
+/// index, the kinds named, and nothing while the index is being built, when
+/// a search would read transcripts.
+pub fn of_project(
+    inner: &Arc<NodeInner>,
+    b: &crate::store::Board,
+    q: &str,
+    kinds: &[String],
+    limit: usize,
+) -> Result<Value, String> {
+    let ix = crate::index::get(inner)
+        .filter(|i| i.ready())
+        .ok_or("the search isn't ready on this machine yet. Try again in a few minutes")?;
+    let results: Vec<Value> = ix
+        .query(q, kinds, None, None, 5000)
+        .into_iter()
+        .filter(|h| h.project == b.id && kinds.contains(&h.kind))
+        .take(limit)
+        .map(|h| {
+            json!({
+                "kind": h.kind, "title": h.title, "snippet": h.snippet_json(),
+                "agent": (!h.agent.is_empty()).then_some(&h.agent),
+                "place": h.place, "at": h.at, "extra": h.extra,
+            })
+        })
+        .collect();
+    Ok(json!({ "results": results }))
+}
+
 /// A mesh search the console watches as it fills (w-771b): each node's
 /// answer is merged in when it arrives, and the console polls for the
 /// answer so far and the nodes still pending. Polling, not a streamed

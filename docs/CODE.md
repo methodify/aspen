@@ -55,7 +55,8 @@ To change the folder or what's left out, select **change**. To end it, select **
 ## See who read it
 
 Select **see who read it**. For each read, you see the person, their role, the agent, the file, and
-the reason when it was refused. The text isn't kept. Only you can see this list, and your own agents'
+the reason when it was refused. When a side copy read it to answer someone, you see
+that too, and whose agent it's a copy of. The text isn't kept. Only you can see this list, and your own agents'
 reads aren't in it. A machine keeps a project's last 1,000 reads.
 
 ## What an agent does
@@ -103,7 +104,8 @@ machine needs an update.
 - The permission is a row in `code_permits` on the machine that has the folder: the path and what's
   left out. It never leaves that machine, except to its person's own console.
 - `code_reads` holds the reads, on the same machine.
-- Ops: `project_code_read` for a read, `project_code` for a machine's part of the card, and
+- Ops: `project_code_read` for a read, `project_code_read_for` for one by a side
+  copy that answers another person ([ASKING.md](ASKING.md)), `project_code` for a machine's part of the card, and
   `code_look`, `code_allow`, `code_stop`, and `code_reads` for the machine's person.
 
 Not built: a copy of one part in a workspace, for an agent that has to run something, and a project

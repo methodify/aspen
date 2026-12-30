@@ -19,6 +19,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
+use crate::asking::Asker;
 use crate::authz::{About, Cap};
 use crate::node::NodeInner;
 use crate::sources::{bare_url, Tree};
@@ -353,6 +354,7 @@ pub async fn serve(inner: &Arc<NodeInner>, op: &str, body: &Value) -> Result<Val
     match op {
         "project_code" => state(inner, s(body, "project")).await,
         "project_code_read" => read(inner, body).await,
+        "project_code_read_for" => read_for(inner, body).await,
         "code_look" => look(inner, body).await,
         "code_allow" => allow(inner, body),
         "code_stop" => stop(inner, body),
@@ -369,23 +371,174 @@ pub async fn serve(inner: &Arc<NodeInner>, op: &str, body: &Value) -> Result<Val
 /// person's own agents it needs only the permission.
 pub async fn read(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let b = project(inner, s(body, "project")).map_err(|e| anyhow!("refused: {e}"))?;
-    let p = part(&b, s(body, "part")).map_err(|e| anyhow!("refused: {e}"))?;
-    let id = s(&p, "id").to_owned();
     let own = crate::caller::current().is_none_or(|c| c.owner);
     let who = if own {
         None
     } else {
-        let by = s(body, "by");
-        let r = crate::asking::asker_for(inner, &b, by, Cap::CodeRead, "reading its code");
-        Some(r.map_err(|e| anyhow!("refused: {e}"))?)
+        Some(caller_reads(inner, &b, body)?)
     };
+    read_as(inner, &b, body, who, None).await
+}
+
+const READING: &str = "reading its code";
+
+/// The person at the other end of the link, and why their role doesn't let
+/// them read the code, if so.
+fn caller_reads(inner: &NodeInner, b: &Board, body: &Value) -> Result<(Asker, Option<String>)> {
+    crate::asking::asker_for(inner, b, s(body, "by"), Cap::CodeRead, READING)
+        .map_err(|e| anyhow!("refused: {e}"))
+}
+
+/// The op `project_code_read_for`: a read for a side copy that answers
+/// another person (copytools.rs). `{project, part | pin, sub, by, for:
+/// {person, by}, what, ...}`, from the node where the copy runs.
+///
+/// The link's certificate names the copy's person and says nothing of the
+/// asker, whom that node names. So both must be allowed to read the code, by
+/// the role list held here: naming someone can only narrow what the copy's
+/// person could read anyway. An older node doesn't know this op. It would
+/// take the name for nothing, and check one person only.
+pub async fn read_for(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
+    let b = project(inner, s(body, "project")).map_err(|e| anyhow!("refused: {e}"))?;
+    let c = crate::caller::current().ok_or_else(|| anyhow!("refused: it comes over a link"))?;
+    let (person, copy) = if c.owner {
+        // Another machine of this one's person.
+        may(inner, &c, Cap::CodeRead, &b.id).map_err(|e| anyhow!("refused: {e}"))?;
+        (None, s(body, "by").to_owned())
+    } else {
+        let (a, why) = caller_reads(inner, &b, body)?;
+        if let Some(why) = why {
+            bail!("refused: {why}");
+        }
+        (Some(a.name), a.by)
+    };
+    let f = &body["for"];
+    let (id, mesh) = (s(f, "person").to_owned(), inner.mesh());
+    let member = mesh
+        .as_ref()
+        .and_then(|m| m.role_list(&b.id))
+        .and_then(|l| l.members.iter().find(|m| m.person == id).cloned());
+    let owner = mesh.as_ref().is_some_and(|m| {
+        crate::boards::mesh_of(inner, &b) == m.mesh_name() && m.is_mesh_owner(&id)
+    });
+    if id.is_empty() || (member.is_none() && !owner) {
+        bail!(
+            "refused: the person who asks has no role on \u{201c}{}\u{201d}",
+            b.name
+        );
+    }
+    let a = Asker {
+        name: member
+            .as_ref()
+            .map(|m| m.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| id.clone()),
+        role: member.map_or_else(|| "owner".into(), |m| m.role),
+        node: c.node.clone(),
+        by: s(f, "by").to_owned(),
+        id,
+    };
+    let as_asker = crate::caller::Caller {
+        owner: false,
+        mesh_owner: owner,
+        local: false,
+        console: None,
+        admin: false,
+        serial: None,
+        name: a.name.clone(),
+        person: Some(aspen_wire::identity::Person {
+            id: a.id.clone(),
+            name: a.name.clone(),
+        }),
+        node: c.node,
+    };
+    let why = may(inner, &as_asker, Cap::CodeRead, &b.id).err().map(|_| {
+        format!(
+            "{}'s role on \u{201c}{}\u{201d}, {}, doesn't allow {READING}",
+            a.name, b.name, a.role
+        )
+    });
+    let via = Through { copy, person };
+    read_as(inner, &b, body, Some((a, why)), Some(via)).await
+}
+
+/// The side copy that read for someone.
+struct Through {
+    copy: String,
+    /// Its person, unless that's this machine's.
+    person: Option<String>,
+}
+
+/// The part that a pin on this machine lies in, and its path there. A pin
+/// outside what the project may read here is refused.
+fn pinned(inner: &Arc<NodeInner>, b: &Board, id: &str, sub: &str) -> Result<(Value, String)> {
+    let me = inner.node_name();
+    let pin = crate::pins::find(b, id)
+        .filter(|p| s(p, "node") == me)
+        .ok_or_else(|| anyhow!("\u{201c}{}\u{201d} has no pin {id:?} on {me}", b.name))?;
+    let rel = [s(&pin, "path"), sub]
+        .iter()
+        .filter(|x| !x.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join("/");
+    let at = crate::pins::join(s(&pin, "repo"), &rel);
+    parts(b)
+        .into_iter()
+        .filter(|p| places(b, s(p, "id")).iter().any(|e| s(e, "node") == me))
+        .find_map(|p| {
+            let (root, _) = inner.store.code_permit(&b.id, s(&p, "id"))?;
+            let root = crate::node::normalize_repo(&root);
+            let path = crate::pins::relative(&root.to_string_lossy(), &at)?;
+            Some((p, path))
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "the pin isn't in code that {me}'s person shares with \u{201c}{}\u{201d}, and a side \
+                 copy reads no other pin",
+                b.name
+            )
+        })
+}
+
+/// `who` reads: nobody for this machine's own person's agents.
+async fn read_as(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    body: &Value,
+    who: Option<(Asker, Option<String>)>,
+    through: Option<Through>,
+) -> Result<Value> {
+    let own = who.is_none();
+    let mut body = body.clone();
+    // Of a refusal before the part is known, the record has the pin.
+    let p = match s(&body, "pin") {
+        "" => part(b, s(&body, "part")).map_err(|e| anyhow!("refused: {e}"))?,
+        pin => match pinned(inner, b, pin, s(&body, "sub")) {
+            // Who may not read the code isn't told where a pin lies.
+            _ if who.as_ref().is_some_and(|(_, why)| why.is_some()) => {
+                json!({ "id": "", "name": format!("pin:{pin}") })
+            }
+            Ok((p, path)) => {
+                body["path"] = json!(path);
+                p
+            }
+            Err(e) => bail!("refused: {e}"),
+        },
+    };
+    let body = &body;
+    let id = s(&p, "id").to_owned();
     let what = s(body, "what").to_owned();
     let note = |refused: Option<&str>| {
         let Some((a, _)) = &who else { return };
-        let rec = json!({
+        let mut rec = json!({
             "ts": crate::store::now_epoch(), "part": p["name"], "person_name": a.name, "role": a.role,
             "by": a.by, "what": what, "path": s(body, "path"), "refused": refused,
         });
+        if let Some(t) = &through {
+            rec["copy"] = json!(t.copy);
+            rec["copy_person"] = json!(t.person);
+        }
         if let Err(e) = inner.store.record_code_read(&b.id, &id, &rec) {
             tracing::warn!(project = %b.id, error = %e, "a read of a project's code wasn't kept");
         }
@@ -397,14 +550,14 @@ pub async fn read(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     if let Some((_, Some(why))) = &who {
         return Err(refuse(why.clone()));
     }
-    let mesh = crate::boards::mesh_of(inner, &b);
+    let mesh = crate::boards::mesh_of(inner, b);
     if let Some(org) = crate::terms::code_reads_off(inner, &mesh).filter(|_| !own) {
         return Err(refuse(format!(
             "{org} doesn't let its machines show code to other people's agents"
         )));
     }
     let me = inner.node_name();
-    let offered = places(&b, &id).iter().any(|e| s(e, "node") == me);
+    let offered = places(b, &id).iter().any(|e| s(e, "node") == me);
     let Some((root, out)) = inner.store.code_permit(&b.id, &id).filter(|_| offered) else {
         return Err(refuse(format!(
             "the person of {me} doesn't let “{}” read {:?} there",
@@ -675,16 +828,22 @@ pub struct Part {
 pub fn of_agent(inner: &Arc<NodeInner>, agent: &str) -> Vec<Part> {
     crate::projects::of_agent(inner, agent)
         .iter()
-        .flat_map(|b| {
-            parts(b).into_iter().map(move |p| Part {
-                project: b.id.clone(),
-                project_name: b.name.clone(),
-                id: s(&p, "id").to_owned(),
-                name: s(&p, "name").to_owned(),
-                what: s(&p, "what").to_owned(),
-                kept: s(&p, "kept").to_owned(),
-                at: choose(inner, b, s(&p, "id")),
-            })
+        .flat_map(|b| of_project(inner, b))
+        .collect()
+}
+
+/// The parts of one project.
+pub fn of_project(inner: &Arc<NodeInner>, b: &Board) -> Vec<Part> {
+    parts(b)
+        .into_iter()
+        .map(|p| Part {
+            project: b.id.clone(),
+            project_name: b.name.clone(),
+            id: s(&p, "id").to_owned(),
+            name: s(&p, "name").to_owned(),
+            what: s(&p, "what").to_owned(),
+            kept: s(&p, "kept").to_owned(),
+            at: choose(inner, b, s(&p, "id")),
         })
         .collect()
 }
@@ -763,6 +922,89 @@ pub async fn ask(inner: &Arc<NodeInner>, agent: &str, p: &Part, mut body: Value)
         ),
         false => e,
     })
+}
+
+/// [`ask`] for a side copy of `agent` that answers `a`, as the caller, who
+/// is `a`. It starts no machine.
+pub async fn ask_for(
+    inner: &Arc<NodeInner>,
+    agent: &str,
+    a: &Asker,
+    p: &Part,
+    mut body: Value,
+) -> Result<Value> {
+    let (node, starts) = p.at.clone().map_err(|e| anyhow!(e))?;
+    if starts {
+        bail!("{node} is a workspace that's stopped");
+    }
+    body["project"] = json!(p.project);
+    body["part"] = json!(p.id);
+    send_for(inner, agent, a, &node, body).await
+}
+
+async fn send_for(
+    inner: &Arc<NodeInner>,
+    agent: &str,
+    a: &Asker,
+    node: &str,
+    mut body: Value,
+) -> Result<Value> {
+    let copy = format!("{agent}@{}", inner.node_name());
+    if node == inner.node_name() {
+        // Here the asker's own certificate says who reads.
+        let b = project(inner, s(&body, "project"))?;
+        body["by"] = json!(a.by);
+        let who = caller_reads(inner, &b, &body)?;
+        let via = Through { copy, person: None };
+        return read_as(inner, &b, &body, Some(who), Some(via)).await;
+    }
+    body["by"] = json!(copy);
+    body["for"] = json!({ "person": a.id, "by": a.by });
+    let mesh = inner.mesh().ok_or_else(|| anyhow!("not in a mesh"))?;
+    if !mesh.link_up(node) {
+        bail!("{node} is off or can't be reached");
+    }
+    mesh.api_call(
+        node,
+        "project_code_read_for",
+        "",
+        body,
+        Duration::from_secs(30),
+    )
+    .await
+    .map_err(|e| match crate::federation::is_unknown_op(&e.to_string()) {
+        true => anyhow!(
+            "{node} runs an older version of Aspen, which can't show code to a side copy that answers \
+             another person. It needs an update"
+        ),
+        false => e,
+    })
+}
+
+/// `project_read "pin:<id>/sub"` for such a copy.
+pub async fn read_pin(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    agent: &str,
+    a: &Asker,
+    spec: &str,
+) -> Result<String> {
+    let rest = spec.strip_prefix("pin:").unwrap_or(spec);
+    let (id, sub) = rest.split_once('/').unwrap_or((rest, ""));
+    let sub = crate::pins::clean_sub(sub)?;
+    let pin = crate::pins::find(b, id).ok_or_else(|| {
+        anyhow!(
+            "no pin {id:?} in \u{201c}{}\u{201d}; project_get lists the pins",
+            b.name
+        )
+    })?;
+    let node = s(&pin, "node").to_owned();
+    let body = json!({ "project": b.id, "pin": id, "sub": sub, "what": "read" });
+    let v = send_for(inner, agent, a, &node, body).await?;
+    Ok(crate::sources::read_text(
+        &format!("pin:{id} on {node}"),
+        &v,
+    ))
 }
 
 /// What an agent reads about the project's code at its start; empty when
@@ -973,6 +1215,92 @@ mod tests {
         let log = n.store.code_reads("app", 50).unwrap();
         assert!(log[0]["person_name"] == "CY" && log[0]["refused"].is_string());
         assert!(!log.iter().any(|r| r["person_name"] == "DI"), "{log:?}");
+
+        // A side copy on Bo's machine reads for someone else: both need the
+        // right, whatever the answering machine says.
+        let on_behalf = |node: &'static str, who: &'static str, more: Value| {
+            let mut body =
+                json!({ "project": "app", "by": "m@w", "for": { "person": who, "by": "q@z@far" } });
+            for (k, v) in more.as_object().unwrap() {
+                body[k] = v.clone();
+            }
+            async move {
+                let c = crate::caller::for_peer(n, node, false);
+                crate::caller::scope(c, read_for(n, &body))
+                    .await
+                    .map_err(|e| format!("{e:#}"))
+            }
+        };
+        let q = json!({ "part": id, "what": "read", "path": "Billing/Post.cs" });
+        for (node, who, want) in [
+            ("pc", "cy", "observer, doesn't allow"),
+            ("pc", "di", "no role"),
+            ("pc", "", "no role"),
+            ("lap", "bo", "observer, doesn't allow"),
+            ("far", "bo", "no role"),
+        ] {
+            let e = on_behalf(node, who, q.clone()).await.unwrap_err();
+            assert!(e.contains(want), "{node} for {who}: {e}");
+        }
+        let v = on_behalf("pc", "ana", q.clone()).await.unwrap();
+        assert!(v["text"].as_str().unwrap().contains("Post"), "{v}");
+        let log = n.store.code_reads("app", 50).unwrap();
+        assert_eq!(
+            (
+                &log[0]["person_name"],
+                &log[0]["copy"],
+                &log[0]["copy_person"]
+            ),
+            (&json!("ANA"), &json!("m@w@pc"), &json!("BO"))
+        );
+
+        // A pin is read only in what is shared here, with the same files
+        // left out.
+        let pin = |id: &str, repo: &Path, path: &str| json!({ "id": id, "node": "mac", "repo": repo, "repo_name": "x", "path": path, "kind": "dir", "by": "operator", "at": 1.0 });
+        let mut theirs = pin("p4", &dir, "Billing");
+        theirs["node"] = json!("pc");
+        n.store
+            .upsert_board_from_console(&json!({ "id": "app", "pins": [
+                pin("p1", &dir, "Billing"), pin("p2", &t.path().join("r"), ""), pin("p3", &dir, "web.config"), theirs,
+            ] }))
+            .unwrap();
+        let read_pin = |id: &str, sub: &str| json!({ "pin": id, "sub": sub, "what": "read" });
+        let v = on_behalf("pc", "ana", read_pin("p1", "Post.cs"))
+            .await
+            .unwrap();
+        assert!(v["text"].as_str().unwrap().contains("Post"), "{v}");
+        for (id, sub) in [
+            ("p1", "old/Post.cs"),
+            ("p1", "../web.config"),
+            ("p2", ""),
+            ("p3", ""),
+            ("p4", ""),
+            ("p9", ""),
+        ] {
+            assert!(
+                on_behalf("pc", "ana", read_pin(id, sub)).await.is_err(),
+                "{id} {sub}"
+            );
+        }
+        assert!(on_behalf("pc", "cy", read_pin("p1", "Post.cs"))
+            .await
+            .is_err());
+        let log = n.store.code_reads("app", 50).unwrap();
+
+        // Here, for a copy of this machine's agent, the asker is the caller.
+        let bo = Asker::test("bo", "BO", "builder", "pc");
+        let c = crate::caller::for_peer(n, "pc", false);
+        let shared = &of_project(n, &b())[0];
+        crate::caller::scope(c, ask_for(n, "a@r", &bo, shared, q))
+            .await
+            .unwrap();
+        let newer = n.store.code_reads("app", 50).unwrap();
+        assert_eq!(
+            (&newer[0]["person_name"], &newer[0]["copy"]),
+            (&json!("BO"), &json!("a@r@mac"))
+        );
+        assert_eq!(newer.len(), log.len() + 1);
+        let log = newer;
 
         // Its own person's agent reads the same, and isn't written down.
         let mine = of_agent(n, "a@r");

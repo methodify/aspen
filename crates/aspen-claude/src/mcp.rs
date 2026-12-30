@@ -37,6 +37,8 @@ pub struct Tool {
 pub struct McpServer {
     tools: HashMap<&'static str, Arc<Tool>>,
     order: Vec<&'static str>,
+    /// In place of [`INSTRUCTIONS`].
+    told: Option<String>,
 }
 
 impl McpServer {
@@ -63,6 +65,12 @@ impl McpServer {
             });
         }
         server
+    }
+
+    /// What the server says of itself, when it isn't an agent's own.
+    pub fn with_instructions(mut self, told: &str) -> Self {
+        self.told = Some(told.to_owned());
+        self
     }
 
     /// Handle one JSON-RPC message arriving over `mcp_message`. Always
@@ -92,7 +100,7 @@ impl McpServer {
                         "protocolVersion": requested,
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": INSTRUCTIONS,
+                        "instructions": self.told.as_deref().unwrap_or(INSTRUCTIONS),
                     }
                 })
             }

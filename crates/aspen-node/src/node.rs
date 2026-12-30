@@ -1167,7 +1167,7 @@ pub fn sessions_json(inner: &Arc<NodeInner>, repo: &Path) -> serde_json::Value {
 }
 
 /// The daemon's local API address, for the tool bridge (`daemon.json`).
-fn local_api_addr(data_dir: &Path) -> Option<String> {
+pub(crate) fn local_api_addr(data_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(data_dir.join("daemon.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let listen = v.get("listen")?.as_str()?;

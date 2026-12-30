@@ -103,7 +103,7 @@ pub fn relative(root: &str, abs: &str) -> Option<String> {
 }
 
 /// A clean relative path under a pinned folder: no `..`, not absolute.
-fn clean_sub(sub: &str) -> Result<String> {
+pub(crate) fn clean_sub(sub: &str) -> Result<String> {
     let t = sub.trim().trim_matches('/');
     if t.is_empty() {
         return Ok(String::new());

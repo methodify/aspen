@@ -1943,6 +1943,9 @@ struct BridgeProvider {
     api: String,
     token: Option<String>,
     agent: String,
+    /// It serves a side copy, whose secret stands in for the token and the
+    /// agent (copytools.rs).
+    copy: Option<String>,
     tools: Vec<(String, String, serde_json::Value)>,
 }
 
@@ -1952,24 +1955,38 @@ impl BridgeProvider {
             "POST" => ureq::post(&format!("{}{}", self.api, path)),
             _ => ureq::get(&format!("{}{}", self.api, path)),
         }
-        .timeout(std::time::Duration::from_secs(30));
+        // A copy's read of code on another machine takes 30 by itself.
+        .timeout(std::time::Duration::from_secs(match self.copy {
+            Some(_) => 60,
+            None => 30,
+        }));
         if let Some(t) = &self.token {
             r = r.set("x-aspen-token", t);
         }
+        if let Some(c) = &self.copy {
+            r = r.set("x-aspen-copy", c);
+        }
         r
     }
-    fn connect(api: String, token: Option<String>, agent: String) -> Result<Self> {
+    fn connect(
+        api: String,
+        token: Option<String>,
+        agent: String,
+        copy: Option<String>,
+    ) -> Result<Self> {
         let mut me = Self {
             api,
             token,
             agent,
+            copy,
             tools: Vec::new(),
         };
+        let list = match me.copy {
+            Some(_) => "/api/copy/tools".to_owned(),
+            None => format!("/api/bridge/tools?agent={}", urlencode(&me.agent)),
+        };
         let v: serde_json::Value = me
-            .request(
-                "GET",
-                &format!("/api/bridge/tools?agent={}", urlencode(&me.agent)),
-            )
+            .request("GET", &list)
             .call()
             .map_err(|e| anyhow::anyhow!("bridge: listing tools at {}: {e}", me.api))?
             .into_json()?;
@@ -2030,12 +2047,14 @@ impl aspen_core::ToolProvider for BridgeProvider {
         // under its host and its call waits here (PROPOSALS-2026-12-A §H-2):
         // retry a node that does not answer, for up to 50 minutes.
         let body = serde_json::json!({ "agent": self.agent, "tool": name, "args": args });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(50 * 60);
+        // A side copy ends with its node, so it has nothing to wait for.
+        let (path, wait) = match self.copy {
+            Some(_) => ("/api/copy/call", 0),
+            None => ("/api/bridge/call", 50 * 60),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait);
         let resp = loop {
-            match self
-                .request("POST", "/api/bridge/call")
-                .send_json(body.clone())
-            {
+            match self.request("POST", path).send_json(body.clone()) {
                 Ok(r) => break r,
                 Err(ureq::Error::Transport(e)) if std::time::Instant::now() < deadline => {
                     let _ = e;
@@ -2064,13 +2083,25 @@ impl aspen_core::ToolProvider for BridgeProvider {
 fn mcp_bridge() -> Result<()> {
     let api = std::env::var("ASPEN_NODE_API")
         .map_err(|_| anyhow::anyhow!("aspen mcp: ASPEN_NODE_API is not set"))?;
-    let agent = std::env::var("ASPEN_AGENT")
-        .map_err(|_| anyhow::anyhow!("aspen mcp: ASPEN_AGENT is not set"))?;
-    let token = std::env::var("ASPEN_NODE_TOKEN")
-        .ok()
-        .filter(|t| !t.is_empty());
-    let provider = BridgeProvider::connect(api, token, agent)?;
-    let server = aspen_claude::mcp::McpServer::from_provider(std::sync::Arc::new(provider));
+    let set = |k: &str| std::env::var(k).ok().filter(|t| !t.is_empty());
+    let copy = set("ASPEN_COPY_SECRET");
+    let (agent, token) = match &copy {
+        Some(_) => (String::new(), None),
+        None => (
+            set("ASPEN_AGENT")
+                .ok_or_else(|| anyhow::anyhow!("aspen mcp: ASPEN_AGENT is not set"))?,
+            set("ASPEN_NODE_TOKEN"),
+        ),
+    };
+    let is_copy = copy.is_some();
+    let provider = BridgeProvider::connect(api, token, agent, copy)?;
+    let mut server = aspen_claude::mcp::McpServer::from_provider(std::sync::Arc::new(provider));
+    if is_copy {
+        server = server.with_instructions(
+            "Aspen's tools for a side copy. They read a project: its Brief, work items, files, \
+             memory, standards, and code. They change nothing and reach nobody.",
+        );
+    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     let mut line = String::new();

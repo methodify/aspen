@@ -1763,6 +1763,10 @@ export interface CodeRead {
   what: string;
   path: string;
   refused: string | null;
+  /** A side copy read it for them: whose agent's, and its person when
+   *  that isn't you. */
+  copy?: string;
+  copy_person?: string | null;
 }
 /** One question from another person, as the agent's person sees it. */
 export interface AskedOnce {
@@ -1780,13 +1784,18 @@ export interface AskedOnce {
   refused?: string;
   counted: number;
   cost?: number;
+  /** The MCP tools the copy called, as `server/tool`. */
+  tools?: { tool: string; about: string; refused?: string }[];
 }
 export interface AgentAnswers {
   /** What a first question reads now. */
   tokens: number | null;
   /** Why it can't answer. */
   why_not: string | null;
-  permits: { project: string; allowance: number; used: number }[];
+  permits: { project: string; allowance: number; used: number; /** `server` or `server/tool` */ tools?: string[]; /** It gets Aspen's own reading tools. */ aspen?: boolean }[];
+  /** The MCP servers a copy could be allowed to use. A node before v0.92
+   *  doesn't say, and gives a copy no tools. */
+  servers?: string[];
   projects: { id: string; name: string }[];
   log: AskedOnce[];
 }
@@ -3636,7 +3645,7 @@ export const api = {
     request<{ ok: boolean }>(`/api/boards/${enc(id)}/code/place`, { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   codeReads: (id: string, node: string) => request<{ reads: CodeRead[] }>(`/api/boards/${enc(id)}/code/reads?node=${encodeURIComponent(node)}`),
   agentAnswers: (agent: string) => request<AgentAnswers>(`/api/agents/${enc(agent)}/answers`),
-  answersSet: (agent: string, body: { project: string; allowance: number; text?: string }) =>
+  answersSet: (agent: string, body: { project: string; allowance: number; text?: string; tools?: string[]; aspen?: boolean }) =>
     request<{ ok: boolean }>(`/api/agents/${enc(agent)}/answers`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   answersStop: (agent: string, project: string) =>
     request<{ ok: boolean }>(`/api/agents/${enc(agent)}/answers?project=${encodeURIComponent(project)}`, { method: "DELETE" }),

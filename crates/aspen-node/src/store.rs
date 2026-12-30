@@ -493,6 +493,11 @@ pub struct Permit {
     pub agent: String,
     pub project: String,
     pub allowance: u64,
+    /// The person's other MCP servers a copy may use for this project, as
+    /// `Spec::allow` names them.
+    pub tools: Vec<String>,
+    /// A copy gets Aspen's own reading tools (copytools.rs).
+    pub aspen: bool,
 }
 
 /// One question from another person, as the agent's person sees it.
@@ -517,6 +522,9 @@ pub struct Asked {
     /// What it counts for against the allowance.
     #[serde(default)]
     pub counted: u64,
+    /// The MCP tools the copy called for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<crate::sidecopy::Use>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
 }
@@ -1197,6 +1205,13 @@ fn additive_columns(conn: &Connection) -> Result<()> {
            kind TEXT NOT NULL, id TEXT NOT NULL, peer TEXT NOT NULL, at REAL NOT NULL,
            PRIMARY KEY(kind, id));",
     )?;
+    // What a copy may use for a project (w-fe06).
+    for ddl in [
+        "ALTER TABLE answer_permits ADD COLUMN tools TEXT",
+        "ALTER TABLE answer_permits ADD COLUMN aspen INTEGER NOT NULL DEFAULT 1",
+    ] {
+        let _ = conn.execute(ddl, []);
+    }
     // Ambient notices (PROPOSALS-2026-11-A §A-3): the urgency CHECK cannot
     // be altered in place, so a store made before v0.53 rebuilds the
     // table once, rows and indexes kept.
@@ -1993,27 +2008,26 @@ impl BusStore {
 
     /// How many tokens a day the agent's person lets other people's
     /// questions use, for a project (asking.rs). None: it doesn't answer.
-    pub fn answer_permit(&self, agent: &str, project: &str) -> Option<u64> {
-        let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT allowance FROM answer_permits WHERE agent=?1 AND project=?2",
-            params![agent, project],
-            |r| r.get::<_, i64>(0),
-        )
-        .ok()
-        .map(|n| n.max(0) as u64)
+    pub fn answer_permit(&self, agent: &str, project: &str) -> Option<Permit> {
+        self.answer_permits(Some(agent))
+            .ok()?
+            .into_iter()
+            .find(|p| p.project == project)
     }
 
-    pub fn set_answer_permit(&self, agent: &str, project: &str, allowance: u64) -> Result<()> {
+    pub fn set_answer_permit(&self, p: &Permit) -> Result<()> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO answer_permits(agent, project, allowance, at) VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(agent, project) DO UPDATE SET allowance=?3",
+            "INSERT INTO answer_permits(agent, project, allowance, at, tools, aspen)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(agent, project) DO UPDATE SET allowance=?3, tools=?5, aspen=?6",
             params![
-                agent,
-                project,
-                allowance.min(i64::MAX as u64) as i64,
-                now_epoch()
+                p.agent,
+                p.project,
+                p.allowance.min(i64::MAX as u64) as i64,
+                now_epoch(),
+                serde_json::to_string(&p.tools)?,
+                p.aspen as i64
             ],
         )?;
         Ok(())
@@ -2032,7 +2046,7 @@ impl BusStore {
     pub fn answer_permits(&self, agent: Option<&str>) -> Result<Vec<Permit>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT agent, project, allowance FROM answer_permits
+            "SELECT agent, project, allowance, tools, aspen FROM answer_permits
              WHERE ?1 IS NULL OR agent=?1 ORDER BY at",
         )?;
         let rows = stmt.query_map(params![agent], |r| {
@@ -2040,6 +2054,11 @@ impl BusStore {
                 agent: r.get(0)?,
                 project: r.get(1)?,
                 allowance: r.get::<_, i64>(2)?.max(0) as u64,
+                tools: r
+                    .get::<_, Option<String>>(3)?
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default(),
+                aspen: r.get::<_, i64>(4)? != 0,
             })
         })?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
