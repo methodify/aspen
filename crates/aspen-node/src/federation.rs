@@ -1093,16 +1093,8 @@ impl MeshState {
     /// primary one, and a peer of another mesh is nobody here. A version 1
     /// certificate names nobody, and speaks for its own mesh.
     pub fn owner_peer_in(&self, peer: &str, mesh: &str) -> bool {
-        let cert = self
-            .configs()
-            .into_iter()
-            .find(|c| c.mesh == mesh)
-            .and_then(|c| c.peers.into_iter().find(|p| p.cert.node == peer))
-            .map(|p| p.cert);
-        match cert {
-            None => {
-                self.peer_cert(peer).is_none() && self.mesh_of_peer(peer).as_deref() == Some(mesh)
-            }
+        match self.peer_cert_in(peer, mesh) {
+            None => self.only_linked_in(peer, mesh),
             Some(c) => match c.body() {
                 None => true,
                 Some(b) => {
@@ -1112,6 +1104,28 @@ impl MeshState {
                 }
             },
         }
+    }
+
+    /// A peer's certificate in one of this node's meshes.
+    pub fn peer_cert_in(&self, peer: &str, mesh: &str) -> Option<NodeCert> {
+        let find = |c: &MeshConfig| {
+            let p = c.peers.iter().find(|p| p.cert.node == peer)?;
+            Some(p.cert.clone())
+        };
+        {
+            let c = self.config.read().unwrap();
+            if c.mesh == mesh {
+                return find(&c);
+            }
+        }
+        let extra = self.extra.read().unwrap();
+        extra.iter().find(|c| c.mesh == mesh).and_then(find)
+    }
+
+    /// Whether a peer with no certificate on file in any mesh is linked in
+    /// `mesh`: it counts as a version 1 peer there.
+    pub fn only_linked_in(&self, peer: &str, mesh: &str) -> bool {
+        self.peer_cert(peer).is_none() && self.mesh_of_peer(peer).as_deref() == Some(mesh)
     }
 
     /// The person a peer's certificate names (version 2 only).
@@ -1945,29 +1959,40 @@ type ProjectMap = serde_json::Map<String, Value>;
 /// §4.4). This node keeps its own person's desks, and every desk of a
 /// project it's a `service` holder of; it takes a desk only from a node
 /// of that desk's person, such a holder, or the mesh owner's node.
-async fn sync_desks_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String, String)>) {
+async fn sync_desks_from(
+    inner: &Arc<NodeInner>,
+    peer: &str,
+    link_mesh: &str,
+    theirs: Vec<(String, String)>,
+) {
     let Some(mesh) = inner.mesh() else {
         return;
     };
     let inner2 = inner.clone();
     let peer2 = peer.to_owned();
-    let want: Vec<(String, String)> = match tokio::task::spawn_blocking(move || {
+    let link_mesh = link_mesh.to_owned();
+    // Each desk's key on the link, and the one it's kept under here.
+    let want: Vec<(String, String, String)> = match tokio::task::spawn_blocking(move || {
         let t = crate::holders::Projects::load(&inner2);
-        let mine = crate::boards::desk_key(&inner2, None);
+        let keys = crate::boards::DeskKeys::load(&inner2);
         let me = inner2.node_name();
-        let sender = crate::holders::peer(&inner2, &peer2);
-        let sender_key = crate::boards::holder_key(&sender);
+        let sender = crate::holders::Peer::load(&inner2, &peer2);
         let ours = inner2.store.desk_digests();
         theirs
             .into_iter()
             .filter_map(|(k, d)| {
                 let (p, q) = k.split_once(' ')?;
-                let keep = (q == mine && t.i_hold(&inner2, p)) || t.serves(&inner2, p, &me);
+                let mesh = t.mesh_of(p).unwrap_or(&link_mesh);
+                let sender = sender.in_mesh(mesh);
+                let keep =
+                    (q == keys.sent(mesh) && t.i_hold(&inner2, p)) || t.serves(&inner2, p, &me);
                 // From a node of the desk's person, the project's home, or
                 // the mesh owner's node (which serves any member's console).
-                let from = q == sender_key || t.serves(&inner2, p, &peer2) || sender.mesh_owner;
-                let differs = ours.get(&(p.to_owned(), q.to_owned())) != Some(&d);
-                (keep && from && differs).then(|| (p.to_owned(), q.to_owned()))
+                let from = t.serves(&inner2, p, &peer2)
+                    || sender.is_some_and(|s| q == crate::boards::holder_key(s) || s.mesh_owner);
+                let here = keys.kept(mesh, q);
+                let differs = ours.get(&(p.to_owned(), here.to_owned())) != Some(&d);
+                (keep && from && differs).then(|| (p.to_owned(), q.to_owned(), here.to_owned()))
             })
             .collect()
     })
@@ -1977,7 +2002,7 @@ async fn sync_desks_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String
         Err(_) => return,
     };
     let mut changed = false;
-    for (p, q) in want {
+    for (p, q, here) in want {
         let v = match mesh
             .api_call(
                 peer,
@@ -1995,7 +2020,7 @@ async fn sync_desks_from(inner: &Arc<NodeInner>, peer: &str, theirs: Vec<(String
             }
         };
         if let Some(d) = v.get("desk").filter(|d| d.is_object()) {
-            changed |= inner.store.merge_desk(&p, &q, d, false).unwrap_or(false);
+            changed |= inner.store.merge_desk(&p, &here, d, false).unwrap_or(false);
         }
     }
     if changed {
@@ -2060,10 +2085,11 @@ fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
         return;
     }
     let t = crate::holders::Projects::load(inner);
+    let whos = crate::holders::Peer::load(inner, peer);
     // The project map: the projects both this node and the peer hold
     // (Proposal J §4.3).
     if let Some(m) = payload.get_mut("projects").and_then(|m| m.as_object_mut()) {
-        m.retain(|id, _| t.holds(inner, id, &who) && t.i_hold(inner, id));
+        m.retain(|id, _| t.peer_holds(inner, id, &whos) && t.i_hold(inner, id));
     }
     // Role lists go to holders only (§4.2, §8): to a peer that holds the
     // project under the list, or listed it last time (how a removed node
@@ -2076,17 +2102,18 @@ fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
             else {
                 return false;
             };
-            crate::holders::holds(Some(&l), None, &who)
+            whos.in_mesh(&l.org)
+                .is_some_and(|who| crate::holders::holds(Some(&l), None, who))
                 || crate::holders::peer_had(peer, &l.project)
         });
     }
     // Desks: the peer's own person's, or every desk of a project whose
     // list names the peer in `service` (a project home keeps desks).
-    let peer_key = crate::boards::holder_key(&who);
     if let Some(m) = payload.get_mut("desks").and_then(|m| m.as_object_mut()) {
         m.retain(|k, _| {
             let (p, q) = k.split_once(' ').unwrap_or((k.as_str(), ""));
-            (q == peer_key && t.holds(inner, p, &who)) || t.serves(inner, p, &who.node)
+            (t.key_of(p, &whos).as_deref() == Some(q) && t.peer_holds(inner, p, &whos))
+                || t.serves(inner, p, &who.node)
         });
     }
     // The agent list: agents of projects the peer holds, and every agent
@@ -2105,7 +2132,7 @@ fn cut_roster_for(inner: &Arc<NodeInner>, peer: &str, payload: &mut Value) {
             a.retain(|ag| {
                 let name = ag.get("name").and_then(|n| n.as_str()).unwrap_or("");
                 on.get(name)
-                    .is_some_and(|ps| ps.iter().any(|p| t.holds(inner, p, &who)))
+                    .is_some_and(|ps| ps.iter().any(|p| t.peer_holds(inner, p, &whos)))
             });
         }
     }
@@ -2190,12 +2217,16 @@ pub fn roster_payload_for(inner: &Arc<NodeInner>, mesh: Option<&str>) -> Value {
         .collect();
     // Each desk this node holds (Proposal J §4.4), as `<project> <person>`:
     // cut per peer to its own person's desks.
+    let keys = crate::boards::DeskKeys::load(inner);
     let desks: ProjectMap = inner
         .store
         .desk_digests()
         .into_iter()
         .filter(|((p, _), _)| meshes.get(p).is_some_and(|m| *m == target))
-        .map(|((p, q), d)| (format!("{p} {q}"), Value::String(d)))
+        .filter_map(|((p, q), d)| {
+            let q = keys.on_link(&target, &q)?;
+            Some((format!("{p} {q}"), Value::String(d)))
+        })
         .collect();
     json!({
         "t": "roster", "agents": list, "desks": desks, "version": version, "sha": sha,
@@ -3600,8 +3631,10 @@ async fn link_loop(
                             if !desks.is_empty() {
                                 let inner2 = inner.clone();
                                 let peer2 = peer.to_owned();
+                                let link_mesh =
+                                    mesh.mesh_of_peer(peer).unwrap_or_else(|| mesh.mesh_name());
                                 tokio::spawn(async move {
-                                    sync_desks_from(&inner2, &peer2, desks).await;
+                                    sync_desks_from(&inner2, &peer2, &link_mesh, desks).await;
                                 });
                             }
                         }
@@ -4744,7 +4777,11 @@ async fn serve_api_req(
             if !crate::authz::may_read_project(&node.inner, &id)
                 || !t.i_hold(&node.inner, &id)
                 || asker.is_some_and(|a| {
-                    !t.holds(&node.inner, &id, &crate::holders::peer(&node.inner, &a))
+                    !t.peer_holds(
+                        &node.inner,
+                        &id,
+                        &crate::holders::Peer::load(&node.inner, &a),
+                    )
                 })
             {
                 return Ok(json!({}));
@@ -4755,9 +4792,11 @@ async fn serve_api_req(
                 .unwrap_or_default();
             let inner = node.inner.clone();
             // A library's drafts go only to some of its holders.
-            let gate = crate::caller::current()
-                .filter(|c| !c.local)
-                .map(|c| crate::authz::MergeGate::for_peer(&node.inner, &c.peer_name()));
+            let gate = crate::caller::current().filter(|c| !c.local).map(|c| {
+                crate::authz::MergeGate::for_peer(&node.inner, &c.peer_name())
+                    .about(&node.inner, &id)
+                    .into_owned()
+            });
             tokio::task::spawn_blocking(move || -> Result<Value> {
                 let ours = inner
                     .store
@@ -4803,14 +4842,19 @@ async fn serve_api_req(
                 return Ok(json!({}));
             };
             let t = crate::holders::Projects::load(&node.inner);
-            let who = crate::holders::peer(&node.inner, &asker);
-            let ok = (crate::boards::holder_key(&who) == person
-                && t.holds(&node.inner, &project, &who))
+            let who = crate::holders::Peer::load(&node.inner, &asker);
+            let ok = (t.key_of(&project, &who).as_ref() == Some(&person)
+                && t.peer_holds(&node.inner, &project, &who))
                 || t.serves(&node.inner, &project, &asker);
             if !ok {
                 return Ok(json!({}));
             }
-            Ok(json!({ "desk": node.inner.store.desk(&project, &person) }))
+            let keys = crate::boards::DeskKeys::load(&node.inner);
+            let here = match t.mesh_of(&project) {
+                Some(m) => keys.kept(m, &person),
+                None => &person,
+            };
+            Ok(json!({ "desk": node.inner.store.desk(&project, here) }))
         }
         // A blob is served for a project: a file of that project has it,
         // and the asker may read the project (the op's need, checked on
@@ -6261,8 +6305,20 @@ fn gate_board(
     }
     let id = inc.get("id").and_then(|i| i.as_str())?;
     let held = crate::boards::find(inner, id);
+    // Whose the peer is counts in the project's own mesh: what this node
+    // holds says which that is, not the peer.
+    let mesh = held
+        .as_ref()
+        .and_then(|b| b.mesh.clone())
+        .or_else(|| {
+            let m = inc.get("mesh").and_then(|m| m.as_str());
+            m.filter(|_| held.is_none()).map(str::to_owned)
+        })
+        .or_else(|| inner.mesh().map(|m| m.mesh_name()))
+        .unwrap_or_default();
+    let gate = &gate.in_mesh(inner, &mesh);
     let mut v = inc.clone();
-    gate_joins(inner, gate, held.as_ref(), &mut v);
+    gate_joins(inner, gate, &mesh, held.as_ref(), &mut v);
     if gate.trusted() {
         return serde_json::from_value(v).ok();
     }
@@ -6277,8 +6333,7 @@ fn gate_board(
             .get("agents")
             .and_then(|a| a.as_array().cloned())
             .unwrap_or_default();
-        let sender = crate::holders::peer(inner, &gate.peer);
-        let sender_key = crate::boards::holder_key(&sender);
+        let sender_key = crate::boards::node_key_in(inner, &gate.peer, &mesh)?;
         let may_run = gate.may(id, crate::authz::Cap::AgentJoin);
         let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
         let kept: Vec<Value> = theirs
@@ -6290,7 +6345,7 @@ fn gate_board(
                 }
                 let node = e.get("node").and_then(|n| n.as_str()).unwrap_or("");
                 let node_is_senders = node == gate.peer
-                    || crate::boards::node_key(inner, node) == sender_key;
+                    || crate::boards::node_key_in(inner, node, &mesh).as_ref() == Some(&sender_key);
                 if crate::authz::agent_entry_allowed(&e, &sender_key, node_is_senders, may_run, may_admin) {
                     Some(e)
                 } else {
@@ -6307,10 +6362,11 @@ fn gate_board(
             .get("answers")
             .and_then(|a| a.as_array().cloned())
             .unwrap_or_default();
-        let sender_key = crate::boards::holder_key(&crate::holders::peer(inner, &gate.peer));
+        let sender_key = crate::boards::node_key_in(inner, &gate.peer, &mesh)?;
         let is_senders = |node: &str| {
             node == gate.peer
-                || (node != inner.node_name() && crate::boards::node_key(inner, node) == sender_key)
+                || (node != inner.node_name()
+                    && crate::boards::node_key_in(inner, node, &mesh).as_ref() == Some(&sender_key))
         };
         let may_run = gate.may(id, crate::authz::Cap::AgentRun);
         let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
@@ -6342,10 +6398,11 @@ fn gate_board(
             .get("code")
             .and_then(|a| a.as_array().cloned())
             .unwrap_or_default();
-        let sender_key = crate::boards::holder_key(&crate::holders::peer(inner, &gate.peer));
+        let sender_key = crate::boards::node_key_in(inner, &gate.peer, &mesh)?;
         let is_senders = |node: &str| {
             node == gate.peer
-                || (node != inner.node_name() && crate::boards::node_key(inner, node) == sender_key)
+                || (node != inner.node_name()
+                    && crate::boards::node_key_in(inner, node, &mesh).as_ref() == Some(&sender_key))
         };
         let may_join = gate.may(id, crate::authz::Cap::AgentJoin);
         let may_admin = gate.may(id, crate::authz::Cap::ProjectAdmin);
@@ -6394,6 +6451,7 @@ fn gate_board(
 fn gate_joins(
     inner: &Arc<NodeInner>,
     gate: &crate::authz::MergeGate,
+    mesh: &str,
     held: Option<&crate::store::Board>,
     v: &mut Value,
 ) {
@@ -6403,17 +6461,12 @@ fn gate_joins(
         Some(j) => j.as_array().cloned().unwrap_or_default(),
     };
     let id = v["id"].as_str().unwrap_or("").to_owned();
-    let mesh = held
-        .map(|b| b.mesh.clone())
-        .unwrap_or_else(|| v["mesh"].as_str().map(str::to_owned))
-        .or_else(|| inner.mesh().map(|m| m.mesh_name()))
-        .unwrap_or_default();
     let owner = inner.mesh().is_none_or(|m| {
         let of_org = m
             .configs()
             .iter()
             .any(|c| c.mesh == mesh && c.controller.is_some());
-        !of_org && m.owner_peer_in(&gate.peer, &mesh)
+        !of_org && m.owner_peer_in(&gate.peer, mesh)
     });
     let may_admin = gate.may(&id, crate::authz::Cap::ProjectAdmin);
     let ours: Vec<Value> = held
@@ -6444,10 +6497,13 @@ fn gate_joins(
 
 /// Whether to pull the mesh-wide library (skills, templates, harness
 /// defaults, plugins) from `peer`: both this node and the peer are the
-/// mesh's owner's.
+/// primary mesh's owner's. The library is of no project, so the primary
+/// mesh decides, and a peer of another mesh never brings a plugin.
 fn library_sync(inner: &Arc<NodeInner>, peer: &str) -> bool {
     crate::caller::local(inner).mesh_owner
-        && crate::authz::MergeGate::for_peer(inner, peer).trusted()
+        && inner
+            .mesh()
+            .is_none_or(|m| m.owner_peer_in(peer, &m.mesh_name()))
 }
 
 /// Remember the peer a version came through when that peer didn't make
@@ -6517,6 +6573,7 @@ fn merge_file(
     {
         return Some(false);
     }
+    let gate = &gate.about(inner, &e.project);
     if !gate.fresh(e.at) || !gate.may(&e.project, crate::authz::Cap::FilesWrite) {
         return None;
     }
@@ -6574,19 +6631,22 @@ fn merge_work(
     if held.as_ref() == Some(w) {
         return Some(false);
     }
+    let gate = &gate.about(inner, &w.project);
     let ok = gate.fresh(latest)
-        && (gate.trusted()
-            || match &held {
-                None => {
-                    gate.may(&w.project, crate::authz::Cap::WorkWrite)
-                        || (w.is_open_request()
-                            && gate.may(&w.project, crate::authz::Cap::WorkRequest))
-                }
-                Some(h) => {
-                    gate.may(&w.project, crate::authz::Cap::WorkWrite)
-                        && gate.may(&h.project, crate::authz::Cap::WorkWrite)
-                }
-            });
+        && match &held {
+            None => {
+                gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                    || (w.is_open_request() && gate.may(&w.project, crate::authz::Cap::WorkRequest))
+            }
+            // An item that moves is judged in both projects, each in its
+            // own mesh.
+            Some(h) => {
+                gate.may(&w.project, crate::authz::Cap::WorkWrite)
+                    && gate
+                        .about(inner, &h.project)
+                        .may(&h.project, crate::authz::Cap::WorkWrite)
+            }
+        };
     if !ok {
         return None;
     }
@@ -6646,14 +6706,15 @@ async fn sync_projects_from(
     let inner2 = inner.clone();
     let peer2 = peer.to_owned();
     let ids: Vec<String> = theirs.iter().map(|(id, _)| id.clone()).collect();
+    let of = link_mesh.to_owned();
     let (ours, meshes, holding) = match tokio::task::spawn_blocking(move || {
         // The projects both this node and the peer hold (Proposal J
         // §4.3): nothing else is taken from it.
         let t = crate::holders::Projects::load(&inner2);
-        let who = crate::holders::peer(&inner2, &peer2);
+        let who = crate::holders::Peer::load(&inner2, &peer2);
         let holding: std::collections::HashSet<String> = ids
             .into_iter()
-            .filter(|id| t.i_hold(&inner2, id) && t.holds(&inner2, id, &who))
+            .filter(|id| t.i_hold(&inner2, id) && t.peer_offers(&inner2, id, &who, &of))
             .collect();
         (
             inner2.store.project_digests(),
@@ -6705,7 +6766,7 @@ async fn sync_projects_from(
         }
     }
     let _done = Done(pulling, peer.to_owned());
-    let gate = crate::authz::MergeGate::for_peer(inner, peer);
+    let gate = crate::authz::MergeGate::for_peer_in(inner, peer, link_mesh);
     let mut changed = false;
     for (id, _, have) in &want {
         changed |= pull_project(inner, &gate, peer, link_mesh, id, have).await;
@@ -8161,11 +8222,68 @@ mod capability_tests {
         json!([{ "id": "out", "state": "joined", "edited": 1.0 }])
     }
 
+    /// This node is Ana's: in her own mesh `home`, which she owns, and in the
+    /// organization `contoso`, with `primary` first. Her machine `desk` is in
+    /// `home`, and in `contoso` too when `both`. `tab` is hers there only.
+    fn ana_in_two(
+        n: &Arc<NodeInner>,
+        v2: bool,
+        primary: &str,
+        both: bool,
+    ) -> aspen_wire::identity::Issuer {
+        use aspen_wire::identity::{MeshRoot, Person};
+        let (st, iss) = in_contoso("node");
+        let root = MeshRoot::create("home");
+        let ana = |id: &str| Person {
+            id: id.into(),
+            name: "Ana".into(),
+        };
+        let cert = |r: &aspen_wire::identity::JoinRequest| {
+            if v2 {
+                root.certify_v2(r, "node", ana("o1"), "o1").unwrap()
+            } else {
+                root.certify(r).unwrap()
+            }
+        };
+        let mine = cert(&st.identity.join_request());
+        let desk = NodeIdentity::create("desk");
+        let peer = |cert| crate::mesh::PeerConfig { cert, url: None };
+        let home = bare_mesh(
+            "home",
+            root.root_public.clone(),
+            vec![peer(cert(&desk.join_request()))],
+        );
+        {
+            let mut c = st.config.write().unwrap();
+            c.controller = serde_json::from_value(
+                json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
+            )
+            .unwrap();
+            if both {
+                let c2 = iss
+                    .certify_v2(&desk.join_request(), "node", Some(ana("p1")), None, 3600)
+                    .unwrap();
+                c.peers.push(peer(c2));
+            }
+        }
+        let (other, cert) = if primary == "contoso" {
+            (home, mine)
+        } else {
+            (
+                std::mem::replace(&mut *st.config.write().unwrap(), home),
+                st.cert.write().unwrap().replace(mine).unwrap(),
+            )
+        };
+        st.extra.write().unwrap().push(other);
+        st.extra_certs.write().unwrap().push(cert);
+        *n.mesh.write().unwrap() = Some(Arc::new(st));
+        iss
+    }
+
     /// That a project joined an organization comes from the machines of its
     /// mesh's owner, whichever mesh is this node's primary one.
     #[tokio::test]
     async fn an_owners_machine_says_that_a_project_joined() {
-        use aspen_wire::identity::{MeshRoot, Person};
         for (v2, primary, both) in [
             (true, "contoso", false),
             (true, "contoso", true),
@@ -8177,51 +8295,7 @@ mod capability_tests {
             let t = tempfile::tempdir().unwrap();
             let node = crate::node::Node::open(&t.path().join("data")).unwrap();
             let n = &node.inner;
-            let (st, iss) = in_contoso("node");
-            let root = MeshRoot::create("home");
-            let ana = |id: &str| Person {
-                id: id.into(),
-                name: "Ana".into(),
-            };
-            let cert = |r: &aspen_wire::identity::JoinRequest| {
-                if v2 {
-                    root.certify_v2(r, "node", ana("o1"), "o1").unwrap()
-                } else {
-                    root.certify(r).unwrap()
-                }
-            };
-            let mine = cert(&st.identity.join_request());
-            let desk = NodeIdentity::create("desk");
-            let peer = |cert| crate::mesh::PeerConfig { cert, url: None };
-            let home = bare_mesh(
-                "home",
-                root.root_public.clone(),
-                vec![peer(cert(&desk.join_request()))],
-            );
-            {
-                let mut c = st.config.write().unwrap();
-                c.controller = serde_json::from_value(
-                    json!({ "url": "http://127.0.0.1:1", "api": "http://127.0.0.1:1", "renew_every": 3600, "name": "Contoso", "renewed_at": 0 }),
-                )
-                .unwrap();
-                if both {
-                    let c2 = iss
-                        .certify_v2(&desk.join_request(), "node", Some(ana("p1")), None, 3600)
-                        .unwrap();
-                    c.peers.push(peer(c2));
-                }
-            }
-            let (other, cert) = if primary == "contoso" {
-                (home, mine)
-            } else {
-                (
-                    std::mem::replace(&mut *st.config.write().unwrap(), home),
-                    st.cert.write().unwrap().replace(mine).unwrap(),
-                )
-            };
-            st.extra.write().unwrap().push(other);
-            st.extra_certs.write().unwrap().push(cert);
-            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            ana_in_two(n, v2, primary, both);
             let why = format!("v2 {v2}, primary {primary}, both {both}");
             let project = |mesh: &str| {
                 crate::boards::put_back(n, &json!({ "id": "x", "name": "P", "mesh": mesh }))
@@ -8242,40 +8316,220 @@ mod capability_tests {
         }
     }
 
+    /// This node is its owner's in `home`, and a guest in `friends`, where
+    /// `bo` is.
+    fn with_a_friend(n: &Arc<NodeInner>, v2: bool) {
+        use aspen_wire::identity::{MeshRoot, Person};
+        let (mine, theirs) = (MeshRoot::create("home"), MeshRoot::create("friends"));
+        let p = |id: &str| Person {
+            id: id.into(),
+            name: id.into(),
+        };
+        let mut me = NodeIdentity::create("home1");
+        me.install_cert(
+            mine.certify_v2(&me.join_request(), "node", p("o1"), "o1")
+                .unwrap(),
+        )
+        .unwrap();
+        let r = NodeIdentity::create("bo").join_request();
+        let cert = if v2 {
+            theirs.certify_v2(&r, "node", p("bo"), "bo").unwrap()
+        } else {
+            theirs.certify(&r).unwrap()
+        };
+        let st = MeshState::new(me, bare_mesh("home", mine.root_public.clone(), vec![]));
+        st.extra.write().unwrap().push(bare_mesh(
+            "friends",
+            theirs.root_public.clone(),
+            vec![crate::mesh::PeerConfig { cert, url: None }],
+        ));
+        *n.mesh.write().unwrap() = Some(Arc::new(st));
+    }
+
     /// A peer of somebody else's mesh doesn't, with either certificate.
     #[tokio::test]
     async fn a_friend_does_not_say_that_a_project_joined() {
-        use aspen_wire::identity::{MeshRoot, Person};
         for v2 in [true, false] {
             let t = tempfile::tempdir().unwrap();
             let node = crate::node::Node::open(&t.path().join("data")).unwrap();
             let n = &node.inner;
-            let (mine, theirs) = (MeshRoot::create("home"), MeshRoot::create("friends"));
-            let p = |id: &str| Person {
-                id: id.into(),
-                name: id.into(),
-            };
-            let mut me = NodeIdentity::create("home1");
-            me.install_cert(
-                mine.certify_v2(&me.join_request(), "node", p("o1"), "o1")
-                    .unwrap(),
-            )
-            .unwrap();
-            let r = NodeIdentity::create("bo").join_request();
-            let cert = if v2 {
-                theirs.certify_v2(&r, "node", p("bo"), "bo").unwrap()
-            } else {
-                theirs.certify(&r).unwrap()
-            };
-            let st = MeshState::new(me, bare_mesh("home", mine.root_public.clone(), vec![]));
-            st.extra.write().unwrap().push(bare_mesh(
-                "friends",
-                theirs.root_public.clone(),
-                vec![crate::mesh::PeerConfig { cert, url: None }],
-            ));
-            *n.mesh.write().unwrap() = Some(Arc::new(st));
+            with_a_friend(n, v2);
             crate::boards::put_back(n, &json!({ "id": "x", "name": "P", "mesh": "home" })).unwrap();
             assert!(!says_it_joined(n, "bo", joined_entry()), "version 2: {v2}");
+        }
+    }
+
+    /// Which of a peer's records about project `id` this node takes, and
+    /// what it lets the peer hold and read. `n` tells the calls apart.
+    fn taken(inner: &Arc<NodeInner>, peer: &str, id: &str, n: u32) -> Vec<&'static str> {
+        let gate = crate::authz::MergeGate::for_peer(inner, peer);
+        let by = json!({ "person": "o1", "name": "Ana", "node": peer });
+        let name = format!("Q{n}");
+        let mesh = crate::boards::project_mesh(inner, id);
+        let board = json!({ "id": id, "name": name, "mesh": mesh, "updated_at": 1.0,
+            "stamps": { "name": 1.0 } });
+        let file = json!({ "project": id, "path": format!("{n}.md"), "rev": format!("r{n}"),
+            "sha": "s", "size": 1, "by": "operator", "node": peer, "at": 5.0, "edited_by": by });
+        let work = json!({ "id": format!("w-{id}{n}"), "project": id, "title": "T",
+            "by": "operator", "at": 5.0, "edited": 5.0, "edited_by": by });
+        let pattern = json!({ "kind": "use", "project": id, "library": "eng",
+            "library_name": "Eng", "name": format!("a{n}"), "version": 1, "hash": crate::library::hash_of(&[]),
+            "title": "A", "description": "d", "files": [], "at": 1.0, "by": by, "edited": 2.0,
+            "edited_by": by });
+        let t = crate::holders::Projects::load(inner);
+        let who = crate::holders::Peer::load(inner, peer);
+        let holds = t.peer_holds(inner, id, &who);
+        let caller = crate::caller::for_peer(inner, peer, false);
+        let reads = crate::authz::allowed_about(
+            inner,
+            crate::authz::op_need("project_pull").unwrap(),
+            &caller,
+            &crate::authz::About::project(id),
+        );
+        let row = serde_json::from_value(pattern).unwrap();
+        [
+            (
+                "project",
+                gate_board(inner, &gate, &board).is_some_and(|b| b.name == name),
+            ),
+            (
+                "file",
+                merge_file(inner, &gate, &serde_json::from_value(file).unwrap()) == Some(true),
+            ),
+            (
+                "work",
+                merge_work(inner, &gate, &serde_json::from_value(work).unwrap()) == Some(true),
+            ),
+            (
+                "pattern",
+                crate::library::merge_incoming(inner, &gate, &row) == Some(true),
+            ),
+            ("holds", holds),
+            ("reads", reads.is_ok()),
+        ]
+        .into_iter()
+        .filter_map(|(k, ok)| ok.then_some(k))
+        .collect()
+    }
+
+    const EVERYTHING: [&str; 6] = ["project", "file", "work", "pattern", "holds", "reads"];
+
+    /// Each record is judged by who the peer is in its project's own mesh
+    /// (w-6bd0): whichever mesh is this node's primary one, and with either
+    /// certificate.
+    #[tokio::test]
+    async fn a_peer_is_judged_in_the_projects_mesh() {
+        for (v2, primary, both) in [
+            (true, "contoso", false),
+            (true, "contoso", true),
+            (true, "home", false),
+            (true, "home", true),
+            (false, "contoso", false),
+            (false, "contoso", true),
+            (false, "home", false),
+            (false, "home", true),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let n = &node.inner;
+            ana_in_two(n, v2, primary, both);
+            for (id, mesh) in [("x", "home"), ("y", "contoso")] {
+                let b = crate::boards::listed_board(id, "P", mesh, None);
+                crate::boards::upsert_and_notify(n, &b).unwrap();
+            }
+            let why = format!("v2 {v2}, primary {primary}, both {both}");
+            // One this node has no record of yet, offered on each mesh's link.
+            let t = crate::holders::Projects::load(n);
+            let offers = |peer: &str, mesh: &str| {
+                let who = crate::holders::Peer::load(n, peer);
+                t.peer_offers(n, "new", &who, mesh)
+            };
+            assert!(offers("desk", "home"), "{why}");
+            assert!(!offers("tab", "home"), "{why}");
+            assert!(!offers("desk", "contoso"), "{why}");
+            assert_eq!(taken(n, "desk", "x", 1), EVERYTHING, "{why}");
+            // Nothing else is taken from a peer or sent to one: Ana has no role
+            // on the organization's project, where owning `home` counts for
+            // nothing, and `tab` isn't in `home`. (A request may still read:
+            // that's the link's policy, and no record moves by it.)
+            for (peer, id, k) in [("desk", "y", 2), ("tab", "x", 3), ("tab", "y", 4)] {
+                let y = taken(n, peer, id, k);
+                assert!(
+                    !y.iter().any(|k| *k != "reads"),
+                    "{why}, {peer} {id}: {y:?}"
+                );
+            }
+        }
+    }
+
+    /// Being trusted in one's own mesh counts for nothing in another's.
+    #[tokio::test]
+    async fn a_peer_of_another_mesh_changes_nothing() {
+        for v2 in [true, false] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let n = &node.inner;
+            with_a_friend(n, v2);
+            for (id, mesh) in [("x", "home"), ("z", "friends")] {
+                let b = crate::boards::listed_board(id, "P", mesh, None);
+                crate::boards::upsert_and_notify(n, &b).unwrap();
+            }
+            let x = taken(n, "bo", "x", 1);
+            assert!(!x.iter().any(|k| *k != "reads"), "version 2 {v2}: {x:?}");
+            assert!(!library_sync(n, "bo"), "version 2: {v2}");
+            assert_eq!(
+                taken(n, "bo", "z", 2)[..5],
+                EVERYTHING[..5],
+                "version 2: {v2}"
+            );
+        }
+    }
+
+    /// A desk is kept under one key here, and travels under the one its
+    /// project's mesh knows. The start's cleanup leaves it alone.
+    #[tokio::test]
+    async fn a_desk_travels_under_the_projects_meshs_key() {
+        for (primary, here, home, contoso) in [
+            ("contoso", "p1", "owner", "p1"),
+            ("home", "owner", "owner", "p1"),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let node = crate::node::Node::open(&t.path().join("data")).unwrap();
+            let n = &node.inner;
+            ana_in_two(n, true, primary, true);
+            let keys = crate::boards::DeskKeys::load(n);
+            for (id, mesh, key) in [("x", "home", home), ("y", "contoso", contoso)] {
+                let b = crate::boards::listed_board(id, "P", mesh, None);
+                crate::boards::upsert_and_notify(n, &b).unwrap();
+                assert_eq!(keys.sent(mesh), key, "{primary}, {mesh}");
+                assert_eq!(keys.kept(mesh, key), here);
+                assert_eq!(keys.on_link(mesh, here).as_deref(), Some(key));
+                assert_eq!(keys.kept(mesh, "bo"), "bo");
+                // The peer is asked for, and may have, what it calls its own.
+                let who = crate::holders::Peer::load(n, "desk");
+                let t = crate::holders::Projects::load(n);
+                assert_eq!(t.key_of(id, &who).as_deref(), Some(key));
+                n.store
+                    .merge_desk(
+                        id,
+                        here,
+                        &json!({ "tab_order": ["a"], "stamps": { "tab_order": 1.0 } }),
+                        false,
+                    )
+                    .unwrap();
+                let sent = roster_payload_for(n, Some(mesh));
+                assert!(sent["desks"][format!("{id} {key}")].is_string(), "{sent}");
+            }
+            let t = crate::holders::Projects::load(n);
+            n.store
+                .merge_desk("y", "bo", &json!({ "tab_order": [] }), false)
+                .unwrap();
+            assert_eq!(
+                crate::holders::prune_desks(n, &t),
+                1,
+                "{primary}: only Bo's"
+            );
+            assert!(n.store.desk("x", here).is_some() && n.store.desk("y", here).is_some());
         }
     }
 

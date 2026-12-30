@@ -603,6 +603,7 @@ pub fn merge_incoming(inner: &Arc<NodeInner>, gate: &MergeGate, inc: &Row) -> Op
     if cur.as_ref() == Some(inc) {
         return Some(false);
     }
+    let gate = &gate.about(inner, &project);
     if !inc.sound() || !gate.fresh(inc.stamp()) || !may_write(gate, cur.as_ref(), inc) {
         return None;
     }

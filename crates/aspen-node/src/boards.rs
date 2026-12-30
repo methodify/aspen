@@ -300,6 +300,66 @@ pub fn node_key(inner: &NodeInner, node: &str) -> String {
     }
 }
 
+/// [`node_key`], by the node's certificate in mesh `mesh`. None for a node
+/// that isn't in it.
+pub fn node_key_in(inner: &NodeInner, node: &str, mesh: &str) -> Option<String> {
+    if inner.mesh().is_none() || node.is_empty() {
+        return Some(node_key(inner, node));
+    }
+    if node == inner.node_name() {
+        return Some(holder_key(&crate::holders::me(inner, mesh)));
+    }
+    crate::holders::peer_in(inner, node, mesh).map(|h| holder_key(&h))
+}
+
+/// This node's person's desk keys. A node keeps its person's desks under
+/// one key, theirs in the primary mesh ([`desk_key`]). Their other machines
+/// can have another mesh first, and an organization's home knows them by
+/// their id there, so a link carries the key of the project's mesh.
+pub struct DeskKeys {
+    here: String,
+    by_mesh: std::collections::HashMap<String, String>,
+}
+
+impl DeskKeys {
+    pub fn load(inner: &NodeInner) -> DeskKeys {
+        let by_mesh = inner
+            .mesh()
+            .iter()
+            .flat_map(|m| m.mesh_names())
+            .map(|m| (m.clone(), holder_key(&crate::holders::me(inner, &m))))
+            .collect();
+        DeskKeys {
+            here: desk_key(inner, None),
+            by_mesh,
+        }
+    }
+
+    /// The key a link carries for this person's desk on a project of `mesh`.
+    pub fn sent(&self, mesh: &str) -> &str {
+        self.by_mesh.get(mesh).unwrap_or(&self.here)
+    }
+
+    /// The key a desk is kept under here, from the one on the link.
+    pub fn kept<'a>(&'a self, mesh: &str, key: &'a str) -> &'a str {
+        if key == self.sent(mesh) {
+            &self.here
+        } else {
+            key
+        }
+    }
+
+    /// The key to send a desk kept here under `key` with. None for one that
+    /// would pass for this person's and isn't.
+    pub fn on_link(&self, mesh: &str, key: &str) -> Option<String> {
+        if key == self.here {
+            Some(self.sent(mesh).to_owned())
+        } else {
+            (key != self.sent(mesh)).then(|| key.to_owned())
+        }
+    }
+}
+
 /// A project as `key`'s console sees it (Proposal J §4.4): the shared
 /// record with that person's desk (layout, tabs, rail, and pairs), and the
 /// bench derived: the project's agents not placed on the desk, where a

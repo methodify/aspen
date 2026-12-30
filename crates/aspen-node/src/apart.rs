@@ -69,13 +69,17 @@ pub fn tick(inner: &NodeInner, last: &mut (BTreeSet<String>, f64)) {
 pub fn from_others(inner: &Arc<NodeInner>, b: &Board, me: Option<&str>) -> Option<Value> {
     let mesh = inner.mesh()?;
     let facts = crate::holders::Projects::load(inner);
-    let (mut who, mut home, mut nodes) = (BTreeSet::new(), false, vec![]);
+    let mesh_of = crate::boards::mesh_of(inner, b);
+    let (mut people, mut home, mut nodes) = (BTreeSet::new(), false, vec![]);
     for p in mesh.peers() {
         let node = p.cert.node.clone();
-        let h = crate::holders::peer(inner, &node);
+        let who = crate::holders::Peer::load(inner, &node);
+        let Some(h) = who.in_mesh(&mesh_of) else {
+            continue;
+        };
         if mesh.is_console(&node)
             || (!h.service && h.person.as_deref() == me)
-            || !facts.holds(inner, &b.id, &h)
+            || !facts.peer_holds(inner, &b.id, &who)
         {
             continue;
         }
@@ -84,7 +88,7 @@ pub fn from_others(inner: &Arc<NodeInner>, b: &Board, me: Option<&str>) -> Optio
         }
         home |= h.service;
         if let Some(p) = mesh.person_of(&node).filter(|_| !h.service) {
-            who.insert(p.name);
+            people.insert(p.name);
         }
         nodes.push(node);
     }
@@ -96,7 +100,7 @@ pub fn from_others(inner: &Arc<NodeInner>, b: &Board, me: Option<&str>) -> Optio
         .iter()
         .filter_map(|n| seen.get(n).copied())
         .reduce(f64::max);
-    Some(json!({ "who": who, "home": home, "since": since }))
+    Some(json!({ "who": people, "home": home, "since": since }))
 }
 
 #[cfg(test)]

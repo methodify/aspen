@@ -70,6 +70,18 @@ record that names another mesh is refused whole. A role list counts
 only when its `org` is the project's mesh, and only that mesh's root
 can sign one, so `aspen roles set` refuses another mesh's project.
 
+**Whose a peer is counts in the project's mesh** (w-6bd0). A node judges a
+peer by its certificate in the mesh of the project that a record is
+about, whichever mesh either machine has first: what it takes from the
+peer (projects, files, work, patterns, desks), and what the peer holds and
+may pull. A peer with no certificate in that mesh changes nothing there. A
+version 1 certificate speaks for its own mesh only. A project that a node
+has no record of yet is the link's mesh's.
+
+A node keeps its person's desks under one key, theirs in the primary mesh.
+A link carries each desk under the key of its project's mesh, so machines
+with different primary meshes share a desk.
+
 **Other mesh-wide state stays in the primary mesh.** The plugin
 registry, templates, memory digests, and the whole-table project ops
 an older node uses ride only rosters to primary-mesh peers, and the ops
