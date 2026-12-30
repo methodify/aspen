@@ -48,6 +48,14 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   a member of the project by name, and the item is in their **Needs you** on each of their machines.
   Before, Aspen refused a person there, and an item for `operator` could be in nobody's list.
   MESHES.md.
+- **Requests and notes on an organization's project** (w-8b53, by aspen-mac). Requests from other
+  projects go to its owners and builders only, whichever mesh your machine has first. When an agent's
+  note names the operator there, it's in that agent's own person's list. When you group the **Work**
+  page by person, all of yours is under **You**.
+- **A node says when it can't save** (w-e560). If a machine's disk is full, read-only, or failing, so
+  that Aspen can't write to its data folder, **Needs you** says so on each of your consoles, with the
+  machine's name and what to do, and you get a notice. **Mesh → Machines** shows **can't save**. A
+  notice that the machine can't store reaches your devices anyway. SERVICING.md.
 
 ## Shipped — 2026-12-30: join your projects to an organization, and layouts that survive a restart (v0.95.0)
 

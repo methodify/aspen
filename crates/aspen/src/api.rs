@@ -8494,7 +8494,7 @@ async fn get_needs(State(s): S) -> impl IntoResponse {
     }
     // Work assigned to the viewer, and requests to their projects.
     let work = attention::assigned_work(&s.node.inner);
-    let requests = attention::open_requests(&s.node.inner, &viewer);
+    let requests = attention::open_requests(&s.node.inner);
     Json(json!({ "prompts": prompts, "inbox": inbox, "adoptions": adoptions, "memory": memory, "signin": signin, "disk": disk, "runtimes": runtimes, "org_sign_in": org_sign_in, "org_terms": org_terms, "org_fleet": org_fleet, "trust": trust, "work": work, "requests": requests, "nodes": nodes }))
         .into_response()
 }

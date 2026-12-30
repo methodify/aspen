@@ -26,7 +26,15 @@ export function bySize(a: OpenWork, b: OpenWork): number {
   return Number(!!b.asks_operator) - Number(!!a.asks_operator) || a.priority - b.priority || b.frees - a.frees || a.at - b.at;
 }
 
-const person = (w: OpenWork) => (w.assignee ? w.assignee.split("@").slice(0, 2).join("@") : "");
+/** The group of work for the owner of a mesh, when that isn't you. */
+export const OWNER = "owner";
+
+/** Who has it. `operator` is you, by whatever id the project has for you. */
+function person(w: OpenWork): string {
+  if (w.yours) return "operator";
+  if (w.assignee === "operator" && w.yours === false) return OWNER;
+  return w.assignee ? w.assignee.split("@").slice(0, 2).join("@") : "";
+}
 
 export function groupsOf(items: OpenWork[], by: GroupBy, name: { project: (id: string) => string; person: (key: string) => string }): Group[] {
   const inTurn = (l: OpenWork[]) => [...l].sort((a, b) => rank(a.turn) - rank(b.turn) || bySize(a, b));
