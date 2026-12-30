@@ -926,7 +926,8 @@ pub async fn renew_due(inner: &std::sync::Arc<crate::node::NodeInner>) {
                         crate::federation::trust_sweep(inner);
                         let inner2 = inner.clone();
                         tokio::task::spawn_blocking(move || {
-                            crate::holders::apply_removals(&inner2)
+                            crate::holders::apply_removals(&inner2);
+                            crate::boards::name_own_agents(&inner2, None)
                         });
                         let until = cert.body().map(|b| b.not_after).unwrap_or(0);
                         tracing::info!(mesh = %cfg.mesh, until, "renewed this node's certificate with the organization's controller");

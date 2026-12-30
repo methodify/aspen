@@ -1953,6 +1953,7 @@ impl Node {
         // Removals from lists that arrived while the node was down
         // (Proposal J §4.5).
         crate::holders::apply_removals(&node.inner);
+        crate::boards::name_own_agents(&node.inner, None);
         Ok(node)
     }
 
@@ -2068,6 +2069,7 @@ impl Node {
         self.inner
             .store
             .set_desk_key(&crate::boards::desk_key(&self.inner, None));
+        crate::boards::name_own_agents(&self.inner, None);
         crate::federation::trust_sweep(&self.inner);
         crate::federation::broadcast_roster(&self.inner);
         pin_exposure_on_first_extra(&self.inner);

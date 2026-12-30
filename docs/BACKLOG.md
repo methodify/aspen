@@ -44,6 +44,12 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- **An organization's member can put their own agents on its project** (w-eb1b, by aspen-mac). If your
+  machine's primary mesh is your own, the other members' machines refused the agents that you added to
+  an organization's project, although your role allows it. They take them now. Agents that you added
+  before the update reach the others when your machine starts on the new version. Also, if your role
+  doesn't let you change an organization's Brief, your own console says so. Before, it took the change,
+  and nobody else got it.
 - **A project's own mesh decides whose a machine is** (w-6bd0, by aspen-mac). A project outside your
   machine's primary mesh, for example an organization's, lost its layout when Aspen restarted. It keeps
   it now, and your other machines get it too. When an organization is a machine's primary mesh, the

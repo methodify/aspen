@@ -141,7 +141,12 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
                 layout: json!({ "kind": "empty", "id": "e1" }),
                 ..empty_board(&id)
             });
-        let entries = membership_change(inner, &seen, &desk, &key)?;
+        let mesh = before
+            .as_ref()
+            .map(|b| mesh_of(inner, b))
+            .or_else(|| patch["mesh"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| primary(inner));
+        let entries = membership_change(inner, &seen, &mesh, &desk, &key)?;
         if !entries.is_empty() {
             if let Some(o) = patch.as_object_mut() {
                 o.insert("agents".into(), Value::Array(entries));
@@ -179,7 +184,13 @@ pub fn patch_and_notify(inner: &Arc<NodeInner>, patch: &Value) -> Result<bool> {
     // `project.admin` as before.
     // On this node's own console too, unless its person owns the mesh: a
     // change that no other node takes would only look made.
-    if let Some(c) = crate::caller::current().filter(|c| !c.local || (held && !c.mesh_owner)) {
+    // `mesh_owner` is about the primary mesh, so it says nothing of a project
+    // of another one.
+    let elsewhere = before
+        .as_ref()
+        .is_some_and(|b| mesh_of(inner, b) != primary(inner));
+    let mine = |c: &crate::caller::Caller| c.local && (!held || (c.mesh_owner && !elsewhere));
+    if let Some(c) = crate::caller::current().filter(|c| !mine(c)) {
         let about = crate::authz::About::project(&id);
         let check = |cap: crate::authz::Cap| {
             crate::authz::allowed_about(inner, crate::authz::ctl_need(cap), &c, &about)
@@ -303,13 +314,86 @@ pub fn node_key(inner: &NodeInner, node: &str) -> String {
 /// [`node_key`], by the node's certificate in mesh `mesh`. None for a node
 /// that isn't in it.
 pub fn node_key_in(inner: &NodeInner, node: &str, mesh: &str) -> Option<String> {
-    if inner.mesh().is_none() || node.is_empty() {
+    if inner.mesh().is_none() {
         return Some(node_key(inner, node));
     }
-    if node == inner.node_name() {
+    if node.is_empty() || node == inner.node_name() {
         return Some(holder_key(&crate::holders::me(inner, mesh)));
     }
     crate::holders::peer_in(inner, node, mesh).map(|h| holder_key(&h))
+}
+
+/// Put right the person on the entries of this node's own agents, on
+/// projects outside the primary mesh. Before w-eb1b an entry had the
+/// person's key in the primary mesh, and the project's other machines
+/// refused it. `only`: these projects, else all. An entry is changed once:
+/// after that its person is right. A project of a mesh that this node has no
+/// certificate in yet waits for the next look. Returns how many changed.
+pub fn name_own_agents(inner: &Arc<NodeInner>, only: Option<&[String]>) -> usize {
+    let me = inner.node_name();
+    let (first, wrong) = (primary(inner), desk_key(inner, None));
+    let boards = match only {
+        Some(ids) => ids.iter().filter_map(|id| find(inner, id)).collect(),
+        None => inner.store.boards(false).unwrap_or_default(),
+    };
+    let mut here: Option<BTreeSet<String>> = None;
+    let mut n = 0;
+    for b in boards.into_iter().filter(|b| !b.deleted) {
+        let mesh = mesh_of(inner, &b);
+        let known = inner.mesh().is_some_and(|m| m.cert_for(&mesh).is_some());
+        if mesh == first || !known {
+            continue;
+        }
+        let Some(right) = node_key_in(inner, &me, &mesh).filter(|k| *k != wrong) else {
+            continue;
+        };
+        let here = here.get_or_insert_with(|| {
+            let agents = inner.store.agents().unwrap_or_default();
+            agents
+                .into_iter()
+                .map(|a| format!("{}@{me}", a.name))
+                .collect()
+        });
+        let ours = |e: &Value| {
+            e["node"] == *me
+                && e["person"] == *wrong
+                && e["removed"] != true
+                && e["agent"].as_str().is_some_and(|a| here.contains(a))
+        };
+        let fixed: Vec<Value> = b
+            .agents
+            .iter()
+            .filter_map(|a| a.as_array())
+            .flatten()
+            .filter(|e| ours(e))
+            .map(|e| {
+                let mut e = e.clone();
+                if e["added_by"] == *wrong {
+                    e["added_by"] = json!(right);
+                }
+                e["person"] = json!(right);
+                e["edited"] = json!(inner.store.hlc_now());
+                e
+            })
+            .collect();
+        if fixed.is_empty() {
+            continue;
+        }
+        match put_back(inner, &json!({ "id": b.id, "agents": fixed })) {
+            Ok(_) => n += 1,
+            Err(e) => {
+                tracing::warn!(project = %b.id, error = %e, "couldn't put right whose agents these are")
+            }
+        }
+    }
+    if n > 0 {
+        tracing::info!(
+            n,
+            "put right whose this node's agents are, on projects of another mesh"
+        );
+        crate::federation::broadcast_roster(inner);
+    }
+    n
 }
 
 /// This node's person's desk keys. A node keeps its person's desks under
@@ -531,6 +615,7 @@ pub fn served_boards(inner: &NodeInner, with_deleted: bool) -> Result<Vec<Board>
 fn membership_change(
     inner: &Arc<NodeInner>,
     seen: &Board,
+    mesh: &str,
     desk: &serde_json::Map<String, Value>,
     key: &str,
 ) -> Result<Vec<Value>> {
@@ -567,8 +652,11 @@ fn membership_change(
         return Ok(vec![]);
     }
     let now = crate::store::now_epoch();
-    let by = crate::caller::by(inner).person;
     let caller = crate::caller::current();
+    // The entry goes to the project's other machines, which know a person
+    // by their key in the project's mesh (w-eb1b).
+    let by = crate::caller::by_in(inner, mesh).person;
+    let mine = if mesh == primary(inner) { key } else { &by };
     let mut out = Vec::new();
     for (a, gone) in added
         .iter()
@@ -576,10 +664,10 @@ fn membership_change(
         .chain(removed.iter().map(|a| (a, true)))
     {
         let node = a.rsplit_once('@').map(|(_, n)| n).unwrap_or("");
-        let person = node_key(inner, node);
+        let person = node_key_in(inner, node, mesh).unwrap_or_else(|| node_key(inner, node));
         if let Some(c) = caller.as_ref() {
             // Whoever sees the project can take their own agent off it.
-            let need = match (person == key, gone) {
+            let need = match (person == mine, gone) {
                 (true, true) => crate::authz::Cap::ProjectRead,
                 (true, false) => crate::authz::Cap::AgentJoin,
                 (false, _) => crate::authz::Cap::ProjectAdmin,
@@ -591,7 +679,7 @@ fn membership_change(
                 &crate::authz::About::project(&seen.id),
             ) {
                 let what = if gone { "takes off" } else { "adds" };
-                let whose = if person == key {
+                let whose = if person == mine {
                     ""
                 } else {
                     ", another person's agent"

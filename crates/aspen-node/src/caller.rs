@@ -103,6 +103,46 @@ pub fn by(inner: &NodeInner) -> By {
         .unwrap_or_else(|| local(inner).by())
 }
 
+/// [`by`], as mesh `mesh` knows them: for a record of a project there, whose
+/// other machines judge it by the person's id in that mesh.
+pub fn by_in(inner: &NodeInner, mesh: &str) -> By {
+    let by = by(inner);
+    let Some(st) = inner.mesh().filter(|m| m.mesh_name() != mesh) else {
+        return by;
+    };
+    if let Some(c) = current().filter(|c| !c.local && !c.owner) {
+        return match for_peer_in(inner, &c.peer_name(), mesh) {
+            Some(there) => Caller {
+                console: c.console,
+                node: c.node,
+                ..there
+            }
+            .by(),
+            None => by,
+        };
+    }
+    // This node's own person.
+    let Some(cert) = st.cert_for(mesh) else {
+        return by;
+    };
+    let body = cert.body();
+    let serial = body.as_ref().map(|b| b.serial.clone());
+    match body.and_then(|b| b.person.filter(|p| b.owner.as_ref() != Some(&p.id))) {
+        Some(p) => By {
+            person: p.id,
+            name: p.name,
+            serial,
+            ..by
+        },
+        None => By {
+            person: "owner".into(),
+            name: owner_name(inner),
+            serial,
+            ..by
+        },
+    }
+}
+
 /// Who a bus row's sender speaks for: the owner of the node it came from
 /// (the sender was qualified with that node on arrival, §5.2).
 pub fn by_sender(inner: &NodeInner, sender: &str) -> By {
