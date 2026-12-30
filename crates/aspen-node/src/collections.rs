@@ -26,6 +26,8 @@ use crate::node::NodeInner;
 use crate::projfiles;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+const NOT_ALL: &str =
+    "the organization's machine doesn't have everything that the catalog lists yet";
 /// How long to wait for the organization's machine.
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -142,6 +144,11 @@ async fn ask(
         .filter(|p| p.cert.kind() == "service")
         .map(|p| p.cert.node.clone())
         .collect();
+    // This is the organization's machine, and there's no other to ask: what
+    // the catalog lists hasn't arrived here from whoever published it.
+    if homes.is_empty() && crate::holders::me(inner, org).service {
+        bail!("{NOT_ALL}");
+    }
     let mut why = None;
     for h in homes.iter().filter(|h| mesh.link_up(h)) {
         match mesh.api_call(h, op, "", body.clone(), WAIT).await {
@@ -201,8 +208,7 @@ pub async fn list(inner: &Arc<NodeInner>) -> Value {
                         l = got;
                     }
                     if l.len() < c.standing(org, lib) {
-                        away =
-                            Some("the organization's machine doesn't have all of them yet".into());
+                        away = Some(NOT_ALL.into());
                     }
                 }
                 Err(e) => away = Some(format!("{e:#}")),
@@ -629,6 +635,13 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("can't be reached"));
+
+        // A home without a version that its catalog lists doesn't say that
+        // it can't be reached.
+        let alone = o.node(t.path(), "home3", "service", &[("anas-pc", "node")]);
+        o.tell(&alone.inner, 2, true, &[(1, &hash, false)]);
+        let l = list(&alone.inner).await;
+        assert_eq!(l["collections"][0]["away"], NOT_ALL);
 
         // Withdrawn, and then no collection any more.
         o.tell(h, 3, true, &[(1, &hash, true)]);

@@ -46,6 +46,8 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 - `console` An organization's audit record says in words that a library became a collection, or stopped
   being one (w-c6b9). v0.94.0 shows the event's bare name.
+- `node` When the organization's machine hasn't received a version that the catalog lists, its **Library**
+  page says so (w-c6b9). In v0.94.0 it says that the machine can't be reached.
 
 ## Shipped — 2026-12-30: speak into the message box, a console that goes to your machine, and an organization's collections (v0.94.0)
 
