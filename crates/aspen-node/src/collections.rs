@@ -294,19 +294,23 @@ fn taken(
     })
 }
 
-/// [`fetch`], when the pattern has to come that way: whoever asks can't read
-/// the library here, and it's a collection.
+/// Whether a pattern of `lib` has to come by [`fetch`]: whoever asks can't
+/// read the library here, and it's a collection.
+pub fn only_so(inner: &NodeInner, lib: &str) -> bool {
+    !library::readable(inner, lib)
+        && Catalogs::load(inner)
+            .collections()
+            .any(|(_, l, _)| l == lib)
+}
+
+/// [`fetch`], when the pattern has to come that way.
 pub async fn copy_for(
     inner: &Arc<NodeInner>,
     lib: &str,
     name: &str,
     version: Option<u32>,
 ) -> Result<Option<Copy>> {
-    if library::readable(inner, lib)
-        || !Catalogs::load(inner)
-            .collections()
-            .any(|(_, l, _)| l == lib)
-    {
+    if !only_so(inner, lib) {
         return Ok(None);
     }
     fetch(inner, lib, name, version).await.map(Some)
@@ -488,7 +492,7 @@ mod tests {
         hash
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn everyone_reads_what_a_collections_catalog_lists_and_nothing_else() {
         let (o, t) = (org(), tempfile::tempdir().unwrap());
         let home = o.node(
@@ -603,6 +607,20 @@ mod tests {
         assert!(said(&other)
             .unwrap()
             .contains("\u{201c}Engineering\u{201d}: sign-in"));
+
+        // It reads the text on the home, which has the library, and the
+        // answer says that the project doesn't use it.
+        let mut own = other.clone();
+        own.id = "own-app".into();
+        own.name = "Own app".into();
+        let read = |lib: Value| {
+            let args = json!({ "name": "sign-in", "library": lib });
+            crate::standards::tool(h, "x", &own, "standards_get", &args, true)
+        };
+        let text = read(Value::Null).unwrap();
+        assert!(text.starts_with("\u{201c}Own app\u{201d} doesn't use this standard"));
+        assert!(text.contains("Use the proxy."), "{text}");
+        assert!(read(json!("engineering")).is_ok() && read(json!("another")).is_err());
 
         // The home is off here, so the list says why it's empty.
         let l = list(n).await;

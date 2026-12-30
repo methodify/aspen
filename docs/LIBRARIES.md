@@ -339,7 +339,8 @@ copied from.
 - **In the console,** collections are on the **Library** page beside your own libraries. You can
   read a pattern there, start a project from it, or add it to a project from the project's Brief.
 - **An agent** hears from `standards_list` which patterns the collections offer that its project
-  doesn't use. It gets a text when the project uses the pattern, as with any other.
+  doesn't use, and reads one with `standards_get`. The answer says that the project doesn't use it,
+  and names its other files without writing them. Adding it to the project stays with a person.
 - **A project that uses one** has its own copy, which every member's machine syncs with the
   project. When a newer version is listed, the project can compare and take it, also on a machine
   that doesn't hold the library.

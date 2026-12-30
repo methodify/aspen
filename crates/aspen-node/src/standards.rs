@@ -694,18 +694,31 @@ pub fn tool(
         return Ok(list(inner, b));
     }
     let which = s("name").ok_or_else(|| anyhow!("missing 'name'"))?;
-    let u = uses(inner, &b.id)
-        .into_iter()
-        .find(|u| u.name == which)
-        .ok_or_else(|| {
-            anyhow!(
-                "\u{201c}{}\u{201d} doesn't use a standard called {which:?}; standards_list lists them",
-                b.name
-            )
-        })?;
+    let lib = s("library");
+    let u = uses(inner, &b.id).into_iter().find(|u| {
+        u.name == which && lib.is_none_or(|l| l == u.library || same_name(l, &u.library_name))
+    });
+    let Some(u) = u else {
+        // Not one of the project's: a collection's, which everyone reads.
+        if name == "standards_get" {
+            if let Some(text) = unused(inner, b, lib, which)? {
+                return Ok(text);
+            }
+        }
+        bail!(
+            "\u{201c}{}\u{201d} doesn't use a standard called {which:?}; standards_list lists them",
+            b.name
+        );
+    };
     match name {
         "standards_get" if args.get("changes").and_then(|v| v.as_bool()) == Some(true) => {
-            let v = changes(inner, &b.id, &u.library, &u.name)?;
+            let copy = if crate::collections::only_so(inner, &u.library) {
+                let copy = crate::collections::fetch(inner, &u.library, &u.name, None);
+                Some(crate::pins::block(copy)??)
+            } else {
+                None
+            };
+            let v = changes_with(inner, &b.id, &u.library, &u.name, copy)?;
             let mut out = format!(
                 "{} from version {} to {}, in \u{201c}{}\u{201d}.\n",
                 u.name, v["from"], v["to"], u.library_name
@@ -759,6 +772,63 @@ fn list(inner: &Arc<NodeInner>, b: &Board) -> String {
     out
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The text of a collection's pattern that the project doesn't use: an agent
+/// reads it as its person does, to say whether it fits. None when no
+/// collection of the project's organization has it.
+fn unused(
+    inner: &Arc<NodeInner>,
+    b: &Board,
+    lib: Option<&str>,
+    name: &str,
+) -> Result<Option<String>> {
+    let mesh = crate::boards::mesh_of(inner, b);
+    let c = Catalogs::load(inner);
+    let l: Vec<(&str, &str)> = c
+        .offered(&mesh)
+        .into_iter()
+        .filter(|(_, _, names)| names.contains(&name))
+        .map(|(id, n, _)| (id, n))
+        .filter(|(id, n)| lib.is_none_or(|l| l == *id || same_name(l, n)))
+        .collect();
+    let (id, lib) = match l[..] {
+        [] => return Ok(None),
+        [one] => one,
+        _ => bail!(
+            "more than one library has {name:?}: {}. Give its name as `library`",
+            l.iter()
+                .map(|(_, n)| format!("\u{201c}{n}\u{201d}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    let got = crate::pins::block(crate::collections::fetch(inner, id, name, None))??;
+    let v = &got.version;
+    let mut out = format!(
+        "\u{201c}{}\u{201d} doesn't use this standard. You can read it to see whether it fits; don't build on it unless a person asks for that. A person who administers the project can add it in the console.\n\n{name} version {}, from the library \u{201c}{lib}\u{201d}.\n",
+        b.name, v.version
+    );
+    let mut others = v
+        .files
+        .iter()
+        .filter(|f| f.path != standard::MAIN)
+        .peekable();
+    if others.peek().is_some() {
+        out.push_str("\nIts other files, which come with it when the project uses it:\n");
+        for f in others {
+            out.push_str(&format!("- {} ({} bytes)\n", f.path, f.size));
+        }
+    }
+    let text = got.files.get(standard::MAIN);
+    let text = text.ok_or_else(|| anyhow!("{name} has no text"))?;
+    out.push('\n');
+    out.push_str(&String::from_utf8_lossy(text));
+    Ok(Some(out))
+}
+
 /// The patterns of the organization's collections that the project doesn't
 /// use, for an agent to suggest.
 fn offered(inner: &NodeInner, b: &Board, used: &[Use]) -> String {
@@ -779,7 +849,7 @@ fn offered(inner: &NodeInner, b: &Board, used: &[Use]) -> String {
         return String::new();
     }
     format!(
-        "\n\n{} also publishes these for everyone. The project doesn't use them, so you can't read them here. If one fits, tell a person who administers the project; they can add it in the console:{}",
+        "\n\n{} also publishes these for everyone. The project doesn't use them. To see whether one fits, read it with standards_get. A person who administers the project can add it in the console:{}",
         c.org_name(&mesh),
         l.concat()
     )
