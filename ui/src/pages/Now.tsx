@@ -252,9 +252,9 @@ function WorkCard({
 export default function Now() {
   const nav = useNavigate();
   const { agents, refreshAgents, refreshInbox, node } = useAppData();
-  const activityPoll = usePoll<Activity>(api.activity, 3000);
-  const needsPoll = usePoll<Needs>(api.needs, 2000);
-  const fleetActs = usePoll<FleetActivityItem[]>(api.fleetActivities, 3000);
+  const activityPoll = usePoll<Activity>(api.activity, 3000, ["agents"]);
+  const needsPoll = usePoll<Needs>(api.needs, 2000, ["needs"]);
+  const fleetActs = usePoll<FleetActivityItem[]>(api.fleetActivities, 3000, ["agents"]);
   const trust = useTrustedStart();
   const liveGate = useLiveGate();
   const [params, setParams] = useSearchParams();

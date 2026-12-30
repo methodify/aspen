@@ -252,6 +252,13 @@ function Views() {
   // The same for an administrator's views, which nobody else is offered.
   const admin = !!me?.admin;
   const org = useOrgAnswer<OrgAnswer | null>(useCallback(() => (admin ? orgAdmin.overview() : Promise.resolve(null)), [admin]), often);
+  // The count on **Projects** follows one that was made here.
+  const { refresh: recount } = org;
+  useEffect(() => {
+    const again = () => void recount();
+    window.addEventListener("aspen:boards", again);
+    return () => window.removeEventListener("aspen:boards", again);
+  }, [recount]);
   const [leaving, setLeaving] = useState(false);
   const [params, setParams] = useSearchParams();
   const items = orgTabs(!!groups.data, org.data);

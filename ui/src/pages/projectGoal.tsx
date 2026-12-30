@@ -8,6 +8,7 @@ import { errText } from "../libraryDialogs";
 import { goalSays, heldSays, newGoal, wakeResult, type SavedGoal } from "../goalWords";
 import type { TeamMember } from "./projectViews";
 import { bare } from "./projectWork";
+import { every } from "../feed";
 
 type Save = (goal: ProjectGoal) => Promise<unknown>;
 
@@ -17,17 +18,13 @@ export function GoalCard({ board, members, readOnly, reloadKey, onSave, onChange
   const [editing, setEditing] = useState(false);
   const [ending, setEnding] = useState(false);
   const load = useCallback(() => {
-    api
+    return api
       .projectGoal(board.id)
       .then((d) => setData(d))
       // A node from before goals has no such route, and no card.
       .catch(() => setData(null));
   }, [board.id]);
-  useEffect(() => {
-    load();
-    const t = window.setInterval(load, 15_000);
-    return () => window.clearInterval(t);
-  }, [load, reloadKey, board.updated_at]);
+  useEffect(() => every(load, 15_000, ["work", "boards", "live"]), [load, reloadKey, board.updated_at]);
   if (!data) return null;
   const g = data.goal;
   const choices = (board.decisions ?? []).filter((d) => d.for_now);

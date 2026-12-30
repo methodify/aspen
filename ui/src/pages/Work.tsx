@@ -11,6 +11,7 @@ import { ApiError, api, type FinishedWork, type OpenWork, type WorkItem, type Wo
 import { findAgent } from "../agentAddr";
 import { agentPath } from "../agentRoutes";
 import { relTime } from "../components";
+import { every, type Topic } from "../feed";
 import { useHotkeys } from "../hotkeys";
 import { Icon } from "../icons";
 import { HeadFilter, PageHeader, Segmented, Tabs } from "../pageHead";
@@ -46,7 +47,11 @@ function keep(key: string, v: string) {
   }
 }
 
-function useLoad<T>(load: () => Promise<T>, ms: number) {
+// Whose turn an open item is also depends on who is running.
+const OPEN_ON: readonly Topic[] = ["work", "boards", "live"];
+const FINISHED_ON: readonly Topic[] = ["work", "boards"];
+
+function useLoad<T>(load: () => Promise<T>, ms: number, topics: readonly Topic[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<unknown>(null);
   const refresh = useCallback(
@@ -60,10 +65,8 @@ function useLoad<T>(load: () => Promise<T>, ms: number) {
     [load],
   );
   useEffect(() => {
-    void refresh();
-    const t = window.setInterval(() => document.visibilityState === "visible" && void refresh(), ms);
-    return () => window.clearInterval(t);
-  }, [refresh, ms]);
+    return every(refresh, ms, topics);
+  }, [refresh, ms, topics]);
   return { data, error, refresh };
 }
 
@@ -94,10 +97,11 @@ export default function WorkPage() {
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const work = useLoad(api.workOpen, 10_000);
+  const work = useLoad(api.workOpen, 10_000, OPEN_ON);
   const done = useLoad(
     useCallback(() => api.workFinished(days), [days]),
     tab === "finished" ? 60_000 : 300_000,
+    FINISHED_ON,
   );
   useHotkeys("work", [{ key: "/", description: "filter items", handler: () => document.getElementById("work-filter")?.focus() }]);
 

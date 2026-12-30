@@ -16,6 +16,7 @@ import { useNodeName } from "./nodeName";
 import { pushCurrent, pushOnElsewhere, pushOnHere, pushSubscribe, pushSupported, pushUnsubscribe, senderKey } from "./pwa";
 import { loadIdentity } from "./tunnel";
 import { PanelFrame } from "./sessionBar";
+import { every } from "./feed";
 
 export const NOTICE_KINDS: { kind: NoticeKind; label: string; hint: string }[] = [
   { kind: "question", label: "questions", hint: "an agent asked you a question" },
@@ -129,7 +130,6 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let live = true;
-    let timer = 0;
     const poll = async () => {
       try {
         const since = Object.entries(cursors.current)
@@ -170,14 +170,12 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         // node unreachable; try again next tick
-      } finally {
-        if (live) timer = window.setTimeout(() => void poll(), 3000);
       }
     };
-    void poll();
+    const end = every(poll, 3000, ["notices"], { hidden: true });
     return () => {
       live = false;
-      window.clearTimeout(timer);
+      end();
     };
   }, []);
 

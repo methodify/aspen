@@ -8,6 +8,7 @@ import { agentPath } from "./agentRoutes";
 import { api, type Agent, type Board } from "./api";
 import { ForgetAgentDialog } from "./forgetAgent";
 import { isHomeFolder, leaveOtherProjects, placeOnBoard, projectsOf, repoHandle, suggestHome } from "./boardOps";
+import { every } from "./feed";
 
 const DISMISSED = "aspen.homeBanner.dismissed";
 
@@ -25,13 +26,12 @@ export function useLiveBoards(): Board[] | undefined {
   useEffect(() => {
     let live = true;
     const load = () => api.boards().then((b) => live && setBoards(b)).catch(() => {});
-    void load();
     window.addEventListener("aspen:boards", load);
-    const t = window.setInterval(load, 15000);
+    const end = every(load, 15000, ["boards"]);
     return () => {
       live = false;
       window.removeEventListener("aspen:boards", load);
-      window.clearInterval(t);
+      end();
     };
   }, []);
   return boards;

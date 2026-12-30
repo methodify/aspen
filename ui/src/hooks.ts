@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { every, type Topic } from "./feed";
 
 /** Run `fn` immediately and then every `ms` milliseconds. */
 export function useInterval(fn: () => void, ms: number): void {
@@ -19,37 +20,57 @@ export interface Poll<T> {
   refresh: () => Promise<void>;
 }
 
-/** Poll an async fetcher on an interval; keeps the last good data on errors. */
-export function usePoll<T>(fetcher: () => Promise<T>, ms: number): Poll<T> {
+/** Poll an async fetcher on an interval; keeps the last good data on errors.
+ *  With `topics`, the node says when there's something new (feed.ts), and
+ *  the interval is for a node that can't. */
+export function usePoll<T>(fetcher: () => Promise<T>, ms: number, topics?: readonly Topic[], o?: { hidden?: boolean }): Poll<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fetcherRef = useRef(fetcher);
   useEffect(() => {
     fetcherRef.current = fetcher;
   }, [fetcher]);
-  const inFlight = useRef(false);
+  const out = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
 
-  const refresh = useCallback(async () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    try {
-      const result = await fetcherRef.current();
-      setData(result);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      inFlight.current = false;
+  // Asked for while one is out: once more after it, because that one may
+  // have been answered before the change.
+  const refresh = useCallback((): Promise<void> => {
+    if (out.current) {
+      again.current = true;
+      return out.current;
     }
+    const ask = async () => {
+      do {
+        again.current = false;
+        try {
+          const result = await fetcherRef.current();
+          setData(result);
+          setError(null);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } while (again.current);
+    };
+    const asked = ask().finally(() => {
+      out.current = null;
+    });
+    out.current = asked;
+    return asked;
   }, []);
 
-  useInterval(() => {
-    void refresh();
-  }, ms);
+  const names = topics?.join();
+  const hidden = !!o?.hidden;
+  useEffect(() => {
+    if (names !== undefined) return every(refresh, ms, names.split(",") as Topic[], { hidden });
+    const tick = () => void (out.current ?? refresh());
+    tick();
+    const t = window.setInterval(tick, ms);
+    return () => window.clearInterval(t);
+  }, [refresh, ms, names, hidden]);
 
   return { data, error, refresh };
 }
-
 
 /** Whether a media query matches, following changes. */
 export function useMedia(query: string): boolean {

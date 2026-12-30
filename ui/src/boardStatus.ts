@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import { api, type Agent, type Board, type BoardNode } from "./api";
 import type { Presence } from "./components";
 import { presenceOf } from "./components";
+import { every } from "./feed";
 
 export interface DynamicQuery {
   node?: string;
@@ -122,12 +123,11 @@ export function useBoards(): Board[] {
   useEffect(() => {
     let stop = false;
     const load = () => api.boards().then((b) => !stop && setBoards(b)).catch(() => {});
-    void load();
-    const t = window.setInterval(() => void load(), 15000);
+    const end = every(load, 15000, ["boards"]);
     window.addEventListener("aspen:boards", load);
     return () => {
       stop = true;
-      window.clearInterval(t);
+      end();
       window.removeEventListener("aspen:boards", load);
     };
   }, []);

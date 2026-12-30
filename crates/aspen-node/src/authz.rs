@@ -377,6 +377,8 @@ pub const ROUTES: &[(&str, &str, Need)] = &[
     ("POST", "/agents/{name}/title", AW),
     ("POST", "/agents/{name}/charter", AW),
     ("GET", "/needs", MR),
+    // Topics, no content (feed.rs).
+    ("GET", "/changes", MR),
     ("GET", "/operator/mail", MR),
     ("POST", "/operator/mail/read", ctl(MeshMember)),
     ("POST", "/needs/read", ctl(MeshMember)),
@@ -1458,7 +1460,7 @@ pub const TRUST_NOTICE: &str = "trust_op";
 
 const TRUST_SEEN_FILE: &str = "trust-seen";
 
-fn trust_seen_id(inner: &NodeInner) -> i64 {
+pub(crate) fn trust_seen_id(inner: &NodeInner) -> i64 {
     inner
         .data_dir
         .as_deref()

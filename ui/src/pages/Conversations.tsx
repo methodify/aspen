@@ -484,7 +484,7 @@ const mailKey = (m: MailItem) => `${m.node}:${m.id}`;
 function InboxView() {
   const nav = useNavigate();
   const { refreshInbox } = useAppData();
-  const poll = usePoll<OperatorMail>(useMemo(() => () => api.operatorMail(500), []), 4000);
+  const poll = usePoll<OperatorMail>(useMemo(() => () => api.operatorMail(500), []), 4000, ["mail"]);
   // Read or unread as just set here, until the node's next answer agrees.
   const [local, setLocal] = useState<Map<string, boolean>>(new Map());
   const [state, setState] = useState<"unread" | "all">("unread");
@@ -707,7 +707,7 @@ function DmThread({ a, b }: { a: string; b: string }) {
 function FlowState() {
   const nav = useNavigate();
   const { agents } = useAppData();
-  const activityPoll = usePoll<Activity>(api.activity, 3000);
+  const activityPoll = usePoll<Activity>(api.activity, 3000, ["agents"]);
   const pendingPoll = usePoll<BusMessage[]>(
     useMemo(() => () => api.busLog(200, { pending: true }), []),
     5000,

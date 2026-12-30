@@ -198,6 +198,7 @@ pub async fn serve(
         )
         .route("/agents/{name}/bookmarks/{id}", delete(delete_bookmark))
         .route("/agents/{name}/events", get(ws_events))
+        .route("/changes", get(ws_changes))
         .route("/agents/{name}/transcript", get(get_transcript))
         .route("/sessions", get(get_sessions))
         .route("/bus/log", get(get_bus_log))
@@ -6317,7 +6318,7 @@ async fn get_usage(State(s): S, Query(q): Query<UsageQuery>) -> impl IntoRespons
             return Vec::new();
         }
         // Answers for ranges nobody asks for any more.
-        peer_answers().lock().unwrap().retain(|(k, _), (at, _)| {
+        peer_answers().lock().unwrap().retain(|(k, _), (_, at, _)| {
             !k.starts_with("usage\u{0}") || at.elapsed().as_secs() < 3600
         });
         fanout(
@@ -7393,6 +7394,27 @@ async fn ws_events(
         .into_response()
 }
 
+/// GET /api/changes: which topics changed, as they do (feed.rs).
+async fn ws_changes(State(s): S, ws: WebSocketUpgrade) -> impl IntoResponse {
+    ws.on_upgrade(move |mut socket| async move {
+        let mut feed = aspen_node::feed::watch(&s.node.inner, true).await;
+        loop {
+            tokio::select! {
+                frame = feed.next() => {
+                    let Some(frame) = frame else { return };
+                    if socket.send(Message::Text(frame.to_string().into())).await.is_err() {
+                        return;
+                    }
+                }
+                msg = socket.recv() => match msg {
+                    Some(Ok(_)) => {}
+                    _ => return,
+                },
+            }
+        }
+    })
+}
+
 /// Bridge a console WS to a subscription served by the agent's home node.
 async fn pump_remote_events(
     mut socket: WebSocket,
@@ -7844,8 +7866,9 @@ async fn post_charter(
 // (PROPOSALS-2026-11-D §D-2): every linked peer in parallel, each answer
 // kept, so a slow or unreachable peer never holds a page.
 
-type PeerAnswers =
-    std::sync::Mutex<std::collections::HashMap<(String, String), (std::time::Instant, Value)>>;
+/// When it was asked for, when it arrived, and the answer.
+type PeerAnswer = (std::time::Instant, std::time::Instant, Value);
+type PeerAnswers = std::sync::Mutex<std::collections::HashMap<(String, String), PeerAnswer>>;
 
 fn peer_answers() -> &'static PeerAnswers {
     static C: std::sync::OnceLock<PeerAnswers> = std::sync::OnceLock::new();
@@ -7912,6 +7935,7 @@ async fn fanout(
     }
     peers.sort();
     let key = format!("{op}\u{0}{body}");
+    let topic = aspen_node::feed::topic_of(op);
     let mut asks = Vec::new();
     for peer in peers.iter().filter(|p| linked.contains(*p)) {
         let at = (key.clone(), peer.clone());
@@ -7919,7 +7943,13 @@ async fn fanout(
             .lock()
             .unwrap()
             .get(&at)
-            .is_none_or(|(t, _)| t.elapsed() >= fresh);
+            .is_none_or(|(asked, landed, _)| {
+                // A peer that says what changes: until it does. Any other:
+                // for as long as `fresh`.
+                topic
+                    .and_then(|t| aspen_node::feed::stands(&s.node.inner, peer, t, *asked))
+                    .map_or(landed.elapsed() >= fresh, |stands| !stands)
+            });
         if !stale {
             continue;
         }
@@ -7930,9 +7960,11 @@ async fn fanout(
         }
         let mesh = mesh.clone();
         let (op, body, done) = (op.to_owned(), body.clone(), at.clone());
+        let inner = s.node.inner.clone();
         let task = tokio::spawn(async move {
             // Usage takes a node before v0.76 longer than the rest.
             let limit = if op == "usage" { 120 } else { 10 };
+            let asked = std::time::Instant::now();
             let got = mesh
                 .api_call(
                     &done.1,
@@ -7942,13 +7974,28 @@ async fn fanout(
                     std::time::Duration::from_secs(limit),
                 )
                 .await;
+            let failed = got.is_err();
             if let Ok(v) = got {
                 peer_answers()
                     .lock()
                     .unwrap()
-                    .insert(done.clone(), (std::time::Instant::now(), v));
+                    .insert(done.clone(), (asked, std::time::Instant::now(), v));
             }
             peer_asks().lock().unwrap().remove(&done);
+            // A console with the change feed doesn't ask again on its own:
+            // tell it when this came too late for it, or is out of date
+            // already, and to try again when the peer didn't answer.
+            if let Some(t) = topic {
+                let stands = aspen_node::feed::stands(&inner, &done.1, t, asked);
+                if failed && stands.is_some() {
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        aspen_node::feed::touch(&inner, t);
+                    });
+                } else if stands == Some(false) || (stands.is_some() && asked.elapsed() >= wait) {
+                    aspen_node::feed::touch(&inner, t);
+                }
+            }
         });
         let ask = task.map(|_| ()).boxed().shared();
         out.insert(at, ask.clone());
@@ -7961,8 +8008,8 @@ async fn fanout(
         .map(|p| {
             let got = held.get(&(key.clone(), p.clone()));
             PeerPart {
-                answer: got.map(|(_, v)| v.clone()),
-                age: got.map(|(at, _)| at.elapsed().as_secs_f64()),
+                answer: got.map(|(_, _, v)| v.clone()),
+                age: got.map(|(_, at, _)| at.elapsed().as_secs_f64()),
                 linked: linked.contains(&p),
                 node: p,
             }

@@ -3817,6 +3817,35 @@ async fn link_loop(
                     .and_then(|a| a.as_str())
                     .unwrap_or("")
                     .to_owned();
+                // What changes here (feed.rs), for a console or a node.
+                if agent == crate::feed::SUB || agent == crate::feed::SUB_HERE {
+                    let caller = crate::caller::for_peer(inner, peer, mesh.is_console(peer));
+                    let may = crate::authz::op_need("needs").is_some_and(|n| {
+                        crate::authz::allowed_about(inner, n, &caller, &Default::default()).is_ok()
+                    });
+                    if !may {
+                        let _ = mesh.send_to(
+                            peer,
+                            &json!({ "t": "sub_end", "id": id, "reason": "forbidden" }),
+                        );
+                        continue;
+                    }
+                    let (inner, mesh2) = (inner.clone(), mesh.clone());
+                    let (peer, id2) = (peer.to_owned(), id.clone());
+                    let task = tokio::spawn(async move {
+                        let mut feed = crate::feed::watch(&inner, agent == crate::feed::SUB).await;
+                        while let Some(ev) = feed.next().await {
+                            let frame = json!({ "t": "ev", "id": id2, "ev": ev });
+                            if mesh2.send_to(&peer, &frame).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = mesh2.send_to(&peer, &json!({ "t": "sub_end", "id": id2 }));
+                        mesh2.served_subs.lock().unwrap().remove(&id2);
+                    });
+                    mesh.served_subs.lock().unwrap().insert(id, task);
+                    continue;
+                }
                 // A console peer may ask for an agent homed on another
                 // node (`bare@node`): subscribe there on its behalf and
                 // relay the frames (RELAY.md §11).
@@ -3917,9 +3946,11 @@ async fn link_loop(
                         subs.get(id)
                             .map(|(_, tx)| tx.send(payload.clone()).is_err())
                     };
-                    if dead == Some(true) || is_end {
+                    if dead != Some(false) || is_end {
                         mesh.remote_subs.lock().unwrap().remove(id);
-                        if dead == Some(true) && !is_end {
+                        // Also one from before the link was made again,
+                        // which the peer would serve for good.
+                        if !is_end {
                             let _ = mesh.send_to(peer, &json!({ "t": "unsub", "id": id }));
                         }
                     }

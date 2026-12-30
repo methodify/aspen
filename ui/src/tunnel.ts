@@ -380,6 +380,10 @@ interface HttpResult {
 
 type Sub = { onEvent: (ev: unknown) => void; onEnd: () => void };
 
+/** The `sub` name of the node's change feed: no agent has it, so an older
+ *  node ends the subscription. */
+export const CHANGES = "*changes";
+
 export class Tunnel {
   state: TunnelState = "off";
   error: string | null = null;
@@ -1329,7 +1333,11 @@ export class Tunnel {
     if (t === "ev" || t === "sub_end") {
       const id = String(p["id"]);
       const s = this.subs.get(id);
-      if (!s) return;
+      if (!s) {
+        // One from before the link was made again: the node would go on.
+        if (t === "ev") this.sendSealed({ t: "unsub", id });
+        return;
+      }
       if (t === "ev") s.onEvent(p["ev"]);
       else {
         this.subs.delete(id);
@@ -1438,13 +1446,18 @@ export class Tunnel {
     return (await p) as HttpResult;
   }
 
-  /** Subscribe to a session's live events (the node's `sub` frame). */
+  /** Subscribe to a session's live events (the node's `sub` frame), or to
+   *  what changes (`CHANGES`). */
   subscribe(agent: string, onEvent: (ev: unknown) => void, onEnd: () => void): () => void {
     const id = crypto.randomUUID();
     if (this.role === "follower") {
       this.followerSubs.set(id, { onEvent, onEnd });
       void this.waitUp()
-        .then(() => this.post({ t: "sub", id, from: this.tabId, agent }))
+        .then(() => {
+          if (this.role === "follower") return this.post({ t: "sub", id, from: this.tabId, agent });
+          // This tab holds the link now: no other tab would answer.
+          if (this.followerSubs.delete(id)) onEnd();
+        })
         .catch(() => {
           this.followerSubs.delete(id);
           onEnd();
@@ -1453,10 +1466,11 @@ export class Tunnel {
         if (this.followerSubs.delete(id)) this.post({ t: "unsub", id, from: this.tabId });
       };
     }
-    const dn = this.direct.get(this.nodeOfPath(`/api/agents/${encodeURIComponent(agent)}/`));
+    const path = agent === CHANGES ? "/api/changes" : `/api/agents/${encodeURIComponent(agent)}/events`;
+    const dn = this.direct.get(this.nodeOfPath(path));
     if (dn?.url && dn.token) {
       // Straight to the node's events socket over wss (TLS.md §8).
-      const url = `${dn.url.replace(/^http/, "ws")}/api/agents/${encodeURIComponent(agent)}/events?token=${encodeURIComponent(dn.token)}`;
+      const url = `${dn.url.replace(/^http/, "ws")}${path}?token=${encodeURIComponent(dn.token)}`;
       let ws: WebSocket | null = null;
       let ended = false;
       try {

@@ -1061,6 +1061,8 @@ thread_local! {
 
 #[derive(Clone)]
 pub struct BusStore {
+    /// The topics written since the change feed last looked (feed.rs).
+    pub dirty: Arc<crate::feed::Dirty>,
     conn: Arc<Mutex<Connection>>,
     /// Hybrid logical clock (SYNC.md §3): the last `updated_at` this node
     /// issued or merged, so "last writer wins" on mesh-wide rows means
@@ -1281,7 +1283,7 @@ impl BusStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        let conn = Connection::open(path)
+        let mut conn = Connection::open(path)
             .with_context(|| format!("opening bus store {}", path.display()))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // Another handle on the same file (a CLI command, a checkpoint
@@ -1317,11 +1319,55 @@ impl BusStore {
         Self::assign_repo_handles(&conn)?;
         Self::scope_agent_names(&conn)?;
         let seed = Self::max_updated_at(&conn);
+        let dirty = Self::tell_writes(&mut conn)?;
         Ok(Self {
+            dirty,
             conn: Arc::new(Mutex::new(conn)),
             clock: Arc::new(Mutex::new(seed)),
             desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),
         })
+    }
+
+    /// Each row this connection writes marks its table's topics.
+    fn tell_writes(conn: &mut Connection) -> Result<Arc<crate::feed::Dirty>> {
+        let dirty = Arc::new(crate::feed::Dirty::default());
+        let told = dirty.clone();
+        conn.update_hook(Some(move |_, _: &str, table: &str, _| told.wrote(table)))?;
+        Ok(dirty)
+    }
+
+    /// Changes when a person's mail does: a new message, or one read.
+    pub fn mail_mark(&self) -> Vec<(String, i64, i64, i64)> {
+        let conn = self.conn.lock().unwrap();
+        conn.prepare_cached(
+            "SELECT recipient, COUNT(*), COUNT(delivered_at), MAX(rowid) FROM messages
+             WHERE recipient = 'operator' OR (recipient >= 'person:' AND recipient < 'person;')
+             GROUP BY recipient",
+        )
+        .and_then(|mut q| {
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Changes when another process (a command) writes to the store.
+    pub fn written_elsewhere(&self) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.pragma_query_value(None, "data_version", |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub fn table_names(&self) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        let mut q = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .unwrap();
+        let v = q.query_map([], |r| r.get(0)).unwrap();
+        v.collect::<rusqlite::Result<_>>().unwrap()
     }
 
     fn has_table(conn: &Connection, name: &str) -> bool {
@@ -1634,10 +1680,12 @@ impl BusStore {
     }
 
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        let mut conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         additive_columns(&conn)?;
+        let dirty = Self::tell_writes(&mut conn)?;
         Ok(Self {
+            dirty,
             conn: Arc::new(Mutex::new(conn)),
             clock: Arc::new(Mutex::new(0.0)),
             desk_key: Arc::new(Mutex::new(OWNER_DESK.to_owned())),

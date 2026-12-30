@@ -281,6 +281,37 @@ The socket sends only live events; history comes from the transcript
 endpoint. Multiple sockets per session are fine
 (broadcast fan-out). A client may send text frames; they are ignored today.
 
+## WebSocket: `GET /api/changes`
+
+Says what changed, so a console asks for that and doesn't poll (`feed.rs`, `ui/src/feed.ts`). Each
+text frame is
+
+```jsonc
+{ "covered": ["agents", "live", …], "changed": ["needs"] }
+```
+
+- `changed`: the topics with something new. A frame carries no content: ask the endpoint. The first
+  frame comes at once and names none; ask for everything after it. A quiet socket sends an empty
+  frame every 25 seconds.
+- `covered`: the topics the node announces in full. `needs`, `mail`, and `notices` also come from
+  other nodes, so they're missing while a linked node is older than this feed or hasn't answered yet.
+  Poll a topic that isn't covered.
+
+| topic | what to ask for |
+|---|---|
+| `agents` | `/agents`, `/activity`, `/activities` |
+| `live` | who is running, busy, or idle: a part of `agents` that changes less |
+| `needs`, `mail`, `notices` | `/needs`, `/operator/mail`, `/notices` |
+| `boards`, `work`, `files` | the projects, their work items, their files |
+| `node` | `/node`, `/update`, and the other nodes' versions in `/mesh` |
+
+Through a relay, a console subscribes with `{t: "sub", id, agent: "*changes"}` and gets the frames as
+`ev`. A node watches its peers with `*changes-here`, which names only what changed on that peer. An
+older node has no such agent and answers `sub_end`. While nobody watches, the node compares nothing.
+
+Not everything is covered: a memory conflict is looked for every 3 seconds, and what only time
+changes (a sign-in about to end) isn't announced. The console still asks once a minute.
+
 ## Static
 
 Everything not under `/api` serves the SPA from `ui/dist` (SPA fallback to

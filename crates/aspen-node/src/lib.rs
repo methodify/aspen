@@ -26,6 +26,7 @@ pub mod code;
 pub mod consult;
 pub mod delivery;
 pub mod federation;
+pub mod feed;
 pub mod fleet;
 pub mod fleet_notice;
 pub mod forget;

@@ -32,6 +32,7 @@ import "./projects.css";
 import { Modal } from "../channels";
 import { openNewProject } from "../newProject";
 import { PageHeader, Segmented } from "../pageHead";
+import { every } from "../feed";
 
 // ------------------------------------------------------------ layout ops
 
@@ -276,19 +277,18 @@ export default function BoardPage() {
   useEffect(() => {
     let gone = false;
     const read = () =>
-      void api
+      api
         .projectFiles(id)
         .then((r) => !gone && setProjectFileCount(r.files.length))
         .catch(() => {});
-    read();
-    const t = window.setInterval(read, 60_000);
+    const end = every(read, 60_000, ["files"]);
     return () => {
       gone = true;
-      window.clearInterval(t);
+      end();
     };
   }, [id]);
 
-  // Load, and re-read every 10 s: an edit made on another console (a
+  // Load, and re-read on a change: an edit made on another console (a
   // charter, a status, the rail) shows up here.
   useEffect(() => {
     let cancelled = false;
@@ -316,11 +316,15 @@ export default function BoardPage() {
         if (!cancelled && first) setErr(e instanceof Error ? e.message : "failed to load projects");
       }
     };
-    void load(true);
-    const t = window.setInterval(() => void load(false), 10_000);
+    let first = true;
+    const end = every(() => {
+      const f = first;
+      first = false;
+      return load(f);
+    }, 10_000, ["boards"]);
     return () => {
       cancelled = true;
-      window.clearInterval(t);
+      end();
     };
   }, [id, reloadTick]);
 
@@ -344,11 +348,10 @@ export default function BoardPage() {
         // keep the last set
       }
     };
-    void tick();
-    const t = window.setInterval(() => void tick(), 3000);
+    const end = every(tick, 3000, ["needs"]);
     return () => {
       stop = true;
-      window.clearInterval(t);
+      end();
     };
   }, []);
 

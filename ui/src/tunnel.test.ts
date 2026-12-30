@@ -91,6 +91,8 @@ describe("tabs that share a link", () => {
     post(m: Record<string, unknown>): void;
     set(s: string): void;
     connect(): void;
+    waitUp(): Promise<void>;
+    subscribe: Tunnel["subscribe"];
     becomeLeader(): void;
     onShared(m: Record<string, unknown>): void;
   };
@@ -150,6 +152,21 @@ describe("tabs that share a link", () => {
     t.becomeLeader();
     expect(t.config.node).toBe("two");
     expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a subscription it began before the link became its own", async () => {
+    const { t, said } = tab();
+    t.role = "follower";
+    let up = () => {};
+    t.waitUp = () => new Promise<void>((ok) => (up = ok));
+    const end = vi.fn();
+    t.subscribe("*changes", () => {}, end);
+    t.role = "leader";
+    up();
+    await new Promise((r) => setTimeout(r));
+    // Nobody else would answer it: the caller asks again.
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(said.filter((m) => m.t === "sub")).toEqual([]);
   });
 
   it("leaves another identity's choice alone", () => {

@@ -462,6 +462,8 @@ pub struct NodeInner {
     pub host: crate::hoststats::HostStats,
     /// The backup being made (backup_run.rs).
     pub backup: crate::backup_run::Live,
+    /// Who is told what changes here (feed.rs).
+    pub feed: crate::feed::Feed,
     /// Model sign-ins here and on peers, and a sign-in running (signin.rs).
     pub signin: crate::signin::SignInBook,
     /// Runtime versions here and on peers, and updates (runtimes.rs).
@@ -2120,6 +2122,7 @@ impl Node {
             console_tokens: Mutex::new(HashMap::new()),
             host: Default::default(),
             backup: Default::default(),
+            feed: Default::default(),
             signin: Default::default(),
             runtimes: Default::default(),
             usage: Default::default(),

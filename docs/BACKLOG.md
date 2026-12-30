@@ -42,6 +42,19 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- `console` `node` **The node says what changed** (w-8c98): the console asked the node for everything
+  every few seconds, and the node asked every other node. Now the console keeps one connection open,
+  the node names what changed, and the console asks for that. On two test nodes, a console that shows
+  a project made 13 calls in a quiet minute instead of 122, and most changes show within a second.
+  Nodes tell each other the same way. When a node or a linked machine has an earlier version, the
+  console asks as often as before for what that one holds. API.md.
+- `console` When the console runs in several tabs through a relay, a page that opened while its tab
+  took over the connection could miss an agent's live events. It asks for them again.
+- `console` After you make a project in an organization's console, the count beside **Projects**
+  follows.
+
 ## Shipped — 2026-12-29: projects open at once, and an organization run from the console (v0.90.0)
 
 - `node` **Projects open at once again** (w-f369): since v0.89.0, the list of projects took longer

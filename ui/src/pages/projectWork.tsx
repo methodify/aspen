@@ -17,6 +17,7 @@ import { NOBODY, WorkTimeline } from "./workTimeline";
 import { PartOf, WorkBody, WorkRelations } from "./workDetail";
 import { matches } from "../workGroups";
 import { above, dateTime, dateValue, linksOf, rowsOf, span, treeOf, type WorkNode } from "../workLinks";
+import { every } from "../feed";
 
 /** Minutes a member is idle before it's asked to go on. */
 export const NUDGE_STEPS = [5, 10, 15, 30];
@@ -107,23 +108,21 @@ export function WorkView({
   const off = !board.settings?.work;
 
   const load = useCallback(() => {
-    api
+    const own = api
       .projectWork(board.id)
       .then((r) => {
         setItems(r.items);
         setErr(null);
       })
       .catch((e) => setErr(errText(e)));
-    api
+    const sent = api
       .workSent(board.id)
       .then((r) => setSent(r.items))
       .catch(() => {});
+    return Promise.all([own, sent]);
   }, [board.id]);
-  useEffect(() => {
-    load();
-    const t = window.setInterval(load, 5000);
-    return () => window.clearInterval(t);
-  }, [load]);
+  // `live`: an item says when nobody is on it.
+  useEffect(() => every(load, 5000, ["work", "live"]), [load]);
 
   const everything = items ?? [];
   // Open requests from other projects aren't the team's work yet.
@@ -1121,11 +1120,10 @@ export function WorkBriefCard({ board, reloadKey }: { board: Board; reloadKey: n
         .projectWork(board.id)
         .then((r) => live && setItems(r.items))
         .catch(() => {});
-    load();
-    const t = window.setInterval(load, 15_000);
+    const end = every(load, 15_000, ["work", "live"]);
     return () => {
       live = false;
-      window.clearInterval(t);
+      end();
     };
   }, [board.id, reloadKey]);
   if (!items || items.length === 0) return null;

@@ -341,7 +341,7 @@ function waitGeom(from: Pt, to: Pt): {
 
 export default function MeshMap() {
   const nav = useNavigate();
-  const activityPoll = usePoll<Activity>(api.activity, 2000);
+  const activityPoll = usePoll<Activity>(api.activity, 2000, ["agents"]);
   const channelsPoll = usePoll<Channel[]>(api.channels, 2000);
   const meshPoll = usePoll<MeshInfo>(api.mesh, 5000);
   const versions = useMeshVersions();

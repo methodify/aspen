@@ -1,3 +1,4 @@
+import { feedMoved } from "./feed";
 // One console, several meshes (docs/PROPOSALS-2026-09-F.md). A profile is
 // one mesh as this console sees it: the mesh name, this console's identity
 // in that mesh, the connections that lead into it, and everything the
@@ -240,6 +241,7 @@ export function switchTo(id: string, route?: string): void {
   const r = route ?? (KEEP_ROUTES.has(currentRoute()) ? currentRoute() : "/");
   window.location.hash = `#${r}`;
   generation += 1;
+  feedMoved();
   for (const l of listeners) l();
 }
 

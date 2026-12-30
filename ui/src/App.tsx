@@ -881,13 +881,13 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 export default function App() {
-  const agentsPoll = usePoll(api.agents, 2000);
+  const agentsPoll = usePoll(api.agents, 2000, ["agents"]);
   // The operator's mail from every node (PROPOSALS-2026-11-D): unread is
   // the dock badge, Now's count and Flow's.
-  const mailPoll = usePoll(api.operatorMail, 5000);
-  const needsPoll = usePoll(api.needs, 3000);
+  const mailPoll = usePoll(api.operatorMail, 5000, ["mail"], { hidden: true });
+  const needsPoll = usePoll(api.needs, 3000, ["needs"], { hidden: true });
   const waiting = useMemo(() => new Set((needsPoll.data?.prompts ?? []).map((p) => p.agent)), [needsPoll.data]);
-  const nodePoll = usePoll(api.node, 15000);
+  const nodePoll = usePoll(api.node, 15000, ["node"]);
   // The dock badge is the needs-you count (PROPOSALS-2026-09-D.md §1).
   const unreadMail = useMemo(() => (mailPoll.data?.mail ?? []).filter((m) => m.delivered_at == null), [mailPoll.data]);
   const needsCount = unreadMail.length;

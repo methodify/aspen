@@ -24,6 +24,7 @@ import { findAgent } from "../agentAddr";
 import { MentionField } from "../mentions";
 import { fmtMessageTime } from "./sessionExtras";
 import { behindSays, can, isClosed, roleSays, whoseIs } from "../yours";
+import { every } from "../feed";
 
 export interface TeamMember {
   agent: string;
@@ -955,11 +956,7 @@ export function FilesView({ board, readOnly }: { board: Board; readOnly: boolean
         .catch((e) => setErr(e instanceof Error ? e.message : String(e))),
     [board.id],
   );
-  useEffect(() => {
-    void load();
-    const t = window.setInterval(() => void load(), 10_000);
-    return () => window.clearInterval(t);
-  }, [load]);
+  useEffect(() => every(load, 10_000, ["files"]), [load]);
   const upload = async (files: FileList | File[]) => {
     for (const f of Array.from(files)) {
       setBusy(`uploading ${f.name}…`);

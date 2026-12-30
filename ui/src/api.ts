@@ -2893,7 +2893,8 @@ function noteServerDate(res: Response): void {
 
 /** The console-as-peer tunnel (tunnel.ts): when on, every request goes
  *  through the relay to the attached node instead of this origin. */
-import { tunnel } from "./tunnel";
+import { feedOpens } from "./feed";
+import { CHANGES, tunnel } from "./tunnel";
 import { sendWith, timed, type Sent } from "./measure";
 /** Hosted console: a direct connection prefixes every request (connections.ts). */
 import { apiBase, connectionToken } from "./connections";
@@ -3048,13 +3049,34 @@ export interface MeshBackup {
   }[];
 }
 
+/** Lists that several views ask for in the same moment, when the node says
+ *  they changed: one call answers them all. */
+const TOGETHER = new Set(["/api/boards", "/api/needs"]);
+const together = new Map<string, { at: number; answer: Promise<Answer> }>();
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (init?.method && init.method !== "GET") {
+    // What was asked before a change doesn't answer what is asked after it.
+    together.clear();
+    return ask(path, init).then((r) => finish<T>(r.status, r.statusText, r.text)).finally(() => together.clear());
+  }
+  if (!init && TOGETHER.has(path)) {
+    const had = together.get(path);
+    const r = had && Date.now() - had.at < 50 ? had.answer : ask(path);
+    if (r !== had?.answer) together.set(path, { at: Date.now(), answer: r });
+    const { status, statusText, text } = await r;
+    return finish<T>(status, statusText, text);
+  }
+  const r = await ask(path, init);
+  return finish<T>(r.status, r.statusText, r.text);
+}
+
+function ask(path: string, init?: RequestInit): Promise<Answer> {
   const linked = !tunnel.enabled || tunnel.state === "up";
-  const r = await timed(init?.method ?? "GET", path, linked, async () => {
+  return timed(init?.method ?? "GET", path, linked, async () => {
     const { via, ...value } = await answer(path, init);
     return { via, status: value.status, value };
   });
-  return finish<T>(r.status, r.statusText, r.text);
 }
 
 async function answer(path: string, init?: RequestInit): Promise<Answer & { via: "direct" | "relay" }> {
@@ -3896,12 +3918,34 @@ export function openSessionEvents(
 }
 
 export function sessionEventsUrl(name: string): string {
+  return socketUrl(`/api/agents/${enc(name)}/events`);
+}
+
+function socketUrl(path: string): string {
   const base = apiBase();
   const origin = base ? new URL(base) : window.location;
   const proto = origin.protocol === "https:" ? "wss" : "ws";
   const token = nodeToken();
-  return `${proto}://${origin.host}/api/agents/${enc(name)}/events${token ? `?token=${enc(token)}` : ""}`;
+  return `${proto}://${origin.host}${path}${token ? `?token=${enc(token)}` : ""}`;
 }
+
+// The node's change feed (feed.ts), the way everything else goes.
+feedOpens(({ frame, end }) => {
+  if (tunnel.enabled) return tunnel.subscribe(CHANGES, frame, end);
+  const ws = new WebSocket(socketUrl("/api/changes"));
+  ws.onmessage = (e: MessageEvent) => {
+    try {
+      frame(JSON.parse(String(e.data)));
+    } catch {
+      // not a frame of ours
+    }
+  };
+  ws.onclose = end;
+  return () => {
+    ws.onclose = null;
+    ws.close();
+  };
+});
 
 /** Is the node this console talks to on this very computer? Only then can
  *  "trust on this computer" mean the browser's own trust store (TLS.md §6). */

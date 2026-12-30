@@ -51,8 +51,8 @@ export interface FleetServicing {
 }
 
 export function useFleetServicing(ms = 10000): FleetServicing {
-  const selfPoll = usePoll<UpdateStatus>(api.update, ms);
-  const meshPoll = usePoll<MeshInfo>(api.mesh, ms);
+  const selfPoll = usePoll<UpdateStatus>(api.update, ms, ["node"]);
+  const meshPoll = usePoll<MeshInfo>(api.mesh, ms, ["node"]);
   const self = selfPoll.data;
   const mesh = meshPoll.data;
   const rows = useMemo<NodeRow[]>(() => {
@@ -114,7 +114,7 @@ export interface NodeVersion {
 }
 export function useMeshVersions(ms = 10000): Record<string, NodeVersion> {
   const { node } = useAppData();
-  const meshPoll = usePoll<MeshInfo>(api.mesh, ms);
+  const meshPoll = usePoll<MeshInfo>(api.mesh, ms, ["node"]);
   const mesh = meshPoll.data;
   return useMemo(() => {
     const out: Record<string, NodeVersion> = {};
