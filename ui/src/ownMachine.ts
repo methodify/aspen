@@ -93,12 +93,13 @@ export interface Case {
   since: number;
 }
 
-/** What to do about a machine of the person's that answers. */
-export function decide(c: Case): "move" | "offer" | "wait" {
+/** What to do about a machine of the person's that answers. `soon`: it goes
+ *  by itself in a moment, so an offer now would be taken for them. */
+export function decide(c: Case): "move" | "soon" | "offer" | "wait" {
   if (!c.holds && c.now - c.since < SYNCS) return "wait";
-  const quiet = c.quietSince > 0 && c.now - c.quietSince >= QUIET && c.writes === 0 && c.now - c.wroteAt >= QUIET;
   const may = c.holds && !c.chosen && !c.tabs.some((t) => t.needsHome) && c.now - c.movedAt >= APART;
-  return may && quiet ? "move" : "offer";
+  if (!may || !c.quietSince) return "offer";
+  return c.now - c.quietSince >= QUIET && c.writes === 0 && c.now - c.wroteAt >= QUIET ? "move" : "soon";
 }
 
 const read = (r: { status: number; body?: string }): unknown => (r.status === 200 && r.body ? (JSON.parse(r.body) as unknown) : null);
@@ -227,6 +228,8 @@ export class Mover {
       holds: best.holds,
       since: this.since.get(best.node) ?? Date.now(),
     });
+    // An offer that's there already stays until the console goes.
+    if (does === "soon") return;
     if (does === "move" && (await this.go(best.node, { chosen: false, byItself: true }))) return;
     t.setOffer(does === "wait" ? null : { node: best.node, workspace: !!this.own.get(best.node) });
   }

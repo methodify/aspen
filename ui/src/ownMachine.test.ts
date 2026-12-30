@@ -8,11 +8,13 @@ const at = (c: Partial<Case>): Case => ({ now: NOW, chosen: false, tabs: [quiet]
 
 describe("what to do about the person's own machine", () => {
   it("moves at a quiet moment", () => expect(decide(at({}))).toBe("move"));
-  it("offers when someone is busy, or a change was sent a moment ago", () => {
-    expect(decide(at({ quietSince: 0 }))).toBe("offer");
-    expect(decide(at({ quietSince: NOW - 1_000 }))).toBe("offer");
-    expect(decide(at({ writes: 1 }))).toBe("offer");
-    expect(decide(at({ wroteAt: NOW - 1_000 }))).toBe("offer");
+  it("offers when someone is busy", () => expect(decide(at({ quietSince: 0 }))).toBe("offer"));
+  it("says nothing when it goes by itself in a moment", () => {
+    expect(decide(at({ quietSince: NOW - 1_000 }))).toBe("soon");
+    expect(decide(at({ writes: 1 }))).toBe("soon");
+    expect(decide(at({ wroteAt: NOW - 1_000 }))).toBe("soon");
+    // It won't go by itself, so it's offered at once.
+    expect(decide(at({ quietSince: NOW - 1_000, chosen: true }))).toBe("offer");
   });
   it("offers when the organization's machine was chosen, or a view needs it", () => {
     expect(decide(at({ chosen: true }))).toBe("offer");
@@ -92,8 +94,10 @@ describe("the tab with the link", () => {
     t.present.push("ws-ana");
     await run(m, 8);
     expect(t.took).toEqual([]);
+    const offers = vi.spyOn(t, "setOffer");
     await run(m, 14);
     expect(t.took).toEqual([{ chosen: false, byItself: true }]);
+    expect(offers.mock.calls.filter(([o]) => o)).toEqual([]);
     expect(machines).toHaveBeenCalledTimes(1);
   });
 
