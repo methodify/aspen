@@ -8546,6 +8546,16 @@ mod capability_tests {
         primary: &str,
         kind: &str,
     ) -> (crate::node::Node, crate::node::Node) {
+        ana_with_role(dir, primary, kind, "builder")
+    }
+
+    /// [`ana_builds`], with Ana in role `role`.
+    fn ana_with_role(
+        dir: &std::path::Path,
+        primary: &str,
+        kind: &str,
+        role: &str,
+    ) -> (crate::node::Node, crate::node::Node) {
         use aspen_wire::identity::{Person, RoleList};
         let open = |name: &str| crate::node::Node::open(&dir.join(name)).unwrap();
         let (ana, theirs) = (open("ana"), open("theirs"));
@@ -8558,7 +8568,7 @@ mod capability_tests {
             let list: RoleList = serde_json::from_value(json!({
                 "v": 1, "org": "contoso", "project": id, "serial": 1, "issued_at": 1,
                 "not_after": 9_999_999_999u64, "roles": aspen_wire::identity::starting_roles(),
-                "members": [{ "person": "p1", "name": "Ana", "role": "builder" },
+                "members": [{ "person": "p1", "name": "Ana", "role": role },
                             { "person": "p2", "name": "Bo", "role": "owner" }],
                 "service": [{ "name": "org1", "service": crate::replicate::PROJECT_HOME }],
             }))
@@ -8833,6 +8843,9 @@ mod capability_tests {
             };
             assert_eq!(turns(a), needs(a), "{why}");
             assert_eq!(turns(b), needs(b), "{why}");
+            for w in crate::work_overview::open(a)["items"].as_array().unwrap() {
+                assert_eq!(w["yours"], w["assignee"] == "person:p1", "{why}: {w}");
+            }
             // A goal waits for a person, blocked or not.
             let mut l = crate::work_overview::look(a, &y(a)).left;
             l.retain(|x| x.turn != crate::work_overview::Turn::You);
@@ -8906,6 +8919,67 @@ mod capability_tests {
                 assert_eq!(who.as_deref(), Some("person:p2"), "{why}");
             }
         }
+    }
+
+    /// Requests, and a note that says "operator", are for the people of the
+    /// project's own mesh, whichever is first on the machine (w-8b53).
+    #[tokio::test]
+    async fn requests_and_notes_go_by_the_projects_mesh() {
+        let mut wrong = Vec::new();
+        for (primary, role) in [
+            ("home", "observer"),
+            ("home", "builder"),
+            ("contoso", "observer"),
+            ("contoso", "builder"),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let (ana, bo) = ana_with_role(t.path(), primary, "node", role);
+            let (a, b) = (&ana.inner, &bo.inner);
+            let y = |n: &Arc<NodeInner>| crate::boards::find(n, "y").unwrap();
+            let mut check = |what: &str, got: bool, want: bool| {
+                if got != want {
+                    wrong.push(format!("{primary} first, {role}: {what} is {got}"));
+                }
+            };
+            let r = crate::work::request(b, &y(b), "x@far", None, "asked", "").unwrap();
+            crate::work::merge_incoming(a, &r);
+            let sees = |n: &Arc<NodeInner>| !crate::attention::open_requests(n).is_empty();
+            check("Ana's request", sees(a), role == "builder");
+            check("Bo's request", sees(b), true);
+
+            // One agent of each, with a note that says "operator".
+            for (n, agent) in [(a, "main@web"), (b, "main@erp")] {
+                let repo = t.path().join(agent);
+                let harness = aspen_core::Harness::Claude;
+                let store = &n.store;
+                let sid = agent;
+                store
+                    .register_agent(agent, &repo, &agent[5..], sid, None, None, harness)
+                    .unwrap();
+                let new = crate::work::NewItem {
+                    title: agent.into(),
+                    ..Default::default()
+                };
+                let w = crate::work::add(n, &y(n), agent, new).unwrap();
+                let patch = crate::work::Patch {
+                    note: Some("Waiting for the operator.".into()),
+                    status: Some("blocked".into()),
+                    ..Default::default()
+                };
+                let w = crate::work::update(n, &y(n), agent, &w.id, patch).unwrap();
+                crate::work::merge_incoming(if n.node_name() == a.node_name() { b } else { a }, &w);
+            }
+            for (n, who, own) in [(a, "Ana", "main@web"), (b, "Bo", "main@erp")] {
+                let v = crate::work_overview::open(n);
+                for w in v["items"].as_array().unwrap() {
+                    if let Some(asks) = w["asks_operator"].as_bool() {
+                        let title = w["title"].as_str().unwrap();
+                        check(&format!("{who} named by {title}"), asks, title == own);
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// A builder can't change an organization's Brief, on their own machine

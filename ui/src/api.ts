@@ -1079,7 +1079,9 @@ export interface OpenWork extends WorkItem {
   frees: number;
   parts?: { done: number; total: number };
   note?: { by: string; text: string };
-  /** Blocked, and its last note names the operator. */
+  /** It is assigned to you; absent from older nodes. */
+  yours?: boolean;
+  /** Blocked, and its last note names you as the operator. */
   asks_operator?: boolean;
 }
 export interface WorkShape {

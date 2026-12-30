@@ -561,7 +561,6 @@ fn reach(
 /// each project.
 pub fn open(inner: &Arc<NodeInner>) -> Value {
     let now = crate::store::now_epoch();
-    let viewer = Viewer::current(inner);
     let boards = projects(inner);
     let held = by_project(inner, &boards);
     let all: HashMap<&str, &WorkItem> = held
@@ -576,7 +575,8 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
     let mut shapes = Vec::new();
     for b in &boards {
         let mine = &held[&b.id];
-        let you = Viewer::current_in(inner, &crate::boards::mesh_of(inner, b)).assignees();
+        let viewer = Viewer::current_in(inner, &crate::boards::mesh_of(inner, b));
+        let you = viewer.assignees();
         let writes = crate::library::may(inner, &b.id, Cap::WorkWrite).is_ok();
         let team = crate::topology::board_panes(inner, b);
         for (w, t, why) in turns(b, &team, mine, &all, &state, &you, writes, now) {
@@ -584,6 +584,7 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
             v["part_of"] = part_of(w, mine);
             v["turn"] = json!(t);
             v["why"] = json!(why);
+            v["yours"] = json!(w.assignee.as_ref().is_some_and(|a| you.contains(a)));
             v["waits"] = json!(waits(w, &all));
             v["frees"] = json!(frees.get(&w.id).copied().unwrap_or(0));
             let parts: Vec<&WorkItem> = mine
@@ -597,8 +598,11 @@ pub fn open(inner: &Arc<NodeInner>) -> Value {
             if let Some((by, text)) = last_note(&w.body) {
                 // Agents write what they wait for in a note, and leave the
                 // item as theirs.
-                v["asks_operator"] =
-                    json!(why == "said" && viewer.mesh_owner && names_operator(&text));
+                v["asks_operator"] = json!(
+                    why == "said"
+                        && names_operator(&text)
+                        && crate::attention::named_in_note(inner, b, &viewer, w, &by)
+                );
                 v["note"] = json!({ "by": by, "text": text });
             }
             items.push(v);

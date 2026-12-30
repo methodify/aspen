@@ -22,6 +22,10 @@ describe("work across projects", () => {
     const l = [item("a"), item("b", { assignee: "x@r@n" }), item("c", { assignee: "x@r" }), item("d", { assignee: "operator" })];
     expect(groupsOf(l, "person", name).map((g) => [g.key, g.items.length])).toEqual([["operator", 1], ["x@r", 2], ["", 1]]);
   });
+  it("groups yours as one, and another owner's apart", () => {
+    const l = [item("a", { assignee: "operator", yours: true }), item("b", { assignee: "person:p1", yours: true }), item("c", { assignee: "operator", yours: false }), item("d", { assignee: "person:p2", yours: false })];
+    expect(groupsOf(l, "person", name).map((g) => [g.key, g.items.map((w) => w.id)])).toEqual([["operator", ["a", "b"]], ["owner", ["c"]], ["person:p2", ["d"]]]);
+  });
   it("says why in words", () => {
     const t = (id: string) => (id === "w-1" ? "Ship it" : undefined);
     expect(whyText(item("a", { why: "items", waits: ["w-1", "w-2"] }), "", t)).toBe("Waits on w-1 Ship it, and 1 more");

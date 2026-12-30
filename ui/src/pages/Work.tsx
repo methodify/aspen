@@ -17,7 +17,7 @@ import { Icon } from "../icons";
 import { HeadFilter, PageHeader, Segmented, Tabs } from "../pageHead";
 import { usePeople, whoLabel } from "../people";
 import { scoped } from "../profiles";
-import { daysOf, groupsOf, matches, plural, TURNS, whyText, type GroupBy } from "../workGroups";
+import { daysOf, groupsOf, matches, OWNER, plural, TURNS, whyText, type GroupBy } from "../workGroups";
 import { above, rowsOf, treeOf, type WorkNode } from "../workLinks";
 import { AddItem, agentKey, bare, RequestRow, WorkRow } from "./projectWork";
 
@@ -280,7 +280,7 @@ function ProjectLink({ id, item, name }: { id: string; item: string; name: strin
 
 function OpenList({ shown, by, nameOf, loaded, filtered, ...list }: ListProps & { shown: OpenWork[]; by: GroupBy; nameOf: (id: string) => string; loaded: boolean; filtered: boolean }) {
   const people = usePeople();
-  const who = (k: string) => (k === "operator" ? "You" : whoLabel(bare(k), people));
+  const who = (k: string) => (k === "operator" ? "You" : k === OWNER ? "The mesh's owner" : whoLabel(bare(k), people));
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const fold = (id: string) =>
     setFolded((cur) => {

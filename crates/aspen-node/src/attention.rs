@@ -339,18 +339,54 @@ pub(crate) fn meant(inner: &NodeInner, mesh: &str, w: &crate::work::WorkItem) ->
     if a != "operator" || !ownerless(inner, mesh) {
         return Some(a);
     }
-    let named = w.edited_by.as_ref().and_then(|by| {
-        let known = people_of(inner, &w.project, mesh);
-        if known.iter().any(|p| p.id == by.person) {
-            return Some(by.person.clone());
-        }
-        if by.node == inner.node_name() {
-            crate::holders::me(inner, mesh).person
-        } else {
-            crate::holders::peer_in(inner, &by.node, mesh).and_then(|h| h.person)
-        }
-    });
-    Some(named.map_or(a, |id| format!("person:{id}")))
+    Some(writer(inner, mesh, w).map_or(a, |id| format!("person:{id}")))
+}
+
+/// The id in mesh `mesh` of the person who changed an item last.
+fn writer(inner: &NodeInner, mesh: &str, w: &crate::work::WorkItem) -> Option<String> {
+    let by = w.edited_by.as_ref()?;
+    let known = people_of(inner, &w.project, mesh);
+    if known.iter().any(|p| p.id == by.person) {
+        return Some(by.person.clone());
+    }
+    if by.node == inner.node_name() {
+        crate::holders::me(inner, mesh).person
+    } else {
+        crate::holders::peer_in(inner, &by.node, mesh).and_then(|h| h.person)
+    }
+}
+
+/// Whether `operator`, in a note by `by` on item `w`, is viewer `v` of the
+/// project's mesh: its owner, or, with no owner, the person whose agent
+/// wrote the note.
+pub(crate) fn named_in_note(
+    inner: &NodeInner,
+    b: &crate::store::Board,
+    v: &Viewer,
+    w: &crate::work::WorkItem,
+    by: &str,
+) -> bool {
+    let mesh = crate::boards::mesh_of(inner, b);
+    if !ownerless(inner, &mesh) {
+        return v.mesh_owner;
+    }
+    // A note names its agent without the node. The project says whose it
+    // is, unless two people have one of that name.
+    let key = |a: &str| a.split('@').take(2).collect::<Vec<_>>().join("@");
+    let entries = b.agents.as_ref().and_then(|a| a.as_array());
+    let mut whose: Vec<&str> = entries
+        .into_iter()
+        .flatten()
+        .filter(|e| e["agent"].as_str().is_some_and(|a| key(a) == key(by)))
+        .filter_map(|e| e["person"].as_str())
+        .collect();
+    whose.sort_unstable();
+    whose.dedup();
+    let asks = match whose[..] {
+        [one] => Some(one.to_owned()),
+        _ => writer(inner, &mesh, w),
+    };
+    asks.is_some() && asks == v.person
 }
 
 /// Whom an agent asks for what takes an administrator of the project: its
@@ -515,11 +551,22 @@ pub fn assigned_work(inner: &Arc<NodeInner>) -> Vec<Value> {
         .collect()
 }
 
-/// Open requests to projects where `v` is owner or builder (§5.6). The
-/// mesh's owner is owner of every project.
-pub fn open_requests(inner: &Arc<NodeInner>, v: &Viewer) -> Vec<Value> {
+/// Open requests to projects where the caller is owner or builder (§5.6),
+/// as each project's mesh knows them. A mesh's owner is owner of every
+/// project in it.
+pub fn open_requests(inner: &Arc<NodeInner>) -> Vec<Value> {
+    let meshes = crate::boards::project_meshes(inner);
+    let mut viewers: HashMap<&str, Viewer> = HashMap::new();
+    for m in meshes.values() {
+        viewers
+            .entry(m)
+            .or_insert_with(|| Viewer::current_in(inner, m));
+    }
     let lists = inner.mesh().map(|m| m.role_lists()).unwrap_or_default();
     let may = |project: &str| {
+        let Some(v) = meshes.get(project).and_then(|m| viewers.get(m.as_str())) else {
+            return false;
+        };
         v.mesh_owner
             || v.person.as_deref().is_some_and(|p| {
                 lists
