@@ -181,7 +181,10 @@ fn org(inner: &NodeInner, mesh: &str) -> Result<Org> {
     orgs(inner)
         .into_iter()
         .find(|o| o.mesh == mesh)
-        .with_context(|| format!("this machine isn't signed in to {mesh}"))
+        .with_context(|| match mesh {
+            "" => "say which organization: org is missing".to_owned(),
+            m => format!("this machine isn't signed in to {m}"),
+        })
 }
 
 /// The person's own mesh: the one that no organization runs. With the

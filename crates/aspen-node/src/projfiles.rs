@@ -1400,10 +1400,23 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
             let wants = tokio::task::spawn_blocking(move || missing_blobs(&i))
                 .await
                 .unwrap_or_default();
-            for (project, sha, hint) in wants.into_iter().take(8) {
-                if let Err(e) = fetch_blob(&inner, &project, &sha, Some(&hint)).await {
-                    tracing::debug!(sha, err = %e, "project blob not fetched yet");
+            let more = wants.len() > 8;
+            // Another eight each time, so files nobody online has don't keep
+            // the rest waiting.
+            let from = if more {
+                (n as usize * 8) % wants.len()
+            } else {
+                0
+            };
+            let mut came = false;
+            for (project, sha, hint) in wants.iter().cycle().skip(from).take(wants.len().min(8)) {
+                match fetch_blob(&inner, project, sha, Some(hint)).await {
+                    Ok(()) => came = true,
+                    Err(e) => tracing::debug!(sha, err = %e, "project blob not fetched yet"),
                 }
+            }
+            if more && came {
+                wake();
             }
             let i = inner.clone();
             let changed = tokio::task::spawn_blocking(move || reconcile(&i))
@@ -1429,9 +1442,14 @@ pub fn spawn_loop(inner: Arc<NodeInner>) {
 }
 
 /// Blobs the projects with a member here need and lack: (sha, the
-/// writer's node).
+/// writer's node). A project home runs no agents, and keeps the files of
+/// every project it holds: they're there when no other machine is on.
 fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
     let local: BTreeSet<String> = local_agents(inner).into_keys().collect();
+    let home = inner
+        .mesh()
+        .and_then(|m| m.my_cert())
+        .is_some_and(|c| c.kind() == "service");
     let mut out = Vec::new();
     for b in inner.store.boards(false).unwrap_or_default() {
         // A member here needs them all; a linked folder here, its own.
@@ -1439,7 +1457,8 @@ fn missing_blobs(inner: &Arc<NodeInner>) -> Vec<(String, String, String)> {
             .into_iter()
             .filter(|l| ours(inner, &b.id, l))
             .collect();
-        let member = !local_members(inner, &b, &local).is_empty();
+        let member = !local_members(inner, &b, &local).is_empty()
+            || (home && crate::holders::i_hold(inner, &b.id));
         if !member && mine.is_empty() {
             continue;
         }
