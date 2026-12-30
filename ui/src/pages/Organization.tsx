@@ -39,13 +39,26 @@ function ago(at: string): string {
 }
 const stamp = (at: string) => (at.includes("T") && !Number.isNaN(Date.parse(at)) ? new Date(at).toLocaleString() : at);
 
+/** Ask again when a project is made or changed here. */
+function useOnProjects(refresh: () => unknown, on = true) {
+  useEffect(() => {
+    if (!on) return;
+    const again = () => void refresh();
+    window.addEventListener("aspen:boards", again);
+    return () => window.removeEventListener("aspen:boards", again);
+  }, [refresh, on]);
+}
+
 function WorkspaceCard({ onState }: { onState: (state: string) => void }) {
-  const { data, error, act } = useOrgAnswer(orgApi.workspace, paceOf);
+  const { data, error, act, refresh } = useOrgAnswer(orgApi.workspace, paceOf);
   const state = data?.workspace?.state ?? "";
   useEffect(() => onState(state), [onState, state]);
   const [ask, setAsk] = useState<"stop" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // A first project of your own lets you start one. Not while a start or a
+  // stop is out: its answer is the newer one.
+  useOnProjects(refresh, !busy);
   if (data && !data.hosted) return null;
   const w = data?.workspace ?? null;
   const run = (what: "start" | "stop" | "delete") => act(() => orgApi.workspaceAct(what));
@@ -196,11 +209,7 @@ function ProjectsCard() {
   const { data, error, refresh } = useOrgAnswer(orgProjects.list, often);
   const held = useBoards();
   const [making, setMaking] = useState(false);
-  useEffect(() => {
-    const again = () => void refresh();
-    window.addEventListener("aspen:boards", again);
-    return () => window.removeEventListener("aspen:boards", again);
-  }, [refresh]);
+  useOnProjects(refresh);
   const rows = [...(data?.projects ?? [])].sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name));
   return (
     <section className="set-card org-card org-people" aria-label="Your projects">
@@ -253,12 +262,7 @@ function Views() {
   const admin = !!me?.admin;
   const org = useOrgAnswer<OrgAnswer | null>(useCallback(() => (admin ? orgAdmin.overview() : Promise.resolve(null)), [admin]), often);
   // The count on **Projects** follows one that was made here.
-  const { refresh: recount } = org;
-  useEffect(() => {
-    const again = () => void recount();
-    window.addEventListener("aspen:boards", again);
-    return () => window.removeEventListener("aspen:boards", again);
-  }, [recount]);
+  useOnProjects(org.refresh);
   const [leaving, setLeaving] = useState(false);
   const [params, setParams] = useSearchParams();
   const items = orgTabs(!!groups.data, org.data);
