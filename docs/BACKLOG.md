@@ -42,8 +42,21 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
-## Queued
+## Shipped — 2026-12-29: a side copy reads the project (v0.92.0)
 
+- `node` `console` **A side copy reads the project** (w-fe06): a copy that answers another person's
+  question can use Aspen's own tools to read the project's work items, files, Brief, memory,
+  standards, and shared code. It gets what the asker's role allows, checked for every call, and
+  nothing that writes. **Let my agent answer** says so, turns it off, and picks which of your other
+  MCP servers a copy may use for that project. **See the questions** lists each tool the copy called.
+  Copies that answer your own agents get the same tools. A machine that shares code needs this
+  release to show it to a copy. ASKING.md.
+- `node` A copy is told that its agent's other Aspen tools don't work, so it no longer spends an answer
+  trying them.
+- `node` An agent on more than one project says which one asks, with `from`, when it sends a
+  `work_request`. Before, the request named the agent's first project.
+- `console` The organization page no longer links to the controller's own pages: Aspen Grove's next
+  release removes them.
 - `console` After you make your first project in an organization's console, the workspace card offers
   **Start** at once. In v0.91.0 it can take up to 45 seconds, or a reload.
 
