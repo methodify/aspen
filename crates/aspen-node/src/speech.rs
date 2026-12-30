@@ -86,6 +86,8 @@ struct State {
     started: u64,
     /// The GPU's worker stopped by itself: use the CPU from here on.
     no_gpu: bool,
+    /// Where that one was reading, or trying to.
+    gpu_failed: bool,
     /// Why there is no text.
     failed: Option<String>,
     talks: HashMap<String, Talk>,
@@ -137,12 +139,13 @@ impl Talk {
     /// Take sound that starts at byte `at`. A console that didn't hear the
     /// answer sends the same piece again: only what is new is kept.
     fn hear(&mut self, at: usize, sound: &[u8]) -> Result<Vec<u8>> {
+        // What is done needs no sound, and has let go of its own.
+        if self.end || self.done.is_some() {
+            return Ok(Vec::new());
+        }
         let have = self.sound.len();
         if at > have {
             bail!("some of the sound is missing. Say it again");
-        }
-        if self.end {
-            return Ok(Vec::new());
         }
         let new = sound.get(have - at..).unwrap_or_default();
         if have + new.len() > LONGEST {
@@ -278,7 +281,7 @@ fn status(inner: &Arc<NodeInner>) -> Result<Value> {
         // Known once it has started: where it reads.
         "on_gpu": gpu.as_ref().map(|g| g.is_some()),
         "gpu": gpu.flatten(),
-        "gpu_failed": s.no_gpu,
+        "gpu_failed": s.gpu_failed,
     }))
 }
 
@@ -304,6 +307,7 @@ pub fn follow(inner: &Arc<NodeInner>) {
     let old = {
         let mut s = inner.speech.lock();
         s.no_gpu = false;
+        s.gpu_failed = false;
         s.failed = None;
         // The next words start one that does as the settings say now.
         let wrong = s
@@ -557,8 +561,10 @@ async fn say(inner: &Arc<NodeInner>, b: Say) -> Result<Value> {
         let new = t.hear(b.at, &sound)?;
         let ends = b.end && !t.end;
         t.end |= b.end;
-        let how = t.how.clone();
-        if s.worker.is_none() {
+        let (how, done) = (t.how.clone(), t.done.is_some());
+        if done {
+            // Its console didn't hear the answer.
+        } else if s.worker.is_none() {
             // It gets all of the sound there is, this piece too.
             start(inner, &mut s)?;
         } else if ends || !new.is_empty() {
@@ -732,6 +738,8 @@ fn stopped(inner: &Arc<NodeInner>, n: u64) {
     }
     let Some(w) = s.worker.take() else { return };
     let gpu = w.tries_gpu;
+    // Without a GPU it read on the CPU from the start.
+    let on_cpu = matches!(w.ready, Some(None));
     drop(w);
     let log = data_dir(inner).map(|d| std::fs::read_to_string(d.join("speech.log")));
     let log = log.ok().and_then(|r| r.ok()).unwrap_or_default();
@@ -740,6 +748,7 @@ fn stopped(inner: &Arc<NodeInner>, n: u64) {
     tracing::warn!(gpu, "the speech model stopped: {why}");
     if gpu {
         s.no_gpu = true;
+        s.gpu_failed = !on_cpu;
     }
     let waits = s.talks.values().any(|t| t.done.is_none());
     let again = if gpu && waits {
@@ -801,6 +810,10 @@ mod tests {
         assert!(t.hear(8, &[9, 9]).is_err(), "a gap");
         t.end = true;
         assert_eq!(t.hear(6, &[7, 8]).unwrap(), [0u8; 0], "it ended");
+        // Its last answer got lost, and the console asks again.
+        t.done = Some(Ok("text".into()));
+        t.sound = Vec::new();
+        assert_eq!(t.hear(4, &[5, 6]).unwrap(), [0u8; 0]);
     }
 
     #[test]
