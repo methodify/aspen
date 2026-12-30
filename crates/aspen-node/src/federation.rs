@@ -6772,9 +6772,14 @@ async fn sync_projects_from(
         changed |= pull_project(inner, &gate, peer, link_mesh, id, have).await;
     }
     let inner2 = inner.clone();
-    let after = tokio::task::spawn_blocking(move || inner2.store.project_digests())
-        .await
-        .unwrap_or_default();
+    let ids: Vec<String> = want.iter().map(|(id, _, _)| id.clone()).collect();
+    let after = tokio::task::spawn_blocking(move || {
+        // A project that arrives now can hold what a start would put right.
+        crate::boards::name_own_agents(&inner2, Some(&ids));
+        inner2.store.project_digests()
+    })
+    .await
+    .unwrap_or_default();
     {
         let mut s = settled.lock().unwrap();
         for (id, theirs, _) in want {
@@ -8530,6 +8535,232 @@ mod capability_tests {
                 "{primary}: only Bo's"
             );
             assert!(n.store.desk("x", here).is_some() && n.store.desk("y", here).is_some());
+        }
+    }
+
+    /// Ana's machine with `primary` first, and one of the organization's of
+    /// `kind`: a project's home, or Bo's. Both hold project `y` and library
+    /// `lib` of the organization, where Ana is a builder.
+    fn ana_builds(
+        dir: &std::path::Path,
+        primary: &str,
+        kind: &str,
+    ) -> (crate::node::Node, crate::node::Node) {
+        use aspen_wire::identity::{Person, RoleList};
+        let open = |name: &str| crate::node::Node::open(&dir.join(name)).unwrap();
+        let (ana, theirs) = (open("ana"), open("theirs"));
+        let (a, b) = (&ana.inner, &theirs.inner);
+        let iss = ana_in_two(a, true, primary, false);
+        let me = a.mesh().unwrap();
+        let mine = me.cert_for("contoso").unwrap();
+        let mut roles = std::collections::HashMap::new();
+        for id in ["y", "lib"] {
+            let list: RoleList = serde_json::from_value(json!({
+                "v": 1, "org": "contoso", "project": id, "serial": 1, "issued_at": 1,
+                "not_after": 9_999_999_999u64, "roles": aspen_wire::identity::starting_roles(),
+                "members": [{ "person": "p1", "name": "Ana", "role": "builder" },
+                            { "person": "p2", "name": "Bo", "role": "owner" }],
+                "service": [{ "name": "org1", "service": crate::replicate::PROJECT_HOME }],
+            }))
+            .unwrap();
+            roles.insert(id.to_owned(), iss.sign_roles(&list).unwrap());
+        }
+        // The lists are on both.
+        let give = |c: &mut MeshConfig| {
+            c.roles.extend(roles.clone());
+            c.policy = Some("roles".into());
+        };
+        if primary == "contoso" {
+            give(&mut me.config.write().unwrap());
+        } else {
+            give(&mut me.extra.write().unwrap()[0]);
+        }
+        let mut org = me
+            .configs()
+            .into_iter()
+            .find(|c| c.mesh == "contoso")
+            .unwrap();
+        let mut id = NodeIdentity::create("org1");
+        let bo = (kind == "node").then(|| Person {
+            id: "p2".into(),
+            name: "Bo".into(),
+        });
+        let cert = iss
+            .certify_v2(&id.join_request(), kind, bo, None, 3600)
+            .unwrap();
+        id.install_cert(cert).unwrap();
+        org.peers = vec![crate::mesh::PeerConfig {
+            cert: mine,
+            url: None,
+        }];
+        *b.mesh.write().unwrap() = Some(Arc::new(MeshState::new(id, org)));
+        let y = crate::boards::listed_board("y", "P", "contoso", None);
+        let lib = crate::boards::listed_board("lib", "L", "contoso", Some("library"));
+        for n in [a, b] {
+            crate::boards::upsert_and_notify(n, &y).unwrap();
+            crate::boards::upsert_and_notify(n, &lib).unwrap();
+        }
+        drop(me);
+        (ana, theirs)
+    }
+
+    /// A builder on an organization's project adds an agent of their own,
+    /// on a machine with either mesh first. The project's home and another
+    /// member's machine both take the entry (w-eb1b).
+    #[tokio::test]
+    async fn a_builders_own_agent_reaches_the_organizations_machines() {
+        for (primary, kind) in [
+            ("home", "service"),
+            ("home", "node"),
+            ("contoso", "service"),
+            ("contoso", "node"),
+        ] {
+            {
+                let t = tempfile::tempdir().unwrap();
+                let (ana, theirs) = ana_builds(t.path(), primary, kind);
+                let (a, b) = (&ana.inner, &theirs.inner);
+                let agent = format!("{kind}@web@{}", a.node_name());
+                let pane = json!({ "kind": "session", "id": "e1", "agent": agent });
+                crate::boards::patch_and_notify(a, &json!({ "id": "y", "layout": pane })).unwrap();
+                let sent = crate::boards::find(a, "y").unwrap();
+                let entry = |n: &Arc<NodeInner>, agent: &str| -> Value {
+                    let b = crate::boards::find(n, "y").unwrap();
+                    let all = b.agents.unwrap();
+                    let e = all.as_array().unwrap().iter().find(|e| e["agent"] == agent);
+                    e.unwrap().clone()
+                };
+                let on = |n: &Arc<NodeInner>| {
+                    let b = crate::boards::find(n, "y").unwrap();
+                    crate::store::live_agents(b.agents.as_ref())
+                };
+                assert!(on(a).contains(&agent), "{:?}", sent.agents);
+                let gate = crate::authz::MergeGate::for_peer(b, &a.node_name());
+                merge_board(b, &gate, &serde_json::to_value(&sent).unwrap());
+                assert!(on(b).contains(&agent), "{primary} first, to a {kind}");
+                assert_eq!(entry(a, &agent)["person"], "p1");
+                assert_eq!(entry(a, &agent)["added_by"], "p1");
+
+                // One written before this was fixed is put right once, and
+                // then the others take it.
+                let mut old = entry(a, &agent);
+                let name = format!("old-{kind}@web");
+                let harness = aspen_core::Harness::Claude;
+                let repo = t.path().join("web");
+                a.store
+                    .register_agent(&name, &repo, "web", kind, None, None, harness)
+                    .unwrap();
+                // Nor is an agent this node doesn't have, or one taken off.
+                let mut others = vec![old.clone(), old.clone()];
+                others[0]["id"] = json!(format!("gone-{agent}"));
+                others[1]["id"] = json!(format!("off-{agent}"));
+                others[1]["removed"] = json!(true);
+                for e in &mut others {
+                    e["agent"] = e["id"].clone();
+                    e["person"] = json!(crate::boards::desk_key(a, None));
+                }
+                crate::boards::put_back(a, &json!({ "id": "y", "agents": others.clone() }))
+                    .unwrap();
+                old["id"] = json!(format!("old-{agent}"));
+                old["agent"] = old["id"].clone();
+                let wrong = crate::boards::desk_key(a, None);
+                old["person"] = json!(wrong);
+                crate::boards::put_back(a, &json!({ "id": "y", "agents": [old] })).unwrap();
+                let fixed = usize::from(primary == "home");
+                assert_eq!(crate::boards::name_own_agents(a, None), fixed);
+                assert_eq!(crate::boards::name_own_agents(a, None), 0);
+                for e in &others {
+                    assert_eq!(entry(a, e["id"].as_str().unwrap())["person"], json!(wrong));
+                }
+                let sent = crate::boards::find(a, "y").unwrap();
+                merge_board(b, &gate, &serde_json::to_value(&sent).unwrap());
+                assert!(on(b).contains(&format!("old-{agent}")), "{:?}", sent.agents);
+
+                // And she takes her own off again.
+                let empty =
+                    json!({ "id": "y", "layout": { "kind": "empty", "id": "e1" }, "bench": [] });
+                crate::boards::patch_and_notify(a, &empty).unwrap();
+                let sent = crate::boards::find(a, "y").unwrap();
+                merge_board(b, &gate, &serde_json::to_value(&sent).unwrap());
+                assert!(on(b).is_empty(), "{:?}", on(b));
+            }
+        }
+    }
+
+    /// The rest of what a builder writes for themselves on an organization's
+    /// project: that their agent answers, that a folder of theirs may be
+    /// read, and a draft of a pattern. Written as the console does, and
+    /// judged by the gate of the other machine.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_a_builder_writes_for_themselves_reaches_the_others() {
+        for (primary, kind) in [
+            ("home", "service"),
+            ("home", "node"),
+            ("contoso", "service"),
+            ("contoso", "node"),
+        ] {
+            let why = format!("{primary} first, to a {kind}");
+            let t = tempfile::tempdir().unwrap();
+            let (ana, theirs) = ana_builds(t.path(), primary, kind);
+            let (a, b) = (&ana.inner, &theirs.inner);
+            let gate = crate::authz::MergeGate::for_peer(b, &a.node_name());
+            let folder = t.path().join("web");
+            std::fs::create_dir_all(&folder).unwrap();
+            a.store
+                .register_agent(
+                    "main@web",
+                    &folder,
+                    "web",
+                    "s1",
+                    None,
+                    None,
+                    aspen_core::Harness::Claude,
+                )
+                .unwrap();
+            let agent = format!("main@web@{}", a.node_name());
+            let pane = json!({ "kind": "session", "id": "e1", "agent": agent });
+            crate::boards::patch_and_notify(a, &json!({ "id": "y", "layout": pane })).unwrap();
+            // Bo listed the code, which both have.
+            let part = json!([{ "id": "c-1", "name": "erp", "edited": 1.0 }]);
+            for n in [a, b] {
+                crate::boards::put_back(n, &json!({ "id": "y", "code": part })).unwrap();
+            }
+
+            let grant = json!({ "project": "y", "allowance": 1000, "text": "Ask about x" });
+            crate::asking::allow(a, "main@web", &grant).await.unwrap();
+            let grant = json!({ "project": "y", "part": "c-1", "path": folder });
+            crate::code::serve(a, "code_allow", &grant).await.unwrap();
+            let sent = crate::boards::find(a, "y").unwrap();
+            merge_board(b, &gate, &serde_json::to_value(&sent).unwrap());
+            let there = crate::boards::find(b, "y").unwrap();
+            let by_ana = |l: &Option<Value>| {
+                let l = l.as_ref().and_then(|l| l.as_array()).into_iter().flatten();
+                l.filter(|e| e["person"] == "p1").count()
+            };
+            assert_eq!(by_ana(&there.agents), 1, "{why}: {:?}", there.agents);
+            assert_eq!(by_ana(&there.answers), 1, "{why}: {:?}", sent.answers);
+            assert_eq!(by_ana(&there.code), 1, "{why}: {:?}", sent.code);
+
+            let named = |name: &str| crate::library::DraftPatch {
+                name: Some(name.into()),
+                ..Default::default()
+            };
+            let d = crate::library::save_draft(a, "lib", None, named("retry")).unwrap();
+            assert_eq!(d.by.person, "p1", "{why}");
+            let take = |d: &crate::library::Draft| {
+                crate::library::merge_incoming(b, &gate, &crate::library::Row::Draft(d.clone()))
+            };
+            assert_eq!(take(&d), Some(true), "{why}");
+            // One written before this was fixed is still hers here, and the
+            // others take it once she saves it again.
+            let mut old = d.clone();
+            old.id = "old".into();
+            old.by.person = crate::boards::desk_key(a, None);
+            a.store
+                .put_standard_row(&crate::library::Row::Draft(old.clone()))
+                .unwrap();
+            assert_eq!(take(&old), (primary == "contoso").then_some(true), "{why}");
+            let saved = crate::library::save_draft(a, "lib", Some("old"), named("again")).unwrap();
+            assert_eq!(take(&saved), Some(true), "{why}");
         }
     }
 

@@ -772,6 +772,21 @@ fn used_by(inner: &NodeInner, library: &str) -> Vec<Use> {
         .collect()
 }
 
+/// Who makes a change to project `id`, as its mesh knows them.
+fn by_on(inner: &NodeInner, id: &str) -> By {
+    match crate::boards::project_mesh(inner, id) {
+        Some(mesh) => crate::caller::by_in(inner, &mesh),
+        None => crate::caller::by(inner),
+    }
+}
+
+/// Whether `by` is `me`, also in a row this node wrote before w-eb1b, which
+/// has the person's key in the primary mesh.
+fn is_by(inner: &NodeInner, by: &By, me: &By) -> bool {
+    by.person == me.person
+        || (by.node == inner.node_name() && by.person == crate::caller::by(inner).person)
+}
+
 /// A project's rows that the caller may see.
 pub(crate) fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
     let mut rows = inner.store.standard_rows(Some(project)).unwrap_or_default();
@@ -779,11 +794,11 @@ pub(crate) fn shown(inner: &Arc<NodeInner>, project: &str) -> Vec<Row> {
         .iter()
         .any(|r| !matches!(r, Row::Version(_) | Row::Use(_) | Row::WhyNot(_)))
     {
-        let me = crate::caller::by(inner);
+        let me = by_on(inner, project);
         let admin = may(inner, project, Cap::ProjectAdmin).is_ok();
         rows.retain(|r| match r {
-            Row::Draft(d) => !d.deleted && (admin || d.by.person == me.person),
-            Row::Source(s) => !s.removed && (admin || s.by.person == me.person),
+            Row::Draft(d) => !d.deleted && (admin || is_by(inner, &d.by, &me)),
+            Row::Source(s) => !s.removed && (admin || is_by(inner, &s.by, &me)),
             Row::Note(n) => !n.deleted && admin,
             Row::Origin(_) | Row::Order(_) => admin,
             _ => true,
@@ -1131,12 +1146,19 @@ pub fn save_draft(
     p: DraftPatch,
 ) -> Result<Draft> {
     library(inner, lib)?;
-    let me = crate::caller::by(inner);
+    let me = by_on(inner, lib);
     let admin = may(inner, lib, Cap::ProjectAdmin);
     let now = inner.store.hlc_now();
     let mut d = match id {
         Some(id) => match inner.store.standard_row(lib, &format!("d/{id}"))? {
-            Some(Row::Draft(d)) if !d.deleted && (admin.is_ok() || d.by.person == me.person) => d,
+            Some(Row::Draft(mut d))
+                if !d.deleted && (admin.is_ok() || is_by(inner, &d.by, &me)) =>
+            {
+                if is_by(inner, &d.by, &me) {
+                    d.by = me.clone();
+                }
+                d
+            }
             _ => bail!("no draft {id:?} here"),
         },
         None => Draft {
@@ -1258,7 +1280,7 @@ pub fn save_order(
             library: lib.to_owned(),
             names,
             at: inner.store.hlc_now(),
-            by: crate::caller::by(inner),
+            by: by_on(inner, lib),
             agent: agent.map(str::to_owned),
         }),
     )?;
@@ -1337,7 +1359,7 @@ pub fn publish(
             .collect(),
         note: cut(note),
         at: now,
-        by: crate::caller::by(inner),
+        by: by_on(inner, lib),
         withdrawn: None,
         built: None,
     };
@@ -1387,7 +1409,7 @@ pub fn mark(
     };
     let m = Mark {
         at: inner.store.hlc_now(),
-        by: crate::caller::by(inner),
+        by: by_on(inner, lib),
         note: cut(note),
     };
     match what {
@@ -1517,7 +1539,7 @@ fn choose_because(
             .find(|x| x.path == f.path)
             .and_then(|x| x.from.clone());
     }
-    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let (now, me) = (inner.store.hlc_now(), by_on(inner, project));
     let first = held.filter(|u| !u.removed);
     let u = Use {
         project: project.to_owned(),
@@ -1594,7 +1616,7 @@ pub fn answer(
             name: name.to_owned(),
             note,
             edited: inner.store.hlc_now(),
-            edited_by: crate::caller::by(inner),
+            edited_by: by_on(inner, project),
             removed: why.is_none(),
         }),
     )?;
@@ -1615,7 +1637,7 @@ pub fn drop_use(inner: &Arc<NodeInner>, project: &str, lib: &str, name: &str) ->
     u.removed = true;
     u.files.clear();
     u.edited = inner.store.hlc_now();
-    u.edited_by = crate::caller::by(inner);
+    u.edited_by = by_on(inner, project);
     put(inner, Row::Use(u))?;
     Ok(())
 }
@@ -1690,7 +1712,7 @@ pub fn save_note(
 ) -> Result<Note> {
     library(inner, lib)?;
     may(inner, lib, Cap::ProjectAdmin)?;
-    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let (now, me) = (inner.store.hlc_now(), by_on(inner, lib));
     let agent = agent.map(str::to_owned);
     let mut n = match id {
         Some(id) => match inner.store.standard_row(lib, &format!("n/{id}"))? {
@@ -1811,7 +1833,7 @@ pub fn add_source(inner: &Arc<NodeInner>, lib: &str, project: &str, note: &str) 
     if note.len() > NOTE_MAX {
         bail!("the note is longer than {NOTE_MAX} bytes");
     }
-    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let (now, me) = (inner.store.hlc_now(), by_on(inner, lib));
     let old = source_row(inner, lib, project)?;
     let kept = old.as_ref().filter(|o| !o.removed);
     let s = Source {
@@ -1857,7 +1879,7 @@ pub fn set_ask(inner: &Arc<NodeInner>, lib: &str, project: &str, ask: &[String])
     if s.ask != ask {
         s.ask = ask;
         s.edited = inner.store.hlc_now();
-        s.edited_by = crate::caller::by(inner);
+        s.edited_by = by_on(inner, lib);
         put(inner, Row::Source(s.clone()))?;
     }
     Ok(s)
@@ -1872,7 +1894,7 @@ pub fn drop_source(inner: &Arc<NodeInner>, lib: &str, project: &str) -> Result<(
         .ok_or_else(|| anyhow!("no source {project:?} in this library"))?;
     s.removed = true;
     s.edited = inner.store.hlc_now();
-    s.edited_by = crate::caller::by(inner);
+    s.edited_by = by_on(inner, lib);
     put(inner, Row::Source(s))?;
     Ok(())
 }
@@ -1949,7 +1971,7 @@ pub fn review_with(
         return choose_because(inner, project, lib, name, Some(n), note, copy);
     }
     may(inner, project, Cap::WorkWrite)?;
-    let (now, me) = (inner.store.hlc_now(), crate::caller::by(inner));
+    let (now, me) = (inner.store.hlc_now(), by_on(inner, project));
     u.reviewed = Some(Review {
         version: n,
         word: word.to_owned(),

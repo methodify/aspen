@@ -82,6 +82,12 @@ A node keeps its person's desks under one key, theirs in the primary mesh.
 A link carries each desk under the key of its project's mesh, so machines
 with different primary meshes share a desk.
 
+What a node writes about its person on a project names them the same way,
+by their id in the project's mesh: whose an agent is, who lets an agent
+answer or a folder be read, and who wrote a pattern's draft (w-eb1b). An
+entry of a node's own agent that an older version wrote with the wrong
+person is put right once, at start or when the project arrives.
+
 **Other mesh-wide state stays in the primary mesh.** The plugin
 registry, templates, memory digests, and the whole-table project ops
 an older node uses ride only rosters to primary-mesh peers, and the ops

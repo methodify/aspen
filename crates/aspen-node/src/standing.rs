@@ -66,7 +66,8 @@ pub fn may_post(inner: &NodeInner, b: &Board) -> bool {
 
 /// The agents that answer, `others` leaving out this node's person's own.
 fn answerers(inner: &NodeInner, b: &Board, me: &str, others: bool) -> Vec<String> {
-    let mine = crate::boards::node_key(inner, &inner.node_name());
+    let mesh = crate::boards::mesh_of(inner, b);
+    let mine = crate::boards::holder_key(&crate::holders::me(inner, &mesh));
     let my_addr = format!("{me}@{}", inner.node_name());
     crate::asking::live(b)
         .iter()
