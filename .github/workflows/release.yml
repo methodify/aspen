@@ -58,10 +58,10 @@ jobs:
           tool: cargo-zigbuild
       - name: build binaries (console embedded, glibc 2.28 baseline)
         if: matrix.zig
-        run: cargo zigbuild --release --target ${{ matrix.target }}.2.28 -p aspen -p aspen-relay
+        run: cargo zigbuild --release --target ${{ matrix.target }}.2.28 -p aspen -p aspen-relay -p aspen-speech
       - name: build binaries (console embedded)
         if: ${{ !matrix.zig }}
-        run: cargo build --release --target ${{ matrix.target }} -p aspen -p aspen-relay
+        run: cargo build --release --target ${{ matrix.target }} -p aspen -p aspen-relay -p aspen-speech
       - name: stage release assets
         shell: bash
         run: |
@@ -70,6 +70,8 @@ jobs:
           [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
           cp "target/${{ matrix.target }}/release/aspen${ext}" "dist/aspen-${{ matrix.target }}${ext}"
           cp "target/${{ matrix.target }}/release/aspen-relay${ext}" "dist/aspen-relay-${{ matrix.target }}${ext}"
+          # A node downloads it once speech to text is on (docs/SPEECH.md).
+          cp "target/${{ matrix.target }}/release/aspen-speech${ext}" "dist/aspen-speech-${{ matrix.target }}${ext}"
       - uses: actions/upload-artifact@v4
         with:
           name: aspen-${{ matrix.target }}
@@ -128,7 +130,7 @@ jobs:
           shared-key: release-aarch64-apple-darwin
           save-if: false
       - name: build binaries (console embedded)
-        run: cargo build --release --target "$TARGET" -p aspen -p aspen-relay
+        run: cargo build --release --target "$TARGET" -p aspen -p aspen-relay -p aspen-speech
       - name: add to the release, with its checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -136,12 +138,13 @@ jobs:
           mkdir -p dist && cd dist
           cp "../target/$TARGET/release/aspen" "aspen-$TARGET"
           cp "../target/$TARGET/release/aspen-relay" "aspen-relay-$TARGET"
+          cp "../target/$TARGET/release/aspen-speech" "aspen-speech-$TARGET"
           gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" -p SHA256SUMS
           grep -v -- "-$TARGET\$" SHA256SUMS > sums || true
-          shasum -a 256 "aspen-$TARGET" "aspen-relay-$TARGET" >> sums
+          shasum -a 256 "aspen-$TARGET" "aspen-relay-$TARGET" "aspen-speech-$TARGET" >> sums
           mv sums SHA256SUMS
           gh release upload "${{ github.ref_name }}" --repo "${{ github.repository }}" --clobber \
-            "aspen-$TARGET" "aspen-relay-$TARGET" SHA256SUMS
+            "aspen-$TARGET" "aspen-relay-$TARGET" "aspen-speech-$TARGET" SHA256SUMS
 
   # The hosted console (docs/CONSOLE_APP.md), zipped into the release for
   # anyone who hosts it themselves. The Pages deployment is pages.yml.

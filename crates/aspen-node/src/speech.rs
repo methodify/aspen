@@ -44,7 +44,7 @@ const BYTES_A_SECOND: usize = 32_000;
 /// The longest one may speak at a time.
 const LONGEST: usize = 15 * 60 * BYTES_A_SECOND;
 /// A worker with nothing to do stops after this.
-const IDLE: Duration = Duration::from_secs(10 * 60);
+const IDLE: Duration = Duration::from_secs(20 * 60);
 /// Loading takes some 10 seconds. A driver that hangs is given up on.
 const STARTING: Duration = Duration::from_secs(90);
 /// Speech that no console asks about any more.

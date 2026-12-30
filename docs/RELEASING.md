@@ -19,7 +19,7 @@ workspace image is built and published from a maintainer's machine.
 1. Push `main`, then an annotated tag `v<version>`.
 2. Wait for the release workflow. Until its console job ends, don't push to `main`: that job
    publishes the hosted console from there.
-3. Check that the release has its 10 files, and that each matches `SHA256SUMS`.
+3. Check that the release has its 14 files, and that each matches `SHA256SUMS`.
 
 ## Publish the workspace image
 
