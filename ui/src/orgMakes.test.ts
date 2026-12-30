@@ -13,8 +13,6 @@ test("an organization's mesh isn't a place where a node makes a project", () => 
   });
 });
 
-test("the organization's page opens on what is being made", () => {
-  const o = { mesh: "contoso", name: "Contoso", url: "https://grove.example.com/" };
-  expect(orgPage(o, "project")).toBe("https://grove.example.com/projects");
-  expect(orgPage(o, "library")).toBe("https://grove.example.com/projects?new=library");
+test("an organization's console opens on its page", () => {
+  expect(orgPage({ url: "https://grove.example.com/" })).toBe("https://grove.example.com/console/#/org");
 });

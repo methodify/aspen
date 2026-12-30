@@ -49,6 +49,8 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   offers to when you're in the middle of something. RELAY.md §11 has the rules. Checked with two
   nodes and two tabs in headless Chrome, where one node stood in for the organization's. Not run
   yet: with a controller, a project home, and a workspace.
+- **To make an organization's project or library** from a console on your own machine, the link goes
+  to the organization's console. Its controller no longer has a page for it.
 
 ## Shipped — 2026-12-30: progress notes, and no more stale notices (v0.93.0)
 
