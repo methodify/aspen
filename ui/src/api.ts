@@ -3186,6 +3186,11 @@ async function blobAt(p: string): Promise<Blob> {
   return res.blob();
 }
 
+let lastBoards: Board[] = [];
+/** A project as the last list had it, to show while a new list is on its
+ *  way (w-f369). */
+export const knownBoard = (id: string): Board | null => lastBoards.find((b) => b.id === id) ?? null;
+
 export const api = {
   node: () => request<NodeInfo>("/api/node"),
 
@@ -3338,7 +3343,7 @@ export const api = {
   deletePluginRule: (id: string) => request<{ ok: boolean }>(`/api/plugins/rules/${enc(id)}`, { method: "DELETE" }),
   pluginsEffective: (agent: string) =>
     request<{ would_start_with: ActivePlugin[]; missing: string[]; running: ActivePlugin[]; updates: PluginUpdate[] }>(`/api/plugins/effective?agent=${enc(agent)}`),
-  boards: () => request<Board[]>("/api/boards"),
+  boards: () => request<Board[]>("/api/boards").then((b) => (lastBoards = b)),
   /** Projects this node was removed from (PROPOSALS-2026-12-J §4.5). */
   removedProjects: () => request<{ projects: RemovedProject[] }>("/api/projects/removed"),
   deleteRemovedProject: (id: string) => request<{ ok: boolean; blobs: number }>(`/api/projects/removed/${enc(id)}`, { method: "DELETE" }),

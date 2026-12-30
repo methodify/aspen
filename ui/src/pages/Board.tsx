@@ -8,7 +8,7 @@ import { ProjectSettings } from "../settings/one";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { agentPath } from "../agentRoutes";
-import { api, isProjectTemplate, type Agent, type Board, type BoardNode, type BoardPane, type BusMessage, type OpenPrompt, type ProjectTemplateSpec, type Template, type TemplateSpec } from "../api";
+import { api, knownBoard, isProjectTemplate, type Agent, type Board, type BoardNode, type BoardPane, type BusMessage, type OpenPrompt, type ProjectTemplateSpec, type Template, type TemplateSpec } from "../api";
 import { FocusExit, useAppData, useShell } from "../App";
 import { Icon } from "../icons";
 import { useHotkeys } from "../hotkeys";
@@ -292,13 +292,21 @@ export default function BoardPage() {
   // charter, a status, the rail) shows up here.
   useEffect(() => {
     let cancelled = false;
+    const known = knownBoard(id);
+    if (known && savedRef.current?.id !== id) {
+      savedRef.current = known;
+      setBoard(known);
+      setErr(null);
+    }
     const load = async (first: boolean) => {
       try {
         const all = await api.boards();
         const b = all.find((x) => x.id === id);
         if (cancelled) return;
         if (b) {
-          if (first || (!pending.current && JSON.stringify([b.stamps, b.yours]) !== JSON.stringify([savedRef.current?.stamps, savedRef.current?.yours]))) {
+          // Another project than the one shown, or news about this one, but
+          // never over a change of yours that isn't saved yet.
+          if (savedRef.current?.id !== id || (!pending.current && (first || JSON.stringify([b.stamps, b.yours]) !== JSON.stringify([savedRef.current?.stamps, savedRef.current?.yours])))) {
             savedRef.current = b;
             setBoard(b);
           }

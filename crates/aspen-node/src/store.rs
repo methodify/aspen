@@ -1042,6 +1042,23 @@ pub struct AgentRow {
     pub harness: aspen_core::Harness,
 }
 
+/// See [`BusStore::board_facts`].
+#[derive(Debug, Clone)]
+pub struct BoardFacts {
+    pub id: String,
+    pub name: String,
+    pub mesh: Option<String>,
+    pub creator: Option<String>,
+    /// It's a dynamic board: a view, with no project.
+    pub query: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this thread read every project whole.
+    pub static FULL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone)]
 pub struct BusStore {
     conn: Arc<Mutex<Connection>>,
@@ -3396,12 +3413,60 @@ impl BusStore {
     /// Every board, tombstones included when `with_deleted` (sync needs
     /// them; the console does not).
     pub fn boards(&self, with_deleted: bool) -> Result<Vec<Board>> {
+        #[cfg(test)]
+        FULL_READS.with(|n| n.set(n.get() + 1));
+        self.read_boards(with_deleted, None)
+    }
+
+    /// One project, deleted or not. For its mesh alone, use
+    /// [`Self::board_facts`].
+    pub fn board(&self, id: &str) -> Result<Option<Board>> {
+        Ok(self.read_boards(true, Some(id))?.pop())
+    }
+
+    /// What a permission or a holder test needs about every project,
+    /// deleted ones too. [`Self::boards`] decodes all of each one's record,
+    /// its team, notes, and decisions, which is too much for a question
+    /// that's asked many times in one answer (w-f369).
+    pub fn board_facts(&self) -> Result<Vec<BoardFacts>> {
+        self.read_facts(None)
+    }
+
+    /// The same about one project.
+    pub fn board_fact(&self, id: &str) -> Result<Option<BoardFacts>> {
+        Ok(self.read_facts(Some(id))?.pop())
+    }
+
+    fn read_facts(&self, id: Option<&str>) -> Result<Vec<BoardFacts>> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code FROM boards ORDER BY updated_at DESC",
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, name, mesh, creator, query FROM boards WHERE ?1 IS NULL OR id = ?1",
         )?;
         let rows = stmt
-            .query_map([], |r| {
+            .query_map([id], |r| {
+                Ok(BoardFacts {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    mesh: r.get(2)?,
+                    creator: r.get(3)?,
+                    // As `boards` reads it: a query that isn't JSON is none.
+                    query: r.get::<_, Option<String>>(4)?.is_some_and(|q| {
+                        serde_json::from_str::<Option<serde_json::Value>>(&q)
+                            .is_ok_and(|q| q.is_some())
+                    }),
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    fn read_boards(&self, with_deleted: bool, only: Option<&str>) -> Result<Vec<Board>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare_cached(
+            "SELECT id, name, layout, updated_at, deleted, query, pairs, bench, tab_order, status, charter, notes, rail, stamps, decisions, roots, links, pins, settings, memory, edited_by, mesh, creator, agents, answers, goal, code FROM boards WHERE ?1 IS NULL OR id = ?1 ORDER BY updated_at DESC",
+        )?;
+        let rows = stmt
+            .query_map([only], |r| {
                 Ok(Board {
                     id: r.get(0)?,
                     name: r.get(1)?,

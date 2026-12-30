@@ -130,7 +130,7 @@ impl Projects {
         let mesh = inner.mesh();
         let primary = mesh.as_ref().map(|m| m.mesh_name()).unwrap_or_default();
         let mut by_id = HashMap::new();
-        for b in inner.store.boards(true).unwrap_or_default() {
+        for b in inner.store.board_facts().unwrap_or_default() {
             let m = b.mesh.clone().unwrap_or_else(|| primary.clone());
             // A list counts only when it names the project's mesh (§4.1).
             let list = mesh
@@ -140,7 +140,7 @@ impl Projects {
             by_id.insert(
                 b.id.clone(),
                 Facts {
-                    query: b.query.is_some(),
+                    query: b.query,
                     mesh: m,
                     name: b.name.clone(),
                     creator: b.creator.clone(),

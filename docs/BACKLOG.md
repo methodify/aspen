@@ -44,6 +44,10 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `node` **Projects open at once again** (w-f369): since v0.89.0, the list of projects took longer
+  with every project you share, up to 15 seconds and more with 15 of them, and a project's page waited
+  for it. The list no longer reads every project again for each permission. The console also shows a
+  project it already knows at once, and brings it up to date when the list arrives.
 - `console` **Make projects and sign out in an organization's console** (w-492b): **New project** and
   **New library** make one at the organization's controller, without leaving the console. The
   organization page lists your projects and libraries with your role, also with no machine connected,

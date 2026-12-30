@@ -23,12 +23,7 @@ use crate::store::Board;
 const CHARTER_NOTICE_MAX: usize = 8 * 1024;
 
 pub fn find(inner: &Arc<NodeInner>, id: &str) -> Option<Board> {
-    inner
-        .store
-        .boards(true)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|x| x.id == id)
+    inner.store.board(id).ok().flatten()
 }
 
 /// Merge a board from a peer (field by field) and notify. Returns whether
@@ -48,35 +43,29 @@ pub fn upsert_and_notify(inner: &Arc<NodeInner>, b: &Board) -> Result<bool> {
 /// else (a project from before J2) this node's primary mesh. None for a
 /// project this node doesn't hold.
 pub fn project_mesh(inner: &NodeInner, id: &str) -> Option<String> {
-    let b = inner
-        .store
-        .boards(true)
-        .ok()?
-        .into_iter()
-        .find(|b| b.id == id)?;
-    Some(mesh_of(inner, &b))
+    let b = inner.store.board_fact(id).ok()??;
+    Some(b.mesh.unwrap_or_else(|| primary(inner)))
 }
 
 /// Every held project's mesh, by id.
 pub fn project_meshes(inner: &NodeInner) -> std::collections::HashMap<String, String> {
     inner
         .store
-        .boards(true)
+        .board_facts()
         .unwrap_or_default()
         .into_iter()
-        .map(|b| {
-            let m = mesh_of(inner, &b);
-            (b.id, m)
-        })
+        .map(|b| (b.id, b.mesh.unwrap_or_else(|| primary(inner))))
         .collect()
 }
 
 /// The mesh a held project belongs to.
 pub fn mesh_of(inner: &NodeInner, b: &Board) -> String {
-    b.mesh
-        .clone()
-        .or_else(|| inner.mesh().map(|m| m.mesh_name()))
-        .unwrap_or_default()
+    b.mesh.clone().unwrap_or_else(|| primary(inner))
+}
+
+/// The node's primary mesh, which a project that names none is in.
+fn primary(inner: &NodeInner) -> String {
+    inner.mesh().map(|m| m.mesh_name()).unwrap_or_default()
 }
 
 /// Merge the console's patch (the fields the operator changed) and notify.
@@ -1162,5 +1151,23 @@ mod desk_tests {
             panes_and_bench(&s.desk("p", "ana").unwrap()["layout"], None),
             ["a@r@n1"]
         );
+    }
+
+    /// The list of projects asks about each one's permissions, holders, and
+    /// mesh. None of that may read every project whole again: with 15
+    /// projects it took 15 seconds (w-f369).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_projects_row_reads_no_other_project_whole() {
+        let t = tempfile::tempdir().unwrap();
+        let node = crate::asking::tests::rig_as(t.path(), "contributor");
+        let n = &node.inner;
+        let b = n.store.boards(false).unwrap().remove(0);
+        let reads = || crate::store::FULL_READS.with(|r| r.get());
+        let before = reads();
+        let y = yours(n, &b).unwrap();
+        assert_eq!(y["role"], "contributor");
+        assert!(y["apart"].is_object());
+        assert!(crate::authz::may_read_project(n, &b.id));
+        assert_eq!(reads(), before);
     }
 }
