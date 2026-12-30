@@ -44,6 +44,9 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 
 ## Queued
 
+- `node` `console` When you add or change a skill or a plugin while an agent runs, the agent's `/` menu
+  shows it (w-da12). Before, the menu kept the list from the session's start, also after **reload
+  plugins & skills**.
 - `console` An organization's audit record says in words that a library became a collection, or stopped
   being one (w-c6b9). v0.94.0 shows the event's bare name.
 - `node` When the organization's machine hasn't received a version that the catalog lists, its **Library**
