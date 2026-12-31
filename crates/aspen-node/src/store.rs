@@ -1285,6 +1285,18 @@ pub fn db_dir(data_dir: &Path) -> PathBuf {
     }
 }
 
+/// A folder of its own for a database that isn't the node's: a copy for a
+/// backup, or one that a backup has. It's beside `bus.db`, because the data
+/// folder may be on a share that no SQLite database opens on (w-70a8).
+pub(crate) fn aside(data_dir: &Path, prefix: &str) -> Result<tempfile::TempDir> {
+    let dir = crate::migrate::staging_root(&db_dir(data_dir));
+    std::fs::create_dir_all(&dir)?;
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(&dir)
+        .with_context(|| format!("making a folder for a database in {}", dir.display()))
+}
+
 /// The path of `bus.db`, given the folder the databases are in. A store in
 /// the data folder that the setting would leave behind is an error: the
 /// node would otherwise start empty, without its messages and agents.

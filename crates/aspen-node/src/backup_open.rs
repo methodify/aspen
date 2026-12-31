@@ -31,7 +31,9 @@ pub struct Opened {
     files: Backup,
     about: About,
     store: BusStore,
-    /// Where the database's copy is, and what's on its way.
+    /// Its database's folder. After `store`, so it goes once that is closed.
+    aside: tempfile::TempDir,
+    /// What's on its way.
     tmp: tempfile::TempDir,
     /// The contents of project files it has, by SHA-256.
     blobs: HashMap<String, String>,
@@ -143,7 +145,8 @@ pub fn open(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
     let tmp = tempfile::Builder::new()
         .prefix(PREFIX)
         .tempdir_in(&staging)?;
-    let db = tmp.path().join("bus.db");
+    let aside = crate::store::aside(dir, PREFIX)?;
+    let db = aside.path().join("bus.db");
     let e = files
         .files
         .get("db/bus.db")
@@ -166,6 +169,7 @@ pub fn open(inner: &Arc<NodeInner>, body: &Value) -> Result<Value> {
         files,
         about,
         store,
+        aside,
         tmp,
         blobs,
         used: Instant::now(),
@@ -287,10 +291,12 @@ fn opened<'a>(open: &'a mut Option<Opened>, session: &str) -> Result<&'a mut Ope
 
 /// Copies that a node which stopped had open.
 pub(crate) fn clear(data_dir: &Path) {
-    let all = std::fs::read_dir(crate::migrate::staging_root(data_dir));
-    for e in all.into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(PREFIX) {
-            let _ = std::fs::remove_dir_all(e.path());
+    for dir in [data_dir, &crate::store::db_dir(data_dir)] {
+        let all = std::fs::read_dir(crate::migrate::staging_root(dir));
+        for e in all.into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with(PREFIX) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
         }
     }
 }
@@ -467,7 +473,7 @@ fn go(inner: &Arc<NodeInner>, ask: &Ask, by: crate::caller::By, out: &mut Restor
         .collect();
     for a in ask.agents.iter().filter(|a| known.contains(a)) {
         step(inner, a);
-        match inner.store.take_agent(&o.tmp.path().join("bus.db"), a) {
+        match inner.store.take_agent(&o.aside.path().join("bus.db"), a) {
             Ok(_) => {
                 let sids = o.store.sessions_of(a)?;
                 let of = |n: &&String| sids.iter().any(|s| s.len() > 8 && n.contains(s.as_str()));

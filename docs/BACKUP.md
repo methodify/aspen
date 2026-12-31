@@ -37,7 +37,9 @@ If the folder is on the same disk as Aspen, the command says so.
 - **The data folder**, except a list of names in `backup.rs` (`LEFT_OUT`): the API token, phones'
   sign-ups for notices, logs, the search index, downloads, and what's true only while the node runs.
   A name that isn't on the list is saved, so a file that a later version adds isn't forgotten.
-- **The database**, copied as of one moment.
+- **The database**, copied as of one moment. The copy is made in `staging` beside `bus.db`, in
+  `ASPEN_DB_DIR` if that is set: SQLite can't lock a file on some network shares, where a project home
+  keeps its data folder (w-70a8). That disk needs room for a second copy while the backup runs.
 - **Transcripts and memory** that Claude keeps for each repository the node knows, and Codex's
   sessions in them. agy keeps its conversations itself, so a backup has only Aspen's record of them.
 - **Each repository's state**: its folder, origin, branch, commit, and how much work is only here.

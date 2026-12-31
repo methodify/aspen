@@ -523,8 +523,9 @@ fn gather(from: &From, cfg: &Config, now: f64, folder: &Path, w: &mut Writer) ->
     let tmp = tempfile::Builder::new()
         .prefix("backup-")
         .tempdir_in(&staging)
-        .context("making a folder for the database's copy")?;
-    let db = tmp.path().join("bus.db");
+        .context("making a folder for the backup's work")?;
+    let aside = crate::store::aside(from.data_dir, "backup-")?;
+    let db = aside.path().join("bus.db");
     let theirs = theirs(from)?;
     let ids: Vec<String> = theirs.iter().map(|(b, _)| b.id.clone()).collect();
     from.store.copy_to(&db, &ids)?;
