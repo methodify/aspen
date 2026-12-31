@@ -129,6 +129,11 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
           can't save
         </span>
       )}
+      {last?.database?.tight && (
+        <span className="chip chip-error" title={`The database is ${fmtBytes(last.database.size)}, and its disk has ${fmtBytes(last.database.free)} free. A backup makes a copy of it there.`}>
+          no room for a backup
+        </span>
+      )}
       {low.length > 0 && (
         <span className="chip chip-error" title={low.map((d) => `${d.mount}: ${fmtBytes(d.free)} free`).join("\n")}>
           disk low
@@ -223,6 +228,14 @@ function Machine({ n, every, onSignIn }: { n: MeshHostNode; every: number; onSig
             </Fragment>
           );
         })}
+        {last.database && (
+          <>
+            <dt title="Aspen's own database on this machine">Database</dt>
+            <dd title="A backup makes a copy of the database on the same disk.">
+              {fmtBytes(last.database.size)} · <span className={last.database.tight ? "mach-over" : undefined}>{fmtBytes(last.database.free)} free on its disk</span>
+            </dd>
+          </>
+        )}
         <dt>Busiest</dt>
         <dd className="mach-top">
           {last.top.length === 0

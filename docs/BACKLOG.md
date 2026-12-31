@@ -48,6 +48,8 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
   Azure, each backup failed with "copying the database: database is locked", and so did opening a
   backup to bring something back. The database's copy is made beside the live databases now, in
   `ASPEN_DB_DIR`. BACKUP.md.
+- `node` `console` **Mesh → Machines** shows how large each machine's database is, and says when its disk
+  has too little room for the copy that a backup makes (w-fb35). SERVICING.md §8b.
 
 ## Shipped — 2026-12-30: a node says when it can't save, and an organization's console that stays where it's answered (v0.95.1)
 

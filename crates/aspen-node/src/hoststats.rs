@@ -46,6 +46,61 @@ pub struct DiskUse {
     pub holds: Vec<String>,
 }
 
+/// The node's database and the room beside it: a backup makes a second copy
+/// there (w-fb35).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Database {
+    /// Bytes, with the part that isn't merged into the file yet.
+    pub size: u64,
+    /// Bytes free on its disk.
+    pub free: u64,
+    /// Too little for a copy, or soon.
+    pub tight: bool,
+}
+
+/// The database in `dir`, by the disk it's on.
+fn database_in(dir: &std::path::Path) -> Option<Database> {
+    let len = |f: &str| std::fs::metadata(dir.join(f)).map(|m| m.len());
+    let size = len("bus.db").ok()? + len("bus.db-wal").unwrap_or(0);
+    let free = free_at(dir)?;
+    Some(Database {
+        size,
+        free,
+        tight: is_tight(size, free),
+    })
+}
+
+/// Bytes free for us on the disk that holds `dir`. The folder itself is asked:
+/// sysinfo leaves out a container's tmpfs and a network share, and the match
+/// by mount then answers with another disk's room.
+#[cfg(unix)]
+fn free_at(dir: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut s = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `c` ends in NUL, and `s` is read only after the call filled it.
+    let s = unsafe {
+        if libc::statvfs(c.as_ptr(), s.as_mut_ptr()) != 0 {
+            return None;
+        }
+        s.assume_init()
+    };
+    #[allow(clippy::unnecessary_cast)] // narrower on macOS
+    let free = (s.f_bavail as u64).saturating_mul(s.f_frsize as u64);
+    Some(free)
+}
+
+#[cfg(not(unix))]
+fn free_at(dir: &std::path::Path) -> Option<u64> {
+    let d = disks_for(&[(String::new(), dir.to_owned())]).pop()?;
+    Some(d.free)
+}
+
+/// A copy and a quarter more: the database grows between two looks.
+fn is_tight(size: u64, free: u64) -> bool {
+    free < size + size / 4
+}
+
 /// One reading of the machine.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct HostSample {
@@ -73,6 +128,9 @@ pub struct HostSample {
     /// samples; empty from a node before v0.65.0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disks: Vec<DiskUse>,
+    /// `bus.db`, read with the disks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<Database>,
     /// The node can't write to its data folder (datadir.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<crate::datadir::Trouble>,
@@ -199,6 +257,7 @@ impl HostStats {
             uptime: System::uptime().unwrap_or(0),
             top: top_programs(procs, cores),
             disks: Vec::new(),
+            database: None,
             trouble: self.trouble(),
         })
     }
@@ -302,23 +361,29 @@ pub fn spawn_sampler(inner: std::sync::Arc<crate::node::NodeInner>) {
     tokio::spawn(async move {
         let mut n: u64 = 0;
         let mut disks: Vec<DiskUse> = Vec::new();
+        let mut database = None;
         loop {
             let i2 = inner.clone();
             let read_disks = n.is_multiple_of(DISK_EVERY);
             n += 1;
             let got = tokio::task::spawn_blocking(move || {
                 let s = i2.host.sample();
-                let d = read_disks.then(|| disks_for(&disk_paths(&i2)));
+                let d = read_disks.then(|| {
+                    let db = i2.data_dir.as_deref().map(crate::store::db_dir);
+                    let db = db.and_then(|d| database_in(&d));
+                    (disks_for(&disk_paths(&i2)), db)
+                });
                 (s, d)
             })
             .await
             .ok();
             if let Some((s, d)) = got {
                 if let Some(d) = d {
-                    disks = d;
+                    (disks, database) = d;
                 }
                 if let Some(mut s) = s {
                     s.disks = disks.clone();
+                    s.database = database.clone();
                     inner.host.record(&inner.node_name(), s);
                 }
             }
@@ -400,6 +465,18 @@ mod tests {
         assert!(h.sample().is_none());
         let s = h.sample().expect("second read");
         assert!(s.cores >= 1 && s.mem_total > 0);
+    }
+
+    #[test]
+    fn a_database_says_when_a_copy_wont_fit() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(database_in(t.path()), None);
+        std::fs::write(t.path().join("bus.db"), [0; 3000]).unwrap();
+        std::fs::write(t.path().join("bus.db-wal"), [0; 1000]).unwrap();
+        if let Some(d) = database_in(t.path()) {
+            assert_eq!((d.size, d.tight), (4000, false));
+        }
+        assert!(is_tight(4000, 4999) && !is_tight(4000, 5000));
     }
 
     #[test]

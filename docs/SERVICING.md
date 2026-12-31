@@ -269,6 +269,14 @@ It ends when nothing has failed for three minutes. If the node stops answering a
 goes away after ten minutes, and the link shows as down. A disk that is only getting full shows as
 **disk low**, as before, without a notice.
 
+### The database and its disk (w-fb35)
+
+The reading also has `database {size, free, tight}`, once a minute: how large `bus.db` is, and how much
+is free on its disk, which is another one than the data folder's if you set `ASPEN_DB_DIR`. A backup
+makes a copy there (BACKUP.md §2). When less is free than the database's size and a quarter more,
+**Mesh → Machines** shows **no room for a backup**. A limit that a container service sets on a disk,
+without showing it as the disk's size, isn't seen here.
+
 ### Where the readings go
 
 Each node keeps the last 15 minutes of readings, its own and every

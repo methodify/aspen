@@ -843,6 +843,8 @@ export interface HostSample {
   top: HostProgram[];
   /** The disks the node uses (home, data, repos); none before v0.65.0. */
   disks?: HostDisk[];
+  /** Its database, and the room beside it, where a backup makes a copy; `tight`: too little, or soon. */
+  database?: { size: number; free: number; tight: boolean };
   /** The node can't write to its data folder. `said` is the system's own error. */
   trouble?: { since: number; why: string; said: string };
 }
