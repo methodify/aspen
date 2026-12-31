@@ -159,7 +159,15 @@ pub fn disks_for(paths: &[(String, std::path::PathBuf)]) -> Vec<DiskUse> {
             )
         })
         .collect();
-    pick_disks(&mounts, paths)
+    let mut out = pick_disks(&mounts, paths);
+    // On macOS sysinfo counts what the system could clear, too. The room now
+    // is what `df` says, and what the database's row says.
+    if cfg!(target_os = "macos") {
+        for d in &mut out {
+            d.free = free_at(std::path::Path::new(&d.mount)).unwrap_or(d.free);
+        }
+    }
+    out
 }
 
 /// The pure half of `disks_for`: match each path to its mount.

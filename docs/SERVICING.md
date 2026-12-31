@@ -275,7 +275,8 @@ The reading also has `database {size, free, tight}`, once a minute: how large `b
 is free on its disk, which is another one than the data folder's if you set `ASPEN_DB_DIR`. A backup
 makes a copy there (BACKUP.md §2). When less is free than the database's size and a quarter more,
 **Mesh → Machines** shows **no room for a backup**. A limit that a container service sets on a disk,
-without showing it as the disk's size, isn't seen here.
+without showing it as the disk's size, isn't seen here. On a Mac, free space is what `df` says; Finder
+can show more, because it counts files that macOS could clear.
 
 ### Where the readings go
 

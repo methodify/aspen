@@ -42,6 +42,11 @@ Tags: `console` (the web UI), `protocol` (mesh/bus/wire), `sessions`
 | W-1 | workflows | **Pause and resume a workflow durably** (with unfinished agents' state kept). Waits on the harness: Claude Code's pause is terminal-only, and a stop restarts unfinished agents. | PROPOSALS-2026-11-A §A-12 |
 | H-6 | servicing | **Check agent hosts on Windows under Task Scheduler**: a host outlives the node's stop and "End task" (it starts with breakaway from the task's job when the job allows it). CI covers the host protocol on Windows; this needs a real node. | PROPOSALS-2026-12-A §6 |
 
+## Queued
+
+- `node` On a Mac, **Mesh → Machines** showed more free space for the disk than for the database on it.
+  Both rows show what is free now, without what macOS could clear (w-5505). SERVICING.md §8b.
+
 ## Shipped — 2026-12-30: backups on an Azure project home, and how large each database is (v0.95.2)
 
 - `node` **Back up a project home** (w-70a8). If a home's data folder is on a network share, as on
